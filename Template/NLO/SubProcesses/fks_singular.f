@@ -664,10 +664,10 @@ c add_wgt retains the unregulated total for ME reweighting.
       include 'run.inc'
       integer orders(nsplitorders),iamp,get_orders_tag
       double precision p(0:3,nexternal),sudakov_damp,s_ev,wgt1,
-     $     real_channel_soft_fraction
+     $     real_channel_soft_fraction,real_emission_weight
       double precision f_r,f_s,f_c,f_dc,f_sc,f_dsc(4)
       common/factor_n1body/f_r,f_s,f_c,f_dc,f_sc,f_dsc
-      external real_channel_soft_fraction
+      external real_channel_soft_fraction,real_emission_weight
       do iamp=1, amp_split_size
         if (amp_split(iamp).eq.0d0) cycle
         call amp_split_pos_to_orders(iamp, orders)
@@ -676,7 +676,7 @@ c add_wgt retains the unregulated total for ME reweighting.
         if (cpower_pos.gt.0) wgtcpower=dble(orders(max(1,cpower_pos)))
         orders_tag=get_orders_tag(orders)
         amp_pos=iamp
-        wgt1=amp_split(iamp)*s_ev*f_r/g**(qcd_power)
+        wgt1=real_emission_weight(amp_split(iamp),s_ev,f_r,g,qcd_power)
 c MadFKS section 6.3: only the real event is damped. Local subtraction
 c terms already have f=1 in their singular limits. Keep this separate
 c from Sudakov damping, whose complement uses n-body kinematics.
@@ -692,6 +692,46 @@ c from Sudakov damping, whose complement uses n-body kinematics.
         endif
       enddo
       return
+      end
+
+      double precision function real_emission_weight(amplitude,s_ev,f_r,
+     $     strong,power)
+c Used when a real matrix element is known at once and when its lines are
+c filled later (mc_gathered_reals.f90), so that both have the same bits.
+      implicit none
+      double precision amplitude,s_ev,f_r,strong
+      integer power
+      real_emission_weight=amplitude*s_ev*f_r/strong**(power)
+      end
+
+      subroutine record_real_emission(row,sudakov_damp,prefactor,strong)
+c The lines that assemble_real_emission will need for the real matrix
+c element of FKS row 'row', with 1 in place of the weight. Everything
+c else in a line is that of the active point. Returns what the weight
+c needs from it.
+      use mc_point_state, only: real_component_possible
+      use extra_weights
+      implicit none
+      include 'nexternal.inc'
+      include 'coupl.inc'
+      include 'orders.inc'
+      integer row,orders(nsplitorders),iamp,get_orders_tag
+      double precision sudakov_damp,prefactor,strong
+      double precision f_r,f_s,f_c,f_dc,f_sc,f_dsc(4)
+      common/factor_n1body/f_r,f_s,f_c,f_dc,f_sc,f_dsc
+      prefactor=f_r
+      strong=g
+      do iamp=1, amp_split_size
+        if (.not.real_component_possible(iamp,row)) cycle
+        call amp_split_pos_to_orders(iamp, orders)
+        QCD_power=orders(qcd_pos)
+        wgtcpower=0d0
+        if (cpower_pos.gt.0) wgtcpower=dble(orders(max(1,cpower_pos)))
+        orders_tag=get_orders_tag(orders)
+        amp_pos=iamp
+        if (sudakov_damp.gt.0d0) call add_wgt(1,orders,1d0,0d0,0d0)
+        if (sudakov_damp.lt.1d0) call add_wgt(11,orders,1d0,0d0,0d0)
+      enddo
       end
 
       double precision function real_channel_soft_fraction(p)

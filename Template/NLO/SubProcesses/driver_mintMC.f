@@ -765,6 +765,8 @@ c     Older native event jobs continue directly with the integer pair.
       use fks_phase_space, only: fks_phase_space_point,
      $     generate_born_contribution,generate_real_phase_space
       use mc_native_context, only: mc_begin_real_point,mc_end_real_point
+      use mc_gathered_reals, only: gather_native_reals,
+     $     gather_native_real,fill_gathered_reals,drop_gathered_reals
       use FKSParams, only: MCSubtractionAtFixedFlow
       use weight_lines
       use mint_module
@@ -926,6 +928,7 @@ c The prepare stage of a cohort has sampled that of the first fold.
          MCcntcalled=0
          wgt_me_real=0d0
          wgt_me_born=0d0
+         point%gathered%latest=0
          if (ickkw.eq.3) call set_FxFx_scale(0,p)
          call update_vegas_x(xx,x_local)
          do i=1,nndim
@@ -1070,6 +1073,7 @@ c The n+1-body contributions (including counter terms)
          if(point%sector_index.gt.proc_map(point%sample%group,0))goto 240
             wgt_me_real=0d0
             wgt_me_born=0d0
+            point%gathered%latest=0
             iFKS=proc_map(point%sample%group,point%sector_index)
             call update_fks_dir(iFKS)
             if (qed_matching) call init_process_module_nbody_wrapper()
@@ -1243,6 +1247,16 @@ c check if event or counter-event passes cuts
             goto 230
  225        continue
             point%sequence=point%sequence+1
+            if(point%batched)then
+               if(gather_native_reals())then
+c Nothing below needs the value: the sector goes on without it, and the
+c lines of the real are filled when the draw closes.
+                  call gather_native_real(point%gathered,
+     $                 point%emission,point%draw_id,point%sequence,
+     $                 ifold_counter)
+                  goto 218
+               endif
+            endif
             point%status=mc_wait_real
             point%resume_ifl=ifl
             point%has_chart=.true.
@@ -1281,6 +1295,9 @@ c check if event or counter-event passes cuts
             write (*,*) ifold(:)
             stop 1
          endif
+         if(point%gathered%n.gt.0)
+     $        call fill_gathered_reals(point%gathered,point%draw_id)
+         if(nonfinite_contribution)goto 900
 c Special check: in rare cases there can be S-event contributions,
 c without a single FKS configuration that contains a soft singularity
 c passing cuts (this only happens if n-body configuration does not pass
@@ -1332,6 +1349,7 @@ c Use the final, finite PDF/bias weights of the complete point for the fit.
          endif
       endif
       point%sample%rejected=.true.
+      call drop_gathered_reals(point%gathered)
       call vs_begin_point
       call mc_set_history(0)
       icontr=0

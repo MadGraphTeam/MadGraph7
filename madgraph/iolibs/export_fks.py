@@ -957,6 +957,7 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
                      'mc_point_state.f',
                      'mc_shower_state.f',
                      'mc_context_memory.f90', 'mc_event_records.f90',
+                     'mc_gathered_reals.f90',
                      'native_mc_point.f',
                      'mc_native_cohort.f90',
                      'mc_event_queues.f90',

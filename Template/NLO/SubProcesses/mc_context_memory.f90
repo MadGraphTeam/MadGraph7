@@ -6,8 +6,8 @@ module mc_context_memory
   private
   public :: configure_context_memory, enter_context, release_contexts, reserve_context, &
        reserve_event_bytes, release_event_bytes, report_context_memory, memory_enabled, &
-       weight_store, provider_store
-  integer,parameter :: weight_store=1,provider_store=2
+       weight_store, provider_store, real_store
+  integer,parameter :: weight_store=1,provider_store=2,real_store=3
   integer(int64),parameter :: mib=1048576_int64
   integer(int64),allocatable,save :: owned(:,:)
   integer(int64),save :: ceiling=0,fixed=0,committed=0,peak=0,lane_peak=0,events=0
@@ -40,7 +40,7 @@ contains
     committed=fixed
     peak=fixed
     lane_peak=per_lane
-    allocate(owned(2,width),stat=status)
+    allocate(owned(real_store,width),stat=status)
     if(status/=0) error stop 'Unable to allocate native MC memory accounting'
     owned=0
     memory_enabled=.true.

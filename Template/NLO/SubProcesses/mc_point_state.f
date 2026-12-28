@@ -36,7 +36,49 @@ c Decisions whose lifetime spans the folds of a single MINT draw.
       end type
       public :: request_native_real,complete_native_real,
      $     consume_native_real
+      public :: declare_real_components,real_component_possible,
+     $     real_components_declared
+c The coupling-order components that the real matrix element of an FKS
+c row can fill, declared by its bridge (nlo_real_offload.f90).
+      logical,allocatable,save :: possible(:,:),declared(:)
       contains
+      subroutine declare_real_components(row,positions)
+      integer,intent(in) :: row,positions(:)
+      logical,allocatable :: grown(:,:),marks(:)
+      integer rows
+      rows=0
+      if(allocated(declared))rows=size(declared)
+      if(row.gt.rows)then
+         allocate(grown(amp_split_size,row),marks(row))
+         grown=.false.
+         marks=.false.
+         if(rows.gt.0)then
+            grown(:,1:rows)=possible
+            marks(1:rows)=declared
+         endif
+         call move_alloc(grown,possible)
+         call move_alloc(marks,declared)
+      endif
+      possible(:,row)=.false.
+      possible(positions,row)=.true.
+      declared(row)=.true.
+      end subroutine
+
+      logical function real_components_declared(row)
+      integer,intent(in) :: row
+      real_components_declared=.false.
+      if(.not.allocated(declared))return
+      if(row.le.size(declared))real_components_declared=declared(row)
+      end function
+
+      logical function real_component_possible(iamp,row)
+c Every component is possible for a row that declared none.
+      integer,intent(in) :: iamp,row
+      real_component_possible=.true.
+      if(real_components_declared(row))
+     $     real_component_possible=possible(iamp,row)
+      end function
+
       subroutine request_native_real(request,p,xi,y)
       type(native_real_request),intent(inout) :: request
       double precision,intent(in) :: p(0:3,nexternal),xi,y

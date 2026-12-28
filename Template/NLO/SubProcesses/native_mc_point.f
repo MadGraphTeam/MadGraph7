@@ -15,6 +15,7 @@
       use fks_phase_space, only: fks_phase_space_point,
      $     capture_fks_phase_space,restore_fks_phase_space,
      $     initialize_fks_phase_space
+      use mc_gathered_reals, only: gathered_reals
       implicit none
       private
       include 'nexternal.inc'
@@ -52,6 +53,8 @@ c sampled its Born point if it asked for its Borns.
          logical :: cuts_born=.false.,cuts_real=.false.
          type(native_real_emission) emission
          type(native_provider_request) provider
+c The reals whose lines wait for the end of the cohort.
+         type(gathered_reals) gathered
          type(native_provider_point_state) provider_state
          type(native_shower_state) shower
          type(native_weight_lines) lines

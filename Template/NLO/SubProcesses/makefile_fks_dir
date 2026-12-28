@@ -121,7 +121,7 @@ RUN= $(FO_ANALYSE) $(FILES) cuts.o dummy_fct.o 		\
 MINTFO= $(RUN) driver_mintFO.o handling_lhe_events.o write_event.o BinothLHA.o
 
 # Files for mintMC
-MINTMC= $(RUN) native_mc_point.o mc_native_cohort.o mc_event_queues.o mc_native_generation.o \
+MINTMC= $(RUN) mc_gathered_reals.o native_mc_point.o mc_native_cohort.o mc_event_queues.o mc_native_generation.o \
 	driver_mintMC.o handling_lhe_events.o write_event.o BinothLHA.o
 
 # Files for check_poles
@@ -302,8 +302,9 @@ mc_event_records.o weight_lines.o mc_native_cohort.o: mc_context_memory.o
 handling_lhe_events.o write_event.o: mc_event_records.o
 # the header of the event files repeats the run card, compiled in
 handling_lhe_events.o: run_card.inc
-native_mc_point.o: mc_point_state.o genps_fks.o weight_lines.o mc_native_context.o mc_shower_state.o mint_module.o
-mc_native_cohort.o: mint_module.o native_mc_point.o mc_native_context.o
+mc_gathered_reals.o: mc_native_context.o mc_point_state.o mc_context_memory.o weight_lines.o FKSParams.o orders.inc
+native_mc_point.o: mc_gathered_reals.o mc_point_state.o genps_fks.o weight_lines.o mc_native_context.o mc_shower_state.o mint_module.o
+mc_native_cohort.o: mint_module.o native_mc_point.o mc_native_context.o mc_gathered_reals.o
 mc_event_queues.o: mc_event_records.o mc_decision_ledger.o mint_module.o
 mc_native_generation.o: mc_event_queues.o mc_native_cohort.o
 driver_mintMC.o: mc_native_generation.o

@@ -66,8 +66,8 @@ class NativeIntegrandFixture(unittest.TestCase):
             '-ffixed-line-length-none', '-I', str(work),
             str(TEMPLATE / 'FKSParams.f90'),
             str(TEMPLATE / 'mc_context_memory.f90'), str(TEMPLATE / 'weight_lines.f'),
-            str(ROOT / 'tests/input_files/born_flow_rejection_context.f90'),
-            str(TEMPLATE / 'mc_point_state.f'), str(TEMPLATE / 'native_mc_point.f'), str(work / 'routines.f'), str(work / 'noops.f90'),
+            str(TEMPLATE / 'mc_point_state.f'),
+            str(ROOT / 'tests/input_files/born_flow_rejection_context.f90'), str(TEMPLATE / 'native_mc_point.f'), str(work / 'routines.f'), str(work / 'noops.f90'),
             str(ROOT / 'tests/input_files/check_born_flow_rejection.f90'),
             '-o', str(cls.executable)], cwd=work, capture_output=True, text=True)
         if result.returncode:

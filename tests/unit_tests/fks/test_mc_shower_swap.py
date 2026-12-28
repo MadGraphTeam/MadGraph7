@@ -24,6 +24,10 @@ module scale_module
        shower_scale_nbody_max,shower_scale_n1body,showerscaleS,showerscaleH,emsca_S_hard
   double precision,allocatable,dimension(:,:,:,:) :: emsca_S,emsca_H
   integer,allocatable :: event_colour_H(:,:,:,:)
+  type clustering_record
+     character(len=:),allocatable :: line
+  end type
+  type(clustering_record),allocatable :: event_clustering_H(:,:)
 end module
 module mc_counterterms
   implicit none
@@ -52,9 +56,11 @@ program check
   call park_native_shower(a)
   if(option=='twice')call park_native_shower(b)
   if(any(a%emsca_S/=1d0).or.any(a%event_colour_H/=1))error stop 1
+  if(a%event_clustering_H(3,1)%line/='1')error stop 9
   ! A fresh point sees the last parked values in storage of its own.
   call materialize_native_shower()
   if(any(emsca_S/=1d0).or.any(showerscaleH/=1d0).or.any(event_colour_H/=1))error stop 2
+  if(event_clustering_H(3,1)%line/='1')error stop 10
   call fill(2d0)
   if(any(a%emsca_S/=1d0).or.any(a%shower_scale_nbody/=1d0))error stop 3
   call park_native_shower(b)
@@ -65,6 +71,8 @@ program check
   if(any(a%emsca_S/=3d0).or.any(b%emsca_S/=2d0))error stop 5
   call activate_native_shower(b)
   if(any(emsca_S/=2d0).or.any(event_colour_H/=2))error stop 6
+  ! Each point keeps the FxFx clustering that is written with its H event.
+  if(event_clustering_H(3,1)%line/='2'.or.a%event_clustering_H(3,1)%line/='3')error stop 11
   call park_native_shower(b)
   ! Released states leave the last parked point's values active.
   call forget_parked_shower()
@@ -77,11 +85,12 @@ contains
     if(.not.allocated(emsca_S))then
        allocate(shower_scale_nbody(4,4),shower_scale_nbody_min(4,4),shower_scale_nbody_max(4,4), &
             shower_scale_n1body(5,5),showerscaleS(2,2),showerscaleH(2,2),emsca_S_hard(3,1), &
-            emsca_S(3,1,2,2),emsca_H(3,1,2,2),event_colour_H(2,5,3,1))
+            emsca_S(3,1,2,2),emsca_H(3,1,2,2),event_colour_H(2,5,3,1),event_clustering_H(3,1))
     endif
     shower_scale_nbody=v; shower_scale_nbody_min=v; shower_scale_nbody_max=v
     shower_scale_n1body=v; showerscaleS=v; showerscaleH=v; emsca_S_hard=v
     emsca_S=v; emsca_H=v; event_colour_H=int(v)
+    event_clustering_H(3,1)%line=achar(iachar('0')+int(v))
   end subroutine
 end program
 """

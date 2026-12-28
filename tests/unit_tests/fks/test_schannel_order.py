@@ -213,9 +213,23 @@ contains
   end subroutine
 end module
 
+module mc_gathered_reals
+  type gathered_reals
+     integer :: n=0
+  end type
+contains
+  subroutine begin_gathered_reals()
+  end subroutine
+  subroutine dispatch_gathered_reals(sampled)
+    integer,intent(in) :: sampled
+    if (sampled/=0) error stop 'No draw asks for a real amplitude here'
+  end subroutine
+end module
+
 module mc_native_points
   use iso_fortran_env, only: int64
   use mc_native_context
+  use mc_gathered_reals, only: gathered_reals
   implicit none
   integer,parameter :: mc_wait_real=1,mc_fold_complete=0
   type sample_fixture
@@ -235,6 +249,7 @@ module mc_native_points
      type(sample_fixture) :: sample
      type(outer_fixture) :: outer
      type(native_provider_request) :: provider
+     type(gathered_reals) :: gathered
   end type
 contains
   subroutine begin_native_stage()

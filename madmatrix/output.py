@@ -2392,11 +2392,24 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '',
             'logical function mc_provider_can_batch(row, flav)',
             '  use mg7_nlo_real_offload_state',
+            '  use mc_point_state, only: declare_real_components, real_components_declared',
             '  implicit none',
+            "  include 'orders.inc'",
             '  integer, intent(in) :: row, flav',
             '  integer :: real_me_id, row_flavour, nlocal, mapping(%d)' % max_local,
+            '  integer :: component_orders(nsplitorders), index',
+            '  logical :: kept(%d)' % max_local,
             '  call resolve_real_row(row, real_me_id, row_flavour, nlocal, mapping)',
             '  if (real_me_id == 0 .or. flav /= row_flavour) call refuse_row(row, flav)',
+            '  ! The components that mg7_nlo_real_try_batch can fill for this row',
+            '  if (.not. real_components_declared(row)) then',
+            '    kept = .false.',
+            '    do index = 1, nlocal',
+            '      call amp_split_pos_to_orders(mapping(index), component_orders)',
+            '      kept(index) = all(component_orders <= nlo_orders)',
+            '    end do',
+            '    call declare_real_components(row, pack(mapping, kept))',
+            '  end if',
             '  call initialize_bridge()',
             '  mc_provider_can_batch = .true.',
             'end function',
@@ -2728,7 +2741,7 @@ C     slot, which the model sets for the active events only
             *self._library_options(),
             '',
             'FILES += nlo_real_offload.o me_journal.o' + running_object,
-            'FKSSA += nlo_real_offload.o mc_batch_trace.o me_journal.o' + running_object,
+            'FKSSA += nlo_real_offload.o mc_batch_trace.o me_journal.o mc_point_state.o' + running_object,
             'ifeq ($(shell uname -s),Darwin)',
             'NLO_REAL_RUNTIME_LIBS := -lc++ -Wl,-rpath,@loader_path',
             'else',
@@ -2751,7 +2764,7 @@ C     slot, which the model sets for the active events only
             '\t@cmp -s $@.new $@ || mv $@.new $@; rm -f $@.new',
             '',
             'nlo_real_offload.o: nlo_real_offload.f90 '
-            'nlo_real_backend.inc mc_batch_trace.o me_journal.o' +
+            'nlo_real_backend.inc mc_batch_trace.o me_journal.o mc_point_state.o' +
             running_object +
             (' $(LIBDIR)mc_born_support.mod' if born_prefetch else '') +
             ' | nlo_real_bridge nlo_libraries' + (' couplmod' if running else ''),
