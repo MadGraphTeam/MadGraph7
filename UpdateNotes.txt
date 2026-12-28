@@ -19,6 +19,15 @@
        madevent" with NoFlavorError.
 
 - 1.0.1 (XX/XX/XX):
+   OM: wrong matrix elements for vertices of two Dirac fermions that violate fermion number
+       (leptoquarks, diquarks, charginos), at LO and NLO. With flavor grouping (the default)
+       the flavor was read from the wrong leg: u u~ > e+ e- by S1 exchange gave 0, and
+       s s~ > x1+ x1- in the MSSM was wrong. With a vector leptoquark or diquark, the left-
+       and right-handed couplings were exchanged, with and without flavor grouping.
+   OM: NLO: wrong virtual for some orders of the external legs in processes with Majorana
+       fermions or fermion number violation (g u~ > ul~ go in the MSSM, e+ e- > u u~ with a
+       leptoquark): loops cut on a fermion with flipped fermion flow had the wrong sign. With
+       'loop_optimized_output False' they were wrong for more processes (g u > ul go).
    OM: The first launch of a scripted run (./bin/madgraph FILE) use precompiled wheel instead 
        of compiling from source
    OM: LO flavour grouping (the default): a restriction that names only some of the grouped
@@ -29,7 +38,17 @@
        reweighting, the weights depended on the rounding of its momentum.
    OM: an 'add process' refused as a duplicate no longer leaves its first subprocesses in the
        process list (they were written by the next output).
+   OM: LO flavour grouping (the default), madevent output: some resonances written in the event
+       had the wrong charge (w+ > d u~), and with sde_strategy=2 also the wrong flavours
+       (z > u d~). The momenta, colour flow and cross-section were right. With sde_strategy=2
+       a flavour is now only generated in the channels of its own diagrams.
+   OM: MLM merging (ickkw=1) in madevent: the clustering could take a pair of partons for a
+       resonance because the previous event, from another channel, had one there. This gave
+       a few events with a wrong resonance and colour flow (4 of 6000 for g u > w+ w- > 5j).
+       With vector_size > 1 some resonances of the events were also missing or far off shell.
    OM: bug fix for flavor grouping (the default) in both madevent and mg7 outputs: in presence of leptoquarks
+   OM: the C++/GPU output (mg7, standalone) did not compile for models where an alpha_s dependent
+       coupling is a complex number divided by a real expression, like complex/(2.*param).
    OM: LO flavour grouping (the default): wrong rates in processes with decays, polarised particles
        or different beams, in all releases up to 1.0.0 (apply_flavor_grouping False was right):
        - mg7: identical particles that decay to different members of a group had the symmetry
