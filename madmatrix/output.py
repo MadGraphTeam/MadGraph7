@@ -1658,7 +1658,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '#define MG7_NLO_REAL_FPTYPE "$(FPTYPE)"',
             '#define MG7_NLO_REAL_LIBTAG "$(LIBTAG)"',
             '// backend=$(BACKEND) born_backend=$(NLO_BORN_BACKEND) CPPBLAS=$(CPPBLAS) '
-            'HELINL=$(HELINL) HRDCOD=$(HRDCOD) NLO_REAL_STRICT=1']
+            'HELINL=$(HELINL) NLO_REAL_STRICT=1']
         quoted = ' '.join("'"+line+"'" for line in definitions)
         return [
             'NLO_REAL_BRIDGE := libnlo_real_bridge.so',
