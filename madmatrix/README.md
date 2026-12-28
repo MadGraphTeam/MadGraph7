@@ -47,7 +47,8 @@ keeps a moved generated tree usable. A cluster job that runs in a directory of i
 own on the node (`cluster_temp_path`, Condor) takes these files with it, from the
 two variables if they are set (`madmatrix_job_files` in
 `madgraph/interface/amcatnlo_run_interface.py`), and `ajob*` then sets the variables
-to the copies. `MG7_NLO_REAL_TRACE=1` prints the selected
+to the copies. Such a job stops if one of the files is missing, instead of using the
+Fortran matrix elements. `MG7_NLO_REAL_TRACE=1` prints the selected
 backend and each physical-row batch size. The ordinary subprocess `make clean`
 target removes the bridge, stamps, objects, and process libraries for every built
 backend.

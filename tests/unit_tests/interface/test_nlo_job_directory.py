@@ -152,6 +152,7 @@ class JobDirectoryFixture(unittest.TestCase):
         self.cmd.options = {'run_mode': 1, 'cluster_temp_path': None}
         self.cmd.run_card = banner.RunCardNLO()
         self.cmd.get_pdf_input_filename = lambda: ''
+        self.cmd.cluster = LocalNode(cluster_temp_path=None)
 
     def make_mg7(self, backend='scalar', processes=('PMM_B1_R1', 'PMM_B1_R2')):
         """The files that an mg7 output adds, empty; processes are the
@@ -191,6 +192,7 @@ class TestJobFiles(JobDirectoryFixture):
     """The list of files that go to the node"""
 
     bridge = 'SubProcesses/P0_fixture/libnlo_real_bridge.so'
+    manifest = 'SubProcesses/P0_fixture/nlo_real_manifest.json'
 
     def test_fortran_output_takes_nothing_more(self):
         for mode in self.jobs:
@@ -217,9 +219,68 @@ class TestJobFiles(JobDirectoryFixture):
             'lib/libmadmatrix_sm_PMM_B1_R1_simd_128_d.so'])
 
     def test_fortran_backend_only_needs_the_bridge(self):
-        """The executables are linked to it whatever the backend is"""
+        """The executables are linked to it whatever the backend is. The
+        manifest tells the job that no library is missing."""
         self.make_mg7('fortran')
-        self.assertEqual(self.mg7_files(), [self.bridge])
+        self.assertEqual(self.mg7_files(), [self.bridge, self.manifest])
+
+    def test_missing_file_stops_a_job_with_its_own_directory(self):
+        """It would use the Fortran matrix elements without an error"""
+        self.make_mg7()
+        node = LocalNode(cluster_temp_path='/node')
+        condor = cluster.CondorCluster(cluster_temp_path=None)
+        shared = [LocalNode(cluster_temp_path=None), cluster.CondorCluster(
+            cluster_temp_path=None, enforce_shared_disk=True)]
+        for path in (self.lib / 'libmadmatrix_sm_PMM_B1_R2_scalar_d.so',
+                     self.lib / 'libmadmatrix_common_sm_scalar_d.so', self.card):
+            hidden = path.with_name('hidden')
+            path.rename(hidden)
+            for self.cmd.cluster in (node, condor):
+                with self.subTest(path=path.name, cluster=self.cmd.cluster.name):
+                    self.assertRaisesRegex(run_interface.aMCatNLOError,
+                                           'are missing', self.job_files)
+            for self.cmd.cluster in shared:
+                self.job_files()
+            hidden.rename(path)
+        for self.cmd.cluster in (node, condor):
+            self.job_files()
+
+    def test_unsupported_real_needs_no_library(self):
+        """The GPU libraries of some real matrix elements are never built"""
+        self.make_mg7('cuda')
+        self.cmd.cluster = LocalNode(cluster_temp_path='/node')
+        path = self.p_dir / 'nlo_real_manifest.json'
+        manifest = json.loads(path.read_text())
+        first, second = manifest['real_matrix_elements']
+        first['backend_capabilities'] = {'scalar': True, 'simd': True, 'cuda': True}
+        second['backend_capabilities'] = {'scalar': True, 'simd': True, 'cuda': False}
+        path.write_text(json.dumps(manifest))
+        names = ['libmadmatrix_common_sm_cuda_d.so', 'libmadmatrix_sm_PMM_B1_R1_cuda_d.so']
+        for name in names:
+            (self.lib / name).write_text('')
+        self.assertEqual(self.mg7_files(), ['Cards/param_card.dat', self.bridge] +
+                         ['lib/' + name for name in names])
+        first['backend_capabilities']['cuda'] = False
+        path.write_text(json.dumps(manifest))
+        self.assertEqual(self.mg7_files(), [self.bridge, self.manifest])
+
+    def test_two_cards_with_the_same_name(self):
+        """GoSam takes the card of the output: another card of that name
+        would replace it on the node"""
+        self.make_mg7()
+        (self.me_dir / 'OLP_virtuals').mkdir()
+        (self.me_dir / 'OLP_virtuals' / 'gosam.rc').write_text('')
+        self.cmd.cluster = LocalNode(cluster_temp_path='/node')
+        self.job_files()
+        other = self.root / 'param_card.dat'
+        with mock.patch.dict(os.environ, {'MG7_NLO_REAL_PARAM_CARD': str(other)}):
+            shutil.copy(self.card, other)
+            self.job_files()
+            other.write_text('card of the user\n')
+            self.assertRaisesRegex(run_interface.aMCatNLOError, 'same name',
+                                   self.job_files)
+            self.cmd.cluster = LocalNode(cluster_temp_path=None)
+            self.job_files()
 
     def test_library_tag(self):
         self.make_mg7(processes=['PMM_B1_R1'])
@@ -334,6 +395,8 @@ class TestJobOnNode(JobDirectoryFixture):
         for name in ('madevent_mintMC', 'madevent_mintFO'):
             shutil.copy2(source / 'madevent_mintMC', self.p_dir / name)
         self.select_backend('scalar')
+        # as export_fks.py: this link is in every P directory
+        (self.p_dir / 'param_card.dat').symlink_to('../../Cards/param_card.dat')
         # as write_ajob.f
         with open(AJOB_TEMPLATE) as stream:
             text = re.sub(r'^TAGTAG.*$', 'for i in $channel ; do', stream.read(),
@@ -407,13 +470,45 @@ class TestJobOnNode(JobDirectoryFixture):
             self.cmd.run_exe('ajob1', list(arguments), 'run', cwd=str(self.p_dir))
         log = self.read_log(self.p_dir / channel / 'log_MINT0.txt')
         self.check_log(log, self.me_dir / 'custom', card=self.card)
-        # the libraries next to ajob1, as on a node, but not the card
+        # the libraries next to ajob1, as on a node: the locations of the user
+        # are still the ones used
+        user_card = self.root / 'param_card.dat'
+        user_card.write_text('card of the user\n')
         for path in (self.me_dir / 'custom').iterdir():
-            path.rename(self.p_dir / path.name)
-        with mock.patch.dict(os.environ, {'MG7_NLO_REAL_LIBRARY_DIR': '..'}):
-            self.cmd.run_exe('ajob1', list(arguments), 'run', cwd=str(self.p_dir))
-        log = self.read_log(self.p_dir / channel / 'log_MINT0.txt')
-        self.check_log(log, self.p_dir, card=self.card)
+            shutil.copy2(path, self.p_dir)
+        for directory, expected in (('..', self.p_dir),
+                                    ('../../../custom', self.me_dir / 'custom')):
+            with self.subTest(directory=directory), mock.patch.dict(os.environ, {
+                    'MG7_NLO_REAL_LIBRARY_DIR': directory,
+                    'MG7_NLO_REAL_PARAM_CARD': str(user_card)}):
+                self.cmd.run_exe('ajob1', list(arguments), 'run', cwd=str(self.p_dir))
+                log = self.read_log(self.p_dir / channel / 'log_MINT0.txt')
+                self.check_log(log, expected, card=user_card, content='card of the user')
+
+    def test_file_lost_on_the_way_to_the_node(self):
+        """The job stops: it does not use the Fortran matrix elements"""
+        get_files = self.cmd.getIO_ajob
+        for lost in ('libmadmatrix_common', 'libmadmatrix_sm', 'param_card'):
+            def without(*args):
+                files, *others = get_files(*args)
+                return [path for path in files if lost not in path], *others
+            with self.subTest(lost=lost), \
+                    mock.patch.object(self.cmd, 'getIO_ajob', without):
+                node = self.root / 'node'
+                node.mkdir(exist_ok=True)
+                self.cmd.cluster = LocalNode(cluster_temp_path=str(node))
+                self.cmd.run_exe('ajob1', list(self.jobs['MC@NLO'][0]), 'run',
+                                 cwd=str(self.p_dir))
+                self.assertIn('were not copied', self.cmd.cluster.result.stderr)
+                self.assertFalse((self.p_dir / 'GF1.0' / 'log_MINT0.txt').exists())
+                self.assertIn('were not copied',
+                              (self.p_dir / 'GF1.0' / 'log.txt').read_text())
+
+    def test_fortran_backend_on_the_node(self):
+        """No library goes with the job, and it runs"""
+        self.select_backend('fortran')
+        # this executable always asks for the scalar libraries
+        self.assertIn('FALLBACK', self.submit('MC@NLO'))
 
     def test_condor_job(self):
         """Condor transfers the files in every run, without cluster_temp_path.
