@@ -1,6 +1,10 @@
 # Update notes for MadGraph7 (in reverse time order)
 
 - 1.0.1 (XX/XX/XX):
+   OM: MadMatrix: the constant parameters that a process does not use are no longer written in
+       Parameters.cc. Some models with EW loops did not compile because of them (e.g. NLO with
+       --me_exporter=mg7 and loop_qcd_qed_sm_Gmu_forSudakov). umami_get_parameter still finds
+       all the param_card parameters, but a derived one only if the process needs it.
    OM: wrong matrix elements for vertices of two Dirac fermions that violate fermion number
        (leptoquarks, diquarks, charginos), at LO and NLO. With flavor grouping (the default)
        the flavor was read from the wrong leg: u u~ > e+ e- by S1 exchange gave 0, and
