@@ -112,3 +112,6 @@ class TestClusterOptimization(unittest.TestCase):
 
     def test_shower_scales_of_a_shared_born_are_computed_once(self):
         self.check_clustering('kept')
+
+    def test_an_internal_mass_change_forgets_the_kept_scales(self):
+        self.check_clustering('kept_mass')

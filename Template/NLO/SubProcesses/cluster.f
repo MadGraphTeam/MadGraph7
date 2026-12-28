@@ -210,6 +210,9 @@ c without rebuilding the topology lists or querying every propagator.
       enddo
       if (refresh_types) then
          table%cluster_type=0
+c The scales of the kept Borns depend on the internal masses.
+         table%nkept=0
+         table%last=0
          do iconf=1,mapconfig(0,iproc)
             if (table%vanishing(iconf)) cycle
             do ibr=1,2*nbr
@@ -234,7 +237,6 @@ c cluster_ij) with scales (in cluster_scales)
      $        table%kept_key(size(key),maxkept),
      $        table%kept_scales(-1:nexternal,maxkept),
      $        table%kept_labels(0:nexternal,maxkept))
-         if (refresh_types) table%nkept=0
 c Everything but the table that the scales depend on
          nkey=5*next+2*nbr+1
          key(1:4*next)=reshape(pcl(:,1:next),[4*next])

@@ -124,6 +124,9 @@ program check_cluster_optimization
      call check_scale_bookkeeping()
   case ('kept')
      call check_kept_scales()
+  case ('kept_mass')
+     call check_kept_masses(.false.)
+     call check_kept_masses(.true.)
   case ('candidates')
      call check_candidates(4)
   case ('words')
@@ -264,6 +267,35 @@ contains
     call compare(-1,.true.)
     call compare(-1,.true.)
     if (clusterings.ne.2) error stop 'FxFx used kept scales'
+  end subroutine
+
+  subroutine check_kept_masses(seen_first)
+    ! g g > g g h with an internal b. Its mass is not part of what identifies
+    ! a Born: a change must forget all of them, whatever the order they are
+    ! asked in, and also if a call that keeps no scales is the first to see
+    ! it (seen_first).
+    logical,intent(in) :: seen_first
+    integer,parameter :: nborn=20
+    integer :: turn,i,draw
+    this_config=2
+    call born_tables(1)
+    sprop(-1,:,0)=-5
+    do turn=1,8
+       bmass=4.7d0*mod(turn,2)
+       call momenta(1,1d0)
+       if (seen_first) call compare(-1,.false.)
+       clusterings=0
+       do i=1,2*nborn
+          draw=1+mod(i-1,nborn)
+          if (mod(turn,2).eq.0) draw=nborn+1-draw
+          call momenta(1,1d0+draw/40d0)
+          call compare(-1,.true.)
+       enddo
+       if (clusterings.ne.nborn) then
+          print *, 'turn',turn,'clusterings',clusterings,'seen first',seen_first
+          error stop 'shower scales kept across a change of an internal mass'
+       endif
+    enddo
   end subroutine
 
   subroutine kept_draw(draw)

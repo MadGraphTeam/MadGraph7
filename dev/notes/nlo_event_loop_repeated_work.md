@@ -38,7 +38,7 @@ The square-root form of the power is a separate commit because it can change the
 
 ### 4a. Shower scales of the Born
 
-Every FKS sector of a draw asks for the shower scales of the same Born, and each request clustered it again. Each clustering table of `cluster.f` now keeps the scales of its last 32 Borns, with their key: momenta, channel, resonances of the channel and external masses. A change of an internal mass empties the store.
+Every FKS sector of a draw asks for the shower scales of the same Born, and each request clustered it again. Each clustering table of `cluster.f` now keeps the scales of its last 32 Borns, with their key: momenta, channel, resonances of the channel and external masses. A change of an internal mass empties the store, even if a call that keeps no scales is the first to see it.
 
 - **Why 32:** the draws of a cohort take turns, so one entry would be overwritten before its next use. The default cohort has 16 draws. A larger one only finds fewer values.
 - **Contexts and flavour rows:** the tables are already separate for each native context and each flavour row, so sectors with another Born flavour cluster it on their own.
