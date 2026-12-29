@@ -2221,6 +2221,49 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
                         changed = True
             self.params_dep = [parameter for parameter in self.params_dep
                                if parameter.name in selected]
+            used = self.used_independent_parameters()
+            self.params_indep = [parameter for parameter in self.params_indep
+                                 if parameter.name in used]
+
+    def used_independent_parameters(self):
+        """The names of the aS-independent parameters to write: those of the
+        param card, which are set and read by name at run time, and those that
+        the couplings, the aS-dependent parameters, the masses, the widths and
+        the custom propagators need, directly or through one another.
+
+        The others would only be computed for nothing, and break the build when
+        they call a UFO function that the generated code does not define: a
+        model with EW loops computes counterterms here with recms, reglog or
+        grreglog, which no tree-level amplitude reads."""
+        identifier = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
+        by_name = dict((param.name, param) for param in self.params_indep)
+        # the electric charge that UMAMI_IN_G_EW is relative to (ew_reference)
+        todo = [name for name in by_name if name.lower() in ('aewm1', 'mdl_ee')]
+        todo += self.params_ext_names
+        for param in (self.coups_indep + list(self.coups_dep.values()) +
+                      self.params_dep):
+            todo += identifier.findall(param.expr)
+        propagators = set()
+        for particle in self.model['particles']:
+            mass = particle.get('mass')
+            # CMASS_*: the complex-mass scheme (Model.change_mass_to_complex_scheme)
+            todo += [mass, 'CMASS_' + mass, particle.get('width')]
+            if isinstance(particle.get('propagator'), str) and particle.get('propagator'):
+                propagators.add(particle.get('propagator'))
+        if propagators:
+            from aloha.create_aloha import AbstractALOHAModel
+            ufo = AbstractALOHAModel.from_model(self.model).model
+            parameters = custom_propagator_parameters(ufo)
+            todo += [model_parameter_name(name) for propagator in propagators
+                     for name in parameters.get(propagator, [])]
+        used = set()
+        while todo:
+            name = todo.pop()
+            if name in used or name not in by_name:
+                continue
+            used.add(name)
+            todo += identifier.findall(by_name[name].expr)
+        return used
 
     def get_mg5_info_lines(self):
         return super().get_mg5_info_lines().replace('# ', '//')
@@ -2488,6 +2531,13 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
     # SigmaKin.cc over. Any failure leaves the ordinary code in place.
     _hr_warmups = []
     HR_CALLS_MARK = '//HR_CALLS'
+
+    # Set on the exporters of
+    # ProcessExporterMadMatrixNLOReal.prime_nlo_tree_dependencies,
+    # which build the C++ replacement dictionary only to learn the coupling
+    # order: such an exporter has no directory (its path is the import-time
+    # cwd), so it writes no EvaluateDiagrams.inc and asks for no warm-up.
+    priming = False
 
     # One function holding the whole unrolled block is what makes a big process
     # unbuildable: the compiler's per-function cost is superlinear, so the
@@ -2999,7 +3049,8 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
                 # a scalar's value is that fifth one, which the amplitude split
                 # has to know (CppDialect.peel_components)
                 self._hr_gauge = 'FD' if aloha.unitary_gauge == 3 else 'U'
-                if self not in OneProcessExporterMadMatrix._hr_warmups:
+                if not self.priming and \
+                   self not in OneProcessExporterMadMatrix._hr_warmups:
                     OneProcessExporterMadMatrix._hr_warmups.append(self)
         # Crossing symmetry: tell the helas writer to emit the per-event
         # momentum-permutation preamble + NSF-blended external calls. Read at
@@ -3024,9 +3075,9 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         self.couporderflv = self.helas_call_writer.couporderflv
         self.couporderflv_dep = self.helas_call_writer.couporderflv_dep
         self.params2order = self.helas_call_writer.params2order
-        ff = open(pjoin(self.path, 'EvaluateDiagrams.inc'), 'w')
-        ff.write('\n'.join(helas_calls))
-        ff.close()
+        if not self.priming:
+            with open(pjoin(self.path, 'EvaluateDiagrams.inc'), 'w') as ff:
+                ff.write('\n'.join(helas_calls))
         return ''
 
     # AV - modify export_cpp.OneProcessExporterCPP method (replace '# Process' by '// Process')

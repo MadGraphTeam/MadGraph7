@@ -21,6 +21,14 @@
 
 using namespace madmatrix;
 
+namespace
+{
+  // UFO expressions also take re() and im() of real parameters
+  // (those of complex parameters come with cxsmpl)
+  [[maybe_unused]] inline double real( const double& x ) { return x; }
+  [[maybe_unused]] inline double imag( const double& ) { return double( 0. ); }
+}
+
 void
 Parameters::setIndependentParameters( SLHAReader& slha )
 {

@@ -1,6 +1,12 @@
 # Update notes for MadGraph7 (in reverse time order)
 
 - 1.0.1 (XX/XX/XX):
+   OM: crossx.html: the results table was shifted after each run that stopped before producing
+       events. Such a run now has its own line with its banner.
+   OM: MadMatrix: the constant parameters that a process does not use are no longer written in
+       Parameters.cc. Some models with EW loops did not compile because of them (e.g. NLO with
+       --me_exporter=mg7 and loop_qcd_qed_sm_Gmu_forSudakov). umami_get_parameter still finds
+       all the param_card parameters, but a derived one only if the process needs it.
    OM: wrong matrix elements for vertices of two Dirac fermions that violate fermion number
        (leptoquarks, diquarks, charginos), at LO and NLO. With flavor grouping (the default)
        the flavor was read from the wrong leg: u u~ > e+ e- by S1 exchange gave 0, and
@@ -61,7 +67,11 @@
        (both since v0.4.0). The reweighting (change include_sudakov True) was not affected.
    OM: aMC@NLO on macOS: after a quick change of precision or library tag, the bridge to the
        MadMatrix real matrix elements could still load the library of the previous build.
+   OM: MC@NLO events with FxFx merging and the hidden vector_size > 1 (default 1): the <clustering>
+       line of an H event could be that of another event. Rates and momenta were right.
    VD: density mode of the reweighting:it was helding the complex conjugate of the density matrix 
+   OM: NLO output with --me_exporter=mg7 and low_mem_multicore_nlo_generation True: a stray file
+       EvaluateDiagrams.inc was written in the directory MadGraph was started from.
        
 - 1.0.0 (16/12/26)
    MG7: First release of MG7
