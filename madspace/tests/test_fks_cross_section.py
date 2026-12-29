@@ -278,6 +278,31 @@ def test_pdf_variations(tmp_path, monkeypatch):
     np.testing.assert_allclose(band["down"], expected, rtol=1e-8)
 
 
+@needs_outputs
+def test_grid_points(tmp_path):
+    """Towards an accuracy the first grid iteration has GRID_POINTS per
+    dimension of the channels, as the first of mint, those of the run card
+    without an accuracy, and those given in both cases."""
+    output = fks_output("pp_ttx")
+    points = {
+        "accuracy": dict(accuracy=0.01),
+        "card": dict(accuracy=0.0, run_card=dict(npoints_fo_grid=1234)),
+        "given": dict(accuracy=0.01, grid_points=700),
+    }
+    for name, options in points.items():
+        run = FKSRun(output, run_path=str(tmp_path / name), seed=1, **options)
+        run.setup()
+        try:
+            points[name] = run.grid_points
+            dimension = run.integrands[0].channel_dimension(0)
+        finally:
+            run.close()
+    # four of the Born (two of them the momentum fractions), three of the
+    # emission
+    assert dimension == 7
+    assert points == {"accuracy": 80 * dimension, "card": 1234, "given": 700}
+
+
 def test_histograms_of_run_card(tmp_path):
     """The histograms of a run_card.toml of MG7 by their names over the
     groups of [multiparticles], without the histogram of the event weight,

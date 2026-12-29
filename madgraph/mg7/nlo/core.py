@@ -40,10 +40,11 @@ mint) in EventGenerator.integrate: every iteration adapts the grids, the
 choice and the virtual trick of each channel to its points. After the grid
 iterations the integration iterations add up their points, each iteration
 with its own variance, the points of an iteration shared among the channels
-by their standard deviations. Towards req_acc_FO the grid iterations double
-their points and each integration iteration has the points the errors so
-far imply are missing (at most four times those before). Where req_acc_FO is
--1 the run takes niters_FO iterations of npoints_FO points per channel.
+by their standard deviations. Towards req_acc_FO the grid iterations start
+from GRID_POINTS per dimension and double their points, and each integration
+iteration has the points the errors so far imply are missing (at most four
+times those before). Where req_acc_FO is -1 the run takes niters_FO
+iterations of npoints_FO points per channel.
 
 With madnis_batches, the grid iterations adapt the VEGAS grids, the
 discrete choice and the virtual trick, a MadNIS training of that many
@@ -177,6 +178,11 @@ class Runtime:
 
 # the damping exponent of the VEGAS grids, as of the classic VEGAS
 VEGAS_ALPHA = 1.5
+
+# the points per dimension of the first grid iteration of a run towards an
+# accuracy, those of mint (setup_basic_mint of mint_module.f90). The virtual is
+# taken at all of them, so they set most of the calls of the virtual.
+GRID_POINTS = 80
 
 
 def born_topology(masses, nincoming, channel, order=None):
@@ -1086,7 +1092,8 @@ class NLORun:
             of the run. Towards an accuracy the grid iterations double their
             points from grid_points on, as the first step of mint does, and
             points is the least number of points per channel of an
-            iteration, 2000, 4, 4000 and 50 by default.
+            iteration. By default these are GRID_POINTS per dimension of a
+            channel, 4, 4000 and 50.
         seed: the seed, iseed of the run card by default, drawn where it is
             zero.
         histograms: a TOML file with the histograms (see read_histograms),
@@ -1154,8 +1161,10 @@ class NLORun:
         accuracy = real(card["req_acc_fo"]) if accuracy is None else accuracy
         self.accuracy = accuracy
         fixed_points = accuracy <= 0
+        # None for GRID_POINTS per dimension of the channels, which the setup
+        # knows
         self.grid_points = grid_points or (
-            integer(card["npoints_fo_grid"]) if fixed_points else 2000
+            integer(card["npoints_fo_grid"]) if fixed_points else None
         )
         self.grid_iterations = grid_iterations or (
             integer(card["niters_fo_grid"]) if fixed_points else 4
@@ -1223,6 +1232,11 @@ class NLORun:
             for integrand in self.integrands
             for k in range(integrand.channel_count)
         ]
+        if self.grid_points is None:
+            self.grid_points = GRID_POINTS * max(
+                channel.integrand.channel_dimension(channel.index)
+                for channel in self.channels
+            )
         leading = self.integrands[0]
         if not self.with_histograms:
             self.histograms = None

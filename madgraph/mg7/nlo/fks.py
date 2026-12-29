@@ -594,7 +594,9 @@ def main(argv=None):
     parser.add_argument("output", help="the aMC@NLO output")
     parser.add_argument("--name", default="madspace_fo", help="the run name")
     parser.add_argument("--accuracy", type=float, help="req_acc_FO of the run")
-    parser.add_argument("--grid-points", type=int, help="points per grid iteration")
+    parser.add_argument(
+        "--grid-points", type=int, help="points per channel of the first grid iteration"
+    )
     parser.add_argument("--grid-iterations", type=int, help="grid iterations")
     parser.add_argument("--points", type=int, help="points per channel and iteration")
     parser.add_argument("--max-iterations", type=int, help="integration iterations")
