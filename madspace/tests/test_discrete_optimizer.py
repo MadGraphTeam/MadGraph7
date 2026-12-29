@@ -409,7 +409,10 @@ def test_helicity_flow_with_prior(tmp_path):
     for trained in (False, True):
         if trained:
             rng = np.random.default_rng(3)
-            for parameter, _ in helicity_flow.forward_function().globals:
+            # sorted, since their order depends on the C++ standard library
+            for parameter in sorted(
+                n for n, _ in helicity_flow.forward_function().globals
+            ):
                 if parameter != name:
                     values = context.get_global(parameter).torch()
                     values += torch.from_numpy(0.3 * rng.normal(size=values.shape))
