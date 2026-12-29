@@ -703,6 +703,26 @@ class MCatNLOSubprocessIntegrand:
         close_matrix_elements(self.provider, getattr(self, "_libraries", None))
 
 
+def event_accuracy(req_acc, events):
+    """The accuracy on the ABS cross section that an MC@NLO run of MG5aMC takes
+    from req_acc of the run card and its number of events
+    (amcatnlo_run_interface.py): req_acc where it is positive, and where it is
+    negative 1 / sqrt(events), 1e-3 for more than a million events."""
+    if req_acc == 0 or req_acc > 1:
+        raise ValueError(
+            f"nlo.mcatnlo: req_acc of the run card is {req_acc:g}, not between 0 "
+            "and 1 or -1 for the accuracy from the number of events"
+        )
+    if req_acc > 0:
+        return req_acc
+    if events <= 0:
+        raise ValueError(
+            "nlo.mcatnlo: req_acc -1 of the run card takes the accuracy from the "
+            "number of events, which is 0"
+        )
+    return max(1 / math.sqrt(events), 1e-3)
+
+
 class MCatNLORun(NLORun):
     """The integration of the MC@NLO integrand of madspace on an aMC@NLO
     output, the grid setup of an MC@NLO run of MG5aMC: per subprocess and
@@ -712,13 +732,13 @@ class MCatNLORun(NLORun):
     integrates), with the cross section, their sum. The shower is
     parton_shower of the run card (Pythia8 or Herwig7). See NLORun of
     nlo.core for the arguments, accuracy the target on the ABS cross
-    section, by default req_acc of the run card where it is positive and
-    1e-3 otherwise, xi_sampling the sampling of xi of an incoming emitter
-    (see the module). With madnis_batches the integration and the events
-    take the flows of a MadNIS training on the sum of the absolute values of
-    the S and H events (see NLORun). With events after the integration that
-    many events in events.lhe of the run (generate_events). Histograms are
-    not there yet.
+    section, by default that of req_acc of the run card for the events of the
+    run, or for nevents of the run card without events (event_accuracy),
+    xi_sampling the sampling of xi of an incoming emitter (see the module).
+    With madnis_batches the integration and the events take the flows of a
+    MadNIS training on the sum of the absolute values of the S and H events
+    (see NLORun). With events after the integration that many events in
+    events.lhe of the run (generate_events). Histograms are not there yet.
     """
 
     scheme = "mcatnlo"
@@ -742,9 +762,10 @@ class MCatNLORun(NLORun):
 
         if accuracy is None:
             run_card = read_run_card(os.path.realpath(output), options.get("run_card"))
-            accuracy = real(run_card.get("req_acc", -1))
-            if accuracy <= 0:
-                accuracy = 1e-3
+            accuracy = event_accuracy(
+                real(run_card.get("req_acc", -1)),
+                int(events) or integer(run_card["nevents"]),
+            )
         if options.get("madnis_discrete"):
             raise NotImplementedError(
                 "nlo.mcatnlo: no DiscreteFlow, the FKS configurations are summed"
@@ -990,7 +1011,11 @@ def main(argv=None):
     )
     parser.add_argument("output", help="the aMC@NLO output")
     parser.add_argument("--name", default="madspace_mcatnlo", help="the run name")
-    parser.add_argument("--accuracy", type=float, help="the accuracy on ABS")
+    parser.add_argument(
+        "--accuracy",
+        type=float,
+        help="the accuracy on ABS, by default from req_acc and the number of events",
+    )
     parser.add_argument(
         "--grid-points", type=int, help="points per channel of the first grid iteration"
     )

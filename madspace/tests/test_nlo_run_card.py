@@ -5,7 +5,8 @@ beams of different energies for scattering, another frame of the matrix
 elements and PineAPPL grids. The processes the drivers refuse with dressed
 leptons (check_dressed): incoming photons and emission from the initial
 state. The number of incoming particles of an output from its
-proc_characteristics.
+proc_characteristics. The accuracy of an MC@NLO run from req_acc and the number
+of events (event_accuracy of madgraph/mg7/nlo/mcatnlo.py).
 """
 
 import json
@@ -13,6 +14,7 @@ import os
 
 import pytest
 from madgraph.mg7.nlo.core import check_dressed, check_run_card, incoming_count
+from madgraph.mg7.nlo.mcatnlo import event_accuracy
 
 BASE = dict(
     ickkw=0,
@@ -143,3 +145,17 @@ def test_dressed(tmp_path):
     isr = dressed_output(tmp_path, [-11, 11, 13, -13], [[-11, 11, 13, -13, 22]], [1, 3])
     with pytest.raises(NotImplementedError, match="initial state"):
         check_dressed(isr, card)
+
+
+def test_event_accuracy():
+    """req_acc of the run card as the run interface of MG5aMC takes it: a
+    positive value as it is, -1 as 1 / sqrt(events), 1e-3 above a million
+    events. It refuses the values MG5aMC refuses, and -1 without events."""
+    assert event_accuracy(0.003, 30000) == 0.003
+    assert event_accuracy(0.003, 0) == 0.003
+    assert event_accuracy(-1.0, 10000) == pytest.approx(0.01)
+    assert event_accuracy(-1.0, 30000) == pytest.approx(30000**-0.5)
+    assert event_accuracy(-1.0, 4000000) == 1e-3
+    for req_acc, events in ((0.0, 100), (1.5, 100), (-1.0, 0)):
+        with pytest.raises(ValueError, match="req_acc"):
+            event_accuracy(req_acc, events)
