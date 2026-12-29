@@ -659,10 +659,14 @@ class TestCompiledCardOfEachExecutable(unittest.TestCase):
             __init__ = __del__ = nothing
             get_characteristics = check_shower_compatibility = update_status = nothing
             check_real_backend = update_make_opts = write_test_input = check_tests = nothing
+            set_pdf_environment = nothing
             nlo_real_backend = nlo_born_backend = lambda self: 'scalar'
 
             def do_treatcards(self, line, **opts):
                 test.treatcards(path, card)
+
+        class RunCard(dict):
+            check_validity = Command.nothing
 
         class Cluster(object):
             __init__ = remove = Command.nothing
@@ -688,10 +692,10 @@ class TestCompiledCardOfEachExecutable(unittest.TestCase):
         command.analyse_card = mock.Mock()
         command.proc_characteristics = {'has_loops': False}
         command.options, command.nb_core = {'run_mode': 2}, 1
-        command.run_card = {'pdlabel': 'nn23nlo', 'lpp1': 1, 'lpp2': 1, 'pineappl': False,
-                            'vector_size': 1, 'nlo_gen_vector_size': 0,
-                            'nlo_real_backend': 'auto', 'hel_recycling_real': False,
-                            'hel_recycling_born': False}
+        command.run_card = RunCard({
+            'pdlabel': 'nn23nlo', 'lpp1': 1, 'lpp2': 1, 'pineappl': False,
+            'vector_size': 1, 'nlo_gen_vector_size': 0, 'nlo_real_backend': 'auto',
+            'hel_recycling_real': False, 'hel_recycling_born': False})
         with mock.patch.object(amcatnlo_run_interface.cluster, 'MultiCore', Cluster), \
                 mock.patch.object(amcatnlo_run_interface.misc, 'compile'), \
                 mock.patch.object(amcatnlo_run_interface, 'build_output', build_output):
@@ -736,6 +740,9 @@ class TestCompiledCardOfEachExecutable(unittest.TestCase):
         # whatever the param_card is now
         self.assertEqual(self.compile(path, 'NLO', 'card 3', nocompile=True), 'card 1')
         self.assertEqual(self.compile(path, 'aMC@NLO', 'card 3', nocompile=True), 'card 2')
+        # new events from the grids of madevent_mintMC reuse it too
+        self.assertEqual(self.compile(path, 'NLO', 'card 3', nocompile=True), 'card 1')
+        self.assertEqual(self.compile(path, 'aMC@NLO', 'card 3', only_generation=True), 'card 2')
         # does not rebuild madevent_mintMC
         self.assertEqual(self.compile(path, 'aMC@NLO', 'card 3', reweightonly=True), 'card 3')
         self.assertEqual(self.compile(path, 'aMC@NLO', 'card 3', nocompile=True), 'card 2')

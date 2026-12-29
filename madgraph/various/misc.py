@@ -55,6 +55,52 @@ pjoin = os.path.join
 misc = locals
 
 #===============================================================================
+# number of cores
+#===============================================================================
+def _cgroup_cpu_limit():
+    """The CPU quota (cgroup v2 cpu.max, rounded up) of this process, the
+    smallest one of its cgroup and the parents of it; None if there is none."""
+
+    try:
+        with open('/proc/self/cgroup') as fsock:
+            paths = [line.rstrip('\n')[3:] for line in fsock
+                     if line.startswith('0::')]
+    except OSError:
+        return None # not Linux
+    if not paths:
+        return None
+    path = paths[-1]
+    limits = []
+    while True:
+        try:
+            with open('/sys/fs/cgroup%s/cpu.max' % path.rstrip('/')) as fsock:
+                quota, period = fsock.read().split()[:2]
+            if quota != 'max' and int(period) > 0:
+                limits.append(-(-int(quota) // int(period)))
+        except (OSError, ValueError):
+            pass # no such file for this cgroup (e.g. the root one)
+        if path in ('/', ''):
+            return max(1, min(limits)) if limits else None
+        path = os.path.dirname(path)
+
+def available_cores():
+    """The number of cores this process may use, at least 1: those of its
+    affinity mask, which is the allocation of the job on a cluster node (the
+    whole node in os.cpu_count()), at most the CPU quota of its cgroup (a
+    container). Where the platform has neither (macOS), those of the machine.
+    Same rule as madspace (available_cpu_count in thread_pool.cpp).
+    template_files/mg7/gridpack_setup.py has a copy, for the gridpacks."""
+
+    try:
+        count = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        count = os.cpu_count() or 1
+    limit = _cgroup_cpu_limit()
+    if limit:
+        count = min(count, limit)
+    return max(1, count)
+
+#===============================================================================
 # configuration file locations
 #===============================================================================
 CONFIG_NAME = 'mg7_configuration.txt'
@@ -1611,8 +1657,10 @@ def configure_gzip(configuration=None):
     # If we use the pigz binary, enable multithreading support
     if _gzip_tool and 'pigz' in _gzip_tool:
         _gzip_tool_supports_multithreading = True
-        if configuration['nb_core'] is not None:
-            _gzip_tool_max_cores = configuration['nb_core']
+        # without -p, pigz starts a thread per core of the machine
+        _gzip_tool_max_cores = configuration['nb_core']
+        if _gzip_tool_max_cores is None:
+            _gzip_tool_max_cores = available_cores()
 
 # Compression level for the in-process branch of gzip() below. The gzip module
 # defaults to 9, which is a poor trade here: on a 172 MB LHE, level 9 takes

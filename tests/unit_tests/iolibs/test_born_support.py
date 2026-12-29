@@ -242,6 +242,22 @@ class TestBornRegistry(unittest.TestCase):
                                                for line in helper])
             self.assertFalse(support.explicit_helas_dependencies(root))
 
+    def test_shipped_helas_functions_preserve_the_dependency_proof(self):
+        """A construct refused in one of these files (e.g. DATA) drops the proof
+        for every output: the helicity filters are then relearned whenever G
+        changes, which is slow but gives the same results."""
+        templates = Path(support.__file__).resolve().parents[2]/'aloha/template_files'
+        for name in ('aloha_functions.f', 'aloha_functions_loop.f'):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root/'Source/DHELAS').mkdir(parents=True)
+                (root/'Source/MODEL').mkdir()
+                (root/'Source/DHELAS/aloha_functions.f').write_text((templates/name).read_text())
+                support.write_fortran(root/'Source/MODEL/flavor_couplings.f', [
+                    'module model_object', 'type coupptr', 'double complex, pointer :: p',
+                    'end type coupptr', 'end module model_object'])
+                self.assertTrue(support.explicit_helas_dependencies(root))
+
     def test_quadruple_precision_aloha_records_preserve_the_dependency_proof(self):
         # Outputs with MadLoop virtuals install aloha_functions_loop.f, which
         # also defines MP_ALOHA/MP_ALOHA2D. Rejecting them dropped the

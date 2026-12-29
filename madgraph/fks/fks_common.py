@@ -33,7 +33,6 @@ import fractions
 import itertools
 import multiprocessing
 import multiprocessing.connection
-import os
 import signal
 import traceback
 if madgraph.ordering:
@@ -86,8 +85,8 @@ def run_low_mem_task(function, arg, connection):
 
 def low_mem_map(function, args, ncores):
     """[function(arg) for arg in args], each computed by a process forked from
-    this one, which exits after it (freeing its memory), at most ncores (all
-    the cores if not positive) at a time.
+    this one, which exits after it (freeing its memory), at most ncores (if not
+    positive, all the cores this one may use) at a time.
     The processes get the function and its argument through the fork (only
     the results are pickled), from this thread (not while another thread of
     the pool would fork them, possibly holding a lock which the process would
@@ -95,7 +94,7 @@ def low_mem_map(function, args, ncores):
     An error raised in one of them, or its death (e.g. killed when out of
     memory), stops the others and is raised here."""
     context = multiprocessing.get_context('fork')
-    nprocesses = ncores if ncores > 0 else (os.cpu_count() or 1)
+    nprocesses = ncores if ncores > 0 else misc.available_cores()
     args = list(args)
     results = [None] * len(args)
     tasks = iter(enumerate(args))

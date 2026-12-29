@@ -971,7 +971,8 @@ class ReplayBuild(object):
         self.blocks = tuple(blocks)
         self.precision = precision
         self.compiler = compiler
-        self.jobs = jobs or min(8, os.cpu_count() or 1)
+        from madgraph.various import misc
+        self.jobs = jobs or min(8, misc.available_cores())
         tag = hashlib.sha256(('%s\n%s\n%r' % (reference.path, card_text,
                                                sorted(self.card_overrides.items()))
                               ).encode()).hexdigest()[:10]

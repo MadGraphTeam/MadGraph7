@@ -67,7 +67,12 @@ it with `param_card.inc`, so it has the values the Fortran compiles (an NLO run
 sets some widths to zero, and all of them with `--ewsudakov`). A run with
 `--nocompile` first puts back the card its executable was compiled with: the
 makefile of a `P*` directory keeps it with each executable that it links
-(`<executable>.param_card.dat`). `MG7_NLO_REAL_TRACE=1` prints the selected
+(`<executable>.param_card.dat`). A cluster job that runs in a directory of its
+own on the node (`cluster_temp_path`, Condor) takes these files with it, from the
+two variables if they are set (`madmatrix_job_files` in
+`madgraph/interface/amcatnlo_run_interface.py`): the libraries of the reals, of the
+Born and of the virtual, and the card. `ajob*` then sets the variables to the
+copies. Such a job stops if one of the files is missing. `MG7_NLO_REAL_TRACE=1` prints the selected
 backend and each physical-row batch size. The ordinary subprocess `make clean`
 target removes the bridge, stamps, objects, and process libraries for every built
 backend.

@@ -21,6 +21,12 @@
        p p > t t~ [QCD] takes 32 s instead of 93 s.
 
 - 1.0.1 (XX/XX/XX):
+   OM: crossx.html: the results table was shifted after each run that stopped before producing
+       events. Such a run now has its own line with its banner.
+   OM: MadMatrix: the constant parameters that a process does not use are no longer written in
+       Parameters.cc. Some models with EW loops did not compile because of them (e.g. NLO with
+       --me_exporter=mg7 and loop_qcd_qed_sm_Gmu_forSudakov). umami_get_parameter still finds
+       all the param_card parameters, but a derived one only if the process needs it.
    OM: wrong matrix elements for vertices of two Dirac fermions that violate fermion number
        (leptoquarks, diquarks, charginos), at LO and NLO. With flavor grouping (the default)
        the flavor was read from the wrong leg: u u~ > e+ e- by S1 exchange gave 0, and
@@ -30,6 +36,11 @@
        fermions or fermion number violation (g u~ > ul~ go in the MSSM, e+ e- > u u~ with a
        leptoquark): loops cut on a fermion with flipped fermion flow had the wrong sign. With
        'loop_optimized_output False' they were wrong for more processes (g u > ul go).
+   OM: if 'nb_core' is not set, use the cores available to the process (the allocation of a batch
+       job, the CPU quota of a container) and not all those of the machine: a job of 16 cores on
+       a node with 192 cores started up to 192 processes. The same for the default -1 of
+       cluster.parallel_jobs, and for the threads of pigz (which ignored 'nb_core' for the
+       events of MC@NLO).
    OM: The first launch of a scripted run (./bin/madgraph FILE) use precompiled wheel instead 
        of compiling from source
    OM: LO flavour grouping (the default): a restriction that names only some of the grouped
@@ -79,9 +90,15 @@
    RW+OM: EW Sudakov corrections in aMC@NLO outputs with --ewsudakov: at fixed order the
        parameter renormalization was missing, and the generation of events never finished
        (both since v0.4.0). The reweighting (change include_sudakov True) was not affected.
+   OM: NLO outputs of --me_exporter=mg7: cluster jobs stopped with cluster_temp_path or on Condor
+       (the MadMatrix files were not copied to the node).
+   OM: aMC@NLO on macOS: after a quick change of precision or library tag, the bridge to the
+       MadMatrix real matrix elements could still load the library of the previous build.
    OM: MC@NLO events with FxFx merging and the hidden vector_size > 1 (default 1): the <clustering>
        line of an H event could be that of another event. Rates and momenta were right.
    VD: density mode of the reweighting:it was helding the complex conjugate of the density matrix 
+   OM: NLO output with --me_exporter=mg7 and low_mem_multicore_nlo_generation True: a stray file
+       EvaluateDiagrams.inc was written in the directory MadGraph was started from.
        
 - 1.0.0 (16/12/26)
    MG7: First release of MG7

@@ -1985,7 +1985,7 @@ class MadgraphProcess:
 
         nb_core = self.run_card["run"]["cpu_thread_pool_size"]
         if not nb_core or nb_core < 0:
-            nb_core = os.cpu_count() or 1
+            nb_core = misc.available_cores()
 
         log_path = os.path.join(self.run_path, "compile_subprocesses.log")
         # --hel_recycling: the build of a recycled subprocess is for the good
@@ -2138,7 +2138,7 @@ class MadgraphProcess:
         # as for the madmatrix libraries (the sub-makes share the jobs)
         nb_core = self.run_card["run"]["cpu_thread_pool_size"]
         if not nb_core or nb_core < 0:
-            nb_core = os.cpu_count() or 1
+            nb_core = misc.available_cores()
         for path in paths:
             logger.info(f"Compiling the AmpliCol matrix elements in {path}, see {log_path}")
             self.make_subprocesses(path, [], nb_core, log_path)
@@ -3353,8 +3353,9 @@ class MadgraphProcess:
                     )
                     gz_command = [pigz, "-c"]
                     cpu_threads = run_card["run"]["cpu_thread_pool_size"]
-                    if cpu_threads > 0:
-                        gz_command += ["-p", str(cpu_threads)]
+                    if cpu_threads <= 0:
+                        cpu_threads = misc.available_cores()
+                    gz_command += ["-p", str(cpu_threads)]
                     gz = subprocess.run(gz_command, stdin=tar.stdout, stdout=f)
                     tar.stdout.close()
                     if tar.wait() != 0 or gz.returncode != 0:

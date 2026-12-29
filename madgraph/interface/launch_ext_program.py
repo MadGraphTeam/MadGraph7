@@ -925,7 +925,7 @@ class AskMadMatrixBuild(extended_cmd.ControlSwitch):
     #   NB_CORE
     #
     def get_allowed_nb_core(self):
-        ncpu = os.cpu_count() or 1
+        ncpu = misc.available_cores()
         return [str(n) for n in sorted(set([1, 2, 4, 8, ncpu])) if n <= ncpu]
 
     def check_value_nb_core(self, value):
@@ -1071,10 +1071,9 @@ class aMCatNLOLauncher(ExtLauncher):
         mode = str(self.cluster)
         nb_node = 1
         if mode == "2":
-            import multiprocessing
-            max_node = multiprocessing.cpu_count()
+            max_node = misc.available_cores()
             if max_node == 1:
-                logger.warning('Only one core is detected on your computer! Pass in single machine')
+                logger.warning('Only one core is available! Pass in single machine')
                 self.cluster = 0
                 self.launch_program()
                 return
@@ -1171,10 +1170,9 @@ class MELauncher(ExtLauncher):
         mode = str(self.cluster)
         nb_node = 1
         if mode == "2":
-            import multiprocessing
-            max_node = multiprocessing.cpu_count()
+            max_node = misc.available_cores()
             if max_node == 1:
-                logger.warning('Only one core is detected on your computer! Pass in single machine')
+                logger.warning('Only one core is available! Pass in single machine')
                 self.cluster = 0
                 self.launch_program()
                 return

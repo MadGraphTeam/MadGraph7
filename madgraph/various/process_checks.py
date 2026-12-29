@@ -6072,7 +6072,6 @@ def check_precision(process_definition, modes, param_card=None, options=None,
     'plot'.
     """
     import tempfile
-    import multiprocessing
     from madmatrix import output as madmatrix_output
     from madmatrix import model_handling as madmatrix_model_handling
 
@@ -6106,7 +6105,7 @@ def check_precision(process_definition, modes, param_card=None, options=None,
 
     model = process_definition.get('model')
     nb_core = (cmd.options.get('nb_core') if hasattr(cmd, 'options') else None) \
-              or multiprocessing.cpu_count()
+              or misc.available_cores()
 
     work_dir = tempfile.mkdtemp(prefix='mg5_precisioncheck_')
     sa_dir = pjoin(work_dir, 'standalone')

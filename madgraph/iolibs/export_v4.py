@@ -10244,13 +10244,13 @@ C     of a density move with their legs).
     def _hel_recycling_chunk_files(self):
         """How many source files to spread the chunk subroutines over.
 
-        Defaults to the core count, so that `make -j` builds them all at once:
+        Defaults to the number of available cores, so that `make -j` builds them all at once:
         the chunks are independent, and left in one file they are one
         translation unit that one gfortran process compiles on one core with a
         heap that grows with the whole file. Override with
         --hel_recycling_files=<n>; 1 restores the single-file behaviour."""
 
-        default = os.cpu_count() or 1
+        default = misc.available_cores()
         try:
             return max(1, int(self.cmd_options.get('hel_recycling_files',
                                                    default)))

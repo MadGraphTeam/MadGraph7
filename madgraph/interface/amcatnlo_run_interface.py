@@ -20,8 +20,10 @@ from __future__ import division
 from __future__ import absolute_import
 import atexit
 import collections
+import filecmp
 import glob
 import hashlib
+import json
 import logging
 import math
 import optparse
@@ -2581,6 +2583,9 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                        'vector_size', 'nlo_gen_vector_size', 'nlo_real_backend',
                        # what they change is in the libraries, bound below
                        'hel_recycling_real', 'hel_recycling_born'}
+        # The system values follow from the rest of the card and from the process,
+        # and most of them are only filled when the code is compiled.
+        operational.update(self.run_card.system_only)
         physics_card = {key: copy.deepcopy(value) for key, value in self.run_card.items()
                         if key.lower() not in operational}
 
@@ -2595,6 +2600,12 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                     raise aMCatNLOError('Cannot bind native MC checkpoint file %s: %s' % (path, exc))
                 digests[path] = result.hexdigest()
             return digests[path]
+
+        # The program is not compiled again for new events: a change in the
+        # files where the user puts cuts and scales has to be found here.
+        sources = [path for path in (pjoin(self.me_dir, 'SubProcesses', name) for name in
+                                     ('cuts.f', 'setcuts.f', 'setscales.f', 'dummy_fct.f'))
+                   if os.path.exists(path)]
 
         for job in jobs:
             old = job.get('native_mc_checkpoint')
@@ -2613,7 +2624,7 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                 backend = self.nlo_real_backend()
             grid = job['dirname']
             paths = [pjoin(directory, 'madevent_mintMC'), pjoin(grid, 'mint_grids'),
-                     pjoin(grid, 'grid.MC_integer')]
+                     pjoin(grid, 'grid.MC_integer')] + sources
             spread = pjoin(grid, 'born_spreading.dat')
             if os.path.exists(spread):
                 paths.append(spread)
@@ -2644,13 +2655,16 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
             binding = dict(version=1, phase='envelopes complete; queues empty', backend=backend,
                            integration_width=integration, generation_capacity=generation,
                            run_card=physics_card, channel=job['channel'],
-                           files={os.path.relpath(p, self.me_dir): digest(p) for p in paths})
+                           files={os.path.relpath(p, self.me_dir): digest(p) for p in paths},
+                           # the run_card only has the names of these files
+                           custom_fcts={p: digest(p) for p in self.run_card['custom_fcts']})
             if overrides:
                 binding['bridge_overrides'] = overrides
             if verify:
                 if old.get('binding') != binding or not isinstance(old.get('integration_seed'), int):
-                    raise aMCatNLOError('Native MC checkpoint differs from the grids, code, '
-                                        'backend, widths or physics cards. Start a fresh integration.')
+                    raise aMCatNLOError('Native MC checkpoint differs from the grids, code '
+                                        '(including cuts, scales and custom_fcts), backend, '
+                                        'widths or physics cards. Start a fresh integration.')
             else:
                 # --only_generation starts a new seeded event sample from this
                 # drained boundary. There is no partially consumed RNG stream.
@@ -3894,19 +3908,12 @@ RESTART = %(mint_mode)s
                     self.cluster = cluster_class(**self.options)
         
         if self.cluster_mode == 2:
-            try:
-                import multiprocessing
-                if not self.nb_core:
-                    try:
-                        self.nb_core = int(self.options['nb_core'])
-                    except TypeError:
-                        self.nb_core = multiprocessing.cpu_count()
-                logger.info('Using %d cores' % self.nb_core)
-            except ImportError:
-                self.nb_core = 1
-                logger.warning('Impossible to detect the number of cores => Using one.\n'+
-                        'Use set nb_core X in order to set this number and be able to '+
-                        'run in multicore.')
+            if not self.nb_core:
+                try:
+                    self.nb_core = int(self.options['nb_core'])
+                except TypeError:
+                    self.nb_core = misc.available_cores()
+            logger.info('Using %d cores' % self.nb_core)
             if not (hasattr(self, 'cluster') or not isinstance(self.cluster, cluster.MultiCore)):                
                 self.cluster = cluster.MultiCore(**self.options)
                 self.cluster.nb_core = self.nb_core
@@ -4646,6 +4653,8 @@ RESTART = %(mint_mode)s
             workers=self.nb_core,
             mode="auto",
             prefer_pigz=True,
+            # nb_core is 0 if the run is not in multicore mode
+            pigz_threads=self.nb_core or self.compilation_jobs(),
             gzip_level=6,
             verbose=False,
         )
@@ -5588,18 +5597,15 @@ RESTART = %(mint_mode)s
         return contract
 
     def compilation_jobs(self):
-        """Number of parallel jobs for compiling the shower: the nb_core
-        option, or the number of cores of this machine if it is not set."""
+        """Number of parallel jobs for compiling the shower, and of threads for
+        compressing the events outside of the multicore mode: the nb_core
+        option, or the number of cores available to this process if it is not set."""
         try:
             jobs = int(self.options.get('nb_core') or 0)
         except (TypeError, ValueError):
             jobs = 0
         if jobs <= 0:
-            try:
-                import multiprocessing
-                jobs = multiprocessing.cpu_count()
-            except (ImportError, NotImplementedError):
-                jobs = 1
+            jobs = misc.available_cores()
         return max(1, jobs)
 
     def check_pythia8_logs(self, logs, settings):
@@ -6028,8 +6034,12 @@ RESTART = %(mint_mode)s
                                    "LHAPDF library location to LD_LIBRARY_PATH (linux) or DYLD_LIBRARY_PATH (mac os x).")
                 use_lhapdf=False                
             
-        # turn off lhapdf printing any messages
-        if any(self.run_card['reweight_pdf']) and use_lhapdf: lhapdf.setVerbosity(0)
+        if any(self.run_card['reweight_pdf']) and use_lhapdf:
+            # turn off lhapdf printing any messages
+            lhapdf.setVerbosity(0)
+            # do_treatcards has not filled in the names if nothing was compiled
+            if self.run_card['lhapdfsetname'] == ['internal_use_only']:
+                self.set_lhapdf_set_names(self.run_card)
 
         pdf_info=[]
         for j,pdfset in enumerate(pdfs):
@@ -6172,10 +6182,9 @@ RESTART = %(mint_mode)s
             input_files.append(args[0])
             input_files.extend(sorted(glob.glob(pjoin(self.me_dir, 'lib',
                                                       'libmc_born_support.*'))))
-            # An output made with --me_exporter=mg7 links the real-ME bridge
-            # of its P directory; the executable finds it next to itself.
-            input_files.extend(sorted(glob.glob(pjoin(cwd, os.path.pardir,
-                                                      'libnlo_real_bridge.*'))))
+            # linked by the executables of an mg7 output (no real ME is
+            # evaluated here: no MadMatrix library is needed)
+            input_files.extend(self.real_bridge_files(pjoin(cwd, os.path.pardir)))
             # Cluster paths are relative to cwd; truncate stale outputs.
             rwgt_files = ['%s.rwgt' % os.path.basename(args[0]),
                           'reweight_xsec_events.output',
@@ -6281,10 +6290,6 @@ RESTART = %(mint_mode)s
 
         input_files.extend(sorted(glob.glob(pjoin(self.me_dir, 'lib',
                                                   'libmc_born_support.*'))))
-        # An output made with --me_exporter=mg7 links the real-ME bridge of
-        # the P directory; the executable finds it next to itself.
-        input_files.extend(sorted(glob.glob(pjoin(cwd, 'libnlo_real_bridge.*'))))
-
         # For GoSam interface, we must copy the SLHA card as well
         if os.path.exists(pjoin(self.me_dir,'OLP_virtuals','gosam.rc')):
             input_files.append(pjoin(self.me_dir, 'Cards', 'param_card.dat'))
@@ -6356,11 +6361,162 @@ RESTART = %(mint_mode)s
         else:
             raise aMCatNLOError('not valid arguments: %s' %(', '.join(args)))
 
+        input_files.extend(path for path in
+                           self.madmatrix_job_files(cwd, pjoin(cwd, current))
+                           if path not in input_files)
+
         #Find the correct PDF input file
         pdfinput = self.get_pdf_input_filename()
         if pdfinput.strip() and os.path.exists(pdfinput):
             input_files.append(pdfinput)            
+        if self.cluster.transfers_files():
+            self.check_file_names(input_files)
         return input_files, output_files, required_output,  args
+
+    def set_pdf_environment(self):
+        """Make the PDF sets of the run_card available to a program that is
+        reused without compiling it. compile() does it along with the linking of
+        the PDF libraries: the search path of LHAPDF is only kept in the
+        environment, so a new session has to set it again, and the shower may
+        have removed the sets of the run from lib/PDFsets."""
+
+        pdlabel = self.run_card['pdlabel']
+        lpps = [abs(self.run_card['lpp1']), abs(self.run_card['lpp2'])]
+        try:
+            if pdlabel == 'lhapdf' and any(lpp not in [0, 3, 4] for lpp in lpps):
+                os.makedirs(pjoin(self.me_dir, 'lib', 'PDFsets'), exist_ok=True)
+                self.copy_lhapdf_set(self.run_card['lhaid'], self.get_lhapdf_pdfsetsdir())
+            elif pdlabel.startswith('emela') and lpps[0] == lpps[1] in [3, 4]:
+                self.set_epdf_data_path()
+        except Exception as error:
+            # the program can still find the set by itself
+            logger.warning('Could not set up the PDF sets for the existing program: %s' % error)
+
+    def set_epdf_data_path(self):
+        """add the PDF sets of eMELA to the LHAPDF data path, and return their directory"""
+
+        epdfdatadir = subprocess.Popen([self.options['eMELA'], '--data'],
+                 stdout = subprocess.PIPE).stdout.read().decode().strip()
+        paths = [p for p in os.environ.get('LHAPDF_DATA_PATH', '').split(':')
+                 if p and p != epdfdatadir]
+        os.environ['LHAPDF_DATA_PATH'] = ':'.join([epdfdatadir] + paths)
+        return epdfdatadir
+
+    @staticmethod
+    def check_file_names(input_files):
+        """Stop if two input files of a job have the same name: they go to the
+        same directory on the node, where the second replaces the first."""
+        known = {}
+        for path in input_files:
+            other = known.setdefault(os.path.basename(path), path)
+            if other != path and not (os.path.isfile(other) and os.path.isfile(path)
+                                      and filecmp.cmp(other, path, shallow=False)):
+                raise aMCatNLOError('The jobs need two different files with the '
+                    'same name in their directory on the node: %s and %s. '
+                    'Rename one of them.' % (other, path))
+
+    @staticmethod
+    def real_bridge_files(p_dir):
+        """The bridge to the MadMatrix real matrix elements, in the P directory
+        p_dir of an --me_exporter=mg7 output ([] for a Fortran output). Every
+        executable of p_dir is linked to it, whatever nlo_real_backend is, and
+        finds it next to itself."""
+        return sorted(glob.glob(pjoin(p_dir, 'libnlo_real_bridge.*')))
+
+    def madmatrix_libraries(self, p_dir):
+        """The MadMatrix libraries that the executables of the P directory p_dir
+        load at run time, as a list of (model, name, backend), name being that
+        of the PMM_* directory of the library. [] for a Fortran output. The
+        reals, the Born with its counterterms and the virtual are all needed:
+        an --me_exporter=mg7 output has no Fortran version of them."""
+        subprocesses, name = os.path.split(os.path.normpath(p_dir))
+        model = None
+        for manifest in ('nlo_real_manifest.json', 'nlo_born_manifest.json',
+                         'nlo_virtual_manifest.json'):
+            path = pjoin(p_dir, manifest)
+            if model is None and os.path.isfile(path):
+                with open(path) as stream:
+                    model = json.load(stream)['library_model']
+        if model is None:
+            return []
+
+        def compiled(path, variable, default):
+            # the backend compiled in: with --nocompile, the run card can have
+            # another one
+            try:
+                with open(path) as stream:
+                    return re.search(r'%s\s*=\s*["\']([^"\']+)["\']' % variable,
+                                     stream.read()).group(1)
+            except FileNotFoundError:
+                return default()
+        born = nlo_born_dirs(subprocesses, name)
+        virtual = nlo_born_dirs(subprocesses, name, 'NLO_VIRTUAL_DIRS')
+        reals = [library for library in nlo_born_dirs(subprocesses, name, 'NLO_REAL_DIRS')
+                 if library not in born + virtual]
+        libraries = []
+        if reals:
+            backend = compiled(pjoin(p_dir, 'nlo_real_backend.inc'),
+                               'default_backend', self.nlo_real_backend)
+            libraries += [(model, library, backend) for library in reals]
+        if born or virtual:
+            # mc_born_madmatrix.f90
+            backend = os.environ.get('MG7_NLO_BORN_BACKEND', '').strip() or compiled(
+                pjoin(self.me_dir, 'Source', 'BornSupport', 'mc_born_madmatrix_build.inc'),
+                'mmb_default_backend', self.nlo_born_backend)
+            if backend == 'auto':
+                backend = 'scalar'
+            # PMM_V: what the virtuals share
+            libraries += [(model, library, backend)
+                          for library in born + virtual + ['PMM_V'] * bool(virtual)]
+        return libraries
+
+    def madmatrix_job_files(self, p_dir, channel_dir):
+        """The input files of a job of the P directory p_dir which are specific to
+        --me_exporter=mg7: the bridge, the MadMatrix libraries that the job loads
+        and the param card that they read. In its directory on the node, the job
+        finds them next to ajob<i>, which sets the two variables below to them.
+
+        MG7_NLO_REAL_LIBRARY_DIR and MG7_NLO_REAL_PARAM_CARD, if the user set
+        them, say which files to take (relative to channel_dir, the working
+        directory of the executable).
+
+        If the job runs in a directory of its own, stop here when one of the
+        files is missing: the job could not run."""
+        def location(variable, default):
+            value = os.environ.get(variable, 'auto').strip()
+            if value in ('', 'auto'):
+                return default
+            return os.path.normpath(pjoin(channel_dir, value))
+
+        job_files = self.real_bridge_files(p_dir)
+        libraries = self.madmatrix_libraries(p_dir)
+        if not libraries:
+            return job_files
+        library_dir = location('MG7_NLO_REAL_LIBRARY_DIR', pjoin(self.me_dir, 'lib'))
+        paths, missing = set(), set()
+        for model, library, backend in libraries:
+            # its name has a tag and the precision too (library_path in
+            # nlo_real_bridge.cc), and more for the derivatives of the EW
+            # Sudakov amplitudes and the rescue of the virtual; it is linked to
+            # the common library
+            for name in ('_%s_%s' % (model, library), '_common*_%s' % model):
+                pattern = pjoin(library_dir, 'libmadmatrix*%s_%s_*' % (name, backend))
+                found = glob.glob(pattern)
+                paths.update(found)
+                if not found:
+                    missing.add(pattern)
+        # the card that the Fortran was compiled with (do_treatcards)
+        card = location('MG7_NLO_REAL_PARAM_CARD',
+                        pjoin(self.me_dir, 'Source', 'param_card_compiled.dat'))
+        if not os.path.exists(card):
+            missing.add(card)
+        if missing and self.cluster.transfers_files():
+            raise aMCatNLOError('Files of the MadMatrix matrix elements, '
+                'needed by the jobs of %s, are missing: %s' %
+                (os.path.basename(p_dir), ', '.join(sorted(missing))))
+        job_files.extend(sorted(paths))
+        job_files.append(card)
+        return job_files
 
     def link_and_copy_epdf(self, pdlabel, lhaid, libdir):
         """links and copies the libraries/PDFs from ePDF/eMELA
@@ -6374,15 +6530,7 @@ RESTART = %(mint_mode)s
         epdflibdir = subprocess.Popen([self.options['eMELA'], '--libdir'],
                  stdout = subprocess.PIPE).stdout.read().decode().strip()
 
-        epdfdatadir = subprocess.Popen([self.options['eMELA'], '--data'],
-                 stdout = subprocess.PIPE).stdout.read().decode().strip()
-
-        # update the LHAPDF data path
-
-        if 'LHAPDF_DATA_PATH' in os.environ and os.environ['LHAPDF_DATA_PATH']:
-            os.environ['LHAPDF_DATA_PATH'] = '%s:%s' % (epdfdatadir, os.environ['LHAPDF_DATA_PATH'])
-        else:
-            os.environ['LHAPDF_DATA_PATH'] = epdfdatadir
+        epdfdatadir = self.set_epdf_data_path()
 
         pdfsets = self.get_lhapdf_pdfsets_list_static(epdfdatadir, '6.2')
         pdfsetname = [pdfsets[i]['filename'] for i in lhaid]
@@ -6509,11 +6657,22 @@ RESTART = %(mint_mode)s
 
         # if --nocompile option is specified, check here that all exes exists. 
         # If they exists, return
+        # The same for --only_generation of events: the grids are only accepted
+        # with the program that made them. run_card.inc contains the seed and the
+        # number of events, so for new events a recompiled program would differ.
+        reuse = options['nocompile'] or \
+                (options.get('only_generation') and exe == 'madevent_mintMC')
         if all([os.path.exists(pjoin(self.me_dir, 'SubProcesses', p_dir, exe)) \
-                for p_dir in p_dirs]) and options['nocompile']:
-            self.check_real_channels_nocompile(p_dirs,exe)
-            self.check_hel_recycling_nocompile()
+                for p_dir in p_dirs]) and reuse:
+            if options['nocompile']:
+                self.check_real_channels_nocompile(p_dirs,exe)
+                self.check_hel_recycling_nocompile()
+            else:
+                logger.info('Using the program that made the grids, without compiling it again')
             self.restore_compiled_card(p_dirs, exe)
+            # do_treatcards, below, also fills in the scales that are not set
+            self.run_card.check_validity()
+            self.set_pdf_environment()
             return
 
         # rm links to lhapdflib/ PDFsets if exist
@@ -6721,15 +6880,11 @@ RESTART = %(mint_mode)s
         for test in tests:
             self.write_test_input(test)
 
-        try:
-            import multiprocessing
-            if not self.nb_core:
-                try:
-                    self.nb_core = int(self.options['nb_core'])
-                except TypeError:
-                    self.nb_core = multiprocessing.cpu_count()
-        except ImportError: 
-            self.nb_core = 1
+        if not self.nb_core:
+            try:
+                self.nb_core = int(self.options['nb_core'])
+            except TypeError:
+                self.nb_core = misc.available_cores()
 
         # the libraries of Source, and the programs of each P* directory: the
         # tests, gensym and the integrand

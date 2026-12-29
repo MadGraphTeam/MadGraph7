@@ -1158,15 +1158,7 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
 
             # add the conversion from the lhaid to the pdf set names
             if amcatnlo and run_card['pdlabel']=='lhapdf':
-                pdfsetsdir=self.get_lhapdf_pdfsetsdir()
-                pdfsets=self.get_lhapdf_pdfsets_list(pdfsetsdir)
-                lhapdfsetname=[]
-                for lhaid in run_card['lhaid']:
-                    if lhaid in pdfsets:
-                        lhapdfsetname.append(pdfsets[lhaid]['filename'])
-                    else:
-                        raise MadGraph5Error("lhaid %s is not a valid PDF identification number. This can be due to the use of an outdated version of LHAPDF, or %s is not a LHAGlue number corresponding to a central PDF set (but rather one of the error sets)." % (lhaid,lhaid))
-                run_card['lhapdfsetname']=lhapdfsetname
+                self.set_lhapdf_set_names(run_card)
             run_card.write_include_file(opt['output_dir'])
 
         if mode in ['MadLoop', 'all']:
@@ -4009,8 +4001,7 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
             # self.cluster update at the end of the routine
         elif args[0] == 'nb_core':
             if args[1] == 'None':
-                import multiprocessing
-                self.nb_core = multiprocessing.cpu_count()
+                self.nb_core = misc.available_cores()
                 self.options['nb_core'] = self.nb_core
                 return
             if not args[1].isdigit():
@@ -4126,8 +4117,7 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
             return value
         value = self.options.get('nb_core', None)
         if value in (None, 'None', ''):
-            import multiprocessing
-            return multiprocessing.cpu_count()
+            return misc.available_cores()
         return max(int(value), 1)
 
     @contextlib.contextmanager
@@ -4192,8 +4182,7 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
 
         if run_mode == 2:
             if not self.options['nb_core']:
-                import multiprocessing
-                self.options['nb_core'] = multiprocessing.cpu_count()
+                self.options['nb_core'] = misc.available_cores()
             nb_core = self.options['nb_core']
         elif run_mode == 0:
             nb_core = 1
@@ -5514,6 +5503,17 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
                     % (filename, pdfsets_dir))
 
 
+
+    def set_lhapdf_set_names(self, run_card):
+        """add the names of the PDF sets in lhaid to the run card"""
+        pdfsets=self.get_lhapdf_pdfsets_list(self.get_lhapdf_pdfsetsdir())
+        lhapdfsetname=[]
+        for lhaid in run_card['lhaid']:
+            if lhaid in pdfsets:
+                lhapdfsetname.append(pdfsets[lhaid]['filename'])
+            else:
+                raise MadGraph5Error("lhaid %s is not a valid PDF identification number. This can be due to the use of an outdated version of LHAPDF, or %s is not a LHAGlue number corresponding to a central PDF set (but rather one of the error sets)." % (lhaid,lhaid))
+        run_card['lhapdfsetname']=lhapdfsetname
 
     def get_lhapdf_pdfsets_list(self, pdfsets_dir):
         """read the PDFsets.index file, which should be located in the same
