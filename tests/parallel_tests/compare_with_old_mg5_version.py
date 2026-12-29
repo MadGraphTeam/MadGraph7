@@ -524,8 +524,10 @@ class OLDMG5Comparator(unittest.TestCase):
         # Create a list of processes to check automatically                                                                                                                             
         my_proc_list = ['p p > j j']
         # previously PDF was nn23lo1 (lhaid 230000) with this reference value 62923
+        # 53070 +- 120: average of 6 runs of 0.5% precision. The run of this
+        # test has an error of about 3%.
         values = {'number_of_P0': '1',
-                  'cross_P0_qq_qq': '54438.6'}
+                  'cross_P0_qq_qq': '53070'}
 
         # Store list of non-zero processes and results in file                                                                                                                          
         self.compare_cross_section_to_values(values, my_proc_list,

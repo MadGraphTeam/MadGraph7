@@ -2534,6 +2534,9 @@ class HelasMatrixElementTest(unittest.TestCase):
         self.assertEqual(wfn2.get_conjugate_index(), (2,))
         wfxm.set('fermionflow', 1)
 
+        # x1- is an antiparticle, so its state is incoming
+        wfxm.set('state', 'incoming')
+
         # Test amplitudes with mothers
         mothers = helas_objects.HelasWavefunctionList([wfn1, wfn2, wfxm, wfxp])
         amp.set('mothers', mothers)
@@ -2558,6 +2561,90 @@ class HelasMatrixElementTest(unittest.TestCase):
         # neg. fermion flow
         self.assertEqual(amp.get_conjugate_index(), (1,2))
         wfxm.set('fermionflow', 1)
+
+    def test_get_conjugate_index_fermion_number_violation(self):
+        """Test the get_conjugate_index for vertices with two Dirac fermions
+        with the same state, like the leptoquark vertices u l v~ and u~ l~ v.
+
+        One of the two fermions gets negative fermion flow. The vertex needs
+        the conjugate only if this leaves its fermions in O, I order. If they
+        are in the I, O order of the Lorentz structure, conjugating exchanges
+        the left- and right-handed couplings, and makes a vertex with merged
+        particles read the flavor of the wrong leg."""
+
+        def particle(name, antiname, spin, color, mass, pdg_code):
+            part = base_objects.Particle({'name': name,
+                      'antiname': antiname,
+                      'spin': spin,
+                      'color': color,
+                      'mass': mass,
+                      'width': 'zero',
+                      'pdg_code': pdg_code,
+                      'propagating': True,
+                      'is_part': True,
+                      'self_antipart': name == antiname})
+            antipart = copy.copy(part)
+            antipart.set('is_part', part.get('self_antipart'))
+            return part, antipart
+
+        # Some models have fermions with a negative pdg code (e.g. charginos)
+        for l_id in (11, -1000024):
+            u, antiu = particle('u', 'u~', 2, 3, 'zero', 2)
+            l, antil = particle('l', 'l~', 2, 1, 'zero', l_id)
+            v, antiv = particle('v', 'v~', 3, 3, 'MV', 9000002)
+            g = particle('g', 'g', 3, 8, 'zero', 21)[0]
+
+            mymodel = base_objects.Model()
+            mymodel.set('particles', base_objects.ParticleList([u, l, v, g]))
+            mymodel.set('interactions', base_objects.InteractionList([
+                base_objects.Interaction({
+                      'id': i + 1,
+                      'particles': base_objects.ParticleList(particles),
+                      'color': [],
+                      'lorentz': [lorentz],
+                      'couplings': {(0, 0): coupling},
+                      'orders': {'QED': 1}})
+                for i, (particles, lorentz, coupling) in enumerate([
+                      ([u, l, antiv], 'FFV2', 'GC_1'),
+                      ([antiu, antil, v], 'FFV3', 'GC_2'),
+                      ([antiu, u, g], 'FFV1', 'GG')])]))
+            helas_writer = helas_call_writers.FortranUFOHelasCallWriter(mymodel)
+
+            for initial, final, wf_index, amp_index, calls in (
+                # u l > v > u l: I, I flipped to O, I, then O, O to I, O
+                ((2, l_id), (2, l_id), (1,), (),
+                 ['CALL FFV3C1_3(W(2),W(1),GC_2,MV,zero,W(5))',
+                  'CALL FFV2_0(W(3),W(4),W(5),GC_1,AMP(1))']),
+                # u~ l~ > v~ > u~ l~: O, O flipped to I, O, then I, I to O, I
+                ((-2, -l_id), (-2, -l_id), (), (1,),
+                 ['CALL FFV2_3(W(1),W(2),GC_1,MV,zero,W(5))',
+                  'CALL FFV3C1_0(W(4),W(3),W(5),GC_2,AMP(1))']),
+                # l~ v > u* > u g: the second fermion (l~) is flipped, O, I
+                ((-l_id, 9000002), (2, 21), (1,), (),
+                 ['CALL FFV2C1_2(W(1),W(2),GC_1,zero,zero,W(5))',
+                  'CALL FFV1_0(W(5),W(3),W(4),GG,AMP(1))']),
+                # l v~ > u~* > u~ g: the second fermion (l) is flipped, I, O
+                ((l_id, -9000002), (-2, 21), (), (),
+                 ['CALL FFV3_1(W(1),W(2),GC_2,zero,zero,W(5))',
+                  'CALL FFV1_0(W(3),W(5),W(4),GG,AMP(1))'])):
+
+                myleglist = base_objects.LegList(
+                    [base_objects.Leg({'id': i, 'state': False}) for i in initial] + \
+                    [base_objects.Leg({'id': i, 'state': True}) for i in final])
+                myproc = base_objects.Process({'legs': myleglist,
+                                               'model': mymodel})
+                me = helas_objects.HelasMatrixElement(
+                    diagram_generation.Amplitude({'process': myproc}),
+                    gen_color=False)
+
+                self.assertEqual([wf.get_conjugate_index() for wf in \
+                                  me.get_all_wavefunctions() if wf.get('mothers')],
+                                 [wf_index])
+                self.assertEqual([amp.get_conjugate_index() for amp in \
+                                  me.get_all_amplitudes()], [amp_index])
+                self.assertEqual([call for call in \
+                                  helas_writer.get_matrix_element_calls(me) \
+                                  if 'FFV' in call], calls)
 
 #===============================================================================
 # HelasDecayChainProcessTest
@@ -6023,6 +6110,75 @@ class TestFlavorStoreDecayChain(unittest.TestCase):
                     diag.check_flavor(flv, self.model),
                     "has_flavor/check_flavor disagree for %r on a decay "
                     "diagram" % (flv,))
+
+
+#===============================================================================
+# TestIdenticalFlavorFactor
+#===============================================================================
+class TestIdenticalFlavorFactor(unittest.TestCase):
+    """The flavors of get_external_flavors_with_iden have one |M|^2, with its
+    symmetry factor: the mg7 output evaluates the first one of each group for
+    all of them. p p > z z, z > l+ l- was 25% too low, with half of the value
+    for e+ e- mu+ mu-."""
+
+    @classmethod
+    def setUpClass(cls):
+        import madgraph.interface.master_interface as Cmd
+        cls.cmd = Cmd.MasterCmd()
+        cls.cmd.exec_cmd('import model sm-no_b_mass')
+
+    def groups(self, process):
+        """[(final flavors, factor of each)] of the groups of the flavors, for
+        the first flavor of the beams"""
+        self.cmd.exec_cmd('generate %s --no_crossing' % process)
+        me = helas_objects.HelasMultiProcess(
+            self.cmd._curr_amps).get('matrix_elements')[0]
+        beams = me.get_external_flavors()[0][:2]
+        res = []
+        for group in me.get_external_flavors_with_iden():
+            group = [flavor for flavor in group if flavor[:2] == beams]
+            if group:
+                res.append((sorted(flavor[2:] for flavor in group),
+                            set(me.get_identical_flavor_factor(flavor)
+                                for flavor in group)))
+        return sorted(res)
+
+    def test_two_leptonic_decays(self):
+        """e+ e- e+ e- and mu+ mu- mu+ mu- have a factor 1/2 for the two z"""
+        groups = self.groups('u u~ > z z, z > l+ l-')
+        self.assertEqual([factor for _, factor in groups], [{2}, {1}])
+        for (flavors, _), number in zip(groups, (2, 1)):
+            self.assertEqual(len(flavors), number)
+            for lp1, lm1, lp2, lm2 in flavors:
+                self.assertEqual((lp1, lp2), (lm1, lm2))
+                self.assertEqual(lp1 == lp2, number == 2)
+
+    def test_only_identical_decays(self):
+        """no group is split without identical particles"""
+        groups = self.groups('u u~ > w+ w-, w+ > l+ vl, w- > l- vl~')
+        self.assertEqual([(len(flavors), factor) for flavors, factor in groups],
+                         [(4, {1})])
+        groups = self.groups('e+ e- > z z z, z > l+ l-, z > l+ l-, z > u u~')
+        self.assertEqual([(len(flavors), factor) for flavors, factor in groups],
+                         [(2, {2}), (1, {1})])
+
+    def test_same_as_broken_symmetry(self):
+        """The outputs correct the common factor of the matrix element with
+        BROKEN_SYM: the same factor for each flavor"""
+        import madgraph.iolibs.export_v4 as export_v4
+        import tests.unit_tests.iolibs.test_export_v4 as test_export_v4
+        for process in ('u u~ > z z, z > l+ l-', 'u u~ > z u u~, z > l+ l-',
+                        'e+ e- > z z z, z > l+ l-'):
+            self.cmd.exec_cmd('generate %s --no_crossing' % process)
+            me, = helas_objects.HelasMultiProcess(
+                self.cmd._curr_amps).get('matrix_elements')
+            data = export_v4.ProcessExporterFortran.\
+                _get_broken_symmetry_data(me.get('processes')[0], 2)
+            for flavor in me.get_external_flavors():
+                broken = test_export_v4.BrokenSymmetryDecayChainTest.\
+                    _evaluate_broken_symmetry(data, flavor)
+                self.assertEqual(me.get('identical_particle_factor'),
+                    broken * me.get_identical_flavor_factor(flavor))
 
 
 #===============================================================================

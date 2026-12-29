@@ -1,6 +1,21 @@
 # Update notes for MadGraph7 (in reverse time order)
 
 - 1.0.1 (XX/XX/XX):
+   OM: crossx.html: the results table was shifted after each run that stopped before producing
+       events. Such a run now has its own line with its banner.
+   OM: MadMatrix: the constant parameters that a process does not use are no longer written in
+       Parameters.cc. Some models with EW loops did not compile because of them (e.g. NLO with
+       --me_exporter=mg7 and loop_qcd_qed_sm_Gmu_forSudakov). umami_get_parameter still finds
+       all the param_card parameters, but a derived one only if the process needs it.
+   OM: wrong matrix elements for vertices of two Dirac fermions that violate fermion number
+       (leptoquarks, diquarks, charginos), at LO and NLO. With flavor grouping (the default)
+       the flavor was read from the wrong leg: u u~ > e+ e- by S1 exchange gave 0, and
+       s s~ > x1+ x1- in the MSSM was wrong. With a vector leptoquark or diquark, the left-
+       and right-handed couplings were exchanged, with and without flavor grouping.
+   OM: NLO: wrong virtual for some orders of the external legs in processes with Majorana
+       fermions or fermion number violation (g u~ > ul~ go in the MSSM, e+ e- > u u~ with a
+       leptoquark): loops cut on a fermion with flipped fermion flow had the wrong sign. With
+       'loop_optimized_output False' they were wrong for more processes (g u > ul go).
    OM: The first launch of a scripted run (./bin/madgraph FILE) use precompiled wheel instead 
        of compiling from source
    OM: LO flavour grouping (the default): a restriction that names only some of the grouped
@@ -11,7 +26,37 @@
        reweighting, the weights depended on the rounding of its momentum.
    OM: an 'add process' refused as a duplicate no longer leaves its first subprocesses in the
        process list (they were written by the next output).
+   OM: LO flavour grouping (the default), madevent output: some resonances written in the event
+       had the wrong charge (w+ > d u~), and with sde_strategy=2 also the wrong flavours
+       (z > u d~). The momenta, colour flow and cross-section were right. With sde_strategy=2
+       a flavour is now only generated in the channels of its own diagrams.
+   OM: MLM merging (ickkw=1) in madevent: the clustering could take a pair of partons for a
+       resonance because the previous event, from another channel, had one there. This gave
+       a few events with a wrong resonance and colour flow (4 of 6000 for g u > w+ w- > 5j).
+       With vector_size > 1 some resonances of the events were also missing or far off shell.
    OM: bug fix for flavor grouping (the default) in both madevent and mg7 outputs: in presence of leptoquarks
+   OM: the C++/GPU output (mg7, standalone) did not compile for models where an alpha_s dependent
+       coupling is a complex number divided by a real expression, like complex/(2.*param).
+   OM: LO flavour grouping (the default): wrong rates in processes with decays, polarised particles
+       or different beams, in all releases up to 1.0.0 (apply_flavor_grouping False was right):
+       - mg7: identical particles that decay to different members of a group had the symmetry
+         factor of the identical case (p p > z z, z > l+ l- was 25% too low);
+       - two processes that differ by which leg has which quark were taken for the same one
+         (e+ e- > z q q~, z > q q~; q q > z q{L} q{R}; beams with some flavours in common only);
+       - two decays with the same grouped legs but other diagrams were counted twice (MSSM).
+   OM: polarised processes: a process that reuses the diagrams of another one kept its polarisations
+       (e+ e- > w+{0} w-{T}), and which polarised particle has which decay was ignored.
+   OM: output madevent/standalone_fortran of two definitions with the same particles
+       (p p > j j QED=0 @1 plus p p > j j QCD=0 @2): some channels were counted twice, others lost.
+       Two different matrix elements with the same @N and the same particles are now refused.
+   OM: reweighting with flavour grouping: a quark of a decay and one of the production could be
+       exchanged (p p > z j, z > j j), and some valid samples stopped with 'Invalid matrix element'.
+   OM: reweighting (density mode included): with several processes for the same particles, all events
+       could silently get the matrix element of one of them (e+ e- > z z plus e+ e- > z h, decays
+       to ta+ ta-). The decaying particles of the event now tell which one to use, else it stops.
+   OM: reweighting: 'change use_eventid True' stops if the events do not have the process numbers of
+       the process card (mg7 events: 0). All events silently got the first process.
+   OM: faster generation with flavour grouping (p p > w+ w+ j j with a CKM matrix: 8 min -> 73 s).
    OM: LO flavour grouping: mg7 event generation (and MadSpin with the mg7 decay generator) stopped
        for charged leptons in models with a particle of PDG code 82 (the ghost of loop_sm and of
        many NLO models). The default run_card of such processes is also corrected.
@@ -22,7 +67,13 @@
        (both since v0.4.0). The reweighting (change include_sudakov True) was not affected.
    OM: NLO outputs of --me_exporter=mg7: cluster jobs stopped with cluster_temp_path or on Condor
        (the MadMatrix files were not copied to the node).
+   OM: aMC@NLO on macOS: after a quick change of precision or library tag, the bridge to the
+       MadMatrix real matrix elements could still load the library of the previous build.
+   OM: MC@NLO events with FxFx merging and the hidden vector_size > 1 (default 1): the <clustering>
+       line of an H event could be that of another event. Rates and momenta were right.
    VD: density mode of the reweighting:it was helding the complex conjugate of the density matrix 
+   OM: NLO output with --me_exporter=mg7 and low_mem_multicore_nlo_generation True: a stray file
+       EvaluateDiagrams.inc was written in the directory MadGraph was started from.
        
 - 1.0.0 (16/12/26)
    MG7: First release of MG7

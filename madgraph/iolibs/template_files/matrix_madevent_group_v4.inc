@@ -345,7 +345,7 @@ c         Set right sign for ANS, based on sign of chosen helicity
 	         AMP2(J) = AMP2(J) * GET_CHANNEL_CUT(P, I)
                  XTOT=XTOT+AMP2(J)
 	    else
-	    	 AMP2(J) = GET_CHANNEL_CUT(P, I)
+	    	 AMP2(J) = GET_CHANNEL_CUT(P, I)%(me_channel_flavor_cut)s
                  XTOT=XTOT+AMP2(J)
 	    endif	
             endif	

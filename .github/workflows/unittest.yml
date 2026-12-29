@@ -71,6 +71,12 @@ jobs:
             cd $GITHUB_WORKSPACE
             ./tests/test_manager.py -t0 TestNLORealOffloadContract
 
+      - name: "MadMatrix: constant model parameters that are written"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py -t0 TestIndependentParameters
+
       - name: "NLO MC per-lane state"
         if: ${{ !cancelled() }}
         run: |
@@ -194,7 +200,7 @@ jobs:
         run: |
             cd $GITHUB_WORKSPACE
             cp Template/LO/Source/.make_opts Template/LO/Source/make_opts
-            ./tests/test_manager.py test_level_with_flipping_triangle test_loop_convert_diagram test_loadingLoopToyModel test_get_aloha_input test_get_analytic_info test_helas_diagrams_ddx_uux test_helas_diagrams_dxd_gz test_helas_diagrams_gd_gd test_helas_diagrams_gd_ggd test_helas_diagrams_gg_gg test_helas_diagrams_gg_ggg test_helas_diagrams_gg_wpwmttx test_helas_diagrams_ud_ggdu test_startfromalpha0_attribute -t0
+            ./tests/test_manager.py test_level_with_flipping_triangle test_loop_convert_diagram test_loadingLoopToyModel test_get_aloha_input test_get_analytic_info test_fermionfactor_flipped_lcut_fermion test_helas_diagrams_ddx_uux test_helas_diagrams_dxd_gz test_helas_diagrams_gd_gd test_helas_diagrams_gd_ggd test_helas_diagrams_gg_gg test_helas_diagrams_gg_ggg test_helas_diagrams_gg_wpwmttx test_helas_diagrams_ud_ggdu test_startfromalpha0_attribute -t0
 
       # ---- unittest_31 ----
       # Uncovered unit tests in tests/unit_tests/various/test_process_checks.py
@@ -204,7 +210,7 @@ jobs:
             cd $GITHUB_WORKSPACE
             # test_check_precision_v_epem_mupmum builds and runs FPTYPE=v (double precision momenta
             # and denominators) against FPTYPE=d, on the widest SIMD backend of the runner and on scalar
-            ./tests/test_manager.py test_check_flavor_qqbar_to_tt test_check_flavor_qqbar_to_zg test_check_language_function_epem_aa test_check_language_gg_ttx_cpp_ps_point test_check_language_proclist_merged_expansion test_fd_python_value_matches_unitary_fixed_point test_output_flavor_summary test_parse_sa_output_flavor_selection test_python_vs_cpp_epem_aa test_python_vs_fortran_epem_aa test_check_precision_v_epem_mupmum -t0
+            ./tests/test_manager.py test_check_flavor_chargino_pair test_check_flavor_qqbar_to_tt test_check_flavor_qqbar_to_zg test_check_language_function_epem_aa test_check_language_gg_ttx_cpp_ps_point test_check_language_proclist_merged_expansion test_fd_python_value_matches_unitary_fixed_point test_output_flavor_summary test_parse_sa_output_flavor_selection test_python_vs_cpp_epem_aa test_python_vs_fortran_epem_aa test_check_precision_v_epem_mupmum -t0
 
       # ---- unittest_32 ----
       # Uncovered unit tests in tests/unit_tests/various/test_import_ufo.py
@@ -334,7 +340,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py test_sign_flips_to_order test_values_for_prop test_helas_decay_chain_process test_helas_forbidden_s_channel_decay_chain test_setget_diagram_exceptions test_complicated_majorana_process test_fermionfactor_emep_emep test_fermionfactor_emep_emepa test_fermionfactor_emep_emepemep test_fermionfactor_epem_sepsemepem test_generate_helas_diagrams_4g test_generate_helas_diagrams_ae_ae test_generate_helas_diagrams_ea_ae test_generate_helas_diagrams_uux_gepem test_generate_helas_diagrams_uux_gepem_no_optimization test_get_base_amplitude test_get_conjugate_index test_get_conjugate_index_majoranas test_get_den_factor test_helas_forbidden_s_channel_uux_uuxng test_multi_amp_majorana_process test_process_init test_setget_matrix_element_exceptions test_sorted_mothers test_complete_decay_chain_process -t0
+            ./tests/test_manager.py test_sign_flips_to_order test_values_for_prop test_helas_decay_chain_process test_helas_forbidden_s_channel_decay_chain test_setget_diagram_exceptions test_complicated_majorana_process test_fermionfactor_emep_emep test_fermionfactor_emep_emepa test_fermionfactor_emep_emepemep test_fermionfactor_epem_sepsemepem test_generate_helas_diagrams_4g test_generate_helas_diagrams_ae_ae test_generate_helas_diagrams_ea_ae test_generate_helas_diagrams_uux_gepem test_generate_helas_diagrams_uux_gepem_no_optimization test_get_base_amplitude test_get_conjugate_index test_get_conjugate_index_fermion_number_violation test_get_conjugate_index_majoranas test_get_den_factor test_helas_forbidden_s_channel_uux_uuxng test_multi_amp_majorana_process test_process_init test_setget_matrix_element_exceptions test_sorted_mothers test_complete_decay_chain_process -t0
 
       # ---- unittest_13 ----
       - name: "unittest_13"
@@ -725,7 +731,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py test_plugin_diagram_filter test_tree_interference DDMColorBasisTest DDMColorSingletTest TestQuarticUnrolling TestSeedRule TestAsymmetricFlavorRestriction TestDiagramFlavorCheck TestDiagramFlavorCheckQQG TestDiagramFlavorCheckQQbarG TestExternalFlavorsQGTTXQG TestFlavorStore TestFlavorStoreDecayChain TestFlavorStoreNoMerged TestLeptoquarkFlavorClasses FLVCouplingTableTest test_depends_on_scale test_get_running_blocks test_rge_parameters_used test_running_coupling_indexed_by_event test_nice_string_offshell_and_polarization test_nice_string_offshell_last_leg test_color_basis_symmetry test_color_basis_symmetry_no_symmetry test_color_factor_simplify_merges_like_strings test_color_matrix_matches_direct_computation test_permute_immutable test_relabel_canonical test_spanning_generators test_spanning_tree_rebuilds_color_matrix test_born_basis_link_matrices -t0
+            ./tests/test_manager.py test_plugin_diagram_filter test_tree_interference DDMColorBasisTest DDMColorSingletTest TestQuarticUnrolling TestSeedRule TestAsymmetricFlavorRestriction TestDiagramFlavorCheck TestDiagramFlavorCheckQQG TestDiagramFlavorCheckQQbarG TestExternalFlavorsQGTTXQG TestFlavorStore TestFlavorStoreDecayChain TestFlavorStoreNoMerged TestIdenticalFlavorFactor TestLeptoquarkFlavorClasses FLVCouplingTableTest test_depends_on_scale test_get_running_blocks test_rge_parameters_used test_running_coupling_indexed_by_event test_nice_string_offshell_and_polarization test_nice_string_offshell_last_leg test_color_basis_symmetry test_color_basis_symmetry_no_symmetry test_color_factor_simplify_merges_like_strings test_color_matrix_matches_direct_computation test_permute_immutable test_relabel_canonical test_spanning_generators test_spanning_tree_rebuilds_color_matrix test_born_basis_link_matrices -t0
 
       - name: "unittest_interface_uncovered"
         if: ${{ !cancelled() }}
@@ -758,6 +764,23 @@ jobs:
         run: |
             cd $GITHUB_WORKSPACE
             ./tests/test_manager.py test_flavor_restrictions -t0
+
+      # Resonances written in the madevent events with flavor grouping. Named by
+      # module, so tests added to it later run too.
+      - name: "unittest_flavor_propagators"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_flavor_propagators -t0
+
+      # flavors that differ only by a renaming of the legs: decays, polarized
+      # legs, beams (needs gfortran: compiles the leg reordering of
+      # all_matrix.f). Named by module, so tests added to it later run too.
+      - name: "unittest_flavor_leg_symmetry"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_flavor_leg_symmetry -t0
 
       # gamma-UPC run_card labels, makefiles and exporters, plus the gamma-UPC
       # Fortran library compiled and checked directly (needs gfortran: the
@@ -830,7 +853,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py TestReweightGenerationFoldsCrossings TestReweightGenerationUnfoldsIncompleteRecords TestFindMatrixElement TestCrossingRecordsCoverTheFoldedSubprocesses TestFoldedCrossingHelicity CrossingDisplayTest TestSvgCurls TestMultiSvgFiles -t0
+            ./tests/test_manager.py TestReweightGenerationFoldsCrossings TestReweightGenerationUnfoldsIncompleteRecords TestFindMatrixElement TestSameCodes TestSameGroupedCodes TestCrossingRecordsCoverTheFoldedSubprocesses TestFoldedCrossingHelicity CrossingDisplayTest TestSvgCurls TestMultiSvgFiles -t0
 
       # Leave /tmp empty for the next job on this self-hosted machine.
       - if: always()
@@ -1038,7 +1061,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py ComplexMassCustomPropagatorTest DressedLeptonBeamTest FDPropagatorComplexMassTest HelstateDataPolarizationTest MG7LeptonDensityShippingTest MG7MergedChannelsTest RunningModelLibraryTest TestZeroWidthPdgs test_add_process_nlo_gen test_add_process_other_orders_nlo_gen test_born_finiteness test_crossed_get_all_inter_takes_nhel_in_caller_order test_crossing_table test_ewsudakov_added_process_nlo_gen test_fks_standalone_info_page test_loop_filter_of_added_process_nlo_gen test_low_mem_failed_generation_keeps_the_output test_low_mem_output_twice test_madanalysis5_card_processes test_madevent_csym_self_pair_latch_is_per_subprocess test_matchbox_drivers_use_the_matrix_element_prefix test_matrix_template_provides_reports_the_missing_entry_points test_mg7_gridpack_card test_mg7_merge_gridpacks test_model_function_precision test_nlo_mixed_expansion_false_gen test_output_after_add_process_nlo_gen test_polarised_default_frame_is_the_massive_final_state test_reals_of_each_definition_nlo_gen test_splitorders_template_carries_the_standalone_api test_splitting_types_nlo_gen FlavorMixingTablesTest test_me_frame_boosts test_overweight_limit  -t0
+            ./tests/test_manager.py ComplexMassCustomPropagatorTest TestCrossxHTML DressedLeptonBeamTest FDPropagatorComplexMassTest HelstateDataPolarizationTest MG7LeptonDensityShippingTest MG7MergedChannelsTest RunningModelLibraryTest TestZeroWidthPdgs test_add_process_nlo_gen test_add_process_other_orders_nlo_gen test_born_finiteness test_crossed_get_all_inter_takes_nhel_in_caller_order test_crossing_table test_ewsudakov_added_process_nlo_gen test_fks_standalone_info_page test_loop_filter_of_added_process_nlo_gen test_low_mem_failed_generation_keeps_the_output test_low_mem_output_twice test_madanalysis5_card_processes test_madevent_csym_self_pair_latch_is_per_subprocess test_matchbox_drivers_use_the_matrix_element_prefix test_matrix_template_provides_reports_the_missing_entry_points test_mg7_gridpack_card test_mg7_merge_gridpacks test_model_function_precision test_nlo_mixed_expansion_false_gen test_output_after_add_process_nlo_gen test_polarised_default_frame_is_the_massive_final_state test_reals_of_each_definition_nlo_gen test_splitorders_template_carries_the_standalone_api test_splitting_types_nlo_gen FlavorMixingTablesTest test_me_frame_boosts test_overweight_limit  -t0
 
       - name: "unittest_loop_uncovered"
         if: ${{ !cancelled() }}
