@@ -3950,8 +3950,7 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
             # self.cluster update at the end of the routine
         elif args[0] == 'nb_core':
             if args[1] == 'None':
-                import multiprocessing
-                self.nb_core = multiprocessing.cpu_count()
+                self.nb_core = misc.available_cores()
                 self.options['nb_core'] = self.nb_core
                 return
             if not args[1].isdigit():
@@ -4067,8 +4066,7 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
             return value
         value = self.options.get('nb_core', None)
         if value in (None, 'None', ''):
-            import multiprocessing
-            return multiprocessing.cpu_count()
+            return misc.available_cores()
         return max(int(value), 1)
 
     @contextlib.contextmanager
@@ -4133,8 +4131,7 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
 
         if run_mode == 2:
             if not self.options['nb_core']:
-                import multiprocessing
-                self.options['nb_core'] = multiprocessing.cpu_count()
+                self.options['nb_core'] = misc.available_cores()
             nb_core = self.options['nb_core']
         elif run_mode == 0:
             nb_core = 1

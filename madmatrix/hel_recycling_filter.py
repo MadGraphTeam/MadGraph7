@@ -187,7 +187,8 @@ class ProbeTree(object):
     def __init__(self, root, nb_core=None):
         self.root = os.path.realpath(root)
         self.path = pjoin(self.root, PROBE_TREE)
-        self.nb_core = nb_core or os.cpu_count() or 1
+        from madgraph.various import misc
+        self.nb_core = nb_core or misc.available_cores()
 
     def reset(self):
         shutil.rmtree(self.path, ignore_errors=True)

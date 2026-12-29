@@ -3509,19 +3509,12 @@ RESTART = %(mint_mode)s
                     self.cluster = cluster_class(**self.options)
         
         if self.cluster_mode == 2:
-            try:
-                import multiprocessing
-                if not self.nb_core:
-                    try:
-                        self.nb_core = int(self.options['nb_core'])
-                    except TypeError:
-                        self.nb_core = multiprocessing.cpu_count()
-                logger.info('Using %d cores' % self.nb_core)
-            except ImportError:
-                self.nb_core = 1
-                logger.warning('Impossible to detect the number of cores => Using one.\n'+
-                        'Use set nb_core X in order to set this number and be able to '+
-                        'run in multicore.')
+            if not self.nb_core:
+                try:
+                    self.nb_core = int(self.options['nb_core'])
+                except TypeError:
+                    self.nb_core = misc.available_cores()
+            logger.info('Using %d cores' % self.nb_core)
             if not (hasattr(self, 'cluster') or not isinstance(self.cluster, cluster.MultiCore)):                
                 self.cluster = cluster.MultiCore(**self.options)
                 self.cluster.nb_core = self.nb_core
@@ -4213,6 +4206,8 @@ RESTART = %(mint_mode)s
             workers=self.nb_core,
             mode="auto",
             prefer_pigz=True,
+            # nb_core is 0 if the run is not in multicore mode
+            pigz_threads=self.nb_core or self.compilation_jobs(),
             gzip_level=6,
             verbose=False,
         )
@@ -5155,18 +5150,15 @@ RESTART = %(mint_mode)s
         return contract
 
     def compilation_jobs(self):
-        """Number of parallel jobs for compiling the shower: the nb_core
-        option, or the number of cores of this machine if it is not set."""
+        """Number of parallel jobs for compiling the shower, and of threads for
+        compressing the events outside of the multicore mode: the nb_core
+        option, or the number of cores available to this process if it is not set."""
         try:
             jobs = int(self.options.get('nb_core') or 0)
         except (TypeError, ValueError):
             jobs = 0
         if jobs <= 0:
-            try:
-                import multiprocessing
-                jobs = multiprocessing.cpu_count()
-            except (ImportError, NotImplementedError):
-                jobs = 1
+            jobs = misc.available_cores()
         return max(1, jobs)
 
     def check_pythia8_logs(self, logs, settings):
@@ -6414,15 +6406,11 @@ RESTART = %(mint_mode)s
         for test in tests:
             self.write_test_input(test)
 
-        try:
-            import multiprocessing
-            if not self.nb_core:
-                try:
-                    self.nb_core = int(self.options['nb_core'])
-                except TypeError:
-                    self.nb_core = multiprocessing.cpu_count()
-        except ImportError: 
-            self.nb_core = 1
+        if not self.nb_core:
+            try:
+                self.nb_core = int(self.options['nb_core'])
+            except TypeError:
+                self.nb_core = misc.available_cores()
 
         compile_options = copy.copy(self.options)
         compile_options['nb_core'] = self.nb_core

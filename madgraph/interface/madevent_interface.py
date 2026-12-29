@@ -1879,8 +1879,7 @@ class CompleteForCmd(CheckValidForCmd):
         """ Complete the survey command """
         
         if line.endswith('nb_core=') and not text:
-            import multiprocessing
-            max = multiprocessing.cpu_count()
+            max = misc.available_cores()
             return [str(i) for i in range(2,max+1)]
             
         return  self.list_completion(text, self._run_options, line)
@@ -1895,8 +1894,7 @@ class CompleteForCmd(CheckValidForCmd):
         """ Complete the generate events"""
         
         if line.endswith('nb_core=') and not text:
-            import multiprocessing
-            max = multiprocessing.cpu_count()
+            max = misc.available_cores()
             return [str(i) for i in range(2,max+1)]
         if line.endswith('laststep=') and not text:
             return ['parton','pythia','pgs','delphes']
@@ -1931,8 +1929,7 @@ class CompleteForCmd(CheckValidForCmd):
         """ Complete the calculate_decay_widths command"""
         
         if line.endswith('nb_core=') and not text:
-            import multiprocessing
-            max = multiprocessing.cpu_count()
+            max = misc.available_cores()
             return [str(i) for i in range(2,max+1)]
         
         opts = self._run_options + self._calculate_decay_options
@@ -1966,8 +1963,7 @@ class CompleteForCmd(CheckValidForCmd):
         
         
         if line.endswith('nb_core=') and not text:
-            import multiprocessing
-            max = multiprocessing.cpu_count()
+            max = misc.available_cores()
             return [str(i) for i in range(2,max+1)]
         opts = self._run_options + self._generate_options
         return  self.list_completion(text, opts, line)

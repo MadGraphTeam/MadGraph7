@@ -7662,7 +7662,7 @@ class RunCardMG7(RunCard):
                     "local_parallel runs the jobs on this machine, or the name of a "
                     "plugin's batch system")
         self.add_toml_param('cluster', 'parallel_jobs', -1,
-            comment="jobs run at once with type local_parallel; -1 uses every core")
+            comment="jobs run at once with type local_parallel; -1 uses every available core")
         self.add_toml_param('cluster', 'train_queue', "",
             comment="queue of the training jobs; \"\" takes cluster_queue of the configuration")
         self.add_toml_param('cluster', 'train_walltime', "",

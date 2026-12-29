@@ -3709,13 +3709,9 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                 open(pjoin(sarw_path, 'SubProcesses', 'subproc.mg')).read().split('\n') if d]
             # determine the number of core to use for compilation
             try:
-                import multiprocessing
-                try:
-                    nb_core = int(self.options['nb_core'])
-                except (TypeError, KeyError):
-                    nb_core = multiprocessing.cpu_count()
-            except ImportError:
-                nb_core = 1
+                nb_core = int(self.options['nb_core'])
+            except (TypeError, KeyError):
+                nb_core = misc.available_cores()
 
             compile_options = copy.copy(self.options)
             compile_options['nb_core'] = nb_core
