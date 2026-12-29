@@ -267,9 +267,7 @@ void NLOIterationState::write_globals(ContextPtr context) const {
         write(_ratio_name, _ratios);
         if (!context->global_exists(ratio_sums_name())) {
             context->define_global(
-                ratio_sums_name(),
-                DataType::dt_float64,
-                {static_cast<int>(_ratio_sums.size())}
+                ratio_sums_name(), DataType::dt_float64, {_ratio_sums.size()}
             );
         }
         write(ratio_sums_name(), _ratio_sums);
