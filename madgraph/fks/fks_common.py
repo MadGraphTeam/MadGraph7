@@ -163,6 +163,15 @@ def external_leg_identity(leg):
             dict.get(leg, 'is_tagged', False), leg['onshell'])
 
 
+def extra_mother(fks_info):
+    """The pdg of the other mother of i and j, the one of the extra counterterm
+    of the FKS configuration fks_info (a photon for a gluon). None without an
+    extra counterterm."""
+    if len(fks_info['underlying_born']) == 1:
+        return None
+    return fks_info['underlying_born'][1][fks_info['ij'] - 1]
+
+
 def external_process_identity(process, particle_tags=None):
     """Ordered real-state/cache identity, including amplitude restrictions.
 
@@ -1422,6 +1431,16 @@ def sort_proc(process,pert = 'QCD'):
     process['legs_with_decays']=MG.LegList()
 
     return process
+
+
+def restore_leg_order(process):
+    """Put the legs of process, which an Amplitude has sorted, back in the
+    order of their numbers. This is a new list: a copy of process can share the
+    old one, and have it sorted again."""
+    legs = process['legs']
+    process['legs'] = type(legs)(sorted(legs, key=lambda leg: leg['number']))
+    # not the legs in the other order, if process has cached them
+    process['legs_with_decays'] = MG.LegList()
 
 
 def to_leg(fksleg):

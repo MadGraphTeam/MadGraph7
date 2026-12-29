@@ -1485,6 +1485,76 @@ class testFKSHelasObjects(unittest.TestCase):
                     [leg['id'] for leg in process.get_legs_with_decays()], legs[-1])
         self.assertTrue(any(row[2:] == [22, 22] for row in legs), legs)
 
+    def check_extra_counterterm_order(self, grouping, definitions, process):
+        """The extra counterterms of process, with nlo_flavor_grouping grouping.
+
+        The legs of an extra counterterm are those of the Born, in the same
+        order, with another mother at ij, for its matrix element, the FKS
+        configurations and the libraries of --me_exporter=mg7. Returns the pdgs
+        of the counterterms that an Amplitude would write in another order."""
+        from madmatrix.output import ProcessExporterMadMatrixNLOReal as exporter
+        interface = MGCmd.MasterCmd()
+        interface.options['nlo_flavor_grouping'] = grouping
+        interface.no_notification()
+        for line in ['set low_mem_multicore_nlo_generation False --no_save',
+                     'import model sm'] + definitions + ['generate ' + process]:
+            interface.exec_cmd(line, errorhandling=False)
+        helas = fks_helas.FKSHelasMultiProcess(interface._fks_multi_proc)
+        reordered = []
+        for me in helas.get_matrix_elements():
+            born = [leg['id'] for leg in
+                    me.born_me.get('processes')[0].get('legs')]
+            infos = me.get_fks_info_list()
+            for number, extra in enumerate(me.extra_cnt_me_list, 1):
+                extra_process = extra.get('processes')[0]
+                legs = extra_process.get('legs')
+                pdgs = [leg['id'] for leg in legs]
+                self.assertEqual([leg['number'] for leg in legs],
+                                 list(range(1, len(born) + 1)))
+                self.assertEqual([leg['id'] for leg in
+                                  extra_process.get_legs_with_decays()], pdgs)
+                used = [info['fks_info'] for info in infos
+                        if info['fks_info']['extra_cnt_index'] == number - 1]
+                self.assertTrue(used)
+                for info in used:
+                    changed = list(born)
+                    changed[info['ij'] - 1] = 22
+                    self.assertEqual(born[info['ij'] - 1], 21)
+                    self.assertEqual(pdgs, changed)
+                    self.assertEqual(info['underlying_born'], [born, changed])
+                rows = (extra.get_external_flavors(return_pdgs=True)[1]
+                        if grouping else [pdgs])
+                sectors = exporter._nlo_extra_sectors(me, number, rows, [])
+                self.assertEqual(len(sectors), len(used))
+                in_order = fks_common.to_fks_legs(legs, interface._curr_model)
+                in_order.sort()
+                if [leg['id'] for leg in in_order] != pdgs:
+                    reordered.append(pdgs)
+        return reordered
+
+    def test_extra_counterterm_leg_order(self):
+        """g u > u g g with a gluon from a photon: the counterterm g u > u a g
+        was written as g u > u g a, but ij is the first gluon of the Born.
+        The output stopped with --me_exporter=mg7."""
+        self.assertEqual(self.check_extra_counterterm_order(
+            False, [], 'g u > u g g QCD^2=6 QED^2=2 [real=QCD QED]'),
+            [[21, 2, 2, 22, 21]])
+
+    def test_grouped_extra_counterterm_leg_order(self):
+        """The same with flavour grouping, which stopped at the generation:
+        "Cannot map extra counterterm"."""
+        self.assertEqual(self.check_extra_counterterm_order(
+            True, ['define q = u c'],
+            'g q > q g g QCD^2=6 QED^2=2 [real=QCD QED]'),
+            [[21, 81, 81, 22, 21]])
+
+    def test_grouped_unused_extra_counterterm(self):
+        """q q~ > g g: the splittings of the two gluons are the same physical
+        sectors. The counterterm of the second one, q q~ > g a, is dropped."""
+        self.assertEqual(self.check_extra_counterterm_order(
+            True, ['define q = u c', 'define qx = u~ c~'],
+            'q qx > g g QED^2=4 QCD^2=4 [real=QCD]'), [])
+
     def test_grouped_qed_corrections_of_two_processes(self):
         """The loops of the first process register the vertices of physical
         flavours in the model. The FKS splittings of the second one mixed them
