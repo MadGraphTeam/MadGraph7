@@ -765,7 +765,12 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             'NLO_REAL_STRICT=1; \\',
             '\tdone',
             '',
-            'bridge: $(NLO_REAL_BRIDGE)',
+            '# The identity rule removes a bridge of another identity. The',
+            '# bridge is made by a second make, started after that rule: in',
+            '# one make -j the bridge timestamp is read while the rule still',
+            '# runs, and make then ends without error and without a bridge.',
+            'bridge: nlo_real_build_identity.h',
+            '\t@$(MAKE) -f nlo_real.mk $(NLO_REAL_BRIDGE)',
             '',
             *self._bridge_build_identity_rules(),
             '',
@@ -789,6 +794,12 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         # Both dispatchers check the active content. A previous per-option
         # stamp can still exist when toggling A -> B -> A; it cannot prove the
         # fixed-name bridge and process DSOs currently implement A.
+        # So a new identity removes the fixed-name bridge and every
+        # per-identity stamp before the header is replaced. A newer header
+        # alone is not enough: make 3.81 (/usr/bin/make on macOS) compares
+        # mtimes to the whole second, so a header rewritten in the second the
+        # bridge was linked looked up to date, and the bridge kept loading
+        # the library of the previous identity.
         definitions = [
             '#define MG7_NLO_REAL_FPTYPE "'+fptype+'"',
             '#define MG7_NLO_REAL_LIBTAG "'+libtag+'"',
@@ -797,7 +808,9 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         return ['.PHONY: nlo_real_identity_force',
                 'nlo_real_build_identity.h: nlo_real_identity_force',
                 "\t@printf '%s\\n' "+quoted+' > $@.new',
-                '\t@cmp -s $@.new $@ || mv $@.new $@; rm -f $@.new']
+                '\t@if cmp -s $@.new $@; then rm -f $@.new; else \\',
+                '\t  rm -f libnlo_real_bridge.so .nlo_real_*.stamp; '
+                'mv $@.new $@; fi']
 
     def _write_fortran_routing(self, manifest, process_path):
         """Route scalar Fortran real calls through the bridge with fallback."""
@@ -1362,7 +1375,12 @@ C     component result does not carry this native scalar side effect.
             'HRDCOD ?= 0',
             'NLO_REAL_LIBTAG ?= $(LIBTAG)',
             'NLO_REAL_DIRS := %s' % directories,
-            'NLO_REAL_STAMP := .nlo_real_$(NLO_REAL_BACKEND)_$(NLO_REAL_FPTYPE)$(NLO_REAL_LIBTAG)_cpp$(CPPBLAS).stamp',
+            '# The name carries every option of nlo_real_build_identity.h: make',
+            '# reads the stamp timestamp before the identity rule removes it, so',
+            '# only a stamp that did not exist is sure to be rebuilt.',
+            'NLO_REAL_STAMP := .nlo_real_$(NLO_REAL_BACKEND)_$(NLO_REAL_FPTYPE)$(NLO_REAL_LIBTAG)_cpp$(CPPBLAS)'
+            '$(if $(filter-out 0,$(HELINL)),_inl$(HELINL))'
+            '$(if $(filter-out 0,$(HRDCOD)),_hrd$(HRDCOD)).stamp',
             'NLO_REAL_INPUTS := nlo_real_offload.mk nlo_real.mk nlo_real_bridge.cc '
             'nlo_real_bridge.h nlo_real_bridge_config.h umami.h '
             '$(foreach directory,$(NLO_REAL_DIRS),$(wildcard ../$(directory)/*)) '
