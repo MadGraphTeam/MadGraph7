@@ -123,6 +123,16 @@ namespace
       munmap( _control, _size );
     }
 
+    // whether there is no process any more: one that exits after being idle stays a
+    // zombie until this or stop()
+    bool finished()
+    {
+      if( _pid > 0 && waitpid( _pid, nullptr, WNOHANG ) == 0 ) return false;
+      _socket.close();
+      _pid = -1;
+      return true;
+    }
+
   protected:
     // `title` names the code in the messages; the executable and the log are in the
     // directory
@@ -197,7 +207,13 @@ namespace
     void launch( std::vector<std::string> arguments )
     {
       int sockets[2];
-      if( socketpair( AF_UNIX, SOCK_STREAM, 0, sockets ) != 0 ) throw std::runtime_error( "cannot create a socket" );
+      int type = SOCK_STREAM;
+#ifdef SOCK_CLOEXEC
+      // a worker that another thread starts meanwhile must not inherit them: this one
+      // would not see its socket close, and stop() would wait for both
+      type |= SOCK_CLOEXEC;
+#endif
+      if( socketpair( AF_UNIX, type, 0, sockets ) != 0 ) throw std::runtime_error( "cannot create a socket" );
       Descriptor remote;
       _socket = Descriptor( sockets[0] );
       remote = Descriptor( sockets[1] );

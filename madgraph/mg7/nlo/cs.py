@@ -676,7 +676,9 @@ class CSBornIntegrand(CSGeneratorIntegrand):
         return matrix_element_calls(self.provider, getattr(self, "_libraries", None))
 
     def close(self):
-        self.provider.close()
+        from madgraph.mg7.nlo.libraries import close_matrix_elements
+
+        close_matrix_elements(self.provider, getattr(self, "_libraries", None))
 
 
 class CSDipole:

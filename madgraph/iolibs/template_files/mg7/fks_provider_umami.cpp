@@ -435,6 +435,8 @@ private:
     std::set<std::pair<int, int>> _warm;
 };
 
+void collect_exited_workers();
+
 // The workers of a process
 class Pool {
 public:
@@ -459,8 +461,32 @@ public:
             worker = std::make_unique<ProviderWorker>(process);
         }
         function(*worker);
+        {
+            std::lock_guard<std::mutex> lock(_mutex);
+            _idle.push_back(std::move(worker));
+        }
+        collect_exited_workers();
+    }
+
+    // end the idle workers
+    void end_idle() {
+        std::vector<std::unique_ptr<ProviderWorker>> ended;
         std::lock_guard<std::mutex> lock(_mutex);
-        _idle.push_back(std::move(worker));
+        // they are destroyed after the lock, since that waits for the processes
+        ended.swap(_idle);
+    }
+
+    // drop the idle workers whose process has exited
+    void collect_exited() {
+        std::lock_guard<std::mutex> lock(_mutex);
+        _idle.erase(
+            std::remove_if(
+                _idle.begin(),
+                _idle.end(),
+                [](const auto& worker) { return worker->finished(); }
+            ),
+            _idle.end()
+        );
     }
 
     Process process;
@@ -469,6 +495,48 @@ private:
     std::mutex _mutex;
     std::vector<std::unique_ptr<ProviderWorker>> _idle;
 };
+
+// The pools of the library, by the key of find_pool
+struct Pools {
+    std::mutex mutex;
+    std::map<std::string, std::weak_ptr<Pool>> pools;
+};
+
+Pools& all_pools() {
+    static Pools instance;
+    return instance;
+}
+
+std::vector<std::shared_ptr<Pool>> open_pools() {
+    std::vector<std::shared_ptr<Pool>> result;
+    Pools& all = all_pools();
+    std::lock_guard<std::mutex> lock(all.mutex);
+    for (const auto& [key, pool] : all.pools) {
+        if (auto shared = pool.lock()) {
+            result.push_back(std::move(shared));
+        }
+    }
+    return result;
+}
+
+// Every ten seconds at most, collect the processes that have exited after being idle.
+// They are zombies until then, so this includes the directories that are not called any
+// more.
+void collect_exited_workers() {
+    static std::mutex mutex;
+    static std::chrono::steady_clock::time_point next;
+    {
+        std::unique_lock<std::mutex> lock(mutex, std::try_to_lock);
+        const auto now = std::chrono::steady_clock::now();
+        if (!lock || now < next) {
+            return;
+        }
+        next = now + std::chrono::seconds(10);
+    }
+    for (const auto& pool : open_pools()) {
+        pool->collect_exited();
+    }
+}
 
 // The pool of a directory for a param_card, with the instances that use it
 std::shared_ptr<Pool>
@@ -480,13 +548,12 @@ find_pool(const std::string& directory, const std::string& card_path) {
     stat((directory + "/fks_provider").c_str(), &info);
     const std::string key = directory + '\n' + std::to_string(info.st_ino) + '\n' +
         std::to_string(info.st_mtime) + '\n' + tables + '\n' + card;
-    static std::mutex mutex;
-    static std::map<std::string, std::weak_ptr<Pool>> pools;
-    std::lock_guard<std::mutex> lock(mutex);
-    std::shared_ptr<Pool> pool = pools[key].lock();
+    Pools& all = all_pools();
+    std::lock_guard<std::mutex> lock(all.mutex);
+    std::shared_ptr<Pool> pool = all.pools[key].lock();
     if (!pool) {
         pool = std::make_shared<Pool>(directory, tables, card);
-        pools[key] = pool;
+        all.pools[key] = pool;
     }
     return pool;
 }
@@ -1323,5 +1390,15 @@ void fks_provider_statistics(const char* directory, double* values) {
         values = std::copy(std::begin(calls), std::end(calls), values);
     }
     std::copy(std::begin(all.loop_status), std::end(all.loop_status), values);
+}
+
+// End the worker processes of a P* directory that are not in use. A later call starts
+// others, which give the same values.
+void fks_provider_end_workers(const char* directory) {
+    for (const auto& pool : open_pools()) {
+        if (pool->process.directory == directory) {
+            pool->end_idle();
+        }
+    }
 }
 }

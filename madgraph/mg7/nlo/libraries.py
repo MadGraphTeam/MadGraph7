@@ -248,6 +248,15 @@ class ProviderLibraries:
         result["virtual"]["status"] = dict(zip(LOOP_STATUS, (int(n) for n in status)))
         return result
 
+    def close(self):
+        """Ends the worker processes of the libraries, which otherwise stay
+        until the context is gone or until they have been idle for some minutes.
+        The libraries remain usable, a call starts other processes."""
+        if self._functions is not None:
+            self._functions.fks_provider_end_workers(
+                os.fsencode(self.provider.directory)
+            )
+
     def _linked_borns(self, configuration):
         """The linked Borns of a configuration (from 0) as (m, n, pair), the
         legs of its real process and the index of the pair of coloured Born
@@ -379,6 +388,14 @@ def matrix_element_calls(provider, libraries):
     """The calls of the matrix elements of a provider and of its libraries, None
     before they are made."""
     return provider.statistics if libraries is None else libraries.statistics()
+
+
+def close_matrix_elements(provider, libraries):
+    """Ends the processes of a provider and of its libraries, None before they
+    are made."""
+    if libraries is not None:
+        libraries.close()
+    provider.close()
 
 
 def mother_leg(configuration):
