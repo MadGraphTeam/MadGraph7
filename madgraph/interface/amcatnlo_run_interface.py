@@ -20,8 +20,10 @@ from __future__ import division
 from __future__ import absolute_import
 import atexit
 import collections
+import filecmp
 import glob
 import hashlib
+import json
 import logging
 import math
 import optparse
@@ -5753,6 +5755,9 @@ RESTART = %(mint_mode)s
             input_files.append(args[0])
             input_files.extend(sorted(glob.glob(pjoin(self.me_dir, 'lib',
                                                       'libmc_born_support.*'))))
+            # linked by the executables of an mg7 output (no real ME is
+            # evaluated here: no MadMatrix library is needed)
+            input_files.extend(self.real_bridge_files(pjoin(cwd, os.path.pardir)))
             # Cluster paths are relative to cwd; truncate stale outputs.
             rwgt_files = ['%s.rwgt' % os.path.basename(args[0]),
                           'reweight_xsec_events.output',
@@ -5930,10 +5935,16 @@ RESTART = %(mint_mode)s
         else:
             raise aMCatNLOError('not valid arguments: %s' %(', '.join(args)))
 
+        input_files.extend(path for path in
+                           self.madmatrix_job_files(cwd, pjoin(cwd, current))
+                           if path not in input_files)
+
         #Find the correct PDF input file
         pdfinput = self.get_pdf_input_filename()
         if pdfinput.strip() and os.path.exists(pdfinput):
             input_files.append(pdfinput)            
+        if self.cluster.transfers_files():
+            self.check_file_names(input_files)
         return input_files, output_files, required_output,  args
 
     def set_pdf_environment(self):
@@ -5964,6 +5975,100 @@ RESTART = %(mint_mode)s
                  if p and p != epdfdatadir]
         os.environ['LHAPDF_DATA_PATH'] = ':'.join([epdfdatadir] + paths)
         return epdfdatadir
+
+    @staticmethod
+    def check_file_names(input_files):
+        """Stop if two input files of a job have the same name: they go to the
+        same directory on the node, where the second replaces the first."""
+        known = {}
+        for path in input_files:
+            other = known.setdefault(os.path.basename(path), path)
+            if other != path and not (os.path.isfile(other) and os.path.isfile(path)
+                                      and filecmp.cmp(other, path, shallow=False)):
+                raise aMCatNLOError('The jobs need two different files with the '
+                    'same name in their directory on the node: %s and %s. '
+                    'Rename one of them.' % (other, path))
+
+    @staticmethod
+    def real_bridge_files(p_dir):
+        """The bridge to the MadMatrix real matrix elements, in the P directory
+        p_dir of an --me_exporter=mg7 output ([] for a Fortran output). Every
+        executable of p_dir is linked to it, whatever nlo_real_backend is, and
+        finds it next to itself."""
+        return sorted(glob.glob(pjoin(p_dir, 'libnlo_real_bridge.*')))
+
+    @staticmethod
+    def madmatrix_libraries(p_dir):
+        """The MadMatrix libraries that the executables of the P directory p_dir
+        load at run time, as a list of (model, process id, backend). [] if the
+        real matrix elements are the Fortran ones. A matrix element that the
+        backend does not support is left out: it is always the Fortran one."""
+        try:
+            with open(pjoin(p_dir, 'nlo_real_backend.inc')) as stream:
+                # the backend compiled in: with --nocompile, the run card can
+                # have another one
+                backend = re.search(r'default_backend\s*=\s*"([^"]+)"',
+                                    stream.read()).group(1)
+            with open(pjoin(p_dir, 'nlo_real_manifest.json')) as stream:
+                manifest = json.load(stream)
+        except FileNotFoundError:
+            return []
+        if backend == 'fortran':
+            return []
+        # simd, simd_128, ... are one capability
+        capability = backend if backend in ('scalar', 'cuda', 'hip') else 'simd'
+        return [(manifest['library_model'], real['library_process_id'], backend)
+                for real in manifest['real_matrix_elements']
+                if real.get('backend_capabilities', {}).get(capability, True)]
+
+    def madmatrix_job_files(self, p_dir, channel_dir):
+        """The input files of a job of the P directory p_dir which are specific to
+        --me_exporter=mg7: the bridge, the MadMatrix libraries that it loads and
+        the param card that they read. In its directory on the node, the job
+        finds them next to ajob<i>, which sets the two variables below to them.
+
+        MG7_NLO_REAL_LIBRARY_DIR and MG7_NLO_REAL_PARAM_CARD, if the user set
+        them, say which files to take (relative to channel_dir, the working
+        directory of the executable).
+
+        If the job runs in a directory of its own, stop when one of the files is
+        missing: the job would use the Fortran matrix elements instead."""
+        def location(variable, default):
+            value = os.environ.get(variable, 'auto').strip()
+            if value in ('', 'auto'):
+                return default
+            return os.path.normpath(pjoin(channel_dir, value))
+
+        job_files = self.real_bridge_files(p_dir)
+        libraries = self.madmatrix_libraries(p_dir)
+        if not libraries:
+            # tells ajob<i> that no library is missing
+            manifest = pjoin(p_dir, 'nlo_real_manifest.json')
+            if job_files and os.path.exists(manifest):
+                job_files.append(manifest)
+            return job_files
+        library_dir = location('MG7_NLO_REAL_LIBRARY_DIR', pjoin(self.me_dir, 'lib'))
+        paths, missing = set(), set()
+        for model, process_id, backend in libraries:
+            # its name has a tag and the precision too (library_path in
+            # nlo_real_bridge.cc); it is linked to the common library
+            for name in ('_%s_%s' % (model, process_id), '_common*_%s' % model):
+                pattern = pjoin(library_dir, 'libmadmatrix*%s_%s_*' % (name, backend))
+                found = glob.glob(pattern)
+                paths.update(found)
+                if not found:
+                    missing.add(pattern)
+        card = location('MG7_NLO_REAL_PARAM_CARD',
+                        pjoin(self.me_dir, 'Cards', 'param_card.dat'))
+        if not os.path.exists(card):
+            missing.add(card)
+        if missing and self.cluster.transfers_files():
+            raise aMCatNLOError('Files of the MadMatrix real matrix elements, '
+                'needed by the jobs of %s, are missing: %s' %
+                (os.path.basename(p_dir), ', '.join(sorted(missing))))
+        job_files.extend(sorted(paths))
+        job_files.append(card)
+        return job_files
 
     def link_and_copy_epdf(self, pdlabel, lhaid, libdir):
         """links and copies the libraries/PDFs from ePDF/eMELA

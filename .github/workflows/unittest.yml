@@ -71,6 +71,12 @@ jobs:
             cd $GITHUB_WORKSPACE
             ./tests/test_manager.py -t0 TestNLORealOffloadContract
 
+      - name: "MadMatrix: constant model parameters that are written"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py -t0 TestIndependentParameters
+
       - name: "NLO MC per-lane state"
         if: ${{ !cancelled() }}
         run: |
@@ -1049,13 +1055,13 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py AmplicolExportTest BackendLineSplitTest LaunchCopiesOnlyRunTimeSetsTest NoCrossingAliasTest TestGenerateInfoWithoutModel TestLowMemModeOfAddProcess TestMergeProcCharacteristics test_amcatnlo_shower test_amcatnlo_split_grids test_copy_lep_densities test_dollar_massless_is_refused test_energy_shortcut_with_unit test_invalid_set_is_an_error_in_scripted_runs test_invalid_set_warns_interactively test_mg7_cluster_enable_adds_the_cluster_sections test_mg7_update_option_group test_no_diagrams_are_generated test_polarised_propagator_gauges test_qed_ps_option test_rejected_param_value_changes_nothing test_reweight_beampol test_reweight_nlo_weights test_set_emela test_set_with_energy_unit test_unsupported_options_are_refused test_zerowidth_external_poles -e test_mg7_launch -t0
+            ./tests/test_manager.py AmplicolExportTest BackendLineSplitTest LaunchCopiesOnlyRunTimeSetsTest NoCrossingAliasTest TestGenerateInfoWithoutModel TestLowMemModeOfAddProcess TestMergeProcCharacteristics test_amcatnlo_shower test_amcatnlo_split_grids test_copy_lep_densities test_dollar_massless_is_refused test_energy_shortcut_with_unit test_invalid_set_is_an_error_in_scripted_runs test_invalid_set_warns_interactively test_mg7_cluster_enable_adds_the_cluster_sections test_mg7_update_option_group test_nlo_job_directory test_no_diagrams_are_generated test_polarised_propagator_gauges test_qed_ps_option test_rejected_param_value_changes_nothing test_reweight_beampol test_reweight_nlo_weights test_set_emela test_set_with_energy_unit test_unsupported_options_are_refused test_zerowidth_external_poles -e test_mg7_launch -t0
 
       - name: "unittest_iolibs_uncovered_2"
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py ComplexMassCustomPropagatorTest DressedLeptonBeamTest FDPropagatorComplexMassTest HelstateDataPolarizationTest MG7LeptonDensityShippingTest MG7MergedChannelsTest RunningModelLibraryTest TestZeroWidthPdgs test_add_process_nlo_gen test_add_process_other_orders_nlo_gen test_born_finiteness test_crossed_get_all_inter_takes_nhel_in_caller_order test_crossing_table test_ewsudakov_added_process_nlo_gen test_fks_standalone_info_page test_loop_filter_of_added_process_nlo_gen test_low_mem_failed_generation_keeps_the_output test_low_mem_output_twice test_madanalysis5_card_processes test_madevent_csym_self_pair_latch_is_per_subprocess test_matchbox_drivers_use_the_matrix_element_prefix test_matrix_template_provides_reports_the_missing_entry_points test_mg7_gridpack_card test_mg7_merge_gridpacks test_model_function_precision test_nlo_mixed_expansion_false_gen test_output_after_add_process_nlo_gen test_polarised_default_frame_is_the_massive_final_state test_reals_of_each_definition_nlo_gen test_splitorders_template_carries_the_standalone_api test_splitting_types_nlo_gen FlavorMixingTablesTest test_me_frame_boosts test_overweight_limit  -t0
+            ./tests/test_manager.py ComplexMassCustomPropagatorTest TestCrossxHTML DressedLeptonBeamTest FDPropagatorComplexMassTest HelstateDataPolarizationTest MG7LeptonDensityShippingTest MG7MergedChannelsTest RunningModelLibraryTest TestZeroWidthPdgs test_add_process_nlo_gen test_add_process_other_orders_nlo_gen test_born_finiteness test_crossed_get_all_inter_takes_nhel_in_caller_order test_crossing_table test_ewsudakov_added_process_nlo_gen test_fks_standalone_info_page test_loop_filter_of_added_process_nlo_gen test_low_mem_failed_generation_keeps_the_output test_low_mem_output_twice test_madanalysis5_card_processes test_madevent_csym_self_pair_latch_is_per_subprocess test_matchbox_drivers_use_the_matrix_element_prefix test_matrix_template_provides_reports_the_missing_entry_points test_mg7_gridpack_card test_mg7_merge_gridpacks test_model_function_precision test_nlo_mixed_expansion_false_gen test_output_after_add_process_nlo_gen test_polarised_default_frame_is_the_massive_final_state test_reals_of_each_definition_nlo_gen test_splitorders_template_carries_the_standalone_api test_splitting_types_nlo_gen FlavorMixingTablesTest test_me_frame_boosts test_overweight_limit  -t0
 
       - name: "unittest_loop_uncovered"
         if: ${{ !cancelled() }}

@@ -109,8 +109,9 @@ namespace madmatrix
     // setParameterByName). NB: dependent (aS-dependent) parameters and
     // couplings are not stored here at all in this backend (they are
     // recomputed fresh every event batch by computeDependentCouplings()), so
-    // they cannot be retrieved by name; only independent ones can. Returns
-    // false if "name" is unknown.
+    // they cannot be retrieved by name; only independent ones can. The
+    // param card parameters are always there, a parameter derived from them
+    // only if the process needs it. Returns false if "name" is unknown.
     bool getParameterByName( std::string name, double* real, double* imag );
     // Drop all overrides previously set via setParameterByName(), so that the
     // next setIndependentParameters(slha) call starts from a clean slate (e.g.
