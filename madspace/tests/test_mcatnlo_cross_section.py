@@ -33,7 +33,7 @@ import tempfile
 
 import numpy as np
 import pytest
-from fks_testing import FKS_OUTPUTS, fks_output
+from fks_testing import FKS_OUTPUTS, assert_weighted_virtual, fks_output
 
 import madspace as ms
 
@@ -247,8 +247,16 @@ def test_first_iteration(name):
                 )
                 np.testing.assert_array_equal(out["weight"], expected["abs_weight"])
                 np.testing.assert_array_equal(out["signed_weight"], expected["weight"])
-                for key in ("virtual_residual", "virtual", "born", "evaluated"):
+                for key in ("virtual_residual", "evaluated"):
                     np.testing.assert_array_equal(out[key], expected[key])
+                assert_weighted_virtual(out, expected)
+                # the virtual has g_s^2 more than the Born
+                evaluated = out["evaluated"] != 0
+                g_s_squared = out["virtual_residual"][evaluated] / out["virtual"][
+                    evaluated
+                ].sum(1)
+                assert evaluated.any()
+                assert g_s_squared.min() > 0.5 and g_s_squared.max() < 5
                 assert np.all(out["weight"] >= np.abs(out["signed_weight"]))
     finally:
         run.close()

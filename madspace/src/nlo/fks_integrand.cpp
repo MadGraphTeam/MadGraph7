@@ -1239,9 +1239,11 @@ NamedVector<Value> FKSIntegrand::build_common_part(
             result.push_back(name, weighted(name));
         }
     }
-    for (std::string name : {"virtual", "born", "evaluated"}) {
-        result.push_back(name, out.at(name));
-    }
+    auto [virtual_value, born] =
+        weighted_virtual(fb, out.at("virtual"), out.at("born"), weighted("lo_weight"));
+    result.push_back("virtual", virtual_value);
+    result.push_back("born", born);
+    result.push_back("evaluated", out.at("evaluated"));
     result.push_back("configuration_weight", args.at("configuration_weight"));
     for (auto& [momenta, weight] : histogram_kinematics) {
         result.push_back(momenta, out.at(momenta));

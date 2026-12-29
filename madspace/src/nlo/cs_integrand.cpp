@@ -1518,9 +1518,12 @@ NamedVector<Value> CSIntegrand::build_common_part(
     if (_nbody) {
         result.push_back("lo_weight", weighted(out.at("lo_weight")));
         result.push_back("virtual_residual", weighted(out.at("virtual_residual")));
-        for (std::string name : {"virtual", "born", "evaluated"}) {
-            result.push_back(name, out.at(name));
-        }
+        auto [virtual_value, born] = weighted_virtual(
+            fb, out.at("virtual"), out.at("born"), weighted(out.at("lo_weight"))
+        );
+        result.push_back("virtual", virtual_value);
+        result.push_back("born", born);
+        result.push_back("evaluated", out.at("evaluated"));
     } else {
         result.push_back("real_weight", weighted(out.at("real_weight")));
         result.push_back("dipole_weights", weighted(out.at("dipole_weights")));

@@ -23,7 +23,7 @@ import tempfile
 
 import numpy as np
 import pytest
-from fks_testing import fks_output
+from fks_testing import assert_weighted_virtual, fks_output
 from madgraph.mg7.nlo.fks import FKSRun
 from nlo_reference import DiscreteChoice, VirtualTrick
 from test_fks_cross_section import reference
@@ -110,8 +110,9 @@ def test_first_iteration(name):
                 np.testing.assert_array_equal(out["weight"], expected["cross_section"])
                 for key in ("lo_weight", "virtual_residual", "event_weight"):
                     np.testing.assert_array_equal(out[key], expected[key])
-                for key in ("virtual", "born", "evaluated", "momenta", "born_momenta"):
+                for key in ("evaluated", "momenta", "born_momenta"):
                     np.testing.assert_array_equal(out[key], expected[key])
+                assert_weighted_virtual(out, expected)
 
 
 def test_adaptation():

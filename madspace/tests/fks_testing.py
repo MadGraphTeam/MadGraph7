@@ -421,3 +421,19 @@ def replace_user_scale(monkeypatch, scale):
         "reference_scales",
         lambda self, momenta, valid=None: scale(momenta, valid),
     )
+
+
+def assert_weighted_virtual(out, expected):
+    """The virtual and the Born that the virtual trick averages are those of
+    the channel integrand times the LO weight over the sum of the Born orders,
+    zero without a Born, so that the Born orders sum up to the LO weight."""
+    born = expected["born"].sum(1)
+    weight = np.divide(
+        expected["lo_weight"], born, out=np.zeros_like(born), where=born != 0
+    )
+    assert (weight != 0).any()
+    for key in ("virtual", "born"):
+        np.testing.assert_allclose(
+            out[key], expected[key] * weight[:, None], rtol=1e-13, atol=0
+        )
+    np.testing.assert_allclose(out["born"].sum(1), expected["lo_weight"], rtol=1e-12)

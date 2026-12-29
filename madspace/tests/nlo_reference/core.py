@@ -46,8 +46,8 @@ class DiscreteChoice:
 class VirtualTrick:
     """The virtual on a fraction of the points of a channel (the virtual
     trick of MadFKS): where it is evaluated (V - r B) / f, plus r B
-    everywhere, with r the average of V / B per NLO order and B the sum of
-    the Born orders."""
+    everywhere, with r the average of V / B per NLO order over all iterations
+    so far and B the sum of the Born orders."""
 
     def __init__(self, orders, fraction, min_fraction):
         self.ratios = np.zeros(orders)
@@ -70,8 +70,6 @@ class VirtualTrick:
     def adapt(self, error_virtual, error_total):
         if self.born_sum != 0:
             self.ratios = self.virtual_sums / self.born_sum
-        self.virtual_sums[:] = 0.0
-        self.born_sum = 0.0
         if error_total > 0:
             factor = max(min(2.0 * error_virtual / error_total, 2.0), 0.25)
             self.fraction = max(min(self.fraction * factor, 1.0), self.min_fraction)

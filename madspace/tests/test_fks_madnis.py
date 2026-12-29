@@ -151,8 +151,8 @@ def test_training_refusals():
 
 def test_state_continues():
     """A new state of a channel starts from the globals an earlier state left,
-    and a state with a DiscreteFlow keeps the probabilities of the
-    configurations."""
+    with the points of its ratios, and a state with a DiscreteFlow keeps the
+    probabilities of the configurations."""
     with fks_setup("pp_ttx") as run:
         context = run.context
         integrand = run.integrands[0]
@@ -175,9 +175,17 @@ def test_state_continues():
                 adapt,
             )
 
+        def ratio_sums(values):
+            out = outputs_by_name(generator, values)
+            evaluated = out["evaluated"] != 0
+            return out["virtual"][evaluated].sum(0), out["born"][evaluated].sum()
+
         first = state()
-        first.add(runtime(BATCH))
+        values = runtime(BATCH)
+        first.add(values)
         first.end_iteration([context])
+        virtual, born = ratio_sums(values)
+        np.testing.assert_allclose(first.virtual_ratios(), virtual / born, rtol=1e-12)
         probabilities = np.array(first.configuration_probabilities())
         ratios = np.array(first.virtual_ratios())
         assert not np.allclose(probabilities, 1.0 / count)
@@ -197,7 +205,8 @@ def test_state_continues():
         )
         # with a DiscreteFlow the probabilities stay, the virtual trick adapts
         fixed = state(adapt=False)
-        fixed.add(runtime(BATCH))
+        values = runtime(BATCH)
+        fixed.add(values)
         fixed.end_iteration([context])
         np.testing.assert_array_equal(
             fixed.configuration_probabilities(), probabilities
@@ -205,6 +214,13 @@ def test_state_continues():
         written = np.from_dlpack(context.get_global(generator.probability_name()))
         np.testing.assert_array_equal(written.reshape(-1), probabilities)
         assert not np.array_equal(fixed.virtual_ratios(), ratios)
+        # its ratios have the points of both states
+        more_virtual, more_born = ratio_sums(values)
+        np.testing.assert_allclose(
+            fixed.virtual_ratios(),
+            (virtual + more_virtual) / (born + more_born),
+            rtol=1e-12,
+        )
 
 
 @pytest.mark.parametrize(

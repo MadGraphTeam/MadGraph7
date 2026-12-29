@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <stdexcept>
 
 using namespace madspace;
@@ -137,4 +138,23 @@ std::pair<ValueVec, ValueVec> madspace::virtual_trick(
         used.push_back(fb.add(approximation, residual));
     }
     return {used, approximations};
+}
+
+std::pair<Value, Value> madspace::weighted_virtual(
+    FunctionBuilder& fb, Value virtual_value, Value born, Value lo_weight
+) {
+    Value born_sum = fb.reduce_sum(born);
+    Value tiny =
+        fb.full({std::numeric_limits<double>::min(), fb.batch_size({lo_weight})});
+    // lo_weight / born_sum, zero where the Born is
+    Value weight =
+        fb.div(fb.mul(lo_weight, born_sum), fb.add(fb.square(born_sum), tiny));
+    auto times_weight = [&](Value value) {
+        ValueVec columns;
+        for (Value column : fb.unstack(value)) {
+            columns.push_back(fb.mul(column, weight));
+        }
+        return fb.stack(columns);
+    };
+    return {times_weight(virtual_value), times_weight(born)};
 }

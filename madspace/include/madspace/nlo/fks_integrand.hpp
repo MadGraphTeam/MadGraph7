@@ -308,7 +308,8 @@ private:
  *   `scale_variations`, `pdf_variations` and `ew_sudakov_weights` – those of
  *   @ref FKSChannelIntegrand.
  * - `virtual`, `born`, `evaluated`, `configuration_weight` – those of
- *   @ref FKSChannelIntegrand, the last the inverse probability of the
+ *   @ref FKSChannelIntegrand, the first two with the weight of the Born (see
+ *   @ref weighted_virtual), the last the inverse probability of the
  *   configuration.
  * - `momenta`, `event_weight`, `soft_momenta`, `soft_weight`,
  *   `collinear_momenta`, `collinear_weight`, `soft_collinear_momenta`,

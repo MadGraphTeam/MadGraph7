@@ -173,6 +173,8 @@ namespace madspace {
  *   the event (see @ref MCatNLODelta), zero without.
  * - `delta_status` – `int`, shape `(batch, k)` – the status of
  *   @ref MCatNLODelta of each configuration, zero without MC@NLO-Delta.
+ * - `lo_weight` – `float`, shape `(batch,)` – the Born alone, part of the
+ *   weight.
  * - `virtual_residual` – `float`, shape `(batch,)` – the part of the weight
  *   from the evaluated virtual (see @ref FKSChannelIntegrand).
  * - `virtual` – `float`, shape `(batch, o)` – the virtual where it is
@@ -419,8 +421,8 @@ private:
  *   @ref MCatNLOChannelIntegrand.
  * - `virtual` – `float`, shape `(batch, o)`, `born` – `float`, shape
  *   `(batch, b)` and `evaluated` – `float`, shape `(batch,)` – without
- *   events: those of @ref MCatNLOChannelIntegrand, for the virtual trick,
- *   unweighted.
+ *   events: those of @ref MCatNLOChannelIntegrand, for the virtual trick, the
+ *   first two with the weight of the Born (see @ref weighted_virtual).
  * - `momenta` – `float`, shape `(batch, n + 1, 4)`, `x1`, `fact_scale1`,
  *   `x2`, `fact_scale2`, `ren_scale`, `alpha_qcd`, `shower_scale` – `float`,
  *   shape `(batch,)`, `color_index`, `helicity_index` (0), `diagram_index`

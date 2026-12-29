@@ -24,15 +24,19 @@ namespace madspace {
  *   n-body part @f$w_n p_k@f$ kept them where they were);
  * - with the output `virtual`, the virtual trick takes @f$r_o@f$ as the sum of
  *   the virtual of NLO order @f$o@f$ over the sum of the Born orders where the
- *   virtual is evaluated, and multiplies its fraction @f$f@f$ by
+ *   virtual is evaluated, both with the weight of the Born (see @ref
+ *   weighted_virtual), in all iterations so far (the few points of a single
+ *   late one leave a noisy ratio, whose residuals raise the sum of the absolute
+ *   values of the events of MC@NLO), and multiplies its fraction @f$f@f$ by
  *   @f$2 \sigma_V / \sigma@f$ clamped to @f$[1/4, 2]@f$, @f$f@f$ in
  *   @f$[f_\text{min}, 1]@f$, with @f$\sigma_V@f$ and @f$\sigma@f$ the errors of
  *   the virtual residual and of the cross section in the iteration.
  *
  * The state starts from the probabilities, ratios and fraction in the globals
- * of the first context at its first iteration, so that it continues the
- * adaptation of an earlier state of the channel. Without the outputs of a
- * part, the state has neither that part nor its globals.
+ * of the first context at its first iteration, with the sums of the ratios in
+ * the global @ref ratio_sums_name, so that it continues the adaptation of an
+ * earlier state of the channel. Without the outputs of a part, the state has
+ * neither that part nor its globals.
  *
  * The results are the sums of those of the weight, the LO part of the cross
  * section, its virtual residual, the scale and PDF variations, the modes of
@@ -85,10 +89,11 @@ public:
     void reset() override;
     /// The outputs of the integrand the state takes.
     const NamedVector<Type>& event_types() const { return _event_types; }
-    /// Write the globals of the state into @p context.
+    /// Write the globals of the state into @p context, which defines that of
+    /// the sums of the ratios if it is not there.
     void write_globals(ContextPtr context) const;
-    /// Take the probabilities, ratios and fraction from the globals of
-    /// @p context.
+    /// Take the probabilities, ratios with their sums and fraction from the
+    /// globals of @p context.
     void read_globals(ContextPtr context);
     /// Number of points of the kept iterations.
     std::size_t count() const { return _count; }
@@ -106,6 +111,9 @@ public:
     double virtual_fraction() const { return _fraction; }
     /// The ratios of the virtual trick, per NLO order, none without it.
     const std::vector<double>& virtual_ratios() const { return _ratios; }
+    /// Global of the sums of the ratios over the iterations so far, the
+    /// virtual per NLO order and the Born.
+    std::string ratio_sums_name() const { return _ratio_name + "_sums"; }
     /// The probabilities of the FKS configurations, none without the choice.
     const std::vector<double>& configuration_probabilities() const {
         return _probabilities;
@@ -121,6 +129,9 @@ private:
     // whether the state has taken the globals of the contexts
     bool _started = false;
     std::vector<double> _ratios, _probabilities;
+    // the sums of the ratios over the iterations, the virtual per NLO order and
+    // the Born, which reset keeps
+    std::vector<double> _ratio_sums;
     // the outputs per point summed for the results, (index, width)
     std::vector<std::pair<std::size_t, std::size_t>> _value_fields;
     // the field of the virtual residual among those of the sums

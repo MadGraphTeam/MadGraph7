@@ -84,6 +84,7 @@ NLOIterationState::NLOIterationState(
         _born = index_map.at("born");
         _evaluated = index_map.at("evaluated");
         _ratios.assign(event_types.at("virtual").shape.at(0), 0.);
+        _ratio_sums.assign(_ratios.size() + 1, 0.);
     }
     if (_has_choice) {
         _configuration_weight = index_map.at("configuration_weight");
@@ -197,9 +198,13 @@ void NLOIterationState::end_iteration(const std::vector<ContextPtr>& contexts) {
                 std::max(_residual_square_sum / n - residual_mean * residual_mean, 0.);
             double error_total = std::sqrt(variance / n);
             double error_virtual = std::sqrt(residual_variance / n);
-            if (_born_sum != 0.) {
+            for (std::size_t o = 0; o < _ratios.size(); ++o) {
+                _ratio_sums[o] += _virtual_sums[o];
+            }
+            _ratio_sums.back() += _born_sum;
+            if (_ratio_sums.back() != 0.) {
                 for (std::size_t o = 0; o < _ratios.size(); ++o) {
-                    _ratios[o] = _virtual_sums[o] / _born_sum;
+                    _ratios[o] = _ratio_sums[o] / _ratio_sums.back();
                 }
             }
             if (error_total > 0.) {
@@ -260,6 +265,14 @@ void NLOIterationState::write_globals(ContextPtr context) const {
     }
     if (_has_virtual) {
         write(_ratio_name, _ratios);
+        if (!context->global_exists(ratio_sums_name())) {
+            context->define_global(
+                ratio_sums_name(),
+                DataType::dt_float64,
+                {static_cast<int>(_ratio_sums.size())}
+            );
+        }
+        write(ratio_sums_name(), _ratio_sums);
         auto global = context->global(_fraction_name);
         Tensor tensor(DataType::dt_float64, global.shape());
         tensor.view<double, 1>()[0] = _fraction;
@@ -280,6 +293,9 @@ void NLOIterationState::read_globals(ContextPtr context) {
     }
     if (_has_virtual) {
         read(_ratio_name, _ratios);
+        if (context->global_exists(ratio_sums_name())) {
+            read(ratio_sums_name(), _ratio_sums);
+        }
         Tensor tensor = context->global(_fraction_name).cpu();
         _fraction = tensor.view<double, 1>()[0];
     }

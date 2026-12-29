@@ -101,4 +101,22 @@ std::pair<ValueVec, ValueVec> virtual_trick(
     Value evaluated
 );
 
+/**
+ * The virtual and the Born of a point for the averages @f$r_o@f$ of the
+ * virtual trick, times the weight of the Born of the point: with them
+ * @f$r_o@f$ is the average of @f$V_o / B@f$ over the LO cross section, as in
+ * MINT of MadFKS, whatever the grid the points are drawn from. The bare matrix
+ * elements would give an average over the density of the points, which changes
+ * with the grid and is far from the ratio of least residuals on a flat one.
+ *
+ * @param fb          The function builder.
+ * @param virtual_value The virtual, shape `(batch, o)`.
+ * @param born        The Born orders, shape `(batch, b)`.
+ * @param lo_weight   The LO part of the weight of the point, shape `(batch,)`.
+ * @return @f$w V_o@f$ and @f$w B_b@f$ with @f$w@f$ the LO weight over the sum
+ *         of the Born orders, zero without a Born.
+ */
+std::pair<Value, Value>
+weighted_virtual(FunctionBuilder& fb, Value virtual_value, Value born, Value lo_weight);
+
 } // namespace madspace

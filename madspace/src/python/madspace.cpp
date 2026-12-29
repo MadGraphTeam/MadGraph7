@@ -5403,6 +5403,11 @@ PYBIND11_MODULE(_madspace_py, m) {
             pydoc::doc("NLOIterationState::virtual_ratios")
         )
         .def(
+            "ratio_sums_name",
+            &NLOIterationState::ratio_sums_name,
+            pydoc::doc("NLOIterationState::ratio_sums_name")
+        )
+        .def(
             "configuration_probabilities",
             &NLOIterationState::configuration_probabilities,
             pydoc::doc("NLOIterationState::configuration_probabilities")

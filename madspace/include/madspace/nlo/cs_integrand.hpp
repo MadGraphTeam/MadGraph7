@@ -468,7 +468,8 @@ private:
  * - n-body stream: `lo_weight`, `virtual_residual` – those of
  *   @ref CSBornChannelIntegrand, `virtual` – `float`, shape `(batch, o)`,
  *   `born` – `float`, shape `(batch, b)` and `evaluated` – `float`, shape
- *   `(batch,)` – those of @ref CSBornChannelIntegrand, unweighted.
+ *   `(batch,)` – those of @ref CSBornChannelIntegrand, the first two with the
+ *   weight of the Born (see @ref weighted_virtual).
  * - real stream: `real_weight` – `float`, shape `(batch,)` and
  *   `dipole_weights` – `float`, shape `(batch, m)` – those of
  *   @ref CSRealChannelIntegrand.

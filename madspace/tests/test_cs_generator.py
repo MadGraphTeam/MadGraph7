@@ -35,7 +35,7 @@ import tempfile
 
 import numpy as np
 import pytest
-from fks_testing import fks_output
+from fks_testing import assert_weighted_virtual, fks_output
 from madgraph.mg7.nlo.cs import CSBornIntegrand, CSRun
 from nlo_reference import CSReferenceRun, VirtualTrick
 from test_cs_cross_section import reference
@@ -163,8 +163,7 @@ def test_first_iteration(name):
             if born:
                 mask = (out["evaluated"] != 0).astype(float)
                 assert 0 < mask.sum() < POINTS
-                keys = ("lo_weight", "virtual_residual", "virtual", "born")
-                keys += ("evaluated", "momenta")
+                keys = ("lo_weight", "virtual_residual", "evaluated", "momenta")
             else:
                 mask = None
                 keys = ("real_weight", "dipole_weights", "momenta")
@@ -174,6 +173,8 @@ def test_first_iteration(name):
             np.testing.assert_array_equal(out["weight"], expected["cross_section"])
             for key in keys:
                 np.testing.assert_array_equal(out[key], expected[key])
+            if born:
+                assert_weighted_virtual(out, expected)
         assert streams == {False, True}
 
 

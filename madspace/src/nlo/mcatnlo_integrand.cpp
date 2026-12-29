@@ -139,6 +139,7 @@ NamedVector<Type> integrand_returns(
         {"event_alpha_s", batch_float},
         {"event_lines", Type(DataType::dt_float64, batch_size, {momenta.at(0), 2})},
         {"delta_status", batch_int_array(ik)},
+        {"lo_weight", batch_float},
         {"virtual_residual", batch_float},
         {"virtual", batch_float_array(static_cast<int>(o))},
         {"born", batch_float_array(static_cast<int>(b))},
@@ -1267,6 +1268,8 @@ NamedVector<Value> MCatNLOChannelIntegrand::build_function_impl(
         out.push_back(name, value);
     }
     out.push_back("delta_status", per_configuration(delta_status));
+    // the Born of the n-body part, the first of its lines
+    out.push_back("lo_weight", fb.reduce_sum(nbody_lines.at(0)));
     out.push_back("virtual_residual", residual);
     out.push_back("virtual", virtual_value);
     out.push_back("born", nbody_born);
@@ -1712,9 +1715,12 @@ NamedVector<Value> MCatNLOIntegrand::build_common_part(
         result.push_back("weight", fb.mul(out.at("abs_weight"), det));
         result.push_back("signed_weight", fb.mul(out.at("weight"), det));
         result.push_back("virtual_residual", fb.mul(out.at("virtual_residual"), det));
-        for (std::string name : {"virtual", "born", "evaluated"}) {
-            result.push_back(name, out.at(name));
-        }
+        auto [virtual_value, born] = weighted_virtual(
+            fb, out.at("virtual"), out.at("born"), fb.mul(out.at("lo_weight"), det)
+        );
+        result.push_back("virtual", virtual_value);
+        result.push_back("born", born);
+        result.push_back("evaluated", out.at("evaluated"));
     }
     result.push_back("random", args.at("random"));
     result.push_back("flow_random", args.at("flow_random"));
