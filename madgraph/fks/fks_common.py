@@ -254,7 +254,11 @@ def physical_fks_j_from_i(real, info):
     d~ u > t b~ has no diagram, although Q Q~ > t Q~ has some.
     Without merged particles the list is already the physical one.
     """
-    process = real.matrix_element.get('processes')[0]
+    if hasattr(real, 'matrix_element'):
+        process = real.matrix_element.get('processes')[0]
+    else:
+        # a FKSRealProcess, before its matrix element is generated
+        process = real.process
     merged = process.get('model').get('merged_particles')
     if not merged or 'flavor_class' not in info:
         return real.fks_j_from_i

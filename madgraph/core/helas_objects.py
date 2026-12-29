@@ -142,7 +142,7 @@ class IdentifyMETag(diagram_generation.DiagramTag):
                 # (reorder_process below) and undo the split silently. Empty for
                 # every process that was never told anything, so ordinary
                 # flavor combination is untouched.
-                getattr(process, '_excluded_flavors', ()),
+                process.excluded_flavors,
                 decay_pols,
                 perms,
                 sorted_tags]
@@ -6351,7 +6351,7 @@ class HelasMatrixElement(base_objects.PhysicsObject):
         """
         excluded = frozenset(tuple(f) for f in flavors)
         for proc in self.get('processes'):
-            proc._excluded_flavors = excluded
+            proc.excluded_flavors = excluded
         # force a repopulate: allowed_flavors and everything derived from it
         # (masks, pdg tables, coupling classes) must be rebuilt.
         self._flavor_epoch = getattr(self, '_flavor_epoch', 0) + 1
@@ -6452,8 +6452,7 @@ class HelasMatrixElement(base_objects.PhysicsObject):
         # Flavors this module has been told are not its own (set_excluded_
         # flavors); carried on the process so it survives the exporter
         # rebuilding the matrix element from the amplitude.
-        excluded_flavors = getattr(self.get('processes')[0],
-                                   '_excluded_flavors', ())
+        excluded_flavors = self.get('processes')[0].excluded_flavors
         # signatures already seen, to skip the assignments that are the same
         # up to an exchange of identical legs.
         checked = set()
@@ -6503,16 +6502,16 @@ class HelasMatrixElement(base_objects.PhysicsObject):
                 signed_pdg, signature = candidate
                 if not enumerate_all and signature in checked:
                     continue
+                checked.add(signature)
+                # An excluded flavor (set_excluded_flavors) gets no row: see
+                # the enumeration branch below.
+                if tuple(one_flavor) in excluded_flavors:
+                    continue
                 for diag, flavors in zip(self.get('diagrams'), diag_flavors):
                     if one_flavor in flavors:
                         diag.valid_flavors.add(one_flavor)
-                # An excluded flavor (set_excluded_flavors) keeps its record in
-                # the per-diagram store but gets no row: see the enumeration
-                # branch below.
-                if tuple(one_flavor) not in excluded_flavors:
-                    flavor_list.append(one_flavor)
-                    pdg_list.append(signed_pdg)
-                checked.add(signature)
+                flavor_list.append(one_flavor)
+                pdg_list.append(signed_pdg)
         else:
             for one_flavor, signed_pdg, signature in \
                     self._iter_candidate_flavors(pdgs, pdg_signs, to_map,
@@ -6525,10 +6524,11 @@ class HelasMatrixElement(base_objects.PhysicsObject):
                 # populate every diagram's store for this flavor
                 if self.check_flavor_for_all_diagrams(one_flavor, model):
                     # A flavor this module has been told it does not cover (see
-                    # set_excluded_flavors) is still CHECKED -- the per-diagram
-                    # store stays an honest record of what the diagrams support
-                    # -- but it is not offered, so it gets no bit in the flavor
-                    # masks and no row anywhere downstream. Everything that
+                    # set_excluded_flavors) is not offered, so it gets no bit
+                    # in the flavor masks and no row anywhere downstream, and
+                    # a diagram that no other flavor has is dropped as an
+                    # orphan (it would be a channel that is always zero).
+                    # Everything that
                     # describes the module's flavor content (compute_flavor_
                     # masks, the PDG tables, get_external_flavors_with_iden,
                     # the generated FLAVOR table) reads allowed_flavors, so
@@ -6536,6 +6536,9 @@ class HelasMatrixElement(base_objects.PhysicsObject):
                     if tuple(one_flavor) not in excluded_flavors:
                         flavor_list.append(one_flavor)
                         pdg_list.append(signed_pdg)
+                    else:
+                        for diag in self.get('diagrams'):
+                            diag.valid_flavors.discard(tuple(one_flavor))
                 checked.add(signature)
 
         self['allowed_flavors'] = flavor_list

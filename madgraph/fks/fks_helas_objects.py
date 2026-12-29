@@ -984,9 +984,21 @@ class FKSHelasProcess(object):
             return any(all(not flavors or -pdg in flavors for pdg, flavors
                            in zip(born_pdgs[:ninit], restriction))
                        for restriction in restrictions)
+        # The rows that this Born leaves to another one have their sectors there
+        # (FKSProcess.exclude_flavor_rows).
+        process = self.born_me.get('processes')[0]
+        ids = [leg['id'] for leg in process.get_legs_with_decays()]
+        merged = process['model'].get('merged_particles')
+        def ordered(flavor):
+            legs = list(zip(ids, flavor))
+            return tuple(legs[:ninit]), tuple(sorted(legs[ninit:]))
+        excluded = set(ordered(flavor) for flavor in process.excluded_flavors)
+        def left_to_another(born_pdgs):
+            return ordered([abs(pdg) if abs(code) in merged else 1 for pdg, code
+                            in zip(born_pdgs, ids)]) in excluded
         for real, info, real_pdgs, born_pdgs in unmatched:
             if signature(born_pdgs) not in born_signatures or \
-                    not requested(born_pdgs):
+                    not requested(born_pdgs) or left_to_another(born_pdgs):
                 continue
             if self.physical_sector_key(real, info, real_pdgs) not in seen:
                 raise fks_common.FKSProcessError(
