@@ -13349,7 +13349,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
     set2_tirust = lambda self, *args, **opts : self.setup_path_for_options('tirust', *args, **opts)
     set2_collier = lambda self,*args, **opts : self.setup_path_for_options('collier' , *args, **opts)
 
-    def set2_lhapdf(self, args, log=True):
+    def set2_lhapdf(self, args, log=True, name='lhapdf'):
         """Set the lhapdf-config path.
         Example: set lhapdf /PATH/TO/lhapdf-config
         or: set lhapdf None
@@ -13357,7 +13357,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         only apply the setting if the python version match the current one
         """
         
-        args = ['lhapdf'] + args
+        args = [name] + args
         self.check_set(args)  
         
         # allow filter for python version  
@@ -13370,6 +13370,14 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                return  
             # remove the --python- argument to not include it in the option/configuration file
             del args[2]
+
+        if args[0] != 'lhapdf' and args[1] == 'None':
+            previous = self.options[args[0]]
+            self.options[args[0]] = None
+            # the path was also stored as lhapdf: do not keep that copy
+            if previous and self.options['lhapdf'] == previous:
+                self.options['lhapdf'] = self.options_configuration['lhapdf']
+            return
 
         to_do = True
         if args[0].endswith('_py2'):
@@ -13385,6 +13393,10 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                 self.options[args[0]] = args[1]
             except Exception:
                 res = 1
+            if res == 0 and log and args[0] == 'lhapdf' and \
+                          self.options['lhapdf_py3'] not in [None, args[1]]:
+                logger.warning('lhapdf_py3 is set to %s and will replace lhapdf in the next session. '
+                    'To avoid this: set lhapdf_py3 None' % self.options['lhapdf_py3'])
             if res != 0 and args[1] != 'None':
                 # the shipped default just means "no LHAPDF here", which the
                 # mg7 output does not need (it downloads the PDF sets itself)
@@ -13396,8 +13408,16 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                         'and the mg7 output downloads its PDF sets without LHAPDF\n' + \
                         ' MadGraph7> set lhapdf /PATH/TO/lhapdf-config\n')
                
-    set2_lhapdf_py2 = set2_lhapdf
-    set2_lhapdf_py3 = set2_lhapdf
+    def set2_lhapdf_py2(self, args, log=True):
+        """Set the lhapdf-config path for Python 2, which is not used anymore."""
+        self.set2_lhapdf(args, log=log, name='lhapdf_py2')
+
+    def set2_lhapdf_py3(self, args, log=True):
+        """Set the lhapdf-config path for Python 3.
+        Example: set lhapdf_py3 /PATH/TO/lhapdf-config
+        or: set lhapdf_py3 None
+        """
+        self.set2_lhapdf(args, log=log, name='lhapdf_py3')
 
 
 

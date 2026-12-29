@@ -2113,9 +2113,10 @@ C     of the unit current CFIG, as in the optimized output.
       TYPE(ALOHA) W
       INTEGER ICONJ(4)
       COMPLEX*16 PHASE(4)
-      DATA ICONJ/2,1,4,3/
-      DATA PHASE/(1.D0,0.D0),(-1.D0,0.D0),
-     &           (-1.D0,0.D0),(1.D0,0.D0)/
+C     constants and not DATA: born_support.py refuses saved variables
+      PARAMETER (ICONJ=(/2,1,4,3/))
+      PARAMETER (PHASE=(/(1.D0,0.D0),(-1.D0,0.D0),
+     &                   (-1.D0,0.D0),(1.D0,0.D0)/))
 
       CALL LCUT_V(Q,ICONJ(CFIG),W)
       W%W(ICONJ(CFIG))=PHASE(CFIG)
@@ -2213,9 +2214,10 @@ C     of the unit current CFIG, as in the optimized output.
       TYPE(MP_ALOHA) W
       INTEGER ICONJ(4)
       COMPLEX*32 PHASE(4)
-      DATA ICONJ/2,1,4,3/
-      DATA PHASE/(1.0E0_16,0.0E0_16),(-1.0E0_16,0.0E0_16),
-     &           (-1.0E0_16,0.0E0_16),(1.0E0_16,0.0E0_16)/
+C     constants and not DATA: born_support.py refuses saved variables
+      PARAMETER (ICONJ=(/2,1,4,3/))
+      PARAMETER (PHASE=(/(1.0E0_16,0.0E0_16),(-1.0E0_16,0.0E0_16),
+     &                   (-1.0E0_16,0.0E0_16),(1.0E0_16,0.0E0_16)/))
 
       CALL MP_LCUT_V(Q,ICONJ(CFIG),W)
       W%W(ICONJ(CFIG))=PHASE(CFIG)

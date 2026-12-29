@@ -236,6 +236,7 @@ if(.not.hit.or.epoch.ne.7)stop 21
 end program
 '''+'\n'.join(routines))
             result=subprocess.run(['gfortran','-O2','-fno-automatic','-fcheck=all',
+                                   '-ffree-line-length-none', # as in BornSupport/makefile
                                    str(module),str(work/'check.f90'),'-o','check'],
                                   cwd=work,capture_output=True,text=True)
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
@@ -318,6 +319,7 @@ if(born_cache_slots(4,1_8).ne.4)stop 9
 end program
 '''+probe)
             result = subprocess.run(['gfortran', '-O2', '-fno-automatic', '-fcheck=all',
+                                     '-ffree-line-length-none', # as in BornSupport/makefile
                                      str(module), str(work/'check.f90'), '-o', 'check'],
                                     cwd=work, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
@@ -343,6 +345,7 @@ b=a
 if(.not.born_amplitude_state_equal(a,b))stop 1
 ''' + body + '\nend program\n')
             result = subprocess.run(['gfortran', '-O2', '-fno-automatic', '-fcheck=all',
+                                     '-ffree-line-length-none', # as in BornSupport/makefile
                                      str(module), str(work/'check.f90'), '-o', 'check'],
                                     cwd=work, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
