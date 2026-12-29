@@ -65,6 +65,7 @@ class TestMCHistoryWeights(unittest.TestCase):
                         'compute_real_emission_prepare', 'compute_real_emission_finish', 'assemble_real_emission',
                         'compute_soft_counter_term', 'compute_collinear_counter_term',
                         'compute_soft_collinear_counter_term', 'add_wgt',
+                        'add_wgt_density',
                         'compute_prefactors_n1body', 'isr_bw_active',
                         'isr_bw_factors', 'isr_cdilog')
             (work / 'weights.f').write_text('\n'.join(

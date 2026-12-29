@@ -65,6 +65,9 @@ module mc_born_types
     integer, allocatable :: helicity(:)
     logical :: helicities=.false., colour=.false., charge=.false.
     real(8), allocatable :: charges(:)
+    ! --density: the projector W on the density legs (density_info.inc);
+    ! the Born and its links are then Tr(W rho). Unallocated: no projector.
+    complex(8), allocatable :: density_w(:,:)
   end type
   type BornResult
     real(8) :: born=0d0, correlation=0d0

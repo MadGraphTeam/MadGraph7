@@ -5028,7 +5028,13 @@ class DensityInterface(ReweightInterface):
         if abs(pboost.pz/pboost.E) < 1e-10:
             pboost.pz = 0.
 
-        return self.boost_momenta_to_rest_frame(momenta, pboost)
+        # a single leg is analytically at rest in its own rest frame: force
+        # its three-momentum to exactly zero, or the ~1e-14 left by the boost
+        # gives HELAS a random direction to quantise its spin along (the
+        # density matrix of that leg then changed from event to event with
+        # the rounding); at exactly zero HELAS takes the frame z axis
+        rest_leg = positions[0] if len(positions) == 1 else None
+        return self.boost_momenta_to_rest_frame(momenta, pboost, rest_leg)
 
 
 

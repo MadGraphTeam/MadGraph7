@@ -474,6 +474,7 @@ c     wgt3 : coefficient of the weight multiplying the log[mu_F^2/Q^2]
      &           ,amp_split_virt,amp_split_born_for_virt,amp_split_avv
      &           ,amp_split_wgtnstmp,amp_split_wgtwnstmpmuf,amp_split_wgtwnstmpmur
      &           ,born_split,wgt_born)
+      use weight_lines, only: dens_rerun
       use fks_phase_space_data, only: xi_i_hat_cnt
       use fks_phase_space_data, only: xi_i_hat_ev
       use fks_phase_space_data, only: xiimax_cnt
@@ -569,8 +570,11 @@ c value to the list of weights using the add_wgt_buffered subroutine
 c Special for the soft-virtual needed for the virt-tricks. The
 c *_wgt_mint variable should be directly passed to the mint-integrator
 c and not be part of the plots nor computation of the cross section.
+c (Not for the projected re-evaluations of the density-matrix weights.)
+      if (.not.dens_rerun) then
       virt_wgt_mint(0)=virt_wgt_mint(0)+virt_wgt*f_nb
       born_wgt_mint(0)=born_wgt_mint(0)+born_wgt*f_b
+      endif
       do iamp=1, amp_split_size
         if (amp_split_virt(iamp).eq.0d0) cycle
         call amp_split_pos_to_orders(iamp, orders)
@@ -580,10 +584,12 @@ c and not be part of the plots nor computation of the cross section.
         orders_tag=get_orders_tag(orders)
         amp_pos=iamp
         wgt1=amp_split_virt(iamp)*f_nb
+        if (.not.dens_rerun) then
         virt_wgt_mint(iamp)=virt_wgt_mint(iamp)
      $       +wgt1
         born_wgt_mint(iamp)=born_wgt_mint(iamp)
      $       +amp_split_born_for_virt(iamp)*f_nb
+        endif
         wgt1=wgt1/g**(QCD_power)
         call add_wgt_buffered(14,orders,wgt1,0d0,0d0,wgt_born,0d0)
       enddo
@@ -1216,6 +1222,7 @@ c Compute the multi-channel enhancement factor 'enhance_real'.
      &           ,amp_split_wgtnstmp,amp_split_wgtwnstmpmuf,amp_split_wgtwnstmpmur
      &           ,born_wgt_arg,born_cnt,born_split_cnt,born_saveamp,ret_amp_split
      &           ,virt_cache)
+      use weight_lines, only: dens_rerun, dens_saved_do_virt
       use fks_phase_space_data, only: shat
       use fks_phase_space_data, only: sqrtshat
       use fks_phase_space_data, only: ybst_til_tocm
@@ -1655,8 +1662,12 @@ CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC
       enddo
 
       if (fold.eq.0) then
-         if ((ran2().le.virtual_fraction(ichan) .and.
-     $        abrv(1:3).ne.'nov').or.abrv(1:4).eq.'virt') then
+c (the projected re-evaluations of the density-matrix weights reuse the
+c choice of the unprojected evaluation, without drawing)
+         if (.not.dens_rerun) dens_saved_do_virt=
+     $        (ran2().le.virtual_fraction(ichan) .and.
+     $        abrv(1:3).ne.'nov').or.abrv(1:4).eq.'virt'
+         if (dens_saved_do_virt) then
             if(timing_sampled)call timing_enter(timing_virtual)
             Call binothlha_amp_frame(p_born,born_wgt,virt_wgt,
      $           ret_amp_split,ret_saveamp,amp_split_finite_ML,
@@ -1691,9 +1702,11 @@ CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC
             endif
             if(timing_sampled)call timing_leave(timing_virtual)
          endif
+         if (.not.dens_rerun) then
          virt_cache(0)=virt_wgt
          virt_cache(1:amp_split_size)=
      $        amp_split_virt(1:amp_split_size)
+         endif
       elseif(fold.eq.1) then
          virt_wgt=virt_cache(0)
          amp_split_virt(1:amp_split_size)=

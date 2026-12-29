@@ -60,7 +60,19 @@ def context_record(exporter, me):
         freeze([i.get('flavor_class') for i in me.get_fks_info_list()]),
         tuple(evaluator_tag(e['base_amplitude'])
               for e in me.extra_cnt_me_list))
+    # --density: the provider is built with the density_info.inc of its
+    # source directory (the density legs and their helicities)
+    legs = density_legs(exporter, me)
+    if legs:
+        signature += (tuple(legs),)
     return (tag, signature)
+
+
+def density_legs(exporter, me):
+    """The Born positions of the density legs of me (--density), or []."""
+    if not exporter.opt.get('fks_density'):
+        return []
+    return exporter.density_legs_born(me)
 
 
 def prepare(exporter, records):
@@ -114,9 +126,15 @@ def worker_record(exporter, me, amp_orders):
                      [real.matrix_element for real in me.real_processes]])
     # Packed matrices follow the same (i,j), i <= j order as the Born colour
     # sum. Off-diagonal entries include the second half of the symmetric sum.
+    if density_legs(exporter, me):
+        # --density: the projector W goes with the Born requests
+        entry['density'] = True
     entry['colour_matrices'] = []
     legs = fks_common.to_fks_legs(proc.get_legs_with_decays(), proc['model'])
-    for link in me.color_links:
+    # With --density, the colour-linked Borns come from the saved amplitudes
+    # of every helicity (b_sf_*.f), which also give their projection on the
+    # density legs; the helicity-summed colour density cannot.
+    for link in ([] if entry.get('density') else me.color_links):
         m, n = link['link']
         insertion = fks_common.legs_to_color_link_string(
             legs[m-1], legs[n-1], pert=me.perturbation)
@@ -911,7 +929,9 @@ def scalar_provider_lines(lines):
     # last-result shortcut or last-momentum/coupling check.
     begin = re.search(r'(?im)^\s*if\s*\(calculatedborn\s*\.and\.\s*check_born_amps\)\s*then', text)
     if begin:
-        end = re.search(r'(?im)^\s*if\s*\(do_try\(nfksprocess\)\)\s*then', text[begin.end():])
+        # (with --density, the projected Born comes first: keep it)
+        end = re.search(r'(?im)^\s*if\s*\((?:do_try\(nfksprocess\)|dens_w_on)\)\s*then',
+                        text[begin.end():])
         if end is None:
             raise MadGraph5Error('Unrecognized private Born result-cache block')
         stop = begin.end()+end.start()
@@ -1458,6 +1478,12 @@ def provider_adapter(r, source, members, cache_model_installation=False):
     ng, nc, nh = r['ngraphs'], r['ncolor'], r['nhelicity']
     na, ns = r['namps'], r['nsqamps']
     density = bool(r.get('colour_matrices'))
+    # --density: the projector W of the request (BornRequest%density_w) is
+    # that of the provider's density_info.inc, and keys the cached points
+    projector = bool(r.get('density'))
+    if projector:
+        n_dens = int(re.search(r'(?i)n_comb_b\s*=\s*(\d+)',
+                               (source/'density_info.inc').read_text())[1])
     degrees = r['helicity_matrices'][0].get('amplitude_degrees')
     strong = next((index for name,kind,index in members if name == 'g' and kind == 'real'), None)
     lines = ['subroutine mcb_provider_%d(context,p,state,request,result,status)' % r['provider'],
@@ -1486,6 +1512,9 @@ def provider_adapter(r, source, members, cache_model_installation=False):
              'double complex amplitudes(%d,%d)' % (ng,nh)]
     if density:
         lines += ['double precision density(%d,%d)' % (nc*(nc+1)//2,ns)]
+    if projector:
+        lines += ['logical::projected=.false.',
+                  'double complex projector(%d,%d)' % (n_dens, n_dens)]
     lines += ['integer::context=0,sector=0', 'integer(8)::age=0',
              'logical::valid=.false.', 'end type',
              'type(CachedBornPoint),allocatable,save::points(:)',
@@ -1518,6 +1547,9 @@ def provider_adapter(r, source, members, cache_model_installation=False):
         lines += ['double precision squared_factor']
     if density:
         lines += color_density_declarations(r)
+    if projector:
+        lines += expand(source/'density_info.inc')
+        lines += ['logical projector_changed']
     lines += expand(source/'coupl.inc')
     lines += expand(source.parents[1]/'Source'/'MODEL'/'input.inc')
     lines += ['double complex ans_cnt(2,nsplitorders),extra(2,nsplitorders)',
@@ -1536,6 +1568,8 @@ def provider_adapter(r, source, members, cache_model_installation=False):
               'common/to_amp_split_ewsud_lo2/amp_split_ewsud_lo2']
     lines += ['status=0', 'nfksprocess=request%sector',
               'born_helicity_frame=request%helicity_frame',
+              *(['dens_w_on=allocated(request%density_w)',
+                 'if(dens_w_on)dens_w=request%density_w'] if projector else []),
               'if(nfksprocess.lt.1.or.nfksprocess.gt.%d) then' % max(1,len(r['sectors'])),
               'status=2', 'return', 'endif']
     if not r['sectors']:
@@ -1592,6 +1626,14 @@ def provider_adapter(r, source, members, cache_model_installation=False):
               'rebuild=.true.', 'if(reuse_amplitudes)then',
               'rebuild=scaled.or.context.ne.points(slot)%context.or.'
               'request%sector.ne.points(slot)%sector', 'endif']
+    if projector:
+        # A cached result holds only for the projector it was computed with
+        # (the amplitudes hold for any)
+        lines += ['projector_changed=.false.', 'if(reuse_amplitudes)then',
+                  'projector_changed=points(slot)%projected.neqv.dens_w_on',
+                  'if(dens_w_on.and..not.projector_changed)'
+                  'projector_changed=any(points(slot)%projector.ne.dens_w)',
+                  'rebuild=rebuild.or.projector_changed', 'endif']
     if degrees and strong:
         lines += ['if(scaled)then',
                   'ratio=state%%real_values(%s)/points(slot)%%state%%real_values(%s)' % (strong,strong),
@@ -1608,7 +1650,8 @@ def provider_adapter(r, source, members, cache_model_installation=False):
         fields = ['born_weight', 'squared_orders', 'counterterms', 'split_counterterms',
                   'diagrams', 'flows', 'flow_orders'] + (['density'] if density else [])
         lines += ['if(scaled.and.reuse_amplitudes.and.context.eq.points(slot)%context.and.'
-                  'request%sector.eq.points(slot)%sector)then',
+                  'request%sector.eq.points(slot)%sector' +
+                  ('.and..not.projector_changed' if projector else '') + ')then',
                   'squared_factor=ratio**%d' % (2*degrees[0]),
                   'do i=1,%d' % nh,
                   'points(slot)%amplitudes(:,i)=points(slot)%amplitudes(:,i)*factors(1)',
@@ -1667,6 +1710,9 @@ def provider_adapter(r, source, members, cache_model_installation=False):
               'points(slot)%sector=request%sector', 'points(slot)%valid=.true.']
     if density:
         lines += ['points(slot)%density=colour_density']
+    if projector:
+        lines += ['points(slot)%projected=dens_w_on',
+                  'if(dens_w_on)points(slot)%projector=dens_w']
     lines += ['else', 'ans=points(slot)%born_weight',
               # Optional requests and intervening providers may have changed
               # these buffers. Restore them on hits; SBORN just filled them
@@ -1963,15 +2009,16 @@ def write_wrappers(root, r, members, model_layout=None, full_model=None):
             # These callers use the explicit saved-amplitude kernel. The
             # four-argument native facade returns only scalar/common results.
             sudakov.write_text(explicit_onehel_calls(sudakov.read_text()))
-    standalone = directory/'check_sa_fks.f'
-    if standalone.is_file():
-        # Born-only standalone output is trimmed before this finalizer and
-        # retains the original eight-argument API. Outputs using BornSupport
-        # query the native facade, whose COMMON outputs are filled by it.
-        standalone.write_text(re.sub(
-            r'(?i)CALL SBORN_SF\(P,MBASE\(ILINK\),NBASE\(ILINK\),WGT,ANS_CNT,\s*'
-            r'[$&]\s*AMP_SPLIT_CNT,GLOBAL_SAVEAMP,AMP_SPLIT_SOFT\)',
-            'CALL SBORN_SF(P,MBASE(ILINK),NBASE(ILINK),WGT)', standalone.read_text()))
+    # Born-only standalone output is trimmed before this finalizer and
+    # retains the original eight-argument API. Outputs using BornSupport
+    # query the native facade, whose COMMON outputs are filled by it. The
+    # spin-density check (--density) makes the same call.
+    for standalone in (directory/'check_sa_fks.f', directory/'check_sa_fks_density.f'):
+        if standalone.is_file():
+            standalone.write_text(re.sub(
+                r'(?i)CALL SBORN_SF\(P,MBASE\(ILINK\),NBASE\(ILINK\),WGT,ANS_CNT,\s*'
+                r'[$&]\s*AMP_SPLIT_CNT,GLOBAL_SAVEAMP,AMP_SPLIT_SOFT\)',
+                'CALL SBORN_SF(P,MBASE(ILINK),NBASE(ILINK),WGT)', standalone.read_text()))
     fixed_members = model_layout['fixed_members'] if model_layout else []
     fixed_sizes = model_layout['sizes']['fixed'] if model_layout else dict(real=0, complex=0)
     lines = ['subroutine mc_born_local(p,request,result)',
@@ -2068,11 +2115,20 @@ def write_wrappers(root, r, members, model_layout=None, full_model=None):
     declarations = ['use mc_born_types', 'implicit none', "include 'nexternal.inc'",
                     "include 'orders.inc'", 'double precision p(0:3,nexternal-1),ans',
                     'type(BornRequest),save::request', 'type(BornResult),save::result']
-    lines = ['subroutine sborn(p,ans)']+declarations+[
+    # --density: the projector W of density_info.inc goes with the Born and
+    # link requests (the provider has its own copy of the COMMON)
+    projector_declarations = (["include 'density_info.inc'"]
+                              if r.get('density') else [])
+    projector = (['call density_w_init()', 'if(dens_w_on)then',
+                  'request%density_w=dens_w',
+                  'elseif(allocated(request%density_w))then',
+                  'deallocate(request%density_w)', 'endif']
+                 if r.get('density') else [])
+    lines = ['subroutine sborn(p,ans)']+declarations+projector_declarations+[
         'double precision amp2(%d),jamp2(0:%d)' % (r['ngraphs'],r['ncolor']),
         'common/to_amps/amp2,jamp2', 'double complex ans_cnt(2,nsplitorders)',
         'common/c_born_cnt/ans_cnt', 'double precision wgt_ME_born,wgt_ME_real',
-        'common/c_wgt_ME_tree/wgt_ME_born,wgt_ME_real',
+        'common/c_wgt_ME_tree/wgt_ME_born,wgt_ME_real']+projector+[
         'call mc_born_local(p,request,result)', 'ans=result%born',
         'wgt_ME_born=ans', 'amp_split=result%amplitudes',
         'amp_split_cnt=result%split_counterterms', 'ans_cnt=result%counterterms',
@@ -2103,11 +2159,11 @@ def write_wrappers(root, r, members, model_layout=None, full_model=None):
                               'helicity_sampler.f').read_text()))
     lines = provider_helicity_sampler(lines, r, directory)
     write_fortran(directory/'born_hel.f', lines+original_hel)
-    lines = ['subroutine sborn_sf(p,m,n,ans)']+declarations+[
+    lines = ['subroutine sborn_sf(p,m,n,ans)']+declarations+projector_declarations+[
         'integer m,n', 'logical need_color_links,need_charge_links',
         'common/c_need_links/need_color_links,need_charge_links',
         'double precision amp_split_soft(amp_split_size)',
-        'common/to_amp_split_soft/amp_split_soft',
+        'common/to_amp_split_soft/amp_split_soft']+projector+[
         'request%colour=need_color_links', 'request%charge=need_charge_links',
         'request%m=m', 'request%n=n', 'call mc_born_local(p,request,result)',
         'ans=result%correlation', 'amp_split_soft=result%soft',

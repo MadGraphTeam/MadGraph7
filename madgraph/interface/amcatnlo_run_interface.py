@@ -5824,6 +5824,9 @@ RESTART = %(mint_mode)s
                      pjoin(cwd, 'configs_and_props_info.dat'),
                      pjoin(cwd, 'leshouche_info.dat'),
                      pjoin(cwd, 'FKS_params.dat')]
+        # the frame of the density matrix (outputs made with --density)
+        if os.path.exists(pjoin(cwd, 'density_frame.dat')):
+            input_files.append(pjoin(cwd, 'density_frame.dat'))
 
         input_files.extend(sorted(glob.glob(pjoin(self.me_dir, 'lib',
                                                   'libmc_born_support.*'))))
@@ -6140,6 +6143,16 @@ RESTART = %(mint_mode)s
 
         # create param_card.inc and run_card.inc
         self.do_treatcards('', amcatnlo=True, mode=mode)
+
+        # the frame of the density matrix of an output made with --density:
+        # the density options of Cards/reweight_card.dat, as the reweight
+        # module uses them at LO (density_frame.dat of each P directory)
+        import madgraph.various.density_frame as density_frame
+        try:
+            density_frame.setup_density_frame(self.me_dir, self.run_card,
+                                              self.proc_characteristics)
+        except density_frame.DensityFrameError as error:
+            raise aMCatNLOError('Cards/reweight_card.dat: %s' % error)
 
         # read the run_card to find if PineAPPL is used or not
         if self.run_card['pineappl']:

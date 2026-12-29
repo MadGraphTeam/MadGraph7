@@ -141,6 +141,13 @@ pf=p
 if(any(ids.ne.0))pf(0,1)=pf(0,1)+5d0
 end subroutine
 
+subroutine density_frame_rephase(p,n)
+! spin-density helicity phases (density_weights_dummy.f): no-op here
+implicit none
+integer n
+real(8) p(0:3,n)
+end subroutine
+
 subroutine sborn_amp(p,amp2,jamp2,split,cnts,born,ans,saved)
 implicit none
 real(8) p(0:3,4),amp2(1),jamp2(0:1),split(2),born

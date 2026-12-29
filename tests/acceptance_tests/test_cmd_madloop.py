@@ -742,15 +742,22 @@ class TestCmdLoop(unittest.TestCase):
         proc_dir = pjoin(out_dir, 'SubProcesses', 'P0_gg_zz')
         prefix = open(pjoin(proc_dir, 'proc_prefix.txt')).read().strip()
 
-        # GET_DENSITY must hand its legs to improve_ps for the duration of
-        # the loop evaluation only
+        # GET_DENSITY goes through GET_DENSITY_ALL, which must hand its legs
+        # to improve_ps for the duration of the loop evaluation only, and
+        # then restore those of the caller (set by DENSITY_SET_W, or none)
         flows = open(pjoin(proc_dir, 'compute_color_flows.f')).read()
-        get_density = flows.split('SUBROUTINE %sGET_DENSITY(' % prefix)[1]
-        get_density = get_density.split('\n      END\n')[0]
-        self.assertIn('COMMON/%sDENSITY_POS/' % prefix, get_density)
-        call = get_density.index('CALL %sSLOOPMATRIX' % prefix)
-        self.assertIn('DENS_POS(I) = POS(I)', get_density[:call])
-        self.assertIn('DENS_NPOS = 0', get_density[call:])
+        get_density, get_density_all = [
+            flows.split('SUBROUTINE %s%s(' % (prefix, name))[1].split(
+                '\n      END\n')[0]
+            for name in ('GET_DENSITY', 'GET_DENSITY_ALL')]
+        self.assertIn('CALL %sGET_DENSITY_ALL(' % prefix, get_density)
+        self.assertIn('COMMON/%sDENSITY_POS/' % prefix, get_density_all)
+        call = get_density_all.index('CALL %sSLOOPMATRIX' % prefix)
+        before, after = get_density_all[:call], get_density_all[call:]
+        self.assertIn('SAVE_NPOS = DENS_NPOS', before)
+        self.assertIn('DENS_POS(I) = POS(I)', before)
+        self.assertIn('DENS_NPOS = SAVE_NPOS', after)
+        self.assertIn('DENS_POS(:) = SAVE_POS(:)', after)
 
         driver = open(pjoin(_pickle_path,
                             'improve_ps_density_driver.f')).read()

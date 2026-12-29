@@ -1,6 +1,7 @@
 """Numerical checks of the generated real-emission helicity loop."""
 
 import copy
+import os
 from pathlib import Path
 import re
 import shutil
@@ -9,6 +10,7 @@ import tempfile
 import unittest
 
 from madgraph.iolibs import born_support as support
+from madgraph.iolibs import file_writers as writers
 from madgraph.core.base_objects import ModelVariable, ParamCardVariable
 from madgraph.models import import_ufo
 
@@ -179,6 +181,9 @@ class TestRealHelicityFilter(unittest.TestCase):
                    include_real=True, diagram_weights=False, nhel=None):
         template = (ROOT/'madgraph/iolibs/template_files/'
                     'realmatrix_splitorders_fks.inc').read_text()
+        # the '##' blocks resolved as for an output without --density
+        template = '\n'.join(writers.FortranWriter(os.devnull).preprocess_template(
+            template, context={'density': False}))
         start = template.index('      SUBROUTINE SMATRIX%(proc_prefix)s_SPLITORDERS')
         end = template.index('      SUBROUTINE MATRIX_%(proc_prefix)s', start)
         routine = template[start:end] % dict(

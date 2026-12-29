@@ -1331,6 +1331,12 @@ C     batched one reuses, as set_goodhel does in a run
                             first['counterterms'][order]):
                         self.assertClose(value, expected, rel=1e-14)
 
+    # the driver and its data, which only the standalone output writes and
+    # which the check_fks target needs in a plain aMC@NLO output
+    driver_files = ('check_sa_fks.f', 'me_frame_sa.inc', 'me_frame_boost.f',
+                    'density_sa_call.inc', 'born_pmass.inc', 'born_links.dat',
+                    'born_charges.inc')
+
     def _check_vs_amcatnlo(self, spec):
         """the standalone Born building blocks match the ones computed by the
         code of a plain aMC@NLO output of the same process.
@@ -1363,8 +1369,7 @@ C     batched one reuses, as set_goodhel does in a run
         self.assertIn('p%d/matrix.o' % record['provider'],
                       (support / 'providers.mk').read_text().splitlines()[0])
         kernel_hash = hashlib.sha256(kernel.read_bytes()).hexdigest()
-        for f in ('check_sa_fks.f', 'born_pmass.inc', 'born_links.dat',
-                  'born_charges.inc'):
+        for f in self.driver_files:
             shutil.copy(pjoin(born_dir_sa, f), pjoin(born_dir_nlo, f))
         # the plain output lacks the makefile-include stubs that the SA
         # finalize writes; the check_fks target does not use their content
@@ -1422,8 +1427,7 @@ C     batched one reuses, as set_goodhel does in a run
         self._output_amcatnlo(spec['process'], spec['model'], path_nlo)
         born_dir_nlo = pjoin(path_nlo, 'SubProcesses',
                              os.path.basename(born_dir_sa))
-        for filename in ('check_sa_fks.f', 'born_pmass.inc', 'born_links.dat',
-                         'born_charges.inc'):
+        for filename in self.driver_files:
             shutil.copy(pjoin(born_dir_sa, filename),
                         pjoin(born_dir_nlo, filename))
         for stub in ('analyse_opts', 'pythia8_opts'):

@@ -659,6 +659,15 @@ C     and the powers RPOW(K) = (G/SAVED_G)**K used by BORN_GSCALE
       DOUBLE PRECISION CACHE_AMP2(NGRAPHS), CACHE_JAMP2(0:%(ncolor)d,0:NAMPSO)
       COMMON /TO_AMPS_BORN/ CACHE_AMP2, CACHE_JAMP2
       INCLUDE 'coupl.inc'
+## if(density) {
+C     the projector W of the density legs (density_info.inc), and the
+C     one the cached result was computed with
+      include "density_info.inc"
+      LOGICAL BORN_CACHE_WON
+      COMPLEX*16 BORN_CACHE_W(N_COMB_B,N_COMB_B)
+      SAVE BORN_CACHE_WON, BORN_CACHE_W
+      DATA BORN_CACHE_WON /.FALSE./
+## }
 C ----------
 C BEGIN CODE
 C ----------
@@ -719,6 +728,14 @@ C     split order gets its power), instead of recomputing
          SAVED_G=G
          SAVEAMP(:,:)=(0D0,0D0)
       ENDIF
+## if(density) {
+C     the cached result is that of the projector it was computed with
+      CALL DENSITY_W_INIT()
+      IF (DENS_W_ON.NEQV.BORN_CACHE_WON) BORN_CACHE_OK=.FALSE.
+      IF (DENS_W_ON.AND.BORN_CACHE_WON) THEN
+        IF (ANY(DENS_W.NE.BORN_CACHE_W)) BORN_CACHE_OK=.FALSE.
+      ENDIF
+## }
       IF (CALCULATEDBORN.AND.BORN_CACHE_OK.AND.
      $    NFKSPROCESS.EQ.BORN_CACHE_NFKS) THEN
          ANS(:,:)=BORN_CACHE_ANS(:,:)
@@ -727,6 +744,21 @@ C     split order gets its power), instead of recomputing
          RET_SAVEAMP(:,:)=SAVEAMP(:,:)
          RETURN
       ENDIF
+## if(density) {
+C     Projected on the density legs (DENS_W_ON): Tr(W rho) instead of the
+C     sum over their helicities (W = 1), from the amplitudes of every
+C     helicity (BORN_PROJECTED). The Born providers keep this branch: their
+C     copy of this routine starts again here (born_support.py).
+      IF (DENS_W_ON) THEN
+        CALL BORN_PROJECTED(P1,FLAV_IDX,AMP2,JAMP2,ANS)
+        DO I=1,NSQAMPSO
+          ANS(1,I)=ANS(1,I)/DBLE(IDEN)
+          ANS(2,I)=ANS(2,I)/DBLE(IDEN)
+          ANS(1,0)=ANS(1,0)+ANS(1,I)
+          ANS(2,0)=ANS(2,0)+ANS(2,I)
+        ENDDO
+      ELSE
+## }
       if(DO_TRY(nFKSprocess)) then
         call SBORN_SPLITORDERS_NTRY(P1,AMP2,JAMP2,ANS,RET_SAVEAMP,DO_TRY(nFKSprocess))
       else
@@ -783,6 +815,9 @@ C     split order gets its power), instead of recomputing
       calculatedBorn=.true.
       CALCULATED_BORN_FLAVOR=FLAV_IDX
       endif
+## if(density) {
+      ENDIF
+## }
       CALCULATEDBORN=.TRUE.
       CALCULATED_BORN_FLAVOR=FLAV_IDX
       BORN_CACHE_ANS(:,:)=ANS(:,:)
@@ -791,6 +826,10 @@ C     split order gets its power), instead of recomputing
       BORN_CACHE_NFKS=NFKSPROCESS
       BORN_CACHE_OK=.TRUE.
       RET_SAVEAMP(:,:)=SAVEAMP(:,:)
+## if(density) {
+      BORN_CACHE_WON=DENS_W_ON
+      IF (DENS_W_ON) BORN_CACHE_W(:,:)=DENS_W(:,:)
+## }
       END
 
 
@@ -1708,6 +1747,499 @@ C     additions in the same order as an element-wise accumulation.
       ANS(2,:) = ANS(2,:)/(2d0*DENOM)
       if (glu_ij.ne.0) NHEL(glu_ij) = back_hel
       END
+
+## if(density) {
+C ----------------------------------------------------------------------
+C Spin-density matrix of the Born for the legs POS_B (density_info.inc),
+C summed over the helicities of every other leg
+C (dev/plans/nlo_density_matrix_plan.md). Element (C1,C2) is
+C     sum_rest sum_ij S_ij J_i(C1,rest) conj(J_j(C2,rest)) / IDEN
+C with S the Born colour matrix (BORN_DENS_CONTRACT) or that of a colour
+C link (BORN_LINK_DENS, B_SF_xxx_DENS of b_sf_xxx.f), J the Born JAMPs.
+C The projector W (DENS_W, DENS_W_ON) makes SBORN return Tr(W rho) and
+C its spin-correlated part Tr(W T) (BORN_PROJECTED), and the colour-
+C linked Borns Tr(W rho_link) (SB_SF_xxx_PROJ).
+C ----------------------------------------------------------------------
+
+      SUBROUTINE BORN_DENS_TABLES(HELIDX, NREST, REPHEL)
+C The Born helicity configurations (rows of the NHEL table) grouped by
+C the helicities of the legs that do not carry the density matrix (the
+C "rest"): HELIDX(C,R) is the configuration with the rest R and the
+C density legs in their combination C; REPHEL(R) = HELIDX(1,R). Built
+C on the first call.
+      IMPLICIT NONE
+      include "nexternal.inc"
+      include "density_info.inc"
+      INTEGER     NCOMB
+      PARAMETER ( NCOMB=  %(ncomb)d )
+      INTEGER HELIDX(N_COMB_B,NCOMB), NREST, REPHEL(NCOMB)
+      INTEGER I,IHEL,JHEL,C,K
+      INTEGER NHEL(NEXTERNAL-1,NCOMB)
+%(helicity_lines)s
+      INTEGER NH(NEXTERNAL-1)
+      LOGICAL ISFIRST, SAME
+      INTEGER HELIDX_S(N_COMB_B,NCOMB), NREST_S, REPHEL_S(NCOMB)
+      LOGICAL DONE
+      SAVE HELIDX_S, NREST_S, REPHEL_S, DONE
+      DATA DONE /.FALSE./
+      IF (DONE) THEN
+        NREST=NREST_S
+        HELIDX(:,1:NREST)=HELIDX_S(:,1:NREST)
+        REPHEL(1:NREST)=REPHEL_S(1:NREST)
+        RETURN
+      ENDIF
+      NREST=0
+      DO IHEL=1,NCOMB
+        ISFIRST=.TRUE.
+        DO K=1,N_CHANGING_B
+          IF (NHEL(POS_B(K),IHEL).NE.ALLOW_HEL_B(K)) ISFIRST=.FALSE.
+        ENDDO
+        IF (.NOT.ISFIRST) CYCLE
+        NREST=NREST+1
+        REPHEL(NREST)=IHEL
+        DO C=1,N_COMB_B
+          NH(:)=NHEL(:,IHEL)
+          DO K=1,N_CHANGING_B
+            NH(POS_B(K))=ALLOW_HEL_B((C-1)*N_CHANGING_B+K)
+          ENDDO
+          HELIDX(C,NREST)=0
+          DO JHEL=1,NCOMB
+            SAME=.TRUE.
+            DO I=1,NEXTERNAL-1
+              IF (NHEL(I,JHEL).NE.NH(I)) SAME=.FALSE.
+            ENDDO
+            IF (SAME) HELIDX(C,NREST)=JHEL
+          ENDDO
+          IF (HELIDX(C,NREST).EQ.0) THEN
+            WRITE(*,*) 'ERROR: Born helicity not found:', NH
+            STOP 1
+          ENDIF
+        ENDDO
+      ENDDO
+      NREST_S=NREST
+      HELIDX_S(:,1:NREST)=HELIDX(:,1:NREST)
+      REPHEL_S(1:NREST)=REPHEL(1:NREST)
+      DONE=.TRUE.
+      END
+
+
+      SUBROUTINE BORN_DENS_FLIP(GLU_IJ, NREST, REPHEL, RFLIP, H0)
+C The rest R' of the rest R with the helicity of leg GLU_IJ (the FKS
+C mother, a gluon) flipped: RFLIP(R) = R', or 0 if the helicity of
+C GLU_IJ in R is not H0 = NHEL(GLU_IJ,1), the one SBORN_SPLITORDERS
+C starts from (the spin-correlated Born pairs the H0 and -H0 JAMPs).
+C Built on the first call for each GLU_IJ (REPHEL is that of
+C BORN_DENS_TABLES).
+      IMPLICIT NONE
+      include "nexternal.inc"
+      INTEGER     NCOMB
+      PARAMETER ( NCOMB=  %(ncomb)d )
+      INTEGER GLU_IJ, NREST, REPHEL(NCOMB), RFLIP(NCOMB), H0
+      INTEGER I,R,R2
+      INTEGER NHEL(NEXTERNAL-1,NCOMB)
+%(helicity_lines)s
+      LOGICAL SAME
+      INTEGER RFLIP_S(NCOMB,NEXTERNAL-1)
+      LOGICAL DONE(NEXTERNAL-1), FIRSTTIME
+      SAVE RFLIP_S, DONE, FIRSTTIME
+      DATA FIRSTTIME /.TRUE./
+      IF (FIRSTTIME) THEN
+        DONE(:)=.FALSE.
+        FIRSTTIME=.FALSE.
+      ENDIF
+      H0=NHEL(GLU_IJ,1)
+      IF (DONE(GLU_IJ)) THEN
+        RFLIP(1:NREST)=RFLIP_S(1:NREST,GLU_IJ)
+        RETURN
+      ENDIF
+      DO R=1,NREST
+        RFLIP(R)=0
+        IF (NHEL(GLU_IJ,REPHEL(R)).NE.H0) CYCLE
+        DO R2=1,NREST
+          SAME=NHEL(GLU_IJ,REPHEL(R2)).EQ.-H0
+          DO I=1,NEXTERNAL-1
+            IF (I.NE.GLU_IJ.AND.NHEL(I,REPHEL(R2)).NE.NHEL(I,REPHEL(R)))
+     $        SAME=.FALSE.
+          ENDDO
+          IF (SAME) RFLIP(R)=R2
+        ENDDO
+        IF (RFLIP(R).EQ.0) THEN
+          WRITE(*,*) 'ERROR: flipped FKS-gluon helicity not found'
+          STOP 1
+        ENDIF
+      ENDDO
+      RFLIP_S(1:NREST,GLU_IJ)=RFLIP(1:NREST)
+      DONE(GLU_IJ)=.TRUE.
+      END
+
+
+      SUBROUTINE BORN_DENS_AMP(P,NHEL,FLAV_IDX,AMP)
+C The Born amplitudes AMP of the helicity configuration NHEL, for the
+C physical flavour row FLAV_IDX (the HELAS calls of BORN)
+      USE ALOHA_OBJECT
+      IMPLICIT NONE
+      INTEGER    NGRAPHS, NWAVEFUNCS
+      PARAMETER (NGRAPHS=%(ngraphs)d, NWAVEFUNCS=%(nwavefuncs)d)
+      REAL*8     ZERO
+      PARAMETER (ZERO=0D0)
+      complex*16 imag1
+      parameter (imag1 = (0d0,1d0))
+      include "nexternal.inc"
+      include "coupl.inc"
+      REAL*8 P(0:3,NEXTERNAL-1)
+      INTEGER NHEL(NEXTERNAL-1), FLAV_IDX
+      COMPLEX*16 AMP(NGRAPHS)
+      INTEGER IC(NEXTERNAL-1),nmo
+      parameter (nmo=nexternal-1)
+      data ic /nmo*1/
+      INTEGER FLAVOR(NEXTERNAL-1)
+      type(aloha) W(NWAVEFUNCS)
+%(flavor_mask_decl)s
+      AMP(:)=(0D0,0D0)
+      FLAVOR(:)=1
+%(flavor_mask_setup)s
+%(helas_calls)s
+      END
+
+
+      SUBROUTINE BORN_DENS_JAMP(AMP,JAMP)
+C The Born JAMPs of the amplitudes AMP (the colour flows of BORN)
+      IMPLICIT NONE
+      INTEGER NAMPSO
+      PARAMETER (NAMPSO=%(nAmpSplitOrders)d)
+      INTEGER    NGRAPHS, NCOLOR
+      PARAMETER (NGRAPHS=%(ngraphs)d, NCOLOR=%(ncolor)d)
+      complex*16 imag1
+      parameter (imag1 = (0d0,1d0))
+      COMPLEX*16 AMP(NGRAPHS), JAMP(NCOLOR,NAMPSO)
+      COMPLEX*16 TMP_JAMP(%(nb_temp_jamp)i)
+      JAMP(:,:)=(0D0,0D0)
+%(jamp_lines)s
+      END
+
+
+      SUBROUTINE BORN_DENS_AMPS(P,FLAV_IDX,AMPS)
+C The Born amplitudes of every helicity configuration (row of NHEL)
+      IMPLICIT NONE
+      include "nexternal.inc"
+      include "born_nhel.inc"
+      INTEGER     NCOMB
+      PARAMETER ( NCOMB=  %(ncomb)d )
+      INTEGER    NGRAPHS
+      PARAMETER (NGRAPHS=%(ngraphs)d)
+      REAL*8 P(0:3,NEXTERNAL-1)
+      INTEGER FLAV_IDX
+      COMPLEX*16 AMPS(NGRAPHS,MAX_BHEL)
+      INTEGER I,IHEL
+      INTEGER NHEL(NEXTERNAL-1,NCOMB)
+%(helicity_lines)s
+      INTEGER NH(NEXTERNAL-1)
+      DO IHEL=1,NCOMB
+        NH(:)=NHEL(:,IHEL)
+        CALL BORN_DENS_AMP(P,NH,FLAV_IDX,AMPS(1,IHEL))
+      ENDDO
+      END
+
+
+      SUBROUTINE BORN_DENS_CONTRACT(JA,JB,RES)
+C RES(K) = sum_ij S_ij JA_i(M) conj(JB_j(N)), summed over the amplitude
+C orders (M,N) of the squared order K, with S the Born colour matrix
+C (the packed CF/DENOM of BORN, whose off-diagonal entries are 2 S_ij)
+      IMPLICIT NONE
+      INTEGER NAMPSO, NSQAMPSO
+      PARAMETER (NAMPSO=%(nAmpSplitOrders)d, NSQAMPSO=%(nSqAmpSplitOrders)d)
+      INTEGER    NCOLOR
+      PARAMETER (NCOLOR=%(ncolor)d)
+      COMPLEX*16 JA(NCOLOR,NAMPSO), JB(NCOLOR,NAMPSO), RES(NSQAMPSO)
+      INTEGER I,J,M,N,CF_INDEX
+      INTEGER CF(NCOLOR*(NCOLOR+1)/2), DENOM
+      COMPLEX*16 ZTEMP
+      INTEGER SQSOINDEXB
+%(color_data_lines)s
+      RES(:)=(0D0,0D0)
+      DO M=1,NAMPSO
+        DO N=1,NAMPSO
+          ZTEMP=(0D0,0D0)
+          CF_INDEX=0
+          DO I=1,NCOLOR
+            DO J=I,NCOLOR
+              CF_INDEX=CF_INDEX+1
+              IF (I.EQ.J) THEN
+                ZTEMP=ZTEMP+CF(CF_INDEX)*JA(I,M)*DCONJG(JB(I,N))
+              ELSE
+                ZTEMP=ZTEMP+CF(CF_INDEX)*0.5D0*(JA(I,M)*DCONJG(JB(J,N))
+     $           +JA(J,M)*DCONJG(JB(I,N)))
+              ENDIF
+            ENDDO
+          ENDDO
+          RES(SQSOINDEXB(M,N))=RES(SQSOINDEXB(M,N))+ZTEMP/DBLE(DENOM)
+        ENDDO
+      ENDDO
+      END
+
+
+      SUBROUTINE BORN_LINK_DENS(L,AMPA,AMPB,RES)
+C The bilinear of colour link L (numbered as the b_sf_xxx.f files and
+C born_links.dat) of the amplitudes AMPA and AMPB (B_SF_xxx_DENS)
+      IMPLICIT NONE
+      INTEGER NSQAMPSO
+      PARAMETER (NSQAMPSO=%(nSqAmpSplitOrders)d)
+      INTEGER    NGRAPHS
+      PARAMETER (NGRAPHS=%(ngraphs)d)
+      INTEGER L
+      COMPLEX*16 AMPA(NGRAPHS), AMPB(NGRAPHS), RES(NSQAMPSO)
+      RES(:)=(0D0,0D0)
+%(link_dens_calls)s
+      END
+
+
+      SUBROUTINE BORN_PROJECTED(P,FLAV_IDX,AMP2,JAMP2,ANS)
+C SBORN_SPLITORDERS with the projector W on (DENS_W_ON), before the
+C division by IDEN: ANS(1,K) = sum_rest sum_(C1,C2) W(C2,C1) rho(C1,C2)
+C for each squared order K, and ANS(2,K) the projected spin-correlated
+C Born, sum_rest sum_(C1,C2) W(C2,C1) T(C1,C2) (GET_DENSITY_BORNTILDE).
+C The amplitudes of every helicity are shared with BORN through SAVEAMP:
+C taken from it if CALCULATEDBORN, stored in it otherwise. AMP2 and
+C JAMP2 are summed over all the helicities, as in BORN: they give the
+C colour-flow fractions of the MC counterterms, which stay those of the
+C helicity sum so that the projected MC counterterm is linear in W.
+      IMPLICIT NONE
+      include "nexternal.inc"
+      include "born_nhel.inc"
+      include "density_info.inc"
+      INTEGER     NCOMB
+      PARAMETER ( NCOMB=  %(ncomb)d )
+      INTEGER NAMPSO, NSQAMPSO
+      PARAMETER (NAMPSO=%(nAmpSplitOrders)d, NSQAMPSO=%(nSqAmpSplitOrders)d)
+      INTEGER    NGRAPHS, NCOLOR
+      PARAMETER (NGRAPHS=%(ngraphs)d, NCOLOR=%(ncolor)d)
+      REAL*8 P(0:3,NEXTERNAL-1)
+      INTEGER FLAV_IDX
+      DOUBLE PRECISION AMP2(NGRAPHS), JAMP2(0:NCOLOR,0:NAMPSO)
+      COMPLEX*16 ANS(2,0:NSQAMPSO)
+      COMPLEX*16 JALL(NCOLOR,NAMPSO,NCOMB), RES(NSQAMPSO)
+      INTEGER HELIDX(N_COMB_B,NCOMB), NREST, REPHEL(NCOMB), RFLIP(NCOMB)
+      INTEGER R,C1,C2,I,J,M,IHEL,GLU_IJ,H0
+      DOUBLE COMPLEX SAVEAMP(NGRAPHS,MAX_BHEL)
+      COMMON /TO_SAVEAMP/ SAVEAMP
+      LOGICAL CALCULATEDBORN
+      COMMON/CCALCULATEDBORN/CALCULATEDBORN
+      INTEGER NFKSPROCESS
+      COMMON/C_NFKSPROCESS/NFKSPROCESS
+%(ij_lines)s
+      IF (.NOT.CALCULATEDBORN) CALL BORN_DENS_AMPS(P,FLAV_IDX,SAVEAMP)
+      AMP2(:)=0D0
+      JAMP2(1:NCOLOR,0:NAMPSO)=0D0
+      DO IHEL=1,NCOMB
+        CALL BORN_DENS_JAMP(SAVEAMP(1,IHEL),JALL(1,1,IHEL))
+        DO J=1,NGRAPHS
+          AMP2(J)=AMP2(J)+DBLE(SAVEAMP(J,IHEL)*DCONJG(SAVEAMP(J,IHEL)))
+        ENDDO
+        DO M=1,NAMPSO
+          DO J=1,NCOLOR
+            JAMP2(J,M)=JAMP2(J,M)
+     $       +DBLE(JALL(J,M,IHEL)*DCONJG(JALL(J,M,IHEL)))
+          ENDDO
+        ENDDO
+      ENDDO
+      CALL BORN_DENS_TABLES(HELIDX, NREST, REPHEL)
+      ANS(:,:)=(0D0,0D0)
+      DO R=1,NREST
+        DO C1=1,N_COMB_B
+          DO C2=1,N_COMB_B
+            IF (DENS_W(C2,C1).EQ.(0D0,0D0)) CYCLE
+            CALL BORN_DENS_CONTRACT(JALL(1,1,HELIDX(C1,R)),
+     $       JALL(1,1,HELIDX(C2,R)),RES)
+            DO I=1,NSQAMPSO
+              ANS(1,I)=ANS(1,I)+DENS_W(C2,C1)*RES(I)
+            ENDDO
+          ENDDO
+        ENDDO
+      ENDDO
+C     Tr(W rho) is real for a hermitian W
+      DO I=1,NSQAMPSO
+        ANS(1,I)=DCMPLX(DBLE(ANS(1,I)),0D0)
+      ENDDO
+C     the spin-correlated Born
+      GLU_IJ=IJ_VALUES(NFKSPROCESS)
+      IF (GLU_IJ.EQ.0) RETURN
+      CALL BORN_DENS_FLIP(GLU_IJ, NREST, REPHEL, RFLIP, H0)
+      DO R=1,NREST
+        IF (RFLIP(R).EQ.0) CYCLE
+        DO C1=1,N_COMB_B
+          DO C2=1,N_COMB_B
+            IF (DENS_W(C2,C1).EQ.(0D0,0D0)) CYCLE
+            CALL BORN_DENS_CONTRACT(JALL(1,1,HELIDX(C1,RFLIP(R))),
+     $       JALL(1,1,HELIDX(C2,R)),RES)
+            DO I=1,NSQAMPSO
+              ANS(2,I)=ANS(2,I)+DENS_W(C2,C1)*RES(I)
+            ENDDO
+          ENDDO
+        ENDDO
+      ENDDO
+      END
+
+
+      SUBROUTINE GET_DENSITY_BORN(P, RHOD)
+C The density matrix of the Born (RHOD(:,0)) and of the colour-linked
+C Borns (RHOD(:,L), L numbered as in born_links.dat and the b_sf_xxx.f
+C files), summed over the split orders, divided by IDEN, for the
+C current FKS configuration (NFKSPROCESS). The elements C1 <= C2 are
+C packed row by row: (1,1),(1,2),...,(1,N),(2,2),..., as GET_DENSITY at
+C LO. Tr RHOD(:,0) is SBORN, Tr RHOD(:,L) the colour-linked Born of
+C link L (all split orders).
+      IMPLICIT NONE
+      include "nexternal.inc"
+      include "born_nhel.inc"
+      include "density_info.inc"
+      INTEGER     NCOMB
+      PARAMETER ( NCOMB=  %(ncomb)d )
+      INTEGER NAMPSO, NSQAMPSO
+      PARAMETER (NAMPSO=%(nAmpSplitOrders)d, NSQAMPSO=%(nSqAmpSplitOrders)d)
+      INTEGER    NGRAPHS, NCOLOR, NLINKS
+      PARAMETER (NGRAPHS=%(ngraphs)d, NCOLOR=%(ncolor)d, NLINKS=%(nlinks)d)
+      INTEGER NPACK
+      PARAMETER (NPACK=N_COMB_B*(N_COMB_B+1)/2)
+      REAL*8 P(0:3,NEXTERNAL-1)
+      COMPLEX*16 RHOD(NPACK,0:NLINKS)
+      COMPLEX*16 AMPS(NGRAPHS,MAX_BHEL), JALL(NCOLOR,NAMPSO,NCOMB)
+      COMPLEX*16 RES(NSQAMPSO)
+      INTEGER HELIDX(N_COMB_B,NCOMB), NREST, REPHEL(NCOMB)
+      INTEGER R,C1,C2,L,SOL,IDEN,IHEL
+      integer nfksprocess
+      common/c_nfksprocess/nfksprocess
+      INCLUDE 'fks_info.inc'
+%(den_factor_lines)s
+      IDEN=IDEN_VALUES(NFKSPROCESS)
+      CALL BORN_DENS_TABLES(HELIDX, NREST, REPHEL)
+      CALL BORN_DENS_AMPS(P,BORN_FLAVOR_INDEX_D(NFKSPROCESS),AMPS)
+      DO IHEL=1,NCOMB
+        CALL BORN_DENS_JAMP(AMPS(1,IHEL),JALL(1,1,IHEL))
+      ENDDO
+      RHOD(:,:)=(0d0,0d0)
+      DO R=1,NREST
+        SOL=0
+        DO C1=1,N_COMB_B
+          DO C2=C1,N_COMB_B
+            SOL=SOL+1
+            CALL BORN_DENS_CONTRACT(JALL(1,1,HELIDX(C1,R)),
+     $       JALL(1,1,HELIDX(C2,R)),RES)
+            RHOD(SOL,0)=RHOD(SOL,0)+SUM(RES)
+            DO L=1,NLINKS
+              CALL BORN_LINK_DENS(L,AMPS(1,HELIDX(C1,R)),
+     $         AMPS(1,HELIDX(C2,R)),RES)
+              RHOD(SOL,L)=RHOD(SOL,L)+SUM(RES)
+            ENDDO
+          ENDDO
+        ENDDO
+      ENDDO
+      RHOD(:,:)=RHOD(:,:)/DBLE(IDEN)
+      END
+
+
+      SUBROUTINE GET_DENSITY_BORNTILDE(P, T, TP)
+C The two transition densities of the spin-correlated Born, for the FKS
+C mother GLU_IJ of the current FKS configuration (a gluon of helicity H0
+C in the Born, -H0 flipped):
+C   T(C1,C2)  = sum_rest sum_ij S_ij J_i(C1,-H0) conj(J_j(C2,H0)) / IDEN
+C   TP(C1,C2) = sum_rest sum_ij S_ij J_i(C1,H0) conj(J_j(C2,-H0)) / IDEN
+C summed over the split orders. The trace of T is BORNTILDE, and for a
+C hermitian W, Tr(W TP) = conj(Tr(W T)). Zero if GLU_IJ = 0.
+      IMPLICIT NONE
+      include "nexternal.inc"
+      include "born_nhel.inc"
+      include "density_info.inc"
+      INTEGER     NCOMB
+      PARAMETER ( NCOMB=  %(ncomb)d )
+      INTEGER NAMPSO, NSQAMPSO
+      PARAMETER (NAMPSO=%(nAmpSplitOrders)d, NSQAMPSO=%(nSqAmpSplitOrders)d)
+      INTEGER    NGRAPHS, NCOLOR
+      PARAMETER (NGRAPHS=%(ngraphs)d, NCOLOR=%(ncolor)d)
+      REAL*8 P(0:3,NEXTERNAL-1)
+      COMPLEX*16 T(N_COMB_B,N_COMB_B), TP(N_COMB_B,N_COMB_B)
+      COMPLEX*16 AMPS(NGRAPHS,MAX_BHEL), JALL(NCOLOR,NAMPSO,NCOMB)
+      COMPLEX*16 RES(NSQAMPSO)
+      INTEGER HELIDX(N_COMB_B,NCOMB), NREST, REPHEL(NCOMB), RFLIP(NCOMB)
+      INTEGER R,C1,C2,IDEN,GLU_IJ,H0,IHEL
+      integer nfksprocess
+      common/c_nfksprocess/nfksprocess
+      INCLUDE 'fks_info.inc'
+%(den_factor_lines)s
+%(ij_lines)s
+      T(:,:)=(0d0,0d0)
+      TP(:,:)=(0d0,0d0)
+      GLU_IJ=IJ_VALUES(NFKSPROCESS)
+      IF (GLU_IJ.EQ.0) RETURN
+      IDEN=IDEN_VALUES(NFKSPROCESS)
+      CALL BORN_DENS_TABLES(HELIDX, NREST, REPHEL)
+      CALL BORN_DENS_FLIP(GLU_IJ, NREST, REPHEL, RFLIP, H0)
+      CALL BORN_DENS_AMPS(P,BORN_FLAVOR_INDEX_D(NFKSPROCESS),AMPS)
+      DO IHEL=1,NCOMB
+        CALL BORN_DENS_JAMP(AMPS(1,IHEL),JALL(1,1,IHEL))
+      ENDDO
+      DO R=1,NREST
+        IF (RFLIP(R).EQ.0) CYCLE
+        DO C1=1,N_COMB_B
+          DO C2=1,N_COMB_B
+            CALL BORN_DENS_CONTRACT(JALL(1,1,HELIDX(C1,RFLIP(R))),
+     $       JALL(1,1,HELIDX(C2,R)),RES)
+            T(C1,C2)=T(C1,C2)+SUM(RES)
+            CALL BORN_DENS_CONTRACT(JALL(1,1,HELIDX(C1,R)),
+     $       JALL(1,1,HELIDX(C2,RFLIP(R))),RES)
+            TP(C1,C2)=TP(C1,C2)+SUM(RES)
+          ENDDO
+        ENDDO
+      ENDDO
+      T(:,:)=T(:,:)/DBLE(IDEN)
+      TP(:,:)=TP(:,:)/DBLE(IDEN)
+      END
+
+
+      SUBROUTINE DENSITY_W_INIT()
+C Reads, once, the projector W from the file density_w.dat if it exists
+C (as written by 'launch' for the limit test of each element of the
+C density matrix): one line 'C1 C2 Re Im' per non-zero element W(C1,C2).
+C Without the file the projector stays off. (The Born providers get W
+C with each request instead: born_support.py.)
+      IMPLICIT NONE
+      include "density_info.inc"
+      LOGICAL DONE
+      DATA DONE /.FALSE./
+      SAVE DONE
+      INTEGER C1, C2
+      DOUBLE PRECISION WR, WI
+      IF (DONE) RETURN
+      DONE=.TRUE.
+      OPEN(UNIT=81,FILE='density_w.dat',STATUS='OLD',ERR=20)
+      DENS_W(:,:)=(0d0,0d0)
+ 10   READ(81,*,END=15,ERR=15) C1, C2, WR, WI
+      DENS_W(C1,C2)=DCMPLX(WR,WI)
+      GOTO 10
+ 15   CLOSE(81)
+      DENS_W_ON=.TRUE.
+      DENS_W_BASE(:,:)=DENS_W(:,:)
+      WRITE(*,*) 'Density matrix: projector W read from density_w.dat'
+ 20   RETURN
+      END
+
+
+      SUBROUTINE GET_DENSITY_BORN_NLINKS(N)
+C The number of colour links: the last index of RHOD (GET_DENSITY_BORN)
+      IMPLICIT NONE
+      INTEGER N
+      N=%(nlinks)d
+      END
+
+
+      BLOCK DATA DENSITY_PROJ_DATA
+C The projector W is off by default: every routine returns the sum over
+C the helicities of the density legs, as without --density.
+      IMPLICIT NONE
+      include "density_info.inc"
+      DATA DENS_W_ON /.FALSE./
+      END
+
+## }
 
       BLOCK DATA GOODHELS
       INTEGER     NCOMB

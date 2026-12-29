@@ -327,6 +327,11 @@ c
      $     ,nexternal),rwgt,vol,sig,x(99),MC_int_wgt
      $     ,f_class(nintegrals),sig_no_nbody
       double precision bsv_virt_cache(0:amp_split_size)
+c Spin-density-matrix weights (density_weights): number of elements, the
+c element of the projected re-evaluation (0: the unprojected one)
+      integer n_dens_act,idens_loop,density_n_active
+      external density_n_active
+      double precision vob_save
       integer ifl,nFKS_born,nFKS_picked,iFKS,nFKS_min,iamp,igroup
      $     ,nFKS_max,izero,ione,itwo,mohdr,i,j,iran_picked,nFKS_sector
      $     ,iflav_config,born_class,dum
@@ -455,6 +460,13 @@ c Share the sampled Born within this evaluation when sectors permit it.
       endif
       sigint=0d0
       icontr=0
+      n_dens_act=density_n_active()
+      if (n_dens_act.gt.0 .and. (real_channel_type.eq.1 .or.
+     $     HAS_PHYSICAL_FKS_CLASSES)) then
+         write (*,*) 'ERROR: density_weights is not available with '/
+     $        /'the hard-real channels or the physical FKS classes'
+         stop 1
+      endif
       do iamp=0,amp_split_size
          virt_wgt_mint(iamp)=0d0
          born_wgt_mint(iamp)=0d0
@@ -833,14 +845,27 @@ c The nbody contributions
       if (passcuts_nbody) then
          pass_cuts_check=.true.
          call set_alphaS(p1_cnt(0,1,0))
+c With density_weights, each group of contributions is evaluated again
+c (idens_loop > 0) with the projector of every density-matrix element,
+c its Born included; add_wgt then adds the projected weights to the
+c contributions of the unprojected evaluation (idens_loop = 0). The
+c multi-channel factors and the virtual choice stay those of the latter.
+         call density_begin()
+         vob_save=virtual_over_born
+         do idens_loop=0,n_dens_act
+         if (idens_loop.gt.0) then
+            call density_rerun_start(idens_loop)
+            call refresh_born_cache()
+         endif
          call sborn_amp_frame(p_born,born_amp2,born_jamp2,
      $        born_amp_split,born_amp_split_cnt,wgt_born,
      $        born_ans_cnt,born_saveamp)
-         call include_multichannel_enhance_buffered(1,born_amp2,ev_amp2,
-     $        norad_amp2)
+         if (idens_loop.eq.0)
+     $        call include_multichannel_enhance_buffered(1,born_amp2,
+     $        ev_amp2,norad_amp2)
          if (abrv(1:2).ne.'vi') then
             call compute_born_buffered(born_amp_split,wgt_born)
-            if(abrv.ne.'born'.and.abrv.ne.'bovi')
+            if(abrv.ne.'born'.and.abrv.ne.'bovi'.and.idens_loop.eq.0)
      $           call compute_ewsudakov_buffered(p_born,wgt_born,born_saveamp)
          endif
          if (abrv.ne.'born'.and.abrv.ne.'bosk') then
@@ -855,7 +880,11 @@ c The nbody contributions
      $     ,amp_split_virt,amp_split_born_for_virt,amp_split_avv
      $     ,amp_split_wgtnstmp,amp_split_wgtwnstmpmuf,amp_split_wgtwnstmpmur
      $     ,born_amp_split,wgt_born)
+            if (idens_loop.eq.0) vob_save=virtual_over_born
          endif
+         enddo
+         call density_rerun_end()
+         if (n_dens_act.gt.0) virtual_over_born=vob_save
       endif
 
  11   continue
@@ -917,6 +946,17 @@ c rapidity cuts), so it must be included also in that case.
      $           norad_amp2)
          endif
          if (passcuts_nbody .and. abrv.ne.'real') then
+            call density_begin()
+            do idens_loop=0,n_dens_act
+            if (idens_loop.gt.0) then
+               call density_rerun_start(idens_loop)
+               call set_cms_stuff(izero)
+               call set_alphaS(p1_cnt(0,1,0))
+               call refresh_born_cache()
+               call sborn_amp_frame(p_born,born_amp2,born_jamp2,
+     $              real_amp_split,born_amp_split_cnt,wgt_born,
+     $              born_ans_cnt,born_saveamp)
+            endif
             call sreal_store_buffered(p1_cnt(0,1,0),0d0,y_ij_fks_ev,fx_s,
      $              ret_amp_split,real_amp_split,born_amp_split,
      $              born_ans_cnt,born_amp_split_cnt,born_saveamp
@@ -953,8 +993,13 @@ c counterterm hook may modify model/cache state, so retain its refresh.
      &    amp_split_wgtdegrem_muF,
      &    amp_split_wgtpsch_p, amp_split_wgtpsch_l,
      &    amp_split_wgtpsch_d)
+            enddo
+            call density_rerun_end()
          endif
          if (passcuts_coll .and. abrv.ne.'real') then
+            call density_begin()
+            do idens_loop=0,n_dens_act
+            if (idens_loop.gt.0) call density_rerun_start(idens_loop)
            if (ickkw.eq.3) call set_FxFx_scale(-2,p1_cnt(0,1,0))
            call set_alphaS(p1_cnt(0,1,1))
            call set_cms_stuff(ione)
@@ -989,6 +1034,8 @@ c counterterm hook may modify model/cache state, so retain its refresh.
      &    amp_split_wgtdegrem_muF,
      &    amp_split_wgtpsch_p, amp_split_wgtpsch_l,
      &    amp_split_wgtpsch_d)
+            enddo
+            call density_rerun_end()
          endif
          if (passcuts_n1body) then
             pass_cuts_check=.true.
@@ -1029,6 +1076,13 @@ c counterterm hook may modify model/cache state, so retain its refresh.
             endif
             call include_multichannel_enhance_buffered(2,born_amp2,ev_amp2,
      $           norad_amp2)
+            call density_begin()
+            do idens_loop=0,n_dens_act
+            if (idens_loop.gt.0) then
+               call density_rerun_start(idens_loop)
+               call set_cms_stuff(mohdr)
+               call set_alphaS(p)
+            endif
                storeCalculatedBorn=calculatedBorn
                p_born_used(:,:) = p_born(:,:)
                call refresh_born_cache()
@@ -1044,6 +1098,8 @@ c sreal_store_buffered takes the real matrix element as an input: evaluate it.
      $              born_ans_cnt,born_amp_split_cnt,born_saveamp
      $              ,coll_amp_split,coll_ans_cnt,coll_amp_split_cnt,coll_saveamp)
             call compute_real_emission_buffered(p,1d0,ret_amp_split,fx_ev)
+            enddo
+            call density_rerun_end()
          endif
       enddo
       
@@ -1060,6 +1116,8 @@ c Fit the virtual surrogate after the PDF and bias factors are included.
          if (do_rwgt_scale) call reweight_scale
          if (do_rwgt_pdf) call reweight_pdf
       endif
+c the spin-density-matrix columns, after the scale and PDF ones
+      call include_density_weights
       
       if (pineappl) then
          if (sum) then
