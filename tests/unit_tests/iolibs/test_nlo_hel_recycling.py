@@ -378,7 +378,7 @@ class TestRunCardEntries(unittest.TestCase):
         os.makedirs(os.path.join(self.root, 'SubProcesses'))
         with self.assertLogs(run_interface.logger, 'WARNING') as logs:
             self.assertIsNone(self.launch(self.card(**{REAL: True})))
-        self.assertIn('--me_exporter=mg7', logs.output[0])
+        self.assertIn('generated Fortran', logs.output[0])
         # an mg7 output of mixed orders: no library has a recipe
         os.makedirs(os.path.join(self.root, 'SubProcesses', 'PMM_B1_R1'))
         with self.assertLogs(run_interface.logger, 'WARNING') as logs:
