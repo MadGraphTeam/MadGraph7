@@ -242,6 +242,17 @@ def ms_density_real(value, what):
     return real
 
 
+def mapping_options(orig_order, merged_map):
+    """The options of Event.get_mapping, get_momenta and get_all_momenta for the
+    matrix element orig_order: when it has decays and several legs with one id
+    (generate_all_matrix_element), the products of each resonance of the event
+    go on the legs of a decay."""
+    options = {'merged_map': merged_map or None}
+    if getattr(orig_order, 'decays', None):
+        options['decay_chain'] = True
+    return options
+
+
 class MadSpinOptions(banner.ConfigFile):
 
     # Unweighting schemes that still work but are no longer offered to the
@@ -3531,9 +3542,10 @@ class MadSpinInterface(extended_cmd.Cmd):
     # MS_DIR_FORMAT is bumped whenever what such a directory caches changes
     # meaning without the MadGraph version changing: 1 = density matrices
     # from madmatrix, offshell max-weight scan evaluated per draw,
-    # offshell_min_recoil.
+    # offshell_min_recoil; 2 = the quarks of a decay in the production are no
+    # longer exchanged with the jets (the maximum weights could be wrong).
     VERSION_STAMP = 'ms_version.dat'
-    MS_DIR_FORMAT = 1
+    MS_DIR_FORMAT = 2
 
     def _reused_directory(self):
         """The directory whose already-built content this run would reuse, or
@@ -9374,7 +9386,7 @@ class MadSpinInterface(extended_cmd.Cmd):
         # same defaults: event_pos2order maps the index among the |status| == 1
         # particles, in event order, onto the matrix element's leg index.
         event_pos2order, _ = production.get_mapping(
-            orig_order, merged_map=self._revert_merged or None)
+            orig_order, **mapping_options(orig_order, self._revert_merged))
 
         # (particle, density leg) for every external particle, in event order.
         # get_mapping keys on the position among the |status| == 1 particles,
@@ -13182,7 +13194,7 @@ class MadSpinInterface(extended_cmd.Cmd):
         # "ValueError: list.index(x): x not in list" -- exactly as the matrix
         # element call twenty lines below already guards against.
         momenta = event.get_momenta(orig_order,
-                                    merged_map=self._revert_merged or None)
+                                    **mapping_options(orig_order, self._revert_merged))
         selected = [n for n in range(1, len(momenta) + 1) if frame_id >> n & 1]
         if not selected:
             return None
@@ -13290,8 +13302,9 @@ class MadSpinInterface(extended_cmd.Cmd):
 
     def _density_flavour(self, event):
         """What get_density needs of the flavours of event, for every event
-        with the same particles (pid, status) in the same order, which is all
-        that get_pdir, get_mapping (no decay_chain) and get_pdg look at:
+        with the same particles (pid, status) in the same order -- and mothers,
+        when the matrix element has decays --, which is all that get_pdir,
+        get_mapping (see mapping_options) and get_pdg look at:
         (orig_order, tag, legs, pdgs), legs[k] = (index in the event, crossed)
         of the k-th leg of the matrix element -- what get_momenta reads off
         get_mapping -- and pdgs the raw ones when the legs are merged
@@ -13303,14 +13316,19 @@ class MadSpinInterface(extended_cmd.Cmd):
         every trial (~5 us per call)."""
         key = tuple((part.pid, part.status) for part in event)
         cache = self.__dict__.setdefault('_ms_density_flavours', {})
-        try:
+        if key in cache and cache[key] != 'mothers':
             return cache[key]
-        except KeyError:
-            pass
         _, orig_order, _, _, tag = self.get_pdir(event)
+        if getattr(orig_order, 'decays', None):
+            cache[key] = 'mothers'
+            index = dict((id(part), i) for i, part in enumerate(event))
+            key = (key, tuple((index.get(id(part.mother1)),
+                               index.get(id(part.mother2))) for part in event))
+            if key in cache:
+                return cache[key]
         try:
             event_pos2order, _ = event.get_mapping(
-                orig_order, merged_map=self._revert_merged or None)
+                orig_order, **mapping_options(orig_order, self._revert_merged))
         except Exception:
             cache[key] = None
             return None
@@ -13390,10 +13408,10 @@ class MadSpinInterface(extended_cmd.Cmd):
             # PDGs (e.g. 1, 2, 3): get_momenta must be told about the merge so
             # that final.index(pdg) succeeds.
             try:
-                p = event.get_momenta(orig_order, merged_map=self._revert_merged or None)
+                p = event.get_momenta(orig_order, **mapping_options(orig_order, self._revert_merged))
             except Exception:
                 # Safety fallback for unusual event structures.
-                all_p = event.get_all_momenta(orig_order, merged_map=self._revert_merged or None)
+                all_p = event.get_all_momenta(orig_order, **mapping_options(orig_order, self._revert_merged))
                 assert len(all_p) == 1, "Error: get_density can only be called for a single phase-space point"
                 p = all_p[0]
             # f77_density runs `flavormapping` on the pdgs we pass: when the ME
@@ -13528,7 +13546,6 @@ class MadSpinInterface(extended_cmd.Cmd):
         if len(allow_hel) % n_changing != 0:
             raise ValueError("Error in get_density_batch: inconsistent 'allow_hel' and 'position' lengths")
 
-        merged_map = self._revert_merged or None
         merged_particles = self.model.get('merged_particles') or {}
 
         # Same derivation as get_density, per event. One fortran call carries a
@@ -13556,10 +13573,10 @@ class MadSpinInterface(extended_cmd.Cmd):
                 raise ValueError("The key 'type' of self.all_me can only take "
                                  "as values 'production' or 'decay'.")
             try:
-                p = event.get_momenta(orig_order, merged_map=merged_map)
+                p = event.get_momenta(orig_order, **mapping_options(orig_order, self._revert_merged))
             except Exception:
                 # Safety fallback for unusual event structures.
-                all_p = event.get_all_momenta(orig_order, merged_map=merged_map)
+                all_p = event.get_all_momenta(orig_order, **mapping_options(orig_order, self._revert_merged))
                 assert len(all_p) == 1, "Error: get_density_batch can only be called for single phase-space points"
                 p = all_p[0]
             pdg_template = list(orig_order[0]) + list(orig_order[1])
@@ -13678,7 +13695,8 @@ class MadSpinInterface(extended_cmd.Cmd):
             finals = [lhe_parser.merged_pdg(pid, merged) for pid in finals]
         if len(set(finals)) == len(finals):
             return [event.get_momenta(orig_order, merged_map=merged)]
-        return event.get_all_momenta(orig_order, merged_map=merged)
+        return event.get_all_momenta(orig_order,
+                                     **mapping_options(orig_order, self._revert_merged))
 
     def get_pdir(self,event):
         # Use the merged-PDG tag (same as calculate_matrix_element). MadSpin's

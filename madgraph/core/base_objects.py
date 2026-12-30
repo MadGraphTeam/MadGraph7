@@ -4356,6 +4356,11 @@ class LegSymmetry(object):
                                                 for node in nodes])))
                           for label, nodes in self.decays))
 
+        def nodes(self):
+            """This node and those of the decays, in the order of leg_groups"""
+            return [self] + [inner for _, nodes in self.decays
+                             for node in nodes for inner in node.nodes()]
+
         def leg_groups(self):
             """The positions of the legs, those with one label in one decay
             together. Two nodes of one shape give the same list of lengths."""
@@ -4423,22 +4428,26 @@ class LegSymmetry(object):
                              sum(mine.leg_groups(), [])))
         return [order[slot] for slot in range(self.nexternal)]
 
-    def leg_classes(self, crossing=None, anti=None):
+    def leg_classes(self, crossing=None, anti=None, signed=True):
         """For each leg a number, from 1, equal for those that can be exchanged
         alone.
+
+        With signed False, q and q~ have the same number: for a caller that
+        compares the signed flavors itself, and can hold the legs of a process
+        in another order than here (u~ u instead of u u~).
 
         With crossing, those of the crossed process that has in its slot k the
         leg crossing[k] of this one (the decays stay in the final state); anti
         gives the code of the antiparticle."""
         if crossing is None:
             crossing, anti = range(self.nexternal), lambda pdg: pdg
-        labels = dict((i, legs) for legs in map(tuple, self.final.leg_groups())
-                      for i in legs)
-        # the legs of the core process, read as outgoing
-        labels.update((i, (pol, anti(pdg))) for (pdg, pol), legs in
-                      self.initial.legs for i in legs)
-        labels.update((i, (pol, pdg)) for (pdg, pol), legs in self.final.legs
-                      for i in legs)
+        code = (lambda pdg: pdg) if signed else abs
+        # the legs of the core process (node 0), read as outgoing
+        labels = dict((i, (0, pol, code(anti(pdg))))
+                      for (pdg, pol), legs in self.initial.legs for i in legs)
+        labels.update((i, (number, pol, code(pdg)))
+                      for number, node in enumerate(self.final.nodes())
+                      for (pdg, pol), legs in node.legs for i in legs)
         ninitial = sum(len(legs) for _, legs in self.initial.legs)
         numbers = {}
         return [numbers.setdefault((k < ninitial, labels[i]), len(numbers) + 1)

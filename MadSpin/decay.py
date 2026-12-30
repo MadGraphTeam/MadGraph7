@@ -70,6 +70,7 @@ logger_stderr = logging.getLogger('decay.stderr') # ->stderr
 import random 
 import math
 from madgraph import MG5DIR, MadGraph5Error
+import madgraph.various.lhe_parser as lhe_parser
 import madgraph.various.misc as misc
 import madmatrix.density as madmatrix_density
 #import time
@@ -5560,7 +5561,7 @@ class decay_all_events_onshell(decay_all_events):
     # format of ME_CACHE: bumped when what generate_all_matrix_element
     # stores there changes meaning
     ME_CACHE = 'ms_me_cache.pkl'
-    ME_CACHE_FORMAT = 1
+    ME_CACHE_FORMAT = 2
  
     
     @misc.mute_logger()
@@ -5654,11 +5655,17 @@ class decay_all_events_onshell(decay_all_events):
         # 6. generate decay only part ------------------------------------------
         def leg_order(process):
             """((initial ids), (final ids)) in the leg order of process, and
-            the same sorted: the tag an event is looked up by."""
+            the same sorted: the tag an event is looked up by. With decays and
+            several legs with one id, the order also has the legs of each
+            decay: an event has to put its resonances there
+            (interface_madspin.mapping_options)."""
             initial = []
             final = [l.get('id') for l in process.get_legs_with_decays()\
                         if l.get('state') or initial.append(l.get('id'))]
             order = (tuple(initial), tuple(final))
+            if process.get('decay_chains') and len(set(final)) < len(final):
+                order = lhe_parser.LegOrder(order,
+                                            {'': process.get_decay_legs()})
             initial.sort(), final.sort()
             return order, (tuple(initial), tuple(final))
 

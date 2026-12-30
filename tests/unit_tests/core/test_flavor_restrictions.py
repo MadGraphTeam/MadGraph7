@@ -20,6 +20,7 @@ and the restriction then depends on the flavors of the external legs."""
 from __future__ import absolute_import
 
 import logging
+import json
 import os
 import re
 import shutil
@@ -651,6 +652,28 @@ class TestFlavorRestrictionOutput(FlavorRestrictionCase):
                                        tuple(sorted(pdgs[2:]))))
             self.assertEqual(found, wanted)
             self.assertEqual(restricted, is_restricted)
+
+    def test_crossed_decay_flavors(self):
+        """d d~ > (z > d d~) u u~ and d d~ > (z > u u~) d d~ have the same
+        particles: output standalone lists both for the python library, also
+        for the crossed processes folded into q q > z q q"""
+        self.generate(['define p2 = u d u~ d~', 'define q2 = u d',
+                       'define q2x = u~ d~',
+                       'generate p2 p2 > z p2 p2 QED=1, z > q2 q2x'])
+        path = pjoin(self.tmpdir, 'out')
+        self.get_cmd(True).exec_cmd('output standalone %s -f -nojpeg' % path,
+                                    precmd=False, printcmd=False,
+                                    errorhandling=False)
+        with open(pjoin(path, 'SubProcesses',
+                        'madmatrix_processes.json')) as fsock:
+            entry, = json.load(fsock)['subprocesses']
+        decays = {} # {beams and jets: decays of the z}
+        for _, pdgs in entry['crossed_flavors']:
+            decays.setdefault((tuple(pdgs[:2]), tuple(sorted(pdgs[4:]))),
+                              []).append(tuple(pdgs[2:4]))
+        self.assertIn(((1, -1), (-2, 2)), decays)
+        for found in decays.values():
+            self.assertEqual(sorted(found), [(1, -1), (2, -2)])
 
     def test_f2py_dispatch_leg_order(self):
         """Without mirrored beams (the reweighting), _quark _quark~ and

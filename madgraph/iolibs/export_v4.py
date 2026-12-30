@@ -8651,18 +8651,20 @@ CF2PY integer, intent(out) :: NCALL
                 % prefix]) + ['              found = .true.'],
             maxpart, f2py_prefix, '.true.' if max_ncomb else 'nhel.lt.1')
 
-    def get_leg_exchanges(self, process, crossing_perms):
+    @staticmethod
+    def get_leg_exchanges(process, crossing_perms, signed=True):
         """The exchanges of external legs that only rename the legs of a
         process and of the crossed processes folded into it, as {0 or K:
         (classes, exchanges)}: see base_objects.LegSymmetry and
         FLAVOR_ORDER_MATCH. crossing_perms is {crossing-table row K: base leg
-        in each slot}, see recorded_crossing_codes."""
+        in each slot}, see recorded_crossing_codes; signed: see
+        LegSymmetry.leg_classes."""
         symmetry = process.get_leg_symmetry()
-        out = {0: (symmetry.leg_classes(), symmetry.block_exchanges())}
-        if crossing_perms:
-            anti = crossing_table.make_anti(self.model)
+        out = {0: (symmetry.leg_classes(signed=signed),
+                   symmetry.block_exchanges())}
+        anti = crossing_table.make_anti(process.get('model'))
         for K, perm in crossing_perms.items():
-            out[K] = (symmetry.leg_classes(perm, anti),
+            out[K] = (symmetry.leg_classes(perm, anti, signed),
                       symmetry.block_exchanges(perm))
         return out
 
