@@ -28,15 +28,16 @@ class TestRealChannelsDecision(unittest.TestCase):
         return auto.decide(directories, 10)
 
     def test_photon_initiated_t_channel(self):
-        """u a > w+ h d: the photon couples to the t-channel W, which no
+        """q a > w+ h q: the photon couples to the t-channel W, which no
         Born diagram (s-channel W only) has"""
         x0, summary = self.decide('loop_qcd_qed_sm', 'p p > w+ h [real=QED]')
         self.assertEqual(x0, auto.AUTO_X0)
         uncovered = dict((tuple(pdgs), diags) for pdgs, diags, n
                          in summary['reals_uncovered'])
-        self.assertIn((2, 22, 1, 24, 25), uncovered)
+        # 81: the merged light quarks
+        self.assertIn((81, 22, 24, 25, 81), uncovered)
         # q q~ > w+ h a is a pure emission off the Born
-        self.assertNotIn((2, -1, 22, 24, 25), uncovered)
+        self.assertTrue(all(22 in pdgs[:2] for pdgs in uncovered))
 
     def test_gluon_fusion_in_real_emission(self):
         """u g > w+ b b~ d: g g > b b~ through a t-channel gluon off the

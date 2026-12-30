@@ -48,8 +48,9 @@ class TestAMCatNLOEWTagPh(unittest.TestCase):
 
     def test_generate_fks_tagph(self):
         """check that the generate command works as expected.
-        In particular the correct number of real-emission processes
-        and FKS partners"""
+        In particular the correct number of (physical) real-emission
+        processes and FKS partners"""
+        self.interface.options['nlo_flavor_grouping'] = False
         cmd_list = [
             'u u~ > a a [real=QED]',
             'u u~ > !a! !a! [real=QED]',
@@ -209,8 +210,10 @@ class TestTaggedPhotonStatistics(unittest.TestCase):
         for count, born in self.cases:
             with self.subTest(tagged_photons=count):
                 rows = self.photon_rows(count, born)
-                sector, _, real, legs = rows[0]
-                selected = [row for row in rows if row[2] is real]
+                _, first, real, legs = rows[0]
+                # the sectors of one real process: with merged flavours each
+                # has a matrix element of its own
+                selected = [row for row in rows if row[1]['pdgs'] == first['pdgs']]
                 work = self.work / ('partition%d' % count)
                 symmetry, _ = self.export_tables(born, work)
                 factors_i = list(map(int, self.values(symmetry, 'FKS_FAC_I_D')))

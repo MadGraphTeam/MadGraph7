@@ -202,12 +202,13 @@ class TestFKSStandalone(unittest.TestCase):
         return cmd
 
     def _output_amcatnlo(self, process, model, path):
-        """generate + plain (full) aMC@NLO output of the same process."""
+        """generate + full aMC@NLO output of the same process, with the
+        Fortran matrix elements of the standalone output."""
         cmd = self._new_cmd()
         self._set_grouping(cmd, process)
         self._run(cmd, 'import model %s' % model)
         self._run(cmd, 'generate %s' % process)
-        self._run(cmd, 'output %s -f' % path)
+        self._run(cmd, 'output mcatnlo_fortran %s -f' % path)
         self._prepare_matrix_probe_cards(path)
 
     @staticmethod
@@ -859,7 +860,7 @@ C     batched one reuses, as set_goodhel does in a run
         cmd = self._new_cmd()
         self._run(cmd, 'import model sm')
         self._run(cmd, 'generate g g > g g g [real=QCD]')
-        self._run(cmd, 'output %s -f' % path)
+        self._run(cmd, 'output mcatnlo_fortran %s -f' % path)
 
         found = [(subproc, self._real_me_number(subproc, 'g g > g g g g'))
                  for subproc in sorted(glob.glob(

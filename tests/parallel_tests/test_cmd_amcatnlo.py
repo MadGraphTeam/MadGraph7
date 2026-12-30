@@ -320,6 +320,14 @@ class MECmdShell(IOTests.IOTestManager):
         open('%s/Cards/run_card.dat' % self.path, 'w').write(card)
 
 
+    def add_old_channel_files(self):
+        """GF1 is a directory of the run: a file with its name, to check that
+        the old files are cleaned"""
+        pdirs = misc.glob('P0_*', pjoin(self.path, 'SubProcesses'))
+        self.assertTrue(pdirs)
+        for pdir in pdirs:
+            open(pjoin(pdir, 'GF1'), 'w').close()
+
     @set_global()
     def test_short_ppgogo_amcatnlo_nlo(self):
         """tests if the p p > go go (in the mssm) process works"""
@@ -453,8 +461,7 @@ class MECmdShell(IOTests.IOTestManager):
 
         self.generate_production()
         self.set_parton_shower('HERWIG6')
-        # to check that the cleaning of files work well
-        os.system('touch %s/SubProcesses/P0_udx_epve/GF1' % self.path)
+        self.add_old_channel_files()
         self.do('quit')
         self.cmd_line.run_cmd('generate_events -f')
         # test the lhe event file exists
@@ -513,8 +520,7 @@ class MECmdShell(IOTests.IOTestManager):
         the bin directory works fine"""
         
         self.generate_production()
-        # to check that the cleaning of files work well
-        os.system('touch %s/SubProcesses/P0_udx_epve/GF1' % self.path)
+        self.add_old_channel_files()
         self.do('quit')
         misc.call([sys.executable, pjoin('.','bin','generate_events'), '-fp', '-n myrun'], cwd='%s' % self.path,
                 stdout = open(os.devnull, 'w'))
