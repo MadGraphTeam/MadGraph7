@@ -229,13 +229,18 @@ class TestRunningDensityLibrary(unittest.TestCase):
             self.assertClose((rho[0] + rho[2]).real, evolved)
 
     def test_batch(self):
-        """Each point of a batch at its own extra scale, as one by one."""
+        """Each point of a batch at its own extra scale, as one by one, up to
+        the rounding of the vectorised code."""
         library = self.library()
         points = [point(c) for c in (-0.6, 0.3, 0.8)]
         g_extra = [G, G0, 1.4]
         batch = library.density_batch([EE] * 3, points, [3], [1, -1], [ALPHAS] * 3, g_extra)
         for p, g, rho in zip(points, g_extra, batch):
-            self.assertEqual(list(rho), list(library.density(EE, p, [3], [1, -1], ALPHAS, g)))
+            single = library.density(EE, p, [3], [1, -1], ALPHAS, g)
+            self.assertEqual(len(rho), len(single))
+            trace = (single[0] + single[2]).real
+            for z, z0 in zip(rho, single):
+                self.assertLessEqual(abs(z - z0), 1e-14 * trace)
 
     def test_refusals(self):
         p = point(0.3)

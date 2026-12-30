@@ -45,9 +45,12 @@ int main()
   std::printf( "running %%d %%d %%s\\n", ModelValues::nrunning(), ModelValues::nrunningScales(), ModelValues::runningScaleBlock( 0 ) );
   const double constants[] = { 5., %(g0)r }, g = %(g)r, as = g * g / ( 4 * M_PI ), mu = 200.;
   double evolved[1] = { 0. }, p[1];
-  std::printf( "evolve %%d %%.17g\\n", int( values.evolve( constants, g, evolved ) ), evolved[0] );
+  // not in the printf that reads the result: the order of its arguments is up to the compiler
+  bool ok = values.evolve( constants, g, evolved );
+  std::printf( "evolve %%d %%.17g\\n", int( ok ), evolved[0] );
   double untouched = -1.;
-  std::printf( "evolve0 %%d %%.17g\\n", int( values.evolve( constants, 0., &untouched ) ), untouched );
+  ok = values.evolve( constants, 0., &untouched );
+  std::printf( "evolve0 %%d %%.17g\\n", int( ok ), untouched );
   std::complex<double> card[1], at[1];
   values.event( g, as, mu, mu, card, p );
   values.event( g, as, mu, mu, at, p, evolved );
