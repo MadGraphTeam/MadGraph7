@@ -7,9 +7,9 @@
          it cannot evaluate gets the generated Fortran ones, with a warning that gives the reason.
          "output mcatnlo_fortran PATH" always writes the Fortran ones, as before.
        - Quarks and leptons that differ only by their flavour share their matrix elements, as at LO.
-         "set nlo_flavor_grouping False" before "generate" gives one directory per flavour, as
-         before. A process or model that the grouping does not support is generated so, with a
-         message. [virt=] and [noborn=] processes are grouped only with
+         "set nlo_flavor_grouping False" before "generate" gives separate directories (such as u u~
+         and d d~), as before. A process or model that the grouping does not support is generated
+         so, with a message. [virt=] and [noborn=] processes are grouped only with
          "set nlo_flavor_grouping True".
        - NLO run_card: vector_size (default 0: 16 with MadMatrix, 1 with Fortran) and
          nlo_real_backend (default auto: the best of the CPU) are shown for the MadMatrix outputs,
@@ -17,7 +17,7 @@
          without these lines still works, and gets these defaults.
    OM: output mg7 and standalone (LO): a process with a particle of spin 3/2 or 2 is now refused, its
        matrix element was wrong. Use "output madevent" or "output standalone_fortran". MadSpin
-       generates such decays with madevent.
+       generates such decays with madevent (spinmode none if the decaying particle has this spin).
    OM: MadMatrix: models that take abs, re or im of a complex parameter now compile, such as
        loop_qcd_qed_sm_Gmu in the complex-mass scheme.
    OM: EW Sudakov (--ewsudakov): the terms where a longitudinal W becomes a photon are now zero.

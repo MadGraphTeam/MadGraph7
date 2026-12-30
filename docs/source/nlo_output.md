@@ -44,8 +44,8 @@ set nlo_flavor_grouping False
 generate p p > e+ e- [QCD]
 ```
 
-gives one directory per flavour, for the MadMatrix and the Fortran outputs. The
-option acts on `generate`, not on `output`.
+gives separate directories for `u u~` and `d d~`, for the MadMatrix and the Fortran
+outputs. The option acts on `generate`, not on `output`.
 
 - `auto` (default) groups the processes of this page (`[QCD]`, `[QED]`,
   `[real=QCD]`). When the model or the process does not allow it (for example `/ b`

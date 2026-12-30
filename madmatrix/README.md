@@ -72,7 +72,8 @@ results do not change. What vanishes is measured at launch, at the parameters
 of the run, and only the libraries for which that (or an entry) changed are
 built again; `--nocompile` refuses a run card whose entries are not those of the
 last build. A process that cannot be recycled (several amplitude orders,
-parameters that `running.py` evolves) keeps the plain code. `output --hel_recycling=False` leaves the recycled code out altogether.
+parameters that `running.py` evolves) keeps the plain code.
+`output --hel_recycling=False` leaves the recycled code out altogether.
 See `dev/notes/nlo_madmatrix_helicity_recycling.md`.
 
 `MG7_NLO_REAL_PARAM_CARD` and `MG7_NLO_REAL_LIBRARY_DIR` override the default
