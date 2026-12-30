@@ -1275,7 +1275,7 @@ Physical FKS configurations (`pairs2.py` of the 4a kit; both generation modes wh
 
 Here q = u c d s b, qx its antiquarks, bb = b b~, x = g b, jb the partons without b~.
 
-Fixed after the review: K39 (fixed-order FxFx, a rate 30 % too low through `bin/calculate_xsect NLO -f`), K40 (`MCExplicitKLSum`), K42 (the MadMatrix library of an extra counterterm had not the identical-particle factor of the Born: a wrong counterterm with `--me_exporter=mg7`, with and without grouping), K43 (a label with a part of a group on one beam), K44 (a second `[QED]` process), K45 (fixed order: a collinear counterevent that passes the cuts alone) and K46 (a grouped mg7 output with an extra counterterm). The density matrix of a grouped loop-induced process now has the identical-particle factor of its flavour row: `g g > e+ e- mu+ mu- / h [noborn=QCD]` had a trace 4 times smaller than the matrix element. Still open: K41 (an extra counterterm with another order of the legs, a stop). See the plan.
+Fixed after the review: K39 (fixed-order FxFx, a rate 30 % too low through `bin/calculate_xsect NLO -f`), K40 (`MCExplicitKLSum`), K42 (the MadMatrix library of an extra counterterm had not the identical-particle factor of the Born: a wrong counterterm with `--me_exporter=mg7`, with and without grouping), K43 (a label with a part of a group on one beam), K44 (a second `[QED]` process), K45 (fixed order: a collinear counterevent that passes the cuts alone) and K46 (a grouped mg7 output with an extra counterterm). The density matrix of a grouped loop-induced process now has the identical-particle factor of its flavour row: `g g > e+ e- mu+ mu- / h [noborn=QCD]` had a trace 4 times smaller than the matrix element. K41 (an extra counterterm with another order of the legs, a stop) was fixed on 2026-12-30, see the last section. See the plan.
 
 With K39, the grouped fixed-order FxFx rate of `p p > e+ e- j [real=QCD]` is 1.0018 ± 0.0025 of the ungrouped one (it was 24 % too low).
 
@@ -1350,3 +1350,34 @@ None of them comes from these merges. All were reproduced.
 - **Main, not NLO:** leptoquark couplings in grouped outputs lose or mix lepton flavours, and vector leptoquarks with two outgoing fermions have a wrong matrix element also without grouping (`get_conjugate_index` adds a conjugation that the vertex already has). A separate session has the details.
 - **Standalone loop-induced outputs** with several subprocesses share the `ML5_0_` resource files and give wrong numbers, without grouping too.
 - **CI:** of the 262 tests added on this branch, only two acceptance tests are named in no workflow: `test_grouped_ew_virtual_top_loop_matches_ungrouped` (2 minutes) and `test_grouped_mixed_wj_madmatrix_gpu_refusal`.
+
+## K41: extra counterterms with another order of the legs (2026-12-30, fixed, `cbb4f19a95`)
+
+With mixed orders, a real emission can have a second underlying Born at another coupling order, the extra counterterm: `g u > u g g` with one gluon replaced by a photon. `Amplitude` sorts the legs of its process, so the counterterm became `u g a` where the Born has `u a g`. The position `ij`, the momenta and the flavour rows follow the Born. Grouped generations stopped with "Cannot map extra counterterm", and ungrouped ones with `--me_exporter=mg7` stopped too. The ungrouped Fortran counterterm was right: its wavefunctions use the numbers of the legs.
+
+**The fix.** The counterterm keeps the leg order of the Born, so nothing has to carry a permutation. Two reals share a counterterm only if their ordered legs are the same. `find_reals_to_integrate` compared the numbers of the counterterms to find equal reals. It now compares the other mother (gluon or photon), because the numbers no longer mean the same. A grouped generation drops the counterterms that no physical sector uses.
+
+**Checks** (`loop_qcd_qed_sm`, q = u c, jj = g a). `test_ME` has no failure:
+
+| Request | Outputs | Limits passed in each | of these with a counterterm | FKS configurations with a counterterm |
+|---|---|---|---|---|
+| `q qx > jj jj QED^2=4 QCD^2=4 [real=QCD]` | grouped and not, both exporters | 232 | 32 | 4 |
+| `g q > q g g QCD^2=6 QED^2=2 [real=QCD QED]` | grouped and not, both exporters | 160 | 96 | 12 |
+| `g u > u g g QCD^2=6 QED^2=2 [real=QCD QED]` | ungrouped, both exporters | 160 | 96 | 12 |
+| `q qx > a g QCD^2=2 QED^2=4 [real=QCD QED]` | grouped and not, both exporters | 180 | 40 | 4 |
+
+- **Values.** At fixed points, the counterterms (each order, and the spin-correlated part) are the same grouped and ungrouped, to every digit, and the same with mg7 and Fortran to 5e-16. The ungrouped Fortran values are those of before the fix. The mg7 averages contain the identical-particle factor of the Born (K42).
+- **Other outputs.** Without a reordered counterterm the generated code is byte-identical: tt̄ with mixed orders, `g q > q g`, `q qx > a jj` and `q qx > a g` (Fortran). `HelAmps_*.h` can have its lines in another order, which depends on Python's hash seed.
+- **Reordered requests.** `qx q > jj jj`, `q g > g q g`, `u g > g g u` (ungrouped) and `qx q > g a`, with the same orders, generate and compile with both exporters. They pass the same number of limits as in the table. mg7 and Fortran agree to 6e-16, and `q g > g q g` grouped gives the values of `u g > g g u` ungrouped to every digit.
+- **Rate of `g q > q g g QCD^2=6 QED^2=2 [real=QCD QED]`.** 13 TeV, fixed scales, `ptj` = 30, fixed order, seed 42. Without a virtual and without all its Borns this is not a physical rate: a user cut keeps jets with the flavours of the Born only. The absolute value of the integrand is about 12 times larger than the integral, so the errors are 4 to 5 % and the test is weak.
+
+  | Rate [10⁵ pb] | Fortran | mg7 |
+  |---|---|---|
+  | grouped | 1.918 ± 0.097 | 1.819 ± 0.079 |
+  | ungrouped | 2.156 ± 0.110 | 1.946 ± 0.073 |
+
+  All four pairs are within 1.6 standard deviations. The criterion, set before, was 3 standard deviations with errors of 1 % or better; the second part is not met.
+- **The integrand of this rate, point by point.** With the same random numbers, the first iteration of mg7 and Fortran differs by 5e-4. The only cause is the weight of the integration channel: the squared diagrams (`amp2`) of the two exporters are not proportional (by 40 % in one of the points looked at). The weights of the channels add up to 1 in each output, so the rate does not change. Why the `amp2` differ was not looked at. With this weight set to 1 in both, the 107,000 weights of the first iteration (grouped and not, both channel groups) agree to 1e-8, but for two at 5e-7 and 4e-6. This tests the reals and all counterterms in the running code, far better than the rate.
+- **`test_MC` cannot check these sectors.** The MC@NLO matching with an extra counterterm is not implemented (`get_mbar` and `fill_icolor_H` stop), for any process. The sectors of `q qx > a g` before the first of them pass 136 limits and fail 4 (collinear, a photon of the initial state that splits into quarks, no counterterm). The code of this output is the same as before the fix.
+
+**Found on the way, not fixed.** After the limits passed, `compile FO` of `q qx > jj jj` stops in `gensym` with "too many photons", in the directory with the Born `a a`: the default photon cuts do not allow it. It is the same without grouping.
