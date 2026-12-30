@@ -1,5 +1,9 @@
 # Phase 3e: mg7 NLO outputs without Fortran matrix elements
 
+Status 2026-12-30. The refusals of NLO reweighting and of the Fortran modes
+of MadSpin on mg7 outputs, described in the status below, are removed
+(decision 8, revised by the user).
+
 Status 2026-12-22. Built and validated, not committed: step 0 (inventory
 and gate G7), item 3 (the ME journal and its replay against a
 `--me_exporter=fortran` output), item 2a (the `--me_exporter=fortran`
@@ -270,35 +274,28 @@ matrix elements elsewhere (completeness review of the maps, 2026-12-22):
   `Utilities/build_openmp_benchmark.sh` relinks `matrix_*.o` and `born.o`;
   `Utilities/virt.tar.gz` holds hand-written legacy virtuals.
 
-**Refusals (decision 8), built.** One check,
-`common_run_interface.fortran_me_refusal(proc_characteristics)`, is true for
-an output whose `proc_characteristics` has `me_exporter = mg7`; the message
-(`MG7_FORTRAN_ME_REFUSAL`) names what is refused and points to
-`--me_exporter=fortran`. LO outputs never set the key, so nothing changes
-for them.
-- NLO reweighting: `CommonRunCmd.do_reweight` refuses before any card
-  question, event copy or child process. The launch switch offers only
-  `reweight=OFF` (asking for another value, `launch -R` included, logs the
-  reason), and a `Cards/reweight_card.dat` no longer turns it on.
-- MadSpin: `do_decay_events` hands the refusal to MadSpin
-  (`MadSpinInterface.fortran_me_refusal`, checked by `check_fortran_me`)
-  and reports MadSpin's refusal as a user error. `do_launch` refuses, before
-  anything is generated, the v1 spin modes and `onlyhelicity`,
-  `decay_generator madevent`, and in a density mode `density_backend
-  fortran` and `auto_zero_width_PA`. Later, where MadSpin used to fall back
-  with a warning: madevent decay events when madspace is not built, a
-  madevent decay gridpack in `ms_dir`, a loop-induced production, a
-  MadMatrix write or build failure, and cached Fortran matrix elements in a
-  reused `ms_dir`. A refusal raised in a forked decay generation (two or
-  more decaying particles) comes back as the same user error. The launch
-  switch and the card editor's `set spinmode` shortcut do not offer
-  `madspin_v1` or `onshell_v1`.
-- Unit tests: `test_madspin` (739), `test_reweight_nlo_weights` (11),
-  `test_qed_ps_option` (13), `test_edit_card` (27).
-
-Open (see "Questions"): the madspin card is checked when MadSpin starts,
-after the NLO events exist; and spinmode PA with its default
-`auto_zero_width_PA = True` is refused on mg7 outputs.
+**No refusal of what runs after the events (decision 8, revised
+2026-12-30).** NLO reweighting and the Fortran modes of MadSpin were refused
+on mg7 outputs from 2026-12-22 to 2026-12-30 (`853861c6dc`). That was a rule,
+not a technical limit: both generate the matrix elements they need from the
+banner and the events, and use none of the output's. They now run on the
+events of every exporter, as before `853861c6dc`. G7 is about the output and
+the NLO run.
+- MadSpin switches to its Fortran density matrix elements, with its usual
+  warnings, for the settings listed above, and runs PA with
+  `auto_zero_width_PA`, `madspin_v1` and `onshell_v1`.
+- Kept from that work: an `InvalidCmd` of MadSpin reaches the user as a user
+  error, from `do_decay_events` and from a forked decay generation.
+- Tests: `TestReweightingForEveryExporter`, `TestMg7OutputSwitches`,
+  `TestMadSpinSpinmodeShortcut`, `TestInvalidCmdReachesTheUser`.
+- Checked on 2026-12-30 with grouped mg7 outputs, 2000 MC@NLO events each,
+  every step run twice on the same events: in the mg7 output and in an
+  ungrouped `--me_exporter=fortran` one. `p p > e+ e- [QCD]` reweighted to
+  `set decay 23 2.6` (`change mode LO+NLO`): all weights identical, NLO
+  ratio 0.9389(13), against 0.9409(11) on the events of the Fortran output.
+  `p p > t t~ [QCD]` decayed to leptons with PA (default
+  `auto_zero_width_PA`), `madspin_v1` and `onshell_v1`: all decayed events
+  identical. Not run: a loop-induced production, and madevent decays.
 
 For 3c: gensym merges integration channels whose Born per-diagram weights
 agree to 10⁻⁸ under permutations of the final-state legs
@@ -1390,12 +1387,13 @@ this note asked:
 7. **Scope**: the EW Sudakov wrapper without the Born call for processes
    without EW Sudakov, and FKS standalone outputs with `--me_exporter=mg7`
    following the same rules, are in.
-8. **Boundary of G7**: G7 is the output and its run executables. On an mg7
-   output, NLO reweighting and the Fortran modes of MadSpin are refused with
-   a pointer to `--me_exporter=fortran`; MadSpin's scale-dependent case
-   follows decision 1. Widths computed at launch are exempt as auxiliary
-   computations. Porting NLO reweighting to MadMatrix is a follow-up. The
-   archive and the Utilities leftovers follow the removal.
+8. **Boundary of G7** (revised by the user, 2026-12-30): G7 is the output
+   and its run executables. NLO reweighting and MadSpin generate their own
+   matrix elements and run on the events of an mg7 output, Fortran modes
+   included. MadSpin's scale-dependent case follows decision 1. Widths
+   computed at launch are exempt as auxiliary computations. Porting NLO
+   reweighting to MadMatrix is a follow-up. The archive and the Utilities
+   leftovers follow the removal.
 
 ## Findings while building
 
@@ -1633,19 +1631,9 @@ Pre-existing, met on the way:
 
 Open decisions for the user:
 
-1. **When the madspin card is checked.** A card setting that needs Fortran
-   matrix elements is refused when MadSpin starts, after the NLO events
-   exist. The events are kept, and `decay_events` runs again once the card
-   is fixed; the switch values and `set spinmode` are refused up front. A
-   full check before the run would need MadSpin to judge a card without
-   the run's banner, for example in a subprocess as
-   `gridpack_madspin.check_madspin` does. Proposed: keep the check at
-   MadSpin's start.
-2. **Spinmode PA on mg7 outputs.** PA zeroes the widths of the decayed
-   particles in the density matrix elements (`auto_zero_width_PA`, on by
-   default), which only the Fortran output writes, so PA is refused on an
-   mg7 output unless the card sets `auto_zero_width_PA False` (which keeps
-   the widths). Proposed: keep the refusal now, and give MadMatrix's density
-   output zero-width propagators for the decayed particles before Phase 5
-   makes mg7 the default. Not proposed: defaulting `auto_zero_width_PA` to
-   False on mg7 outputs, which would change what PA computes.
+1. **When the madspin card is checked**: settled 2026-12-30, there is no
+   such refusal any more.
+2. **Spinmode PA on mg7 outputs**: settled 2026-12-30, PA runs with
+   `auto_zero_width_PA` on MadSpin's Fortran density matrix elements.
+   Zero-width propagators in MadMatrix's density output remain a possible
+   speed-up.

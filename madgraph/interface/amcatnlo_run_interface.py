@@ -1235,24 +1235,6 @@ class AskRunNLO(cmd.ControlSwitch):
         return ('QED' in self.proc_characteristics['splitting_types'] and
                 not self.allow_qed_ps)
 
-    # The switch values that run generated Fortran matrix elements: an output
-    # without them (fortran_me_refusal) neither offers nor accepts them.
-    fortran_me_values = {'madspin': common_run.MADSPIN_V1_SPINMODES,
-                         'reweight': ['ON', 'NLO', 'NLO_TREE', 'LO']}
-
-    @property
-    def fortran_me_refusal(self):
-        return common_run.fortran_me_refusal(self.proc_characteristics)
-
-    def check_value(self, key, value):
-        """A value of fortran_me_values is refused, with the reason, for an
-        output without generated Fortran matrix elements."""
-        if self.fortran_me_refusal and key in self.fortran_me_values and \
-                value.lower() in [v.lower() for v in self.fortran_me_values[key]]:
-            logger.warning(self.fortran_me_refusal, '%s = %s' % (key, value))
-            return False
-        return super(AskRunNLO, self).check_value(key, value)
-
     @property
     def answer(self):
         
@@ -1615,9 +1597,7 @@ class AskRunNLO(cmd.ControlSwitch):
             if 'QED' in self.proc_characteristics['splitting_types']:
                 self.allowed_madspin = ['OFF']
             else:
-                self.allowed_madspin = ['OFF', 'ON','full', 'onshell', 'PA']
-                if not self.fortran_me_refusal:
-                    self.allowed_madspin += self.fortran_me_values['madspin']
+                self.allowed_madspin = ['OFF', 'ON','full', 'onshell', 'PA','madspin_v1', 'onshell_v1']
             return  self.allowed_madspin
         
     def check_value_madspin(self, value):
@@ -1682,32 +1662,20 @@ class AskRunNLO(cmd.ControlSwitch):
             self.available_module.remove('reweight')
             self.allowed_reweight.append('OFF')
             return self.allowed_reweight
-        elif self.fortran_me_refusal:
-            self.allowed_reweight = ['OFF']
-            return self.allowed_reweight
         else:
-            self.allowed_reweight = ['OFF'] + self.fortran_me_values['reweight']
+            self.allowed_reweight = [ 'OFF', 'ON', 'NLO', 'NLO_TREE','LO']
             return self.allowed_reweight     
     
-    def print_options_reweight(self):
-        if self.fortran_me_refusal:
-            return 'No reweighting: needs --me_exporter=fortran'
-        return self.print_options('reweight', keep_default=True)
-
     def set_default_reweight(self):
         """initialise the switch for reweight"""
         
         if 'QED' in self.proc_characteristics['splitting_types']:
             self.switch['reweight'] = 'Not Avail'
         elif 'reweight' in self.available_module:
-            if not os.path.exists(pjoin(self.me_dir,'Cards','reweight_card.dat')):
-                self.switch['reweight'] = 'OFF'
-            elif self.fortran_me_refusal:
-                logger.warning(self.fortran_me_refusal,
-                               'Reweighting with Cards/reweight_card.dat')
-                self.switch['reweight'] = 'OFF'
-            else:
+            if os.path.exists(pjoin(self.me_dir,'Cards','reweight_card.dat')):
                 self.switch['reweight'] = 'ON'
+            else:
+                self.switch['reweight'] = 'OFF'
         else:
             self.switch['reweight'] = 'Not Avail'      
             

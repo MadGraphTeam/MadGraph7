@@ -32,7 +32,6 @@ import copy
 import logging
 import math
 import os
-import re
 import shutil
 import tempfile
 import threading
@@ -246,31 +245,27 @@ DECAY 24 2.047600e+00 # ww
         self.assertIs(self.interface(sample=False).get_amcatnlo_param_card(card), card)
 
 
-class TestMg7OutputRefusesNLOReweighting(unittest.TestCase):
-    """An output made with --me_exporter=mg7 (proc_characteristics
-    me_exporter) has no generated Fortran matrix elements: do_reweight
-    refuses the reweighting of its events before it edits a card, copies
-    the events or starts the reweighting process."""
+class TestReweightingForEveryExporter(unittest.TestCase):
+    """do_reweight generates the matrix elements it needs itself: the events
+    of an output made with --me_exporter=mg7 are reweighted as those of a
+    Fortran one."""
 
     class _Reached(Exception):
         """do_reweight went on to the cards of the reweighting."""
 
-    def setUp(self):
-        self.me_dir = tempfile.mkdtemp(prefix='rwgt_mg7_')
-        self.addCleanup(shutil.rmtree, self.me_dir)
-        os.mkdir(pjoin(self.me_dir, 'Cards'))
-
-    def interface(self, me_exporter):
-        """The run interface of an output made with that me_exporter, up to
-        the cards of the reweighting."""
+    def test_do_reweight(self):
         test = self
+        me_dir = tempfile.mkdtemp(prefix='rwgt_mg7_')
+        self.addCleanup(shutil.rmtree, me_dir)
+        os.mkdir(pjoin(me_dir, 'Cards'))
+        with open(pjoin(me_dir, 'Cards', 'reweight_card.dat'), 'w') as card:
+            card.write('launch\n')
 
         class Run(object):
-            InvalidCmd = common_run_interface.CommonRunCmd.InvalidCmd
             do_reweight = common_run_interface.CommonRunCmd.do_reweight
 
-            def __init__(self):
-                self.me_dir = test.me_dir
+            def __init__(self, me_exporter):
+                self.me_dir = me_dir
                 self.options = {}
                 self.proc_characteristics = banner_mod.ProcCharacteristic()
                 self.proc_characteristics['me_exporter'] = me_exporter
@@ -281,34 +276,11 @@ class TestMg7OutputRefusesNLOReweighting(unittest.TestCase):
             def split_arg(self, line):
                 raise test._Reached()
 
-        return Run()
-
-    def test_mg7_output(self):
-        refusal = common_run_interface.MG7_FORTRAN_ME_REFUSAL % 'NLO reweighting'
-        self.assertRaisesRegex(common_run_interface.CommonRunCmd.InvalidCmd,
-                               '^%s$' % re.escape(refusal),
-                               self.interface('mg7').do_reweight, '')
-        # nothing to refuse: no reweighting
-        self.assertIsNone(self.interface('mg7').do_reweight('-from_cards'))
-        self.assertIsNone(self.interface('mg7').do_reweight('--mode=OFF'))
-        with open(pjoin(self.me_dir, 'Cards', 'reweight_card.dat'), 'w') as card:
-            card.write('launch\n')
-        for line in ('-from_cards', '--mode=ON'):
-            with self.subTest(line=line):
-                self.assertRaisesRegex(common_run_interface.CommonRunCmd.InvalidCmd,
-                                       '^%s$' % re.escape(refusal),
-                                       self.interface('mg7').do_reweight, line)
-                self.assertEqual(os.listdir(pjoin(self.me_dir, 'Cards')),
-                                 ['reweight_card.dat'])
-
-    def test_fortran_output(self):
-        for line in ('', '-from_cards'):
-            with self.subTest(line=line):
-                with open(pjoin(self.me_dir, 'Cards', 'reweight_card.dat'),
-                          'w') as card:
-                    card.write('launch\n')
-                self.assertRaises(self._Reached,
-                                  self.interface('fortran').do_reweight, line)
+        for me_exporter in ('mg7', 'fortran'):
+            for line in ('', '-from_cards'):
+                with self.subTest(me_exporter=me_exporter, line=line):
+                    self.assertRaises(self._Reached,
+                                      Run(me_exporter).do_reweight, line)
 
 
 class TestWriteCardAtomically(unittest.TestCase):

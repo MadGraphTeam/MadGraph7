@@ -1081,19 +1081,6 @@ def set_line_is_gauge(line):
     return line.split()[:2] in (['set', 'gauge'], ['set', 'auto_gauge'])
 
 
-# The note of the refusal (check_fortran_me) of the madevent decay events that
-# replace the mg7 ones where MadSpinInterface._mg7_available says no.
-_NO_MADSPACE_NOTE = ('The madspace extension that decay_generator mg7 needs is '
-                     'not built: "python madspace/install.py" builds it.')
-
-# The note of the refusal (check_fortran_me) of auto_zero_width_PA.
-_ZERO_WIDTH_PA_NOTE = ("With spinmode PA, MadSpin zeroes the widths of the "
-                       "particles it decays in its density matrix elements "
-                       "(auto_zero_width_PA, on by default), which only the "
-                       "Fortran output can do: 'set auto_zero_width_PA False' "
-                       "keeps the widths and runs spinmode PA on madmatrix.")
-
-
 class MadSpinInterface(extended_cmd.Cmd):
     """Basic interface for madspin"""
 
@@ -1115,19 +1102,6 @@ class MadSpinInterface(extended_cmd.Cmd):
     # matrix elements in memory and ``pdg2prefix`` ends up missing the
     # second card's decay channels (KeyError in ``get_pdir``).
     _ms_run_counter = 0
-
-    # None, or the message (a template for what is refused) with which this run
-    # refuses generated Fortran matrix elements: set by the run interface that
-    # decays the events of an output without them (do_decay_events).
-    fortran_me_refusal = None
-
-    def check_fortran_me(self, cause, note=''):
-        """Raise the refusal of fortran_me_refusal for cause, the setting or
-        condition that selects generated Fortran matrix elements, after note:
-        what led to it, or what else does."""
-        if self.fortran_me_refusal:
-            refusal = self.fortran_me_refusal % ('MadSpin with %s' % cause)
-            raise self.InvalidCmd('%s %s' % (note, refusal) if note else refusal)
 
     @misc.mute_logger()
     def __init__(self, event_path=None, *completekey, **stdin):
@@ -2589,17 +2563,6 @@ class MadSpinInterface(extended_cmd.Cmd):
         if spinmode == 'full':
             spinmode = 'madspin'
             self.options['spinmode'] = spinmode
-        if spinmode in ('madspin_v1', 'onshell_v1'):
-            self.check_fortran_me('onlyhelicity (spinmode madspin_v1)'
-                                  if self.options['onlyhelicity']
-                                  else 'spinmode %s' % spinmode)
-        if self.options['decay_generator'] == 'madevent':
-            self.check_fortran_me('decay_generator madevent')
-        if self._density_spinmode():
-            if self.options['density_backend'] == 'fortran':
-                self.check_fortran_me('density_backend fortran')
-            if self._zero_width_pdgs():
-                self.check_fortran_me('auto_zero_width_PA', _ZERO_WIDTH_PA_NOTE)
         if self.prepare_only:
             if spinmode not in ('madspin', 'onshell', 'PA', 'none'):
                 raise self.InvalidCmd(
@@ -4129,21 +4092,15 @@ class MadSpinInterface(extended_cmd.Cmd):
                                    'building it again', decay_dir)
                     _force_rmtree(decay_dir)
                     if not self._mg7_available():
-                        self.check_fortran_me('madevent decay events',
-                                              _NO_MADSPACE_NOTE)
                         output_format = 'madevent'
                 elif use_gridpack and os.path.exists(decay_dir):
                     # an ms_dir whose decay directories are madevent gridpacks
                     # (run.sh): keep driving them the way they were built
-                    self.check_fortran_me('the madevent decay gridpack %s of '
-                                          'ms_dir' % decay_dir)
                     logger.info('gridpack mode: %s is a madevent gridpack, '
                                 'generating its decay events with madevent',
                                 decay_dir)
                     output_format = 'madevent'
                 elif not self._mg7_available():
-                    self.check_fortran_me('madevent decay events',
-                                          _NO_MADSPACE_NOTE)
                     # WARNING, not info: mg7 is the default, so this says the
                     # run is not getting the backend it asked for, and says what
                     # to do about it.

@@ -181,73 +181,41 @@ class TestQEDPSOption(_AskRunNLOTest):
 
 
 class TestMg7OutputSwitches(_AskRunNLOTest):
-    """An output made with --me_exporter=mg7 (proc_characteristics me_exporter)
-    has no generated Fortran matrix elements: AskRunNLO offers neither the
-    reweighting of its events nor the v1 MadSpin modes, and gives the reason
-    when one is asked for. A Fortran output keeps them."""
+    """MadSpin and the reweighting generate the matrix elements they need
+    themselves: AskRunNLO offers the same values for the events of an output
+    made with --me_exporter=mg7 (proc_characteristics me_exporter) as for
+    those of a Fortran one."""
 
     me_exporter = 'mg7'
     has_f2py = True    # the reweighting module is available
-
-    REFUSAL = common_run_interface.MG7_FORTRAN_ME_REFUSAL
 
     def selector(self, me_exporter='mg7'):
         self.mother.proc_characteristics['me_exporter'] = me_exporter
         return amcatnlo_run_interface.AskRunNLO('', mother_interface=self.mother)
 
-    def test_mg7_output_offers_no_fortran_switch_value(self):
-        selector = self.selector()
-        self.assertEqual(selector.get_allowed_reweight(), ['OFF'])
-        self.assertEqual(selector.get_allowed_madspin(),
-                         ['OFF', 'ON', 'full', 'onshell', 'PA'])
-        self.assertEqual(selector.print_options('reweight'),
-                         'No reweighting: needs --me_exporter=fortran')
-        self.assertEqual(selector.answer['reweight'], 'OFF')
-
-    def test_asking_for_one_logs_the_reason(self):
-        selector = self.selector()
-        for key, value in (('reweight', 'ON'), ('reweight', 'NLO'),
-                           ('reweight', 'nlo_tree'), ('reweight', 'LO'),
-                           ('madspin', 'madspin_v1'), ('madspin', 'onshell_v1')):
-            with self.subTest(switch=key, value=value):
-                with self.assertLogs('madgraph.stdout', 'WARNING') as logs:
+    def test_switch_values(self):
+        for me_exporter in ('mg7', 'fortran'):
+            with self.subTest(me_exporter=me_exporter):
+                selector = self.selector(me_exporter)
+                self.assertEqual(selector.get_allowed_reweight(),
+                                 ['OFF', 'ON', 'NLO', 'NLO_TREE', 'LO'])
+                self.assertEqual(selector.get_allowed_madspin(),
+                                 ['OFF', 'ON', 'full', 'onshell', 'PA',
+                                  'madspin_v1', 'onshell_v1'])
+                for key, value in (('reweight', 'NLO'),
+                                   ('madspin', 'madspin_v1'),
+                                   ('madspin', 'onshell_v1')):
                     selector.default('%s=%s' % (key, value))
-                self.assertIn(self.REFUSAL % ('%s = %s' % (key, value)),
-                              logs.output[0])
-                self.assertEqual(selector.answer[key], 'OFF')
-        selector.default('madspin=onshell')
-        self.assertEqual(selector.answer['madspin'], 'onshell')
+                    self.assertEqual(selector.answer[key], value)
 
-    def test_reweight_card_does_not_switch_reweighting_on(self):
-        """A reweight_card.dat in Cards switches the reweighting on by
-        default: not for an mg7 output, which says why."""
+    def test_reweight_card_switches_reweighting_on(self):
         (self.root / 'Cards/reweight_card.dat').touch()
-        with self.assertLogs('madgraph.stdout', 'WARNING') as logs:
-            selector = self.selector()
-        self.assertEqual(selector.switch['reweight'], 'OFF')
-        self.assertIn(self.REFUSAL % 'Reweighting with Cards/reweight_card.dat',
-                      logs.output[0])
-        self.assertEqual(self.selector('fortran').switch['reweight'], 'ON')
+        for me_exporter in ('mg7', 'fortran'):
+            self.assertEqual(self.selector(me_exporter).switch['reweight'], 'ON')
 
     def test_launch_option_asks_for_reweighting(self):
-        """launch -R passes reweight=ON to the question: refused with the
-        reason, and the run goes on without the reweighting."""
+        """launch -R passes reweight=ON to the question."""
         command = self.command()
-        with self.assertLogs('madgraph.stdout', 'WARNING') as logs:
-            with self.assertRaises(ConfigurationReached):
-                command.do_launch('-R -f')
-        self.assertEqual(self.selected['reweight'], 'OFF')
-        self.assertIn(self.REFUSAL % 'reweight = ON', '\n'.join(logs.output))
-
-    def test_fortran_output_keeps_them(self):
-        selector = self.selector('fortran')
-        self.assertEqual(selector.get_allowed_reweight(),
-                         ['OFF', 'ON', 'NLO', 'NLO_TREE', 'LO'])
-        self.assertEqual(selector.get_allowed_madspin(),
-                         ['OFF', 'ON', 'full', 'onshell', 'PA', 'madspin_v1',
-                          'onshell_v1'])
-        self.assertNotIn('me_exporter', selector.print_options('reweight'))
-        for key, value in (('reweight', 'NLO'), ('madspin', 'madspin_v1'),
-                           ('madspin', 'onshell_v1')):
-            selector.default('%s=%s' % (key, value))
-            self.assertEqual(selector.answer[key], value)
+        with self.assertRaises(ConfigurationReached):
+            command.do_launch('-R -f')
+        self.assertEqual(self.selected['reweight'], 'ON')

@@ -144,27 +144,6 @@ def is_density_reweight_card(text):
                for command in line.split('#')[0].split(';'))
 
 
-# The refusal of what needs generated Fortran matrix elements (%s) in a run of
-# an output made with --me_exporter=mg7 (see fortran_me_refusal).
-MG7_FORTRAN_ME_REFUSAL = ('%s is refused: an output made with '
-                          '--me_exporter=mg7 has no generated Fortran matrix '
-                          'elements. Make the output with '
-                          '--me_exporter=fortran to use it.')
-
-# The MadSpin spin modes that run generated Fortran matrix elements.
-MADSPIN_V1_SPINMODES = ['madspin_v1', 'onshell_v1']
-
-
-def fortran_me_refusal(proc_characteristics):
-    """MG7_FORTRAN_ME_REFUSAL for an output made with --me_exporter=mg7, which
-    has no generated Fortran matrix elements; None for an output that has
-    them. proc_characteristics may lack me_exporter (the plain dict of the
-    run interface of an LO mg7 output): its default, fortran, applies."""
-    if proc_characteristics.get('me_exporter', 'fortran') == 'mg7':
-        return MG7_FORTRAN_ME_REFUSAL
-    return None
-
-
 def final_initial_state_pids(me_dir):
     """The PDG codes, as strings, of the particles in the initial and final
     states of the Born processes of an NLO output: the particles whose
@@ -2350,10 +2329,6 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
 
         if '-from_cards' in line and not os.path.exists(pjoin(self.me_dir, 'Cards', 'reweight_card.dat')):
             return
-
-        refusal = fortran_me_refusal(self.proc_characteristics)
-        if refusal:
-            raise self.InvalidCmd(refusal % 'NLO reweighting')
 
         # cite the reweighting paper only when reweighting is actually used: an
         # explicit "reweight" command, or an active "launch" in the from_cards
@@ -4715,7 +4690,6 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
                 madspin_cmd.mg5cmd.exec_cmd( 'set %s %s --no_save' %(key,value), errorhandling=False, printcmd=False, precmd=False, postcmd=True)
         madspin_cmd.cluster = self.cluster
         madspin_cmd.mother = self
-        madspin_cmd.fortran_me_refusal = fortran_me_refusal(self.proc_characteristics)
         
         madspin_cmd.update_status = lambda *x,**opt: self.update_status(*x, level='madspin',**opt)
 
@@ -6128,30 +6102,17 @@ class AskforEditCard(cmd.OneLinePathCompletion):
             return []
         
         self.special_shortcut.update({
-            'spinmode':([str], [lambda self: self.set_madspin_spinmode]),
+            'spinmode':([str], ['add madspin_card --before_line="launch" set spinmode %(0)s']),
             'nodecay':([], ['edit madspin_card --comment_line="decay"'],),
             'no_madspin_options':([], ['edit madspin_card --comment_line="set"'],),
             })
-        spinmodes = ['PA', 'madspin', 'onshell', 'none', 'full']
-        if not fortran_me_refusal(self.mother_interface.proc_characteristics):
-            spinmodes += MADSPIN_V1_SPINMODES
-        
         self.special_shortcut_help.update({
-            'spinmode' : '%s. Choose the MadSpin spinmode.\n   - PA: spin correlation and off-shell effects with a pure Breit-Wigner\n  - madspin: spin correlation and off-shell effects with off-shell matrix elements\n  - onshell: spin correlation without off-shell effects\n  - none: no spin correlation and no off-shell effects\n  - full: same as madspin' % '|'.join(spinmodes),
+            'spinmode' : 'PA|madspin|onshell|none|full|madspin_v1|onshell_v1. Choose the MadSpin spinmode.\n   - PA: spin correlation and off-shell effects with a pure Breit-Wigner\n  - madspin: spin correlation and off-shell effects with off-shell matrix elements\n  - onshell: spin correlation without off-shell effects\n  - none: no spin correlation and no off-shell effects\n  - full: same as madspin',
             'nodecay': 'remove all decay previously defined in madspin',
             'no_madspin_options': 'remove all options previously defined in madspin',
              })
         return []
 
-    def set_madspin_spinmode(self, spinmode):
-        """The spinmode shortcut: write the spinmode in the madspin_card. A
-        spin mode that runs generated Fortran matrix elements is refused, with
-        the reason, for an output without them."""
-        refusal = fortran_me_refusal(self.mother_interface.proc_characteristics)
-        if refusal and spinmode.lower() in MADSPIN_V1_SPINMODES:
-            raise InvalidCmd(refusal % ('MadSpin with spinmode %s' % spinmode))
-        self.do_add('madspin_card --before_line="launch" set spinmode %s' % spinmode)
-    
     def init_delphes(self, cards):
         
         self.has_delphes = False  

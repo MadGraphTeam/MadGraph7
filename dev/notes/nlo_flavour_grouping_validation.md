@@ -1132,7 +1132,7 @@ The core rows of the paper table again, on manneback (mb-tur121, one core per ru
 
 - The estimate was 1.7 for Fortran and 1.9 for AVX2.
 - The error of the grouped rate is 1.4 times larger, because a grouped run has fewer channels and integrates about half of the points. At the same precision the Fortran costs as much as main's (0.98), and AVX2 and AVX-512 are at 1.1 and 1.0. Before K20 the Fortran was at 0.21.
-- With the Born and the real at main's cost per point, MadMatrix gains little more for DY+j: AVX-512 is 1.14 times faster than the grouped Fortran. The Born is still the Fortran provider in these runs; Phase 4b measures the MadMatrix Born.
+- With the Born and the real at main's cost per point, MadMatrix gains little more for DY+j: AVX-512 is 1.14 times faster than the grouped Fortran. The AVX2 and AVX-512 runs already take the Born from MadMatrix, one point at a time: their tree contains phases 3c and 3e, and their outputs have no `born.f`. The Fortran columns use the Fortran provider. Phase 4b separates the gain of the MadMatrix Born.
 - tt̄+j: the grouped Fortran costs the same as main's, as estimated. The error of the rate is the same too, so the gain with SIMD (1.8 with AVX2, 2.0 with AVX-512) is also the gain at the same precision.
 - EE+2j and tt̄+2j wait for their nodes (about 2026-12-26).
 

@@ -25,7 +25,6 @@ import madgraph.iolibs.files as files
 import madgraph.various.banner as banner_mod
 import madgraph.various.misc as misc
 import os
-import re
 try:
     import readline
 except:
@@ -1182,12 +1181,8 @@ class TestEditCardCmd(unittest.TestCase):
         self.assertEqual(self.rwcmd.reweight_card['matrix_normalisation'], True)
 
 class TestMadSpinSpinmodeShortcut(unittest.TestCase):
-    """'set spinmode X' writes the spinmode in the madspin_card. An output
-    made with --me_exporter=mg7 (proc_characteristics me_exporter) has no
-    generated Fortran matrix elements: its question neither offers nor
-    accepts the spin modes that run them, and says why."""
-
-    REFUSAL = runcmd.MG7_FORTRAN_ME_REFUSAL
+    """'set spinmode X' writes the spinmode in the madspin_card, whatever the
+    exporter of the output (proc_characteristics me_exporter)."""
 
     def setUp(self):
         import shutil
@@ -1220,26 +1215,8 @@ class TestMadSpinSpinmodeShortcut(unittest.TestCase):
             return [line.split()[2] for line in fsock
                     if line.split()[:2] == ['set', 'spinmode']]
 
-    def test_mg7_output(self):
-        question = self.question('mg7')
-        self.assertTrue(question.special_shortcut_help['spinmode'].startswith(
-            'PA|madspin|onshell|none|full. '))
-        with self.assertLogs('madgraph.stdout', 'WARNING') as logs:
-            question.do_set('spinmode madspin_v1')
-        self.assertEqual(logs.output, [
-            'WARNING:madgraph.stdout:' +
-            self.REFUSAL % 'MadSpin with spinmode madspin_v1'])
-        question.mother_interface.inputfile = iter(['done'])
-        self.assertRaisesRegex(
-            runcmd.InvalidCmd,
-            '^%s$' % re.escape(self.REFUSAL % 'MadSpin with spinmode onshell_v1'),
-            question.do_set, 'spinmode onshell_v1')
-        self.assertEqual(self.spinmodes(), [])
-        question.do_set('spinmode onshell')
-        self.assertEqual(self.spinmodes(), ['onshell'])
-
-    def test_fortran_output(self):
-        for me_exporter in ('fortran', None):
+    def test_every_exporter(self):
+        for me_exporter in ('mg7', 'fortran', None):
             with self.subTest(me_exporter=me_exporter):
                 question = self.question(me_exporter)
                 self.assertTrue(
