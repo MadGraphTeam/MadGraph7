@@ -1073,8 +1073,11 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
                                             history,
                                             processes)
         if 'nlo_real_vector_size' in self.opt:
-            run_card.set('vector_size', self.opt['nlo_real_vector_size'],
-                         user=True, raiseerror=True)
+            # str: --vector_size without a value is True, and is refused like
+            # any other text
+            run_card.set('vector_size', banner_mod.ConfigFile.format_variable(
+                str(self.opt['nlo_real_vector_size']), int, 'vector_size'),
+                user=True)
 
         run_card.write(pjoin(self.dir_path, 'Cards', 'run_card_default.dat'))
         run_card.write(pjoin(self.dir_path, 'Cards', 'run_card.dat'))

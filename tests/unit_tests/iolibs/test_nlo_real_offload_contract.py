@@ -937,8 +937,9 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
             _, card = self.written_run_card(me_exporter, default,
                                             nlo_real_vector_size='32')
             self.assertEqual(card['vector_size'], 32)
-        with self.assertRaises(Exception):
-            self.written_run_card('mg7', nlo_real_vector_size='many')
+        for value in ('many', 'auto', True):
+            with self.assertRaisesRegex(banner.InvalidCmd, 'integer'):
+                self.written_run_card('mg7', nlo_real_vector_size=value)
 
     def test_automatic_vector_size(self):
         """vector_size = 0, also from a card without the entry: 16 with the
