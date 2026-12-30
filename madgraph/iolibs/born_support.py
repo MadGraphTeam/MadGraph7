@@ -18,7 +18,7 @@ import os
 from pathlib import Path
 import re
 
-from madgraph import MadGraph5Error
+from madgraph import MadGraph5Error, MadMatrixRefusal
 
 logger = logging.getLogger('madgraph.born_support')
 from madgraph.core import helas_objects
@@ -1270,7 +1270,7 @@ def write_native_frame_bridge(path, mg7=False):
             for line in routine(source, name):
                 if re.match(r'(?i)\s*call\s+%s\s*\(' % callee, line):
                     body += ["write(*,*)'%s needs the Fortran Born: use "
-                             "--me_exporter=fortran'" % name, 'stop 1']
+                             "output mcatnlo_fortran'" % name, 'stop 1']
                     calls += 1
                 else:
                     body.append(line)
@@ -1609,15 +1609,14 @@ def madmatrix_born_manifests(root, providers):
     for pid, record in sorted(providers.items()):
         path = root/'SubProcesses'/record['source']/'nlo_born_manifest.json'
         if not path.is_file():
-            raise MadGraph5Error('The NLO Born of %s has no MadMatrix library '
-                                 '(no nlo_born_manifest.json): use '
-                                 '--me_exporter=fortran.' % record['source'])
+            raise MadMatrixRefusal('The NLO Born of %s has no MadMatrix library '
+                                   '(no nlo_born_manifest.json).' % record['source'])
         manifest = json.loads(path.read_text())
         reason = madmatrix_born_mismatch(record, manifest)
         if reason:
-            raise MadGraph5Error('The MadMatrix library of the NLO Born of %s does not '
-                                 'match its Born (%s): use --me_exporter=fortran.'
-                                 % (record['source'], reason))
+            raise MadMatrixRefusal('The MadMatrix library of the NLO Born of %s does not '
+                                   'match its Born (%s).'
+                                   % (record['source'], reason))
         found[pid] = manifest
     return found
 

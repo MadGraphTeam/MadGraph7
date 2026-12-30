@@ -257,7 +257,8 @@ int main() {
                 madmatrix_output.ProcessExporterMadMatrixNLOReal)
             exporter.opt, writer = options, type('Writer', (), {})()
             exporter.use_flavor_mask = False
-            with patch.object(exporter, 'check_split_orders', create=True), \
+            with patch.object(exporter, 'check_spins', create=True), \
+                    patch.object(exporter, 'check_split_orders', create=True), \
                     patch.object(exporter, 'oneprocessclass', create=True):
                 exporter._configure_nlo_process_exporter(matrix_element, writer)
             self.assertEqual(writer.zero_width_parameters, expected, options)
@@ -309,7 +310,7 @@ int main() {
         form of running they do not evaluate (x3, a parameter running with
         G**3)."""
         from types import SimpleNamespace
-        from madgraph import InvalidCmd
+        from madgraph import MadMatrixRefusal
         import madgraph.models.import_ufo as import_ufo
         model = import_ufo.import_model(os.path.join(
             MG5DIR, 'tests', 'input_files', 'SMEFTatNLO_running-4f'))
@@ -335,8 +336,8 @@ int main() {
                                            'mdl_muprime__exp__2')):
             with self.subTest(reason=reason):
                 self.assertRaisesRegex(
-                    InvalidCmd, 'NLO real PMM_B1_R1 depends on the scales of the '
-                    'event through %s, .* use --me_exporter=fortran' % reason,
+                    MadMatrixRefusal, 'NLO real PMM_B1_R1 depends on the scales of the '
+                    'event through %s, ' % reason,
                     blocks, couplings, masses)
         elements = model['running_elements']
         ufo = dict((p.name, p) for element in elements
@@ -347,8 +348,8 @@ int main() {
                 [ufo['cQq11'], ufo['cQq13'], g, g, g]])]
             model.cache_scale_dependent_parameters = None
             self.assertRaisesRegex(
-                InvalidCmd, 'NLO real PMM_B1_R1: running.py evolves .* which '
-                'MadMatrix does not evaluate.* Use --me_exporter=fortran',
+                MadMatrixRefusal, 'NLO real PMM_B1_R1: running.py evolves .* which '
+                'MadMatrix does not evaluate',
                 blocks, ['GC_31'])
         finally:
             model['running_elements'] = elements

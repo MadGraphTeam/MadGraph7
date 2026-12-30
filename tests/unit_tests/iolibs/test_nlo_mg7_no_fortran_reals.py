@@ -42,7 +42,7 @@ import madgraph.interface.master_interface as master_cmd
 import madgraph.iolibs.export_fks as export_fks
 import madgraph.models.check_param_card as check_param_card
 import madgraph.models.import_ufo as import_ufo
-from madgraph import InvalidCmd, MG5DIR
+from madgraph import InvalidCmd, MadMatrixRefusal, MG5DIR
 
 pjoin = os.path.join
 
@@ -451,9 +451,8 @@ class TestChannelNumbering(unittest.TestCase):
                             set(range(1, real['diagram_count'] + 1)))
 
     def check(self, manifest, reals, message):
-        with self.assertRaisesRegex(InvalidCmd, message) as context:
+        with self.assertRaisesRegex(MadMatrixRefusal, message) as context:
             export_fks.check_real_channel_numbering('P0_test', manifest, reals)
-        self.assertIn('--me_exporter=fortran', str(context.exception))
         self.assertIn('P0_test', str(context.exception))
 
     def test_crafted_manifests(self):

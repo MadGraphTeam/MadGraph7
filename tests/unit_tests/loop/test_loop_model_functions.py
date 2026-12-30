@@ -193,7 +193,7 @@ class TestLoopModelFunctions(unittest.TestCase):
 
     def test_unsupported_function_is_refused(self):
         """An expression of the virtual that calls a function of no LoopModel.h is refused when the
-        output writes it (the output then points to --me_exporter=fortran), not when it compiles"""
+        output writes it (the output then takes generated Fortran), not when it compiles"""
         model = import_ufo.import_model('loop_sm', prefix=True)
         coupling = next(c for cs in model['couplings'].values() for c in cs)
         old = coupling.expr

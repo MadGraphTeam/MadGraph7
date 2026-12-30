@@ -71,10 +71,11 @@ import madgraph.core.base_objects as base_objects
 import madgraph.iolibs.helas_call_writers as helas_call_writers
 import madgraph.various.misc as misc
 import madgraph.various.q_polynomial as q_polynomial
+from madgraph import MadMatrixRefusal
 from madmatrix.model_handling import double_double
 
 
-class LoopNumeratorError(Exception):
+class LoopNumeratorError(MadMatrixRefusal):
     pass
 
 

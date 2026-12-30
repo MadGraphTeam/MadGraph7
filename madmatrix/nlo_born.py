@@ -30,11 +30,12 @@ from __future__ import absolute_import
 import hashlib
 import json
 
+from madgraph import MadMatrixRefusal
 from madgraph.fks import fks_common
 from madgraph.iolibs import born_support
 
 
-class NloBornDataError(Exception):
+class NloBornDataError(MadMatrixRefusal):
     """The Born cannot have the NLO Born outputs of MadMatrix."""
 
 

@@ -60,7 +60,7 @@ import aloha.create_aloha as create_aloha
 
 import madgraph.models.write_param_card as write_param_card
 import madgraph.models.check_param_card as check_param_card
-from madgraph import MadGraph5Error, MG5DIR, InvalidCmd
+from madgraph import MadGraph5Error, MG5DIR, InvalidCmd, MadMatrixRefusal
 from madgraph.iolibs.files import cp, ln, mv
 pjoin = os.path.join
 
@@ -165,9 +165,9 @@ def check_real_channel_numbering(pdir, manifest, reals):
     number of amplitudes)."""
     libraries = manifest['real_matrix_elements']
     if len(libraries) != len(reals):
-        raise InvalidCmd('%s has %d real matrix elements and %d MadMatrix '
-                         'real libraries: use --me_exporter=fortran.'
-                         % (pdir, len(reals), len(libraries)))
+        raise MadMatrixRefusal('%s has %d real matrix elements and %d MadMatrix '
+                               'real libraries.'
+                               % (pdir, len(reals), len(libraries)))
     for library, real in zip(libraries, reals):
         problems = []
         numbers = list(real['numbers'])
@@ -187,9 +187,9 @@ def check_real_channel_numbering(pdir, manifest, reals):
             problems.append('channel diagrams %s have more than one amplitude'
                             % several)
         if problems:
-            raise InvalidCmd(
+            raise MadMatrixRefusal(
                 'The diagram weights of the MadMatrix real %s of %s (%s) '
-                'cannot serve its multi-channel: %s. Use --me_exporter=fortran.'
+                'cannot serve its multi-channel: %s.'
                 % (library['library_process_id'], pdir, real['process'],
                    '; '.join(problems)))
 

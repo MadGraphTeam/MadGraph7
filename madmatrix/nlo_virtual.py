@@ -29,6 +29,8 @@ import hashlib
 import os
 import re
 
+from madgraph import MadMatrixRefusal
+
 pjoin = os.path.join
 
 # The macro under which the kernel reads its flavour couplings from the second block
@@ -51,7 +53,7 @@ REDUCTIONS_SYMBOLS = ('_ZN9madmatrix4loop*', '_ZNK9madmatrix4loop*')
 REDUCTIONS = {1: 'CutTools', 6: 'Ninja', 7: 'COLLIER', 8: 'NinjaRS', 9: 'TIRust'}
 
 
-class NloVirtualError(Exception):
+class NloVirtualError(MadMatrixRefusal):
     pass
 
 
