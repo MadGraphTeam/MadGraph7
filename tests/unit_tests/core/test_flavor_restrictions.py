@@ -517,6 +517,16 @@ class TestNLOFlavorGroupingFallback(unittest.TestCase):
         self.run_cmd('add process g c > z c [real=QCD]')
         self.assertEqual(len(self.get_borns()), 12)
 
+    def test_common_born_with_other_constraints(self):
+        """Merged, u u~ > e+ e- would be counted twice (K57)"""
+        self.run_cmd('generate u u~ > e+ e- [real=QCD]')
+        self.run_cmd('define qq = u d')
+        self.run_cmd('define qqx = u~ d~')
+        self.run_cmd('add process qq qqx > e+ e- QED=2 [real=QCD]')
+        self.assertFalse(self.is_grouped())
+        self.assertEqual(sorted(set(self.get_borns())),
+                         [(1, -1, 11, -11), (2, -2, 11, -11)])
+
     def test_added_lo_only(self):
         """[LOonly=] has physical flavours, and joins no merged process"""
         self.run_cmd('generate u u~ > z [real=QCD]')
