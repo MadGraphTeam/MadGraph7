@@ -386,8 +386,9 @@ class ProcessExporterMadMatrix(export_cpp.ProcessExporterMG7):
                            if wf.get('spin') > 3))
         if names:
             raise MadMatrixRefusal(
-                '%s has particles of spin 3/2 or 2 (%s), which only the Fortran '
-                'matrix elements evaluate.'
+                '%s has particles of spin 3/2 or 2 (%s), which only the generated '
+                'Fortran matrix elements evaluate (output madevent, '
+                'standalone_fortran or, at NLO, mcatnlo_fortran).'
                 % (matrix_element.get('processes')[0].nice_string(
                     print_weighted=False, prefix=False), ', '.join(names)))
 
