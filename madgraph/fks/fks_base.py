@@ -1081,7 +1081,7 @@ class FKSProcess(object):
         born_proc = copy.copy(self.born_amp['process'])
         born_pdgs = self.get_pdg_codes()
         leglist = self.get_leglist()
-        extra_cnt_pdgs = []
+        extra_cnt_amps = {}
         for i, real_list in enumerate(self.reals):
             # i is the born leg which splits
             # keep track of the id of the mother (will be used to construct the
@@ -1161,12 +1161,14 @@ class FKSProcess(object):
                     cnt_process_for_amp['squared_orders'] = copy.copy(cnt_process['squared_orders'])
                     cnt_amp = diagram_generation.Amplitude(cnt_process_for_amp,
                                 diagram_filter=self.diagram_filter)
+                    # The Amplitude sorts its legs, and the new mother can have
+                    # another place than ij
+                    fks_common.restore_leg_order(cnt_amp['process'])
 
                     if bool(cnt_amp['diagrams']) and \
                        cnt_process['squared_orders'][cnt_ord] >= 2:
 
                         # check condition 2) above (has_coll_sing_cnt)
-                        # MZMZ17062014 beware that the Amplitude reorders the legs
                         cnt_process['squared_orders'][cnt_ord] += -2
                         born_cnt_amp = diagram_generation.Amplitude(cnt_process,
                                 diagram_filter=self.diagram_filter)
@@ -1210,31 +1212,44 @@ class FKSProcess(object):
                         perturbed_orders = born_proc['perturbation_couplings'],
                         diagram_filter = self.diagram_filter))
 
-                # keep the extra_cnt if needed
+                # keep the extra_cnt if needed: its number is given below, to
+                # the reals that remain
                 if has_coll_sing_cnt:
-                    # for the moment we just check the pdgs, regardless of any
-                    # permutation in the final state
-                    try:
-                        indx = extra_cnt_pdgs.index([l['id'] for l in cnt_process['legs']])
-                    except ValueError:
-                        extra_cnt_pdgs.append([l['id'] for l in cnt_process['legs']])
-                        assert cnt_amp != None
-                        self.extra_cnt_amp_list.append(cnt_amp)
-                        indx = len(self.extra_cnt_amp_list) - 1
-                      
-                    # update the fks infos
-                    self.real_amps[-1].fks_infos[-1]['extra_cnt_index'] = indx
+                    extra_cnt_amps[id(self.real_amps[-1])] = cnt_amp
                     self.real_amps[-1].fks_infos[-1]['underlying_born'].append(\
-                                            [l['id'] for l in cnt_process['legs']])
+                                [l['id'] for l in cnt_amp['process']['legs']])
                     self.real_amps[-1].fks_infos[-1]['splitting_type'].append(cnt_ord)
 
         self.find_reals_to_integrate()
+        self.set_extra_counterterms(extra_cnt_amps)
         if combine:
             self.combine_real_amplitudes()
         if not self.ncores_for_proc_gen:
             self.generate_real_amplitudes(pdg_list, real_amp_list)
             self.link_born_reals()
         self.update_radiation_flags()
+
+    def set_extra_counterterms(self, extra_cnt_amps):
+        """Fill extra_cnt_amp_list and the extra_cnt_index of the real processes
+        from extra_cnt_amps, the amplitude of the extra counterterm of each real
+        process that has one (its key is the id() of the real process).
+
+        The legs of an extra counterterm are those of the born, in the same
+        order, with another mother at ij: ij, the momenta and the flavours of
+        the born are those of the counterterm too. Two real processes share a
+        counterterm only if its legs are the same in the same order, so u g > u
+        a g and u g > u g a are two counterterms."""
+        known = []
+        for real in self.real_amps:
+            amplitude = extra_cnt_amps.get(id(real))
+            if amplitude is None:
+                continue
+            legs = [fks_common.external_leg_identity(leg)
+                    for leg in amplitude['process']['legs']]
+            if legs not in known:
+                known.append(legs)
+                self.extra_cnt_amp_list.append(amplitude)
+            real.fks_infos[-1]['extra_cnt_index'] = known.index(legs)
 
     def update_radiation_flags(self, real_amps=None):
         """Record radiation represented by the retained real FKS sectors."""
@@ -1419,8 +1434,8 @@ class FKSProcess(object):
                     continue
                 if (real_m.fks_infos[0]['splitting_type'] !=
                     real_n.fks_infos[0]['splitting_type'] or
-                    real_m.fks_infos[0]['extra_cnt_index'] !=
-                    real_n.fks_infos[0]['extra_cnt_index']):
+                    fks_common.extra_mother(real_m.fks_infos[0]) !=
+                    fks_common.extra_mother(real_n.fks_infos[0])):
                     continue
                 same_pair = (legs_m[i_m-1] == legs_n[i_n-1] and
                              legs_m[j_m-1] == legs_n[j_n-1])

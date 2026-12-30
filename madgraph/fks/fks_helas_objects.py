@@ -901,6 +901,27 @@ class FKSHelasProcess(object):
         self.n_linked_diagrams = len(born_amp['diagrams'])
         if renewed:
             self.clear_fks_flavor_map_cache()
+        self.remove_unused_extra_counterterms()
+
+
+    def remove_unused_extra_counterterms(self):
+        """Drop the extra counterterms of a grouped born that none of its
+        physical FKS configurations subtracts. In q q~ > g g, the splittings of
+        the two gluons have the counterterms q q~ > a g and q q~ > g a, but
+        the first one has all the physical sectors (merged_symmetric, see
+        unique_physical_sectors)."""
+        used = sorted(set(entry['fks_info']['extra_cnt_index'] for entry in
+                          self.get_fks_flavor_map(resolve_virtual=False)) - {-1})
+        if len(used) == len(self.extra_cnt_me_list):
+            return
+        self.extra_cnt_me_list = [self.extra_cnt_me_list[n] for n in used]
+        new_index = dict((old, new) for new, old in enumerate(used))
+        for real in self.real_processes:
+            # (new dictionaries, as in finalize)
+            real.fks_infos = [
+                dict(info, extra_cnt_index=new_index.get(
+                    info['extra_cnt_index'], -1)) for info in real.fks_infos]
+        self.clear_fks_flavor_map_cache()
 
 
     def set_color_links(self, force=False):
@@ -936,7 +957,7 @@ class FKSHelasProcess(object):
         return (tuple(legs[:ninit]), tuple(sorted(legs[ninit:], key=repr)),
                 legs[i-1], ('initial', j) if j <= ninit else legs[j-1],
                 info['ij_id'], tuple(info['splitting_type']),
-                info['extra_cnt_index'])
+                fks_common.extra_mother(info))
 
     def unique_physical_sectors(self, topologies, unmatched):
         """One configuration per physical FKS sector (K17).
