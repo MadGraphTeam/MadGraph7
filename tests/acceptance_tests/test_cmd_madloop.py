@@ -243,7 +243,8 @@ class TestCmdLoop(unittest.TestCase):
                         *(['generate %s' % process] if isinstance(process, str)
                           else ['generate %s' % process[0]] +
                           ['add process %s' % item for item in process[1:]]),
-                        'output %s -f' % output,
+                        # the MadLoop directories V*, which mg7 replaces
+                        'output mcatnlo_fortran %s -f' % output,
                         'quit', '']))
                 generation_log = self._run_grouped_generation(command_file, env)
                 self.assertTrue(os.path.isdir(pjoin(output, 'Source')),
