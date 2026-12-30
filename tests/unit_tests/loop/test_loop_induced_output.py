@@ -388,6 +388,29 @@ class TestGroupedLoopInducedMadevent(unittest.TestCase):
         self.assertEqual(files(self.tmpdir, card), ['LoopFilter.dat'])
 
 
+    def test_flavour_couplings_with_alpha_s_are_scalars(self):
+        """q q~ > z g [LIxtree=QCD] has tree diagrams, hence R2 terms that
+        depend on alpha_s and on the flavour. The couplings of a loop-induced
+        output are scalars, and so are the tables that point to them."""
+        interface = MGCmd.MasterCmd()
+        interface.no_notification()
+        out_dir = pjoin(self.tmpdir, 'interference')
+        for line in ['set nlo_flavor_grouping True --no_save',
+                     'import model loop_sm',
+                     'define q = u d',
+                     'define qx = u~ d~',
+                     'generate q qx > z g [LIxtree=QCD] q qx > z g',
+                     'output madevent %s -f -nojpeg' % out_dir]:
+            interface.exec_cmd(line, errorhandling=False, printcmd=False,
+                               precmd=True)
+        with open(pjoin(out_dir, 'Source', 'MODEL',
+                        'flavor_couplings.f')) as fsock:
+            text = fsock.read()
+        for pdg, quark in ((1, 'DDZ'), (2, 'UUZ')):
+            self.assertRegex(text, r'FLV_\d+ %% VAL\(%d\) %%P  =>  R2_%s_V2\n'
+                             % (pdg, quark))
+        self.assertNotIn('VECSIZE_MEMMAX', text)
+
     def test_processes_with_other_flavours_are_joined(self):
         """e+ e- and mu+ mu- have the same legs, not the same flavours: they
         are two rows of one matrix element, each once if they overlap."""

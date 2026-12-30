@@ -17487,11 +17487,6 @@ C
         if c_list:
             fsock.writelines('double complex, target :: '+', '.join(c_list)+'\n')  
 
-        if self.coups_flv_dep and self.opt['loop_induced']:
-            raise Exception(
-                'Flavor coupling are not supported for loop induced process '
-                'for the moment')
-
         # FLV_COUPLING instances are module variables owned by MODEL_OBJECT.
         # Keeping them out of coupl.inc prevents every generic source routine
         # that merely needs masses or scalar couplings from having to USE the
@@ -18132,9 +18127,11 @@ c     zero until then
         # FLV_COUPLING itself are both declared as arrays of size VECSIZE_MEMMAX.
         # A scalar pointer cannot be associated to the whole array, so we use a
         # do-loop to point each FLV_COUPLING(j) % VAL(k) % p to its corresponding
-        # coupling array element.
+        # coupling array element. The couplings of the loop-induced output are
+        # scalars (see create_coupl_inc).
+        vector_size = self.vector_size and not self.opt['loop_induced']
         if self.coups_flv_dep:
-            if self.vector_size:
+            if vector_size:
                 loop_lines = []
                 for coupl in self.coups_flv_dep:
                     for key, c in coupl.flavors.items():
@@ -18162,7 +18159,7 @@ c     zero until then
             flv_decl.append('TYPE(FLV_COUPLING) :: %s' % ', '.join(
                 coupl.name for coupl in self.coups_flv_indep))
         if self.coups_flv_dep:
-            if self.vector_size:
+            if vector_size:
                 flv_decl.append('TYPE(FLV_COUPLING) :: %s' % ', '.join(
                     '%s(VECSIZE_MEMMAX)' % coupl.name
                     for coupl in self.coups_flv_dep))
@@ -18177,8 +18174,9 @@ c     zero until then
             # those scopes through USE MODEL_OBJECT.
             module_include_vector = (include_vector +
                 'private :: WARP_SIZE,NB_WARP,VECSIZE_MEMMAX\n') \
-                if self.coups_flv_dep else ''
-            loop_decl = 'integer j_flv_init' if self.coups_flv_dep else ''
+                if self.coups_flv_dep and vector_size else ''
+            loop_decl = 'integer j_flv_init' \
+                if self.coups_flv_dep and vector_size else ''
         else:
             include_vector = ''
             module_include_vector = ''
