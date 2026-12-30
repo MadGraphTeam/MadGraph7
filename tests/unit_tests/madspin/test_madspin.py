@@ -7352,7 +7352,7 @@ class TestDensityFlavourModel(unittest.TestCase):
         cmd = Cmd.MasterCmd()
         cmd.exec_cmd('import model loop_sm')
         cls.grouped = cmd._curr_model
-        cmd.exec_cmd('generate g g > w+ w- [noborn=QCD]')
+        cmd.exec_cmd('generate g g > w+ w- [sqrvirt=QCD]')
         cls.physical = cmd._curr_model
 
     @staticmethod

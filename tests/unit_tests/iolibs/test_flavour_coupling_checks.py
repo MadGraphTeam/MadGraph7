@@ -23,6 +23,7 @@ class TestFlavourCouplingVectorScope(unittest.TestCase):
             model.mkdir(parents=True)
             converter = object.__new__(export_v4.UFO_model_to_mg4)
             converter.dir_path = str(model)
+            converter.opt = {'loop_induced': False}
             converter.model = {'merged_particles': {81: [1, 2]}}
             converter.vector_size = vector_size
             converter.coups_flv_indep = [base_objects.FLV_Coupling(

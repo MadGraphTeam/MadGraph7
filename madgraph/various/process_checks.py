@@ -1336,7 +1336,7 @@ class LoopMatrixElementTimer(LoopMatrixElementEvaluator):
         check_path = pjoin(dir_name, 'check')
         check_ready = os.path.isfile(check_path) and os.access(check_path, os.X_OK)
         if not MadLoopInitializer.need_MadLoopInit(
-                export_dir, subproc_prefix='P') and (not explicit_poles or check_ready):
+                export_dir, subproc_prefix='P') and check_ready:
             return infos
 
         attempts = [1] if explicit_poles else [3,15]
@@ -1623,15 +1623,18 @@ class LoopMatrixElementTimer(LoopMatrixElementEvaluator):
         effective_card = {key.lower(): value for key, value in
             self.get_MadLoop_Params(pjoin(export_dir, 'Cards', 'MadLoopParams.dat')).items()}
         explicit_poles = int(effective_card.get('looppolemode', -1)) >= 0
-        if explicit_poles:
+        filter_path = pjoin(dir_name, 'MadLoop5_resources',
+                            '%sHelFilter.dat'%proc_prefix)
+        # MadLoop has no filter with several flavours either
+        no_filter = explicit_poles or not os.path.isfile(filter_path)
+        if no_filter:
             if not configurations:
-                raise MadGraph5Error('Explicit pole profiling requires helicity configurations: %s'
+                raise MadGraph5Error('Profiling without filter requires helicity configurations: %s'
                                     % helicity_path)
             helicities = [('1' if self.loop_optimized_output else 'T')
                           for configuration in configurations]
         else:
-            helicities = open(pjoin(dir_name,'MadLoop5_resources',
-                                      '%sHelFilter.dat'%proc_prefix)).read().split()
+            helicities = open(filter_path).read().split()
         for i, hel in enumerate(helicities):
             if (self.loop_optimized_output and int(hel)>-10000) or hel=='T':
                 if contributing_hel==0:
@@ -1645,7 +1648,7 @@ class LoopMatrixElementTimer(LoopMatrixElementEvaluator):
         
         res_timings['n_contrib_hel']=n_contrib_hel
         res_timings['n_tot_hel']=len(helicities)
-        if explicit_poles:
+        if no_filter:
             # Keep numeric count fields compatible; their kind is configured,
             # and the selected helicity has no learned contribution evidence.
             res_timings['timing_helicity_selection']='configured-unverified'
@@ -1655,14 +1658,15 @@ class LoopMatrixElementTimer(LoopMatrixElementEvaluator):
                 physical_tuple = [int(value) for value in configurations[contributing_hel-1]]
             timing_metadata['selected_timing_helicity'] = {
                 'filter_policy': ('all-helicities-explicit-poles' if explicit_poles else
+                                  'all-helicities' if no_filter else
                                   'learned-helicity-filter'),
-                'learned_filter_used': not explicit_poles,
-                'count_kind': ('configured' if explicit_poles else 'contributing'),
-                'polarized_contribution_verified': not explicit_poles,
+                'learned_filter_used': not no_filter,
+                'count_kind': ('configured' if no_filter else 'contributing'),
+                'polarized_contribution_verified': not no_filter,
                 'one_based_index': contributing_hel,
                 'physical_tuple': physical_tuple,
                 'helicity_configurations': timing_file(helicity_path, True),
-                'filter': timing_file(pjoin(dir_name, 'MadLoop5_resources', '%sHelFilter.dat'%proc_prefix), True),
+                'filter': timing_file(filter_path, True),
                 'filter_tokens': list(helicities),
                 'contributing_count': n_contrib_hel,
                 'total_count': len(helicities)}

@@ -4531,6 +4531,9 @@ class MadGraphCmd(HelpToCmd, CheckValidForCmd, CompleteForCmd, CmdExtended):
     # expanded depending on it, so an output asking for the other answer must
     # not reuse them; see generate_matrix_elements in _export.
     _curr_me_folds_crossings = None
+    # the loop-induced process lines, to replay with physical flavours:
+    # (line, get_generation_settings) of each
+    _loop_induced_lines = ()
     _done_export = False
     _curr_decaymodel = None
 
@@ -4799,6 +4802,8 @@ class MadGraphCmd(HelpToCmd, CheckValidForCmd, CompleteForCmd, CmdExtended):
 
         if args[0] == 'model':
             return self.add_model(args[1:])
+
+        self.refuse_mixed_loop_induced(loop_induced=False)
 
         # Resolve what THIS line means for the definition as a whole. (With the
         # default off, an `and` accumulator could never be lifted -- False and
@@ -7580,6 +7585,7 @@ This implies that with decay chains:
         self._process_lines = []
         self._line_ranges = []
         self._auto_fd_lines = set()
+        self._loop_induced_lines = ()
         self._auto_gauge_freeze_logged = False
         # Reset the diagrams kept for an 'auto' merge_quartic_vertices, they
         # describe the amplitudes just dropped
@@ -8748,6 +8754,15 @@ This implies that with decay chains:
                     "The two sides of a %s process must have the same "
                     "polarisation on each leg (leg %d differs)." % (mode, i + 1))
 
+    def refuse_mixed_loop_induced(self, loop_induced):
+        """Refuse to add a loop-induced process (or another one) to processes
+        of the other kind."""
+
+        if self._curr_amps and loop_induced != isinstance(self._curr_amps[0],
+                                    loop_diagram_generation.LoopAmplitude):
+            raise self.InvalidCmd('Can not mix loop induced process with not '
+                                  'loop induced process')
+
     def create_loop_induced(self, line, myprocdef=None):
         """ Routine to create the MultiProcess for the loop-induced case"""
         
@@ -8802,20 +8817,13 @@ This implies that with decay chains:
         if not self._generate_info:
             self._generate_info = line
                 
-        # Reset Helas matrix elements
-        #self._curr_matrix_elements = helas_objects.HelasLoopInducedMultiProcess()
-
-
+        self.refuse_mixed_loop_induced(loop_induced=True)
         # Check that we have the same number of initial states as
         # existing processes
         if self._curr_amps and self._curr_amps[0].get_ninitial() != \
                myprocdef.get_ninitial():
             raise self.InvalidCmd("Can not mix processes with different number of initial states.")               
       
-        if self._curr_amps and (not isinstance(self._curr_amps[0], loop_diagram_generation.LoopAmplitude) or \
-             self._curr_amps[0]['has_born']):
-            raise self.InvalidCmd("Can not mix loop induced process with not loop induced process")
-            
         # Negative coupling order constraints can be given on at most one
         # coupling order (and either in squared orders or orders, not both)
         if len([1 for val in list(myprocdef.get('orders').values())+\
@@ -8856,7 +8864,7 @@ This implies that with decay chains:
                     myprocdef.get('interference_process').nice_string(prefix=False)))
 
         for amp in amplitudes:
-            if amp not in self._curr_amps:
+            if not self.is_duplicate_loop_process(amp):
                 self._curr_amps.append(amp)
                 if amp['has_born']:
                     raise Exception
@@ -8864,6 +8872,8 @@ This implies that with decay chains:
                 raise self.InvalidCmd("Duplicate process %s found. Please check your processes." % \
                                             amp.nice_string_processes())
 
+        # those of the previous output lack this process
+        self._curr_matrix_elements = helas_objects.HelasMultiProcess()
         # Reset _done_export, since we have new process
         self._done_export = False
         self._curr_proc_defs.append(myprocdef)
@@ -8879,6 +8889,18 @@ This implies that with decay chains:
                           amp in self._curr_amps])
         logger.info("Total: %i processes with %i diagrams" % \
               (len(self._curr_amps), ndiags))
+
+    def is_duplicate_loop_process(self, amp):
+        """Whether a loop process was generated before. Loop processes compare
+        by the ids of their legs only: with merged flavours, e+ e- and mu+ mu-
+        differ by the flavours of the legs. The flavour rows of such processes
+        are joined in one matrix element."""
+
+        restriction = \
+            helas_objects.HelasMatrixElement.get_process_flavor_restriction
+        return any(amp == other and restriction(amp.get('process')) ==
+                   restriction(other.get('process'))
+                   for other in self._curr_amps)
 
     @staticmethod
     def split_process_line(procline):
@@ -13256,10 +13278,13 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         logger.info("   for the processes with loop or real corrections, instead of")
         logger.info("   reloading it with physical flavours.")
         logger.info(" > auto (default): for the processes of the aMC@NLO output ([QCD],")
-        logger.info("   [real=QCD], ...). What the grouping does not support is generated")
-        logger.info("   with physical flavours. [virt=] and [noborn=] always are.")
-        logger.info(" > True: for [virt=] and [noborn=] too. A process that the grouping")
-        logger.info("   does not support is refused.")
+        logger.info("   [real=QCD], ...) and the loop-induced ones ([noborn=]) of 'output")
+        logger.info("   madevent'. What the grouping or another output does not support is")
+        logger.info("   generated (again) with physical flavours. [virt=] and [LIxtree=]")
+        logger.info("   always are.")
+        logger.info(" > True: for [virt=], [LIxtree=] and the MadLoop standalone outputs too:")
+        logger.info("   their main functions evaluate the first flavour only. A process that")
+        logger.info("   the grouping does not support is refused.")
         logger.info(" > False: always physical flavours.")
         logger.info(" > No effect when apply_flavor_grouping is False. A model that was")
         logger.info("   reloaded with physical flavours keeps them until the next")
@@ -13267,8 +13292,8 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
 
     def set2_nlo_flavor_grouping(self, args, log=True):
         """Set whether NLO processes keep the merged flavours of the model:
-        auto (default, for the aMC@NLO output), True ([virt=] and [noborn=]
-        processes too) or False.
+        auto (default: aMC@NLO output, and loop-induced madevent output), True
+        (every loop process and output) or False.
         Example: set nlo_flavor_grouping False
         """
         args = ['nlo_flavor_grouping'] + args
@@ -14398,6 +14423,22 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         # anything cached was built in the other order
         self._curr_matrix_elements = helas_objects.HelasMultiProcess()
 
+    def ungroup_loop_induced(self, reason):
+        """Generate the loop-induced processes again with physical flavours,
+        for a command that evaluates one flavour of each matrix element, unless
+        the user asked for merged ones (nlo_flavor_grouping True)."""
+
+        if self._curr_amps and isinstance(self._curr_amps[0],
+                                    loop_diagram_generation.LoopAmplitude) and \
+           self.options['nlo_flavor_grouping'] is not True and \
+           self._curr_model.merged_particles:
+            # the reload of the model cleans the process state, the current and
+            # the last output included (clean_process)
+            output = self._export_format, self._export_dir, self._done_export
+            self.generate_with_physical_flavors(reason,
+                self.generate_loop_induced, self._loop_induced_lines)
+            self._export_format, self._export_dir, self._done_export = output
+
     def do_output(self, line):
         """Main commands: Initialize a new Template or reinitialize one"""
 
@@ -14416,6 +14457,11 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         # Check Argument validity
         self._export_plugin = None
         self.check_output(args)
+        if self._export_format in export_v4.LOOP_INDUCED_FORMATS and \
+           self._export_format not in export_v4.LOOP_INDUCED_GROUPED_FORMATS:
+            self.ungroup_loop_induced("only 'output %s' evaluates every "
+                'flavour of a loop-induced process' %
+                ' / '.join(export_v4.LOOP_INDUCED_GROUPED_FORMATS))
 
         if self._export_format not in self._onia_formats + ['aloha'] and \
                 self.has_onium_amplitude():
@@ -15632,7 +15678,12 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         # expanded into explicit subprocesses -- not the generation's. The next
         # output would inherit that choice: after a standalone_fortran one, a
         # madevent output rebuilt from them misses every crossed subprocess.
-        if not self._has_recorded_crossings(self._curr_amps):
+        # Nor for loop-induced processes: the rebuilt amplitudes have no loop
+        # tags (see LoopInterface.ML5export), and only the first process of each
+        # matrix element.
+        if not self._has_recorded_crossings(self._curr_amps) and not (
+                self._curr_amps and isinstance(self._curr_amps[0],
+                                    loop_diagram_generation.LoopAmplitude)):
             matrix_elements = self._curr_matrix_elements.get_matrix_elements()
             self._curr_amps = diagram_generation.AmplitudeList(\
                    [me.get('base_amplitude') for me in \

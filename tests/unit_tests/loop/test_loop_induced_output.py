@@ -57,9 +57,11 @@ from __future__ import absolute_import
 
 import copy
 import os
+import re
 import shutil
 import sys
 import tempfile
+from unittest import mock
 
 root_path = os.path.split(os.path.dirname(os.path.realpath(__file__)))[0]
 sys.path.append(os.path.join(root_path, os.path.pardir, os.path.pardir))
@@ -73,8 +75,10 @@ import madgraph.loop.loop_diagram_generation as loop_diagram_generation
 import madgraph.loop.loop_exporters as loop_exporters
 import madgraph.loop.loop_helas_objects as loop_helas_objects
 import madgraph.models.import_ufo as import_ufo
+import madgraph.various.misc as misc
 
 from madgraph import InvalidCmd, MadGraph5Error, MG5DIR
+from madgraph.interface.madevent_interface import MadLoopInitializer
 
 pjoin = os.path.join
 
@@ -96,7 +100,8 @@ VIRTUAL_PROCESS = 'u u~ > d d~ [virt=QCD]'
 
 
 
-def get_interface(process=LOOP_INDUCED_PROCESS, model='loop_sm', grouped=False):
+def get_interface(process=LOOP_INDUCED_PROCESS, model='loop_sm', grouped=False,
+                  define=None):
     """A fresh MasterCmd with 'process' generated, ready to be output.
 
     Not cached: 'output' populates _curr_matrix_elements, and a second output
@@ -109,6 +114,8 @@ def get_interface(process=LOOP_INDUCED_PROCESS, model='loop_sm', grouped=False):
     if model:
         interface.exec_cmd('import model %s' % model, printcmd=False,
                            precmd=True)
+    if define:
+        interface.exec_cmd('define %s' % define, printcmd=False, precmd=True)
     interface.exec_cmd('generate %s' % process, printcmd=False, precmd=True)
     return interface
 
@@ -243,17 +250,18 @@ class TestLoopInducedExternalFlavors(unittest.TestCase):
         self.assertEqual(cmd.options['nlo_flavor_grouping'], 'auto')
 
     def test_nlo_flavor_grouping_auto(self):
-        """'auto' keeps the merged flavours for the FKS processes only: not for
-        [virt=] and [noborn=], nor for a [QCD] process without Born. True keeps
-        them for all."""
+        """'auto' keeps the merged flavours for the FKS processes and the
+        loop-induced ones, not for [virt=] and [LIxtree=]. True keeps them for
+        all."""
         cmd = MGCmd.MasterCmd()
         cmd.no_notification()
         for process, kept_by_auto in (
                 ('p p > z [real=QCD]', True),
                 ('p p > z [QCD]', True),
                 ('u u~ > z [virt=QCD]', False),
-                ('g g > h [noborn=QCD]', False),
-                ('g g > h QED=1 QCD=2 [QCD]', False)):
+                ('u u~ > z g [LIxtree=QCD] u u~ > z g', False),
+                ('g g > h [noborn=QCD]', True),
+                ('g g > h QED=1 QCD=2 [QCD]', True)):
             for value, kept in (('auto', kept_by_auto), ('True', True)):
                 with self.subTest(process=process, value=value):
                     cmd.exec_cmd('set nlo_flavor_grouping %s --no_save' % value)
@@ -330,6 +338,143 @@ class TestLoopInducedExternalFlavors(unittest.TestCase):
         self.assertEqual(interface._curr_model['name'], 'loop_sm')
         self.assertFalse(interface._curr_model.merged_particles)
         self.assertTrue(interface.options['apply_flavor_grouping'])
+
+
+#===============================================================================
+# TestGroupedLoopInducedMadevent
+#===============================================================================
+class TestGroupedLoopInducedMadevent(unittest.TestCase):
+    """The madevent output of a loop-induced process with several flavours.
+
+    q q~ > h g a has a top loop, and the photon is radiated by the quarks: the
+    four rows of the matrix element are two flavours of the output, each
+    evaluated by MadLoop with its first row
+    (dev/notes/nlo_flavour_grouping_validation.md, [noborn=]).
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        os.chdir(MG5DIR)
+        cls.tmpdir = tempfile.mkdtemp(prefix='loop_induced_madevent')
+        cls.dirs = {}
+        for grouped in (True, False):
+            interface = MGCmd.MasterCmd()
+            interface.no_notification()
+            out_dir = pjoin(cls.tmpdir, 'grouped' if grouped else 'nogroup')
+            for line in ['set nlo_flavor_grouping True --no_save',
+                         'set group_subprocesses %s --no_save' % grouped,
+                         'import model loop_sm',
+                         'define q = u d s c',
+                         'define qx = u~ d~ s~ c~',
+                         'generate q qx > h g a [noborn=QCD]',
+                         'output madevent %s -f -nojpeg' % out_dir]:
+                interface.exec_cmd(line, errorhandling=False, printcmd=False,
+                                   precmd=True)
+            cls.dirs[grouped] = pjoin(out_dir, 'SubProcesses')
+
+    @classmethod
+    def tearDownClass(cls):
+        os.chdir(MG5DIR)
+        shutil.rmtree(cls.tmpdir, ignore_errors=True)
+
+    def read(self, grouped, pattern):
+        """The one file that matches, without its line continuations."""
+        [path] = misc.glob(pattern, self.dirs[grouped])
+        with open(path) as fsock:
+            return re.sub(r'\n     \$\s*', '', fsock.read())
+
+    def test_wrapper_evaluates_the_row_of_the_flavour(self):
+        """SMATRIX gives MadLoop the first row of the flavour IFLAV."""
+        for grouped, matrix in ((True, 'P0*/matrix1.f'),
+                                (False, 'P0*/matrix.f')):
+            text = self.read(grouped, matrix)
+            self.assertIn('DATA ML_FLAV/1,2/', text)
+            calls = re.findall(r'CALL \w+(SLOOPMATRIX\w*)\((.*?),ANS_ML', text)
+            self.assertEqual(calls, [
+                ('SLOOPMATRIX_THRES_FLAVOR', 'P,ML_FLAV(IFLAV)'),
+                ('SLOOPMATRIXHEL_THRES_FLAVOR', 'P,I,ML_FLAV(IFLAV)'),
+                ('SLOOPMATRIXHEL_THRES_FLAVOR', 'P,I,ML_FLAV(IFLAV)')])
+            # auto_dsig reads the flavours there: d and u of the light quarks
+            self.assertEqual(
+                re.findall(r'DATA \(FLAVOR\(I,  \d\),I=  1, NEXTERNAL\) '
+                           r'/(\d), (\d), ', text), [('1', '1'), ('2', '2')])
+
+    def test_good_helicities_per_flavour(self):
+        """The wrapper and the code that saves its good helicities declare the
+        common block alike."""
+        for grouped, matrix, dsig in (
+                (True, 'P0*/matrix1.f', 'P0*/auto_dsig.f'),
+                (False, 'P0*/matrix.f', 'P0*/auto_dsig.f')):
+            dims = [set(dim.replace(' ', '') for dim in re.findall(
+                        r'(?:LOGICAL GOODHEL|INTEGER NTRY)\(.*?\)',
+                        self.read(grouped, name))) for name in (matrix, dsig)]
+            self.assertEqual(dims[0], dims[1])
+            self.assertTrue(all('MAXFLAVPERPROC' in dim for dim in dims[0]))
+
+    def test_filters_of_every_flavour_are_initialised(self):
+        """MadLoop keeps filters for the rows of the wrapper only, and
+        initMadLoop asks for all of them."""
+        text = self.read(True, 'PV0*/loop_matrix.f')
+        self.assertIn('PARAMETER (FILTER_FLAV_IDX=-1)', text)
+        self.assertIn('DATA FILTER_SLOT/1,2,0,0/', text)
+        self.assertRegex(self.read(True, 'PV0*/check_sa.f'),
+            r'CALL \w+SLOOPMATRIX_THRES_FLAVOR\(P,2,MATELEM\(0,0\)')
+        [virtual] = misc.glob('PV0*', self.dirs[True])
+        card = {'UseLoopFilter': False, 'HelicityFilterLevel': 2}
+        files = MadLoopInitializer.filter_files
+        self.assertEqual(files(virtual, card),
+                         ['HelFilter_1.dat', 'HelFilter_2.dat'])
+        card['HelicityFilterLevel'] = 0
+        self.assertEqual(files(virtual, card), [])
+        # an output with one flavour has the usual files
+        card['UseLoopFilter'] = True
+        self.assertEqual(files(self.tmpdir, card), ['LoopFilter.dat'])
+
+
+    def test_flavour_couplings_with_alpha_s_are_scalars(self):
+        """q q~ > z g [LIxtree=QCD] has tree diagrams, hence R2 terms that
+        depend on alpha_s and on the flavour. The couplings of a loop-induced
+        output are scalars, and so are the tables that point to them."""
+        interface = MGCmd.MasterCmd()
+        interface.no_notification()
+        out_dir = pjoin(self.tmpdir, 'interference')
+        for line in ['set nlo_flavor_grouping True --no_save',
+                     'import model loop_sm',
+                     'define q = u d',
+                     'define qx = u~ d~',
+                     'generate q qx > z g [LIxtree=QCD] q qx > z g',
+                     'output madevent %s -f -nojpeg' % out_dir]:
+            interface.exec_cmd(line, errorhandling=False, printcmd=False,
+                               precmd=True)
+        with open(pjoin(out_dir, 'Source', 'MODEL',
+                        'flavor_couplings.f')) as fsock:
+            text = fsock.read()
+        for pdg, quark in ((1, 'DDZ'), (2, 'UUZ')):
+            self.assertRegex(text, r'FLV_\d+ %% VAL\(%d\) %%P  =>  R2_%s_V2\n'
+                             % (pdg, quark))
+        self.assertNotIn('VECSIZE_MEMMAX', text)
+
+    def test_processes_with_other_flavours_are_joined(self):
+        """e+ e- and mu+ mu- have the same legs, not the same flavours: they
+        are two rows of one matrix element, each once if they overlap."""
+        for first, second in (('e+ e-', 'mu+ mu-'), ('l+ l-', 'e+ e-')):
+            interface = MGCmd.MasterCmd()
+            interface.no_notification()
+            for line in ['set nlo_flavor_grouping True --no_save',
+                         'import model loop_sm',
+                         'generate g g > %s g [noborn=QCD]' % first,
+                         'add process g g > %s g [noborn=QCD]' % second]:
+                interface.exec_cmd(line, errorhandling=False, printcmd=False)
+            self.assertRaises(InvalidCmd, interface.do_add,
+                'process g g > %s g [noborn=QCD]' % second)
+            [matrix_element] = loop_helas_objects.LoopHelasProcess(
+                interface._curr_amps, optimized_output=True
+            ).get_matrix_elements()
+            self.assertEqual(
+                [[pdgs[2:4] for pdgs in rows] for rows in
+                 matrix_element.get_external_flavors_with_iden(
+                                                          return_pdgs=True)[1]],
+                [[[-11, 11], [-13, 13]]])
 
 
 #===============================================================================
@@ -433,12 +578,100 @@ class TestLoopInducedOutput(unittest.TestCase):
         """validate_model is called before create_loop_induced's check_add, so
         it has to bootstrap the model itself."""
 
-        interface = MGCmd.MasterCmd()
-        interface.no_notification()
-        self.assertFalse(interface._curr_model)
-        interface.exec_cmd('generate %s' % LOOP_INDUCED_PROCESS,
-                           printcmd=False, precmd=True)
-        self.assertEqual(interface._curr_model.get('name'), 'loop_sm')
+        for command in ('generate', 'add process'):
+            interface = MGCmd.MasterCmd()
+            interface.no_notification()
+            self.assertFalse(interface._curr_model)
+            interface.exec_cmd('%s %s' % (command, LOOP_INDUCED_PROCESS),
+                               printcmd=False, precmd=True)
+            self.assertEqual(interface._curr_model.get('name'), 'loop_sm')
+
+    def test_process_added_after_an_output(self):
+        """The next output has the added process, and still every process of
+        the matrix elements of the first one (g c > h c, with g u > h u)."""
+
+        interface = get_interface('g q > h q [noborn=QCD]', define='q = u c')
+        for line in ('output standalone_fortran %s -f' % pjoin(self.tmpdir, '1'),
+                     'add process g g > h [noborn=QCD]',
+                     'output standalone_fortran %s -f' % pjoin(self.tmpdir, '2')):
+            interface.exec_cmd(line, printcmd=False, precmd=True,
+                               errorhandling=False)
+        self.assertEqual(sorted(
+            [leg.get('id') for leg in process.get('legs')] for matrix_element in
+            interface._curr_matrix_elements.get_matrix_elements()
+            for process in matrix_element.get('processes')),
+            [[21, 2, 25, 2], [21, 4, 25, 4], [21, 21, 25]])
+
+    def test_standalone_output_of_merged_flavours(self):
+        """The main functions of a standalone library evaluate one flavour:
+        'auto' writes the physical ones, and True warns."""
+
+        process = 'g u > h u [noborn=QCD]'
+        interface = get_interface(process, grouped='auto')
+        self.assertTrue(interface._curr_model.merged_particles)
+        interface.exec_cmd('add process g c > h c [noborn=QCD]')
+        # it changes the output, not the processes
+        interface.exec_cmd('set max_npoint_for_channel 4 --no_save')
+        out_dir = pjoin(self.tmpdir, 'auto')
+        interface.exec_cmd('output standalone_fortran %s -f' % out_dir,
+                           printcmd=False, precmd=True, errorhandling=False)
+        self.assertFalse(interface._curr_model.merged_particles)
+        [matrix_element] = \
+                interface._curr_matrix_elements.get_matrix_elements()
+        self.assertEqual([[leg.get('id') for leg in process.get('legs')]
+                          for process in matrix_element.get('processes')],
+                         [[21, 2, 25, 2], [21, 4, 25, 4]])
+        self.assertTrue(misc.glob('P*_gu_hu', pjoin(out_dir, 'SubProcesses')))
+        self.assertEqual(interface._done_export,
+                         (os.path.realpath(out_dir), 'standalone_fortran'))
+        self.assertEqual(interface.options['max_npoint_for_channel'], 4)
+
+        interface = get_interface('g q > h q [noborn=QCD]', grouped=True,
+                                  define='q = u d')
+        out_dir = pjoin(self.tmpdir, 'true')
+        with self.assertLogs('madgraph.loop_exporter', 'WARNING') as logs:
+            interface.exec_cmd('output standalone_fortran %s -f' % out_dir,
+                               printcmd=False, precmd=True, errorhandling=False)
+        self.assertIn('evaluate the first one only', '\n'.join(logs.output))
+        self.assertTrue(interface._curr_model.merged_particles)
+
+    def test_check_uses_the_loop_interface(self):
+        """'check' of a loop-induced process prepares the model as for [virt=]:
+        merged, it evaluated flavours without any diagram (u d~ > h g)."""
+
+        for process, pdgs in (('g u > h u', [21, 2, 25, 2]),
+                              ('g g > h', [21, 21, 25])):
+            interface = get_interface('%s [noborn=QCD]' % process,
+                                      grouped='auto')
+            interface._done_export = ('PROC', 'madevent')
+            with mock.patch.object(loop_interface.mg_interface.MadGraphCmd,
+                                   'do_check') as check:
+                interface.exec_cmd('check full u u~ > h g [noborn=QCD]',
+                                   printcmd=False)
+            check.assert_called_once()
+            # the process generated before can still be written, and its last
+            # output launched
+            self.assertEqual(interface.current_interface, 'MadGraph')
+            self.assertFalse(interface._curr_model.merged_particles)
+            self.assertEqual([leg.get('id') for leg in
+                    interface._curr_amps[0].get('process').get('legs')], pdgs)
+            self.assertEqual(interface._done_export, ('PROC', 'madevent'))
+
+    def test_check_of_merged_flavours_warns(self):
+        """With nlo_flavor_grouping True, 'check' says that it evaluates one
+        flavour, for a line with several."""
+
+        interface = get_interface(grouped=True)
+        interface.exec_cmd('define q = u d', printcmd=False, precmd=True)
+        interface.exec_cmd('define qx = u~ d~', printcmd=False, precmd=True)
+        for process, warned in (('q qx > h g', True), ('u u~ > h g', False)):
+            with mock.patch.object(loop_interface.mg_interface.MadGraphCmd,
+                                   'do_check'), \
+                 mock.patch.object(loop_interface.logger, 'warning') as warning:
+                interface.exec_cmd('check full %s [noborn=QCD]' % process,
+                                   printcmd=False, errorhandling=False)
+            self.assertEqual(any('only the first flavour' in str(call)
+                                 for call in warning.mock_calls), warned)
 
     #===========================================================================
     # ... the formats with no MadLoop backend refuse it

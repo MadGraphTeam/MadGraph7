@@ -1358,9 +1358,9 @@ Fixed because of the review:
 - the symmetry factor of a virtual with one flavour row that holds two flavours (it was 2 to 4 times too small);
 - leg combinations without any allowed flavour are left out;
 - `p p > mu+ mu-` after `p p > e+ e-` is no longer dropped as a duplicate;
-- grouped loop-induced madevent outputs with several rows are refused.
+- grouped loop-induced madevent outputs with several rows were refused (they work since 2026-12-30, last section).
 
-Not fixed: `create_loop_induced` has the same duplicate test without the flavours (`g g > mu+ mu- g` after `g g > e+ e- g [noborn=QCD]`).
+`create_loop_induced` had the same duplicate test without the flavours (`g g > mu+ mu- g` after `g g > e+ e- g [noborn=QCD]`). Fixed with the last section.
 
 **Tests.** The full unit-test run of the merged tree (332 modules, tree `4cf541352a`, on a Mac) has no failure that this branch did not have before. The reference files of the FKS IOTests drift as before, and one of them more: `test_pptt_fks_loonly` was recorded with grouped flavours, and since K24 an `[LOonly=]` output has physical ones, so its directories have other names.
 
@@ -1418,3 +1418,56 @@ With mixed orders, a real emission can have a second underlying Born at another 
 - **`test_MC` cannot check these sectors.** The MC@NLO matching with an extra counterterm is not implemented (`get_mbar` and `fill_icolor_H` stop), for any process. The sectors of `q qx > a g` before the first of them pass 136 limits and fail 4 (collinear, a photon of the initial state that splits into quarks, no counterterm). The code of this output is the same as before the fix.
 
 **Found on the way, not fixed.** After the limits passed, `compile FO` of `q qx > jj jj` stops in `gensym` with "too many photons", in the directory with the Born `a a`: the default photon cuts do not allow it. It is the same without grouping.
+
+## `[noborn=]` in the madevent output with several flavour rows (2026-12-30)
+
+`output madevent` of a grouped loop-induced process stopped when a matrix element had several flavour rows: the wrapper `SMATRIX` always evaluated row 1 of MadLoop. It now evaluates the row of the event.
+
+**How it works.** As at LO, `IFLAV` counts the classes of rows with the same matrix element. `auto_dsig` has one PDF sum for each class, and `leshouche.inc` has the physical flavours. The wrapper gives MadLoop the first row of the class (`ML_FLAV(IFLAV)`, `SLOOPMATRIX(HEL)_THRES_FLAVOR`). MadLoop keeps helicity filters for these rows only. `filter_flavors.txt` in the loop directory lists them, so that `initMadLoop` creates and looks for `HelFilter_<row>.dat`. The good helicities of the wrapper are kept per `IFLAV`.
+
+**Also changed:**
+
+- *Couplings inside a loop.* Two rows were in one class if they had the same couplings outside the loops. A coupling to the external quark line inside a loop was not compared (the Z in the vertex loop of `q q~ > z`). `LoopHelasAmplitude.get_coupling_for_flavor` compares them. The classes of the NLO rows with electroweak virtuals (`fks_helas_objects.py`) use it too.
+- *`add process` with other flavours of the same legs* (`g g > mu+ mu- g` after `g g > e+ e- g`) is no longer a duplicate. The two are rows of one matrix element.
+- *Flavour couplings that depend on α_s.* Only the interference with tree diagrams (`[LIxtree=QCD]`) has them, in its R2 terms. The output stopped.
+- *`launch` of a standalone output with several rows* stopped ("MadLoop could not initialize the process"): it waited for a filter file that MadLoop does not write there.
+
+**Checks** (`loop_sm`, 13 TeV, default cuts and scales, 10,000 events for each output unless noted; q = u d s c or u d s). Matrix elements are compared at the same points, and event shares for each initial and final state.
+
+| Process | Rows, classes | Grouped [pb] | Ungrouped [pb] | χ² of the flavour shares |
+|---|---|---|---|---|
+| `p p > h j` | 4, 1 | 9.538 ± 0.034 | 9.538 ± 0.034 (same seed) | 7.2 for 12 |
+| `q q~ > h g a` | 4, 2 | 1.203(3)e-4 | 1.204(3)e-4 | 0.7 for 4 |
+| the same, `nhel=0`, 2000 events | 4, 2 | 1.198(7)e-4 | 1.204(10)e-4 | 2.8 for 4 |
+| the same, `group_subprocesses False`, 2000 events | 4, 2 | 1.210(9)e-4 | 1.204(3)e-4 (with groups) | 1.3 for 4 |
+| `j2 j2 > h j2 j2 QED=1`, j2 = u d s and antiquarks | up to 15, 3 | 0.04190(7) | 0.04188(6) | 32.4 for 27 |
+
+- **Matrix elements.** Every row that was compared is equal to the ungrouped value to every digit, at two or more points: both classes of `q q~ > h g a` (they differ by a factor of 4), and `u u > h u u`, `u d > h u d`, `u u~ > h u u~`, `u u~ > h d d~`. For `q q~ > z g [LIxtree=QCD]`, d and u agree to 1e-14.
+- **Ungrouped output.** The MadLoop directories of `p p > h j` are byte-identical to those of the code before the change. The wrapper has other array dimensions. With the same seed, the 10,000 events are identical.
+- **Standalone output.** `launch` of the grouped `q q > h q q` works and prints the first row: the value of `u u > h u u`, to 12 digits.
+
+**Found on the way, not fixed.** The event generation of `q q~ > z g [LIxtree=QCD]` stops, grouped and not: the integration channel G3 has a self-energy diagram as its topology and gives momenta that do not add up ("energy is not conserved (flag:CT692)"). There is no rate for this process.
+
+**Review (2026-12-30).**
+
+- *More rates of `q q~ > h g a`:* 1.207(4)e-4 grouped and 1.206(3)e-4 ungrouped with 20,000 events. A second and a third `launch` in the same output keep the filter files, and `initMadLoop -r` writes both again. A gridpack gives 300 events, with an average weight of 1.17e-4 (ungrouped 1.19e-4) and the same flavour shares. "Cross-section: 0" in its summary is there without grouping too.
+- *Electroweak loops:* `q q~ > h g QED=3 QCD=1 [sqrvirt=QED]` with q = u d s c b has the classes {d, s}, {u, c} and {b}. Every row is equal to the ungrouped value to every digit at three points (b is 20 times larger: the top quark in its W loops). With the CKM matrix the four rows of u and c are four classes, equal to the ungrouped values.
+- *NLO outputs do not change.* `q q~ > l+ l- [QED]`, `q q~ > z g [QCD QED]` and `q q~ > w+ [QED]` (CKM), with `--me_exporter=fortran` and `mg7`: `SubProcesses` is byte-identical with and without `LoopHelasAmplitude.get_coupling_for_flavor`. In `loop_qcd_qed_sm` the R2 vertices already separated these rows. With the CKM matrix, only rows without a Born separate now.
+- *`check timing` and `profile`* of a grouped process stopped with a traceback: there are no filters to initialise, and the program was not compiled. Fixed.
+
+**Open: models beyond the SM.** A class compares only the first coupling of each vertex (`HelasWavefunction.get_coupling_for_flavor`), at NLO and here. In a copy of `loop_sm` where u and d differ only in the second structure of the Z vertices, `q q~ > h z g [noborn=QCD]` has one class: u gets the matrix element of d. In the models of the release, every vertex that differs in a later structure is accompanied by others that separate the flavours. The branch `fix/flavour-class-all-couplings` (for main) compares all the couplings.
+
+**Not covered.** No run in a cluster, and no process with leptons run (only the rows of `g g > l+ l- g` are tested).
+
+**`auto` groups `[noborn=]` (2026-12-30).** The grouping is chosen at `generate`, before the output format is known.
+
+- *`output madevent`* keeps the merged flavours.
+- *The other outputs* (`standalone_fortran`, plugins) go back to physical flavours: `output` prints a message, reloads the model and generates the recorded lines again, also for `g g > h`, whose model is merged but not its legs. `SLOOPMATRIX`, `SLOOPMATRIX_THRES`, `SLOOPMATRIXHEL` and the Python `get_me` have no flavour argument, and external codes link them. The format has to be in `LOOP_INDUCED_GROUPED_FORMATS` (`export_v4.py`) to keep the merged flavours.
+- *`nlo_flavor_grouping True`* still writes merged flavours in these outputs, with a warning: the tests of the `_FLAVOR` functions need them.
+- *A line that the grouping does not support* (`p p > h j / u`) gets physical flavours, and so do the lines before it. The mechanism is the one of the aMC@NLO interface (`CommonLoopInterface.generate_or_ungroup`). Each line is generated again with the labels and options it had.
+- *`check`* of a `[noborn=]` process has physical flavours, as for `[virt=]`. With the merged ones it evaluated rows without diagrams (`u d~ > h g`), and a gauge check failed. With `True`, `check` of a multiparticle process still does that, for `[virt=]` and `[sqrvirt=]` too. It now prints a warning.
+- *Mixed lines.* A loop-induced line with a tree-level, `[virt=]` or NLO one is refused, in both orders. The earlier processes could be lost in silence.
+- *MadSpin* asks for physical flavours, and the reweighting turns the grouping off for any process with loops.
+- *`[LIxtree=]`* keeps physical flavours. Its matrix elements agree, but no rate with several flavours was ever obtained (see CT692 above).
+
+Default options against `nlo_flavor_grouping False`, `p p > h j` in `loop_sm`, 2000 events, same seed: 9.504 ± 0.051 pb in both, 1643 identical events, χ² of the flavour shares 16.8 for 17. `output standalone_fortran` of the default gives the four directories of the ungrouped output, and `launch` the same values to every digit (`u u~ > h g`: 7.6795219883805485e-05).
