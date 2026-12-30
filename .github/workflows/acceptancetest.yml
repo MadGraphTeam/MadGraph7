@@ -1589,7 +1589,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py test_madmatrix_goodhel_per_flavor_choice test_calculate_xsect_nlo_dy_vs_mg5 test_fks_native_grouped_physical_flavors test_fks_native_provider_born_values test_fks_standalone_wj_all_ordered_real_sectors test_grouped_qcd_ttx_madmatrix_cpu_simd_batches test_grouped_qcd_ttx_madmatrix_low_memory test_grouped_qcd_ttx_madmatrix_simd_hel_recycling test_grouped_qcd_ttx_madmatrix_scalar_components test_grouped_qcd_ttx_production_scalar_and_stops test_restricted_orders_scalar_and_batch -pA -t0 -l INFO
+            ./tests/test_manager.py test_madmatrix_goodhel_per_flavor_choice test_calculate_xsect_nlo_dy_vs_mg5 test_calculate_xsect_nlo_grouped_dy_vs_mg5 test_gen_evt_nlo_grouped_dy_vs_mg5 test_fks_native_grouped_physical_flavors test_fks_native_provider_born_values test_fks_standalone_wj_all_ordered_real_sectors test_grouped_qcd_ttx_madmatrix_cpu_simd_batches test_grouped_qcd_ttx_madmatrix_low_memory test_grouped_qcd_ttx_madmatrix_simd_hel_recycling test_grouped_qcd_ttx_madmatrix_scalar_components test_grouped_qcd_ttx_production_scalar_and_stops test_restricted_orders_scalar_and_batch -pA -t0 -l INFO
 
       # Leave /tmp empty for the next job on this self-hosted machine.
       - if: always()

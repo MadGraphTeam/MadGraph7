@@ -80,8 +80,10 @@ class MECmdShell(IOTests.IOTestManager):
             shutil.rmtree(self.tmpdir)
     
     
-    def generate(self, process, model, multiparticles=[], options=''):
-        """Create a process, options being those of the output command"""
+    def generate(self, process, model, multiparticles=[], options='',
+                 settings=[]):
+        """Create a process, options being those of the output command and
+        settings the 'set' commands of the interface before the import"""
 
         def run_cmd(cmd):
             interface.exec_cmd(cmd, errorhandling=False, printcmd=False, 
@@ -96,6 +98,8 @@ class MECmdShell(IOTests.IOTestManager):
         interface = MGCmd.MasterCmd()
         interface.no_notification()
         
+        for setting in settings:
+            run_cmd('set %s --no_save' % setting)
         run_cmd('import model %s' % model)
         for multi in multiparticles:
             run_cmd('define %s' % multi)
@@ -852,29 +856,86 @@ class MECmdShell(IOTests.IOTestManager):
         with physical flavours: nlo_flavor_grouping is off by default.
         """
         self.generate('p p > e+ e- [QCD]', 'loop_sm')
+        self.set_dy_run_card(req_acc_FO=0.01)
+        self.do('calculate_xsect NLO -f')
+        self.check_dy_rate()
+
+    # NLO p p > e+ e- [QCD] with MG5 v3.8.0, see
+    # test_calculate_xsect_nlo_dy_vs_mg5
+    dy_nlo_reference = (2093.77, 1.91)
+
+    def set_dy_run_card(self, **options):
+        """The run card of dy_nlo_reference, and options for the rest"""
 
         card_path = pjoin(self.path, 'Cards', 'run_card.dat')
         run_card = banner.RunCardNLO(card_path)
-        run_card.set('pdlabel', 'nn23nlo', user=True)
-        run_card.set('iseed', 42, user=True)
-        run_card.set('req_acc_FO', 0.01, user=True)
-        run_card.set('reweight_scale', False, user=True)
-        run_card.set('reweight_PDF', False, user=True)
+        options.update(pdlabel='nn23nlo', iseed=42, reweight_scale=False,
+                       reweight_PDF=False)
+        for name, value in options.items():
+            run_card.set(name, value, user=True)
         run_card.write(card_path)
         self.assertEqual((run_card['lpp1'], run_card['lpp2']), (1, 1))
 
-        self.do('calculate_xsect NLO -f')
+    def check_dy_rate(self):
+        """The rate of run_01 is dy_nlo_reference within 5 sigma"""
 
         res = open(pjoin(self.path, 'Events', 'run_01', 'res_1.txt')).read()
         totals = re.findall(r'([-\d.eE+]+)\s+\+-\s+([-\d.eE+]+)',
                             res.split('Total ABS')[-1])
         self.assertEqual(len(totals), 2, 'cannot read the totals from res_1.txt')
         xsec, error = float(totals[1][0]), float(totals[1][1])
-        reference, reference_error = 2093.77, 1.91
+        reference, reference_error = self.dy_nlo_reference
         self.assertLess(abs(xsec - reference),
                         5 * math.sqrt(error**2 + reference_error**2),
                         '%s +/- %s pb differs from MG5 v3.8.0 %s +/- %s pb' %
                         (xsec, error, reference, reference_error))
+
+    def generate_grouped_dy(self):
+        """The Fortran output of p p > e+ e- [QCD] with merged flavours"""
+
+        self.generate('p p > e+ e- [QCD]', 'loop_sm',
+                      options='--me_exporter=fortran',
+                      settings=['apply_flavor_grouping True',
+                                'nlo_flavor_grouping True'])
+        # One directory for each order of the beams, not one per quark.
+        directories = [name for name in
+                       os.listdir(pjoin(self.path, 'SubProcesses'))
+                       if name.startswith('P0_')]
+        self.assertEqual(sorted(directories), ['P0_QQx_emep', 'P0_QxQ_emep'])
+
+    def test_calculate_xsect_nlo_grouped_dy_vs_mg5(self):
+        """Fixed-order NLO p p > e+ e- [QCD] with merged flavours reproduces
+        the rate of MG5 v3.8.0, which has one directory per flavour."""
+
+        self.generate_grouped_dy()
+        self.set_dy_run_card(req_acc_FO=0.01)
+        self.do('calculate_xsect NLO -f')
+        self.check_dy_rate()
+
+    def test_gen_evt_nlo_grouped_dy_vs_mg5(self):
+        """Parton-level MC@NLO events of p p > e+ e- [QCD] with merged
+        flavours: the rate of MG5 v3.8.0, and physical codes on every line."""
+
+        self.generate_grouped_dy()
+        self.set_dy_run_card(nevents=1000, parton_shower='PYTHIA8')
+        self.do('generate_events aMC@NLO -p -f')
+        self.check_dy_rate()
+
+        events = lhe_parser.EventFile(
+            pjoin(self.path, 'Events', 'run_01', 'events.lhe.gz'))
+        channels = set()
+        count = 0
+        for event in events:
+            count += 1
+            incoming = tuple(sorted(particle.pdg for particle in event
+                                    if particle.status == -1))
+            channels.add(incoming)
+            for particle in event:
+                self.assertIn(abs(particle.pdg), (1, 2, 3, 4, 5, 11, 21, 23))
+        self.assertEqual(count, 1000)
+        # The rarest of these is a few percent of the rate.
+        for channel in ((-2, 2), (-1, 1), (-3, 3), (-4, 4), (2, 21), (1, 21)):
+            self.assertIn(channel, channels)
 
     def test_calculate_xsect_lo(self):
         """test the param_card created is correct"""
