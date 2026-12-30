@@ -20,6 +20,16 @@ class MadGraph5Error(Exception):
 class InvalidCmd(MadGraph5Error):
     """a class for the invalid syntax call"""
 
+class FlavorGroupingError(InvalidCmd):
+    """An NLO request that needs physical flavours: the aMC@NLO interface
+    generates it with them when 'nlo_flavor_grouping' is 'auto'."""
+
+    def __init__(self, reason):
+        self.reason = reason
+        super(FlavorGroupingError, self).__init__(
+            "%s. Use 'set nlo_flavor_grouping False' and generate the "
+            "process again." % reason)
+
 class aMCatNLOError(MadGraph5Error):
     """A MC@NLO error"""
 

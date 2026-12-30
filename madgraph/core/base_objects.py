@@ -27,7 +27,7 @@ import io
 import madgraph
 import madgraph.core.color_algebra as color
 import collections
-from madgraph import MadGraph5Error, MG5DIR, InvalidCmd
+from madgraph import MadGraph5Error, MG5DIR, InvalidCmd, FlavorGroupingError
 import madgraph.various.misc as misc 
 from functools import reduce
 
@@ -4783,11 +4783,10 @@ class Process(PhysicsObject):
 
         if self.get('perturbation_couplings') and \
                 self.get_split_merged_particles():
-            raise InvalidCmd(
+            raise FlavorGroupingError(
                 "%s: with grouped flavors at NLO, a restriction on the "
                 "propagators (/ $$ or > X >) can not name some flavors only of "
-                "a merged particle. Use 'set nlo_flavor_grouping False' and "
-                "generate the process again." %
+                "a merged particle" %
                 self.nice_string().replace('Process: ', ''))
 
     def get_squared_order_type(self, order):

@@ -258,6 +258,8 @@ class Switcher(object):
             logger.info(" No Born diagrams found. Now switching to the loop-induced mode.        ", '$MG:BOLD')
             logger.info(" Please also cite ref. 'arXiv:1507.00020' when using results from this mode. ", '$MG:BOLD')
             logger.info("---------------------------------------------------------------------------", '$MG:BOLD')            
+            self.cmd.validate_model(self, loop_type='noborn',
+                                    coupling_type=orders)
             self.change_principal_cmd('MadGraph',allow_switch)
             return self.cmd.create_loop_induced(self, line, *args, **opts)
 
@@ -301,6 +303,7 @@ class Switcher(object):
                     % (nlo_mode, ' '.join(self._valid_nlo_modes)))
                 elif nlo_mode in ['all', 'real', 'LOonly']:
                     self._fks_multi_proc = fks_base.FKSMultiProcess()
+                    self._fks_process_lines = ()
                     self.change_principal_cmd('aMC@NLO')
                 elif nlo_mode == 'virt' or nlo_mode == 'sqrvirt':
                     self.change_principal_cmd('MadLoop')

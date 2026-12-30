@@ -450,6 +450,91 @@ class TestNLOFlavorRestrictions(unittest.TestCase):
         self.assertEqual(len(grouped), 20)
 
 
+class TestNLOFlavorGroupingFallback(unittest.TestCase):
+    """With 'set nlo_flavor_grouping auto', an NLO process that the grouping
+    does not support is generated with physical flavours"""
+
+    refused = 'g u > z u / b [real=QCD]'
+
+    def setUp(self):
+        disabled = logging.root.manager.disable
+        logging.disable(logging.CRITICAL)
+        self.addCleanup(logging.disable, disabled)
+        self.cmd = Cmd.MasterCmd()
+        self.run_cmd('set apply_flavor_grouping True --no_save')
+        self.run_cmd('set nlo_flavor_grouping auto --no_save')
+        self.run_cmd('import model loop_sm-no_b_mass')
+
+    def run_cmd(self, line):
+        self.cmd.exec_cmd(line, precmd=True, printcmd=False,
+                          errorhandling=False)
+
+    def is_grouped(self):
+        """Whether the model is grouped, and the Borns with it"""
+        merged = self.cmd._curr_model.get('merged_particles')
+        self.assertEqual(bool(merged), any(
+            abs(pdg) in (merged or (81, 82, 83)) for pdgs in self.get_borns()
+            for pdg in pdgs))
+        return bool(merged)
+
+    def get_borns(self):
+        return [tuple(born.get_pdg_codes()) for born in
+                self.cmd._fks_multi_proc.get('born_processes')]
+
+    def test_one_line(self):
+        self.run_cmd('define qq = u c')
+        self.run_cmd('generate ' + self.refused)
+        self.assertFalse(self.is_grouped())
+        self.assertEqual(self.get_borns(), [(21, 2, 23, 2)])
+        self.assertEqual(self.cmd._generate_info, self.refused)
+        self.assertEqual(self.cmd._multiparticles['qq'], [2, 4])
+        self.assertIn(5, self.cmd._multiparticles['p'])
+        self.assertEqual(self.cmd.options['nlo_flavor_grouping'], 'auto')
+        self.assertTrue(self.cmd.options['apply_flavor_grouping'])
+        # until the model is imported again
+        self.run_cmd('generate u u~ > z [real=QCD]')
+        self.assertFalse(self.is_grouped())
+        self.run_cmd('import model loop_sm-no_b_mass')
+        self.run_cmd('generate u u~ > z [real=QCD]')
+        self.assertTrue(self.is_grouped())
+
+    def test_added_line(self):
+        """The lines before it are generated again"""
+        self.run_cmd('generate p p > z [real=QCD]')
+        self.assertTrue(self.is_grouped())
+        self.run_cmd('add process ' + self.refused)
+        self.assertFalse(self.is_grouped())
+        borns = self.get_borns()
+        self.assertEqual(len(borns), 11)
+        self.assertEqual(borns[-1], (21, 2, 23, 2))
+        self.assertEqual(len(self.cmd._curr_proc_defs), 2)
+        self.assertEqual(self.cmd._generate_info, 'p p > z [real=QCD]')
+        self.assertEqual([line for line in self.cmd.history
+                          if line.startswith(('generate', 'add process'))],
+                         ['generate p p > z [real=QCD]',
+                          'add process ' + self.refused])
+        self.run_cmd('add process g c > z c [real=QCD]')
+        self.assertEqual(len(self.get_borns()), 12)
+
+    def test_added_lo_only(self):
+        """[LOonly=] has physical flavours, and joins no merged process"""
+        self.run_cmd('generate u u~ > z [real=QCD]')
+        self.run_cmd('add process u u~ > z g [LOonly=QCD]')
+        self.assertFalse(self.is_grouped())
+        self.assertEqual(len(self.get_borns()), 2)
+
+    def test_changed_settings(self):
+        """The previous lines would not be the same processes"""
+        self.run_cmd('define qq = u d')
+        self.run_cmd('generate qq u~ > z [real=QCD]')
+        borns = self.get_borns()
+        self.run_cmd('define qq = u c')
+        self.assertRaisesRegex(madgraph.InvalidCmd, 'options changed since then',
+                               self.run_cmd, 'add process ' + self.refused)
+        self.assertTrue(self.is_grouped())
+        self.assertEqual(self.get_borns(), borns)
+
+
 class TestFlavorRestrictionChecks(FlavorRestrictionCase):
     """Codes that look a matrix element up from its (merged) particles"""
 
