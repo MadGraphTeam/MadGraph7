@@ -718,11 +718,16 @@ generating the process (see arXiv:1804.10017).""" % (corr, ', '.join(resonances)
         them the previous lines of the process definition, then this one."""
 
         previous = self._fks_process_lines
-        if any(old_settings != settings for _, old_settings in previous):
-            raise self.InvalidCmd('%s. The lines before it have merged flavours '
-                'and can not be generated again, because the model, labels or '
-                'options changed since then: use "set nlo_flavor_grouping False" before '
-                'the first process.' % reason)
+        model, labels, options = settings
+        for _, (old_model, old_labels, old_options) in previous:
+            # (a label defined since then is not in the old line)
+            if old_model != model or old_options != options or \
+                                    not old_labels.items() <= labels.items():
+                raise self.InvalidCmd('%s. The lines before it have merged '
+                    'flavours and can not be generated again, because the '
+                    'model, labels or options changed since then: use "set '
+                    'nlo_flavor_grouping False" before the first process.'
+                    % reason)
         logger.info('No flavor grouping: %s. The model keeps its physical '
                     "flavours until the next 'import model'." % reason)
         self.reload_model_with_physical_flavors()

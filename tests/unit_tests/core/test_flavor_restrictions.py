@@ -502,6 +502,7 @@ class TestNLOFlavorGroupingFallback(unittest.TestCase):
         """The lines before it are generated again"""
         self.run_cmd('generate p p > z [real=QCD]')
         self.assertTrue(self.is_grouped())
+        self.run_cmd('define qq = u c')
         self.run_cmd('add process ' + self.refused)
         self.assertFalse(self.is_grouped())
         borns = self.get_borns()
