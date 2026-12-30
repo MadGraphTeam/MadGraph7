@@ -1471,3 +1471,245 @@ With mixed orders, a real emission can have a second underlying Born at another 
 - *`[LIxtree=]`* keeps physical flavours. Its matrix elements agree, but no rate with several flavours was ever obtained (see CT692 above).
 
 Default options against `nlo_flavor_grouping False`, `p p > h j` in `loop_sm`, 2000 events, same seed: 9.504 ± 0.051 pb in both, 1643 identical events, χ² of the flavour shares 16.8 for 17. `output standalone_fortran` of the default gives the four directories of the ungrouped output, and `launch` the same values to every digit (`u u~ > h g`: 7.6795219883805485e-05).
+
+## Phase 4b: the campaign on `--me_exporter=mg7` (2026-12-26 to 28)
+
+Grouped outputs whose real, Born and virtual matrix elements all come from MadMatrix, against the Fortran exporter. The Fortran runs of Phase 4a (tree `e9e93f5acc`) are the references, grouped and ungrouped. DY and t t̄ on the tested tree repeat them digit by digit (fixed order: the grid step; the refine step is split by CPU time and is not reproducible).
+
+**Tested code.** Most processes ran on `11cfd52f47`. Four leptons, W⁺W⁻HH, e⁺e⁻jj and t t̄jj in MC@NLO, and the timing, ran on `e840571b92`, after the K50 fix. Backend `simd_256`, `vector_size` 16, prefetch on, unless said otherwise. **Later commits are not covered**: the smaller kernel of the virtual (K53), the NinjaRS batches, the Born algebra on SIMD registers, the direct Born lookup and helicity recycling all came afterwards.
+
+### Gates
+
+| Gate | Result |
+|---|---|
+| G1 structure | 153 requests in memory: 144 equal to the ungrouped output, 9 stop as refusals or on both sides, none differs. All written outputs equal |
+| G2 matrix elements | pass at equal momenta and on the reals of complete runs, see below |
+| G3 limits | every soft and collinear test and pole check of the QCD outputs passes. `p p > w+ w- [real=QED]`: 48 soft-photon tests fail, the same 48 with Fortran |
+| G4 rates | pass |
+| G5 events | pass at parton level and after Pythia8, two variables only after new seeds |
+| G6 features | pass, with the exceptions under "Open" |
+| G7 no Fortran matrix elements | pass: no such symbol in the objects and libraries of 21 mg7 outputs, 33 to 214 in each Fortran output |
+
+### Rates
+
+mg7 minus Fortran, all seeds of a process in one number:
+
+| Process | MC@NLO | sd | Fixed order | sd |
+|---|---|---|---|---|
+| `p p > e+ e-` | +0.07 ± 0.22 % | +0.3 | +0.03 ± 0.11 % | +0.3 |
+| `p p > e+ e- j` | −0.54 ± 0.54 % | −1.0 | +0.11 ± 0.23 % | +0.5 |
+| `p p > l+ l- j`, l = e, mu, tau | +0.21 ± 0.59 % | +0.4 | −0.09 ± 0.28 % | −0.3 |
+| `p p > w+ j`, CKM matrix | −0.15 ± 0.37 % | −0.4 | +0.01 ± 0.19 % | +0.0 |
+| `p p > e+ e- j j` | −0.58 ± 0.84 % | −0.7 | +0.74 ± 0.48 % | +1.5 |
+| `p p > lp lm lp lm`, l = e, mu | +0.01 ± 0.15 % | +0.1 | +0.20 ± 0.17 % | +1.1 |
+| `p p > t t~` | −0.24 ± 0.20 % | −1.2 | −0.04 ± 0.10 % | −0.4 |
+| `p p > t t~`, EW Sudakov | −0.55 ± 0.41 % | −1.4 | +0.05 ± 0.21 % | +0.3 |
+| `p p > t t~ j` | −1.10 ± 0.69 % | −1.6 | +0.11 ± 0.23 % | +0.5 |
+| `p p > t t~ j j [real=QCD]` | −0.75 ± 0.58 % | −1.3 | | |
+| `p p > t j $$ w+ w-` | −0.56 ± 0.54 % | −1.0 | −0.16 ± 0.18 % | −0.9 |
+| `p p > w+ w-` | −0.05 ± 0.33 % | −0.2 | −0.09 ± 0.15 % | −0.6 |
+| `p p > w+ w- [real=QED]` | | | +0.02 ± 0.12 % | +0.2 |
+| `p p > w+ w- h h` | −0.04 ± 0.15 % | −0.3 | +0.01 ± 0.19 % | +0.1 |
+| `p p > j j` | | | −1.13 ± 0.67 % | +1.7 |
+| `e+ e- > j j` | +0.14 ± 0.15 % | +0.9 | +0.01 ± 0.10 % | +0.1 |
+| `e+ e- > t t~`, `mu+ mu- > t t~` | +0.18 ± 0.12 % | +1.5 | −0.00 ± 0.07 % | −0.0 |
+| `e+ e- > b b~ b b~` | −0.31 ± 0.37 % | −0.8 | −0.04 ± 0.25 % | −0.2 |
+| `w+ > j j` | | | −0.05 ± 0.03 % | −1.6 |
+| `z > j j` | | | −0.01 ± 0.03 % | −0.3 |
+| **all** | **−0.009 ± 0.058 %** | −0.2 | **−0.019 ± 0.018 %** | −1.1 |
+
+The rate of `p p > j j` with these cuts is negative for both exporters, so its two signs differ.
+
+- `e+ e- > b b~ b b~` failed the gate on the mean pull with three seeds. Ten new seeds per side, with the criterion fixed before: +1.2 sd, no defect.
+- `vector_size` 16 against 1, new seeds: W⁺j at fixed order +6 ± 17 pb of 16070 (24 seeds), t t̄j in MC@NLO −1.6 ± 1.8 pb of 394 (10 seeds). No bias, and the quoted errors are the same.
+- `simd_512` (t t̄, W⁺j, DY+j) and `scalar` (DY, t t̄), one seed each: largest pull 1.8.
+
+### Matrix elements point by point
+
+**Equal momenta, all sectors**, for every process of the table except `p p > j j` and the EW Sudakov run, which were not compared this way. Born, colour and spin links, S-functions, reals and symmetry factors agree to 3.4e-13 or better. Virtuals agree to 1e-12, except e⁺e⁻jj (1.6e-11) and W⁺W⁻HH (1.3e-10). t t̄jj with the virtual has 11 of its 12 directories compared: reals and Borns to 6e-14, virtuals to 2.1e-9, poles to 7.6e-10. The twelfth, g g > t t̄ g g, did not compile on this tree (K53).
+
+**Reals of complete runs** (journal, replayed by the Fortran output, differences above 1e-12 again in quadruple precision):
+
+| Process | Requests, FO | Requests, MC@NLO | Largest difference | Not explained |
+|---|---|---|---|---|
+| DY+j | 115,185 | 115,109 | 4.3e-7 | 1 |
+| W⁺j | 135,288 | 113,053 | 1.2e-5 | 0 |
+| t t̄j | 69,846 | 316,031 | 2.2e-7 | 0 |
+| e⁺e⁻jj | 160,000 | 721,432 | 9.1e-7 | 0 |
+| t t̄jj, real only | 326,965 | 3,634,947 | 5.2e-2 (FO), 5.4e-5 (MC@NLO) | 0 |
+| four leptons | 32,000 | 224,126 | 1.8e-6 | 1 |
+| e⁺e⁻ > b b̄ b b̄ | 28,298 | 24,424 | 2.0e-8 | 0 |
+| W⁺W⁻HH | 49,096 | 132,889 | 2.8e-7 | 513 and 972 |
+
+"Explained" means that the point is ill-conditioned, or that the Fortran is the one away from the quadruple value. The single points left are rounding, about 2e-11 or less. In W⁺W⁻HH the estimate of the cancellation in the journal is too small. There the two exporters have the same distribution against quadruple precision (median 5.8e-12 and 6.2e-12), so this is no defect.
+
+**Batches.** The audit of the MC@NLO batch trace (flavour, momenta and couplings of every lane, one owner per result, every accepted event written once) passes for DY, DY+j, t t̄, t t̄j, W⁺j, single top, e⁺e⁻jj, four leptons, W⁺W⁻HH and e⁺e⁻ > b b̄ b b̄. It also passes for t t̄jj, real only: 1133 traces, 462 million requested reals in 47 million calls (9.7 lanes per call), 4.5 million of them with mixed flavours, 20,000 events and as many writes.
+
+### Events
+
+Two checks missed their criterion and were repeated with new seeds, with the new criterion written before the runs:
+
+- **Four leptons:** 1 of 16 tests failed (y of the harder μ⁺, p 0.008), and one more variable had p 0.0005. With 16 fresh seeds the three variables have p 0.20, 0.41 and 0.62.
+- **W⁺W⁻HH after Pythia8:** p_T of the second jet had p 0.0013. With six fresh seeds 0.35.
+
+Identical particles have to be ordered in p_T before a comparison: the order in the record differs between the grouped and ungrouped Fortran samples too.
+
+### Defects found
+
+| | What | State |
+|---|---|---|
+| single top | `output --me_exporter=mg7` stopped: a W in the loop needs 1/M² | fixed before `11cfd52f47` |
+| K50 | MC@NLO at `vector_size` > 1 stopped with "Incompatible Born points" when the s-channel masses can be drawn in more than one order | fixed, `e840571b92` |
+| K51 | cluster mode stopped for outputs with a virtual | fixed, `5122648c21`. Slurm events are byte-identical to multicore |
+| K53 | the virtual of g g > t t̄ g g did not compile (142 MB header; out of memory at `-O0`, not finished after 11.8 h at `-O1` or 24 h at `-O3`) | fixed, `ad35bdd7f4` ([note](nlo_madmatrix_virtual_phase3d.md)); the fix was not tested in this campaign |
+| `loop_sm` leptons | merged lepton code 92 unknown to the mg7 generator, at LO too | fixed on v1.0.1 and merged |
+
+With `cluster_temp_path`, mg7 jobs stop, because the libraries and the compiled card are not copied to the node. A fix exists and is not in the tested tree.
+
+### Timing
+
+Whole nodes with 24 CascadeLake cores, tree `e840571b92`, compiled outputs. Ratio to grouped Fortran, mean over 3 to 6 seeds. Fixed order is compared at equal error.
+
+| Process | Mode | mg7, `vector_size` 16 | mg7, `vector_size` 1 (wall) |
+|---|---|---|---|
+| t t̄ | MC@NLO | 1.15 ± 0.04 | 1.69 ± 0.03 |
+| DY+j | MC@NLO | 1.20 ± 0.09 | 1.67 ± 0.13 |
+| t t̄j | MC@NLO | **0.64 ± 0.06** | 1.58 ± 0.01 |
+| t t̄ | FO | 1.02 ± 0.06 | 1.43 ± 0.05 |
+| DY+j | FO | 1.29 ± 0.42 | 1.76 ± 0.04 |
+| t t̄j | FO | 0.83 ± 0.07 | 1.53 ± 0.03 |
+
+mg7 gains on the expensive process only, and `vector_size` 1 is always slower than Fortran. These numbers are older than the later speed work.
+
+### Open
+
+The first four items are taken up in the repeat below.
+
+- **The later commits** need a regression run (see "Tested code"): point by point for every process, some rates, and the timing.
+- **t t̄jj with the virtual:** g g > t t̄ g g point by point, and a rate. Phase 4a has no Fortran rate for it.
+- **MadSpin with the mg7 decay generator** was not run on NLO events with the final fix of the lepton codes.
+- **`[QCD QED]`** was not run: the Fortran reference divided twice by the symmetry factor ([PR #679](https://github.com/MadGraphTeam/MadGraph7/pull/679), merged since).
+- **Polarised Born legs** (`p p > w+{0} j [QCD]`) are refused with a message that names `--me_exporter=fortran`, by decision.
+- **Not covered:** GPU backends, `vector_size` 64 and 256, Condor.
+- `madgraph/various/fortran_me_inventory.py` still lists `ewsudakov_wrapper.f`, which holds no matrix element in an mg7 output any more.
+
+## Phase 4b, repeat on the merged code (2026-12-28 to 30)
+
+The same comparison on `b9cabdb0cc`, which has everything the first campaign did not cover: the smaller kernel of the virtual (K53), NinjaRS batches, the Born algebra on SIMD registers, the direct Born lookup, helicity recycling and [PR #679](https://github.com/MadGraphTeam/MadGraph7/pull/679). New here: `e+ e- > b b~ mu- mu+ g [QCD]`, t t̄jj with the virtual, `[QCD QED]`, FxFx at `vector_size` 16, MadSpin with mg7 decays, and recycling as an axis. All outputs were generated again; backend `simd_256`, `vector_size` 16. Criteria were written down before the runs.
+
+**Result: no defect of the grouping or of the mg7 matrix elements found.**
+
+### Reference
+
+The ungrouped Fortran runs of Phase 4a are used again. The Fortran exporter of `b9cabdb0cc` does not repeat them digit by digit, and the causes are understood:
+
+- t t̄: the helicity filter now recognises two equal helicities, so another one is picked at random; the sum is the same. With the old filter, the old channel list and Ninja the old rates come back to 5e-8.
+- W⁺j: one point has a jet of p_T 30.0000012 GeV with a cut at 30 GeV, and falls on the other side of it.
+- DY, DY+j, `e+ e- > j j` and `e+ e- > b b~ b b~`: shifts up to 7e-6 per channel, the size that a last-digit change of the S-functions produces. Judged by size only.
+
+`e+ e- > b b~ mu- mu+ g` was not checked this way. Its references are runs of `e840571b92` and of main.
+
+### Matrix elements
+
+**Equal momenta:** all 23 processes agree, now with `p p > j j`, the EW Sudakov run, `[QCD QED]` and g g > t t̄ g g. Tree-level quantities to 3.4e-13, virtuals and poles to 5.4e-10 (t t̄jj: 1.3e-9). DY+j, t t̄j, W⁺j, e⁺e⁻jj, e⁺e⁻ > b b̄ b b̄ and bb̄μμg also pass with recycling on. All limits and poles pass, apart from the 48 soft-photon tests of `p p > w+ w- [real=QED]` that fail with Fortran too.
+
+**Reals of complete runs**, replayed as in the first campaign:
+
+| Process | Requests, FO | Requests, MC@NLO | Largest difference | Not explained |
+|---|---|---|---|---|
+| DY | 26,017 | 9,133 | 1.6e-7 | 0 |
+| DY+j | 119,388 | 115,109 | 1.3e-6 | 0 |
+| t t̄ | 12,908 | 15,000 | 1.9e-8 | 0 |
+| t t̄j | 116,184 | 316,326 | 1.6e-6 | 0 |
+| W⁺j | 155,724 | 113,000 | 4.5e-6 | 0 |
+| e⁺e⁻jj | 362,930 | 1,270,145 | 2.4e-5 | 0 |
+| four leptons | 68,109 | 243,497 | 1.2e-5 | 1 (7e-11) |
+| e⁺e⁻ > b b̄ b b̄ | 28,298 | 22,620 | 7.7e-9 | 0 |
+| W⁺W⁻HH | 82,521 | 131,064 | 1.3e-6 | 1096 and 864, see below |
+| t t̄jj with the virtual | | 948,525 | 5.6e-6 | 0 |
+| bb̄μμg | | 428,485 | 5.4e-6 | 0 |
+| bb̄μμg without the Higgs | 180,794 | | 7.8e-6 | 0 |
+
+The points left in W⁺W⁻HH are rounding, as in the first campaign. Over the 52,410 points where the two exporters differ by more than 1e-12, both are equally far from quadruple precision: median 5.9e-12 (mg7) and 6.3e-12 (Fortran), 99th percentile 4.6e-9 and 4.9e-9; mg7 is more than ten times worse 3457 times, Fortran 3895 times.
+
+The batch audit passes for the first nine processes of the table and for bb̄μμg (247 million requests in 151 traces, 2000 events). t t̄jj was audited in the first campaign only, with real emission alone.
+
+### Rates
+
+mg7 with three new seeds per mode, minus ungrouped Fortran. The EW Sudakov run and `p p > l+ l- j` are compared with the Fortran runs of the first campaign, and `[QCD QED]` with new ones.
+
+| Process | MC@NLO | sd | Fixed order | sd |
+|---|---|---|---|---|
+| `p p > e+ e-` | −0.29 ± 0.40 % | −0.7 | +0.08 ± 0.16 % | +0.5 |
+| `p p > e+ e- j` | +0.08 ± 0.56 % | +0.1 | +0.07 ± 0.26 % | +0.3 |
+| `p p > l+ l- j` | +0.39 ± 0.57 % | +0.7 | +0.31 ± 0.26 % | +1.2 |
+| `p p > w+ j`, CKM matrix | +0.42 ± 0.56 % | +0.8 | +0.09 ± 0.25 % | +0.4 |
+| `p p > w+ j [real=QCD QED]` | | | +0.05 ± 0.32 % | +0.1 |
+| `p p > w+ j [QCD QED]` | | | +0.05 ± 0.34 % | +0.2 |
+| `p p > e+ e- j j` | −0.65 ± 0.88 % | −0.7 | +1.13 ± 0.58 % | +1.9 |
+| four leptons | +0.04 ± 0.33 % | +0.1 | −0.15 ± 0.23 % | −0.6 |
+| `p p > t t~` | +0.38 ± 0.33 % | +1.1 | +0.09 ± 0.13 % | +0.7 |
+| `p p > t t~`, EW Sudakov | +0.40 ± 0.41 % | +1.0 | +0.18 ± 0.19 % | +0.9 |
+| `p p > t t~ j` | −0.56 ± 0.59 % | −1.0 | +0.39 ± 0.27 % | +1.4 |
+| `p p > t j $$ w+ w-` | +0.19 ± 0.61 % | +0.3 | −0.07 ± 0.19 % | −0.4 |
+| `p p > w+ w-` | −0.17 ± 0.35 % | −0.5 | +0.15 ± 0.18 % | +0.8 |
+| `p p > w+ w- [real=QED]` | | | +0.16 ± 0.14 % | +1.2 |
+| `p p > w+ w- h h` | +0.01 ± 0.24 % | +0.0 | −0.05 ± 0.21 % | −0.2 |
+| `p p > j j` (negative rate) | −8.2 ± 5.9 % | +1.5 | −1.03 ± 0.72 % | +1.5 |
+| `e+ e- > j j` | +0.30 ± 0.17 % | +1.8 | −0.12 ± 0.12 % | −1.0 |
+| `e+ e- > t t~`, `mu+ mu- > t t~` | +0.14 ± 0.14 % | +1.0 | −0.00 ± 0.08 % | −0.0 |
+| `e+ e- > b b~ b b~` | −0.62 ± 0.70 % | −0.9 | −0.24 ± 0.50 % | −0.5 |
+| `w+ > j j` | | | −0.02 ± 0.03 % | −0.8 |
+| `z > j j` | | | −0.04 ± 0.03 % | −1.3 |
+
+37 numbers, largest 1.93 sd, mean +0.29 sd (limit 0.33). Not in this set:
+
+- **Recycling on**, five processes in both modes. These runs repeat the three seeds of the table, so they compare on with off and are not new evidence against Fortran: the mean rate moves by 0.4 % at most (W⁺j at fixed order), and for e⁺e⁻ > b b̄ b b̄ in no printed digit. e⁺e⁻jj at fixed order is +1.9 sd from Fortran without and +2.3 sd with recycling. Six new mg7 seeds with recycling, against the three old and three new Fortran seeds, give +1.86 sd (limit 2). All seeds together, also those that raised the question, give +0.73 ± 0.30 % (2.4 sd).
+- **t t̄jj with the virtual**, MC@NLO, three seeds each: 180.1 ± 1.4 pb against 181.2 ± 1.0 (grouped Fortran), −0.6 sd.
+- **FxFx**, `p p > e+ e-` at 0 and 1 jet: rate −1.1 sd, both multiplicities and all 25 event variables agree. Not showered.
+- **`[QCD QED]`** is in the table with `QED^2=2 QCD^2=2` and photon recombination (three seeds; grouped against ungrouped Fortran +0.4 sd in both cells). `p p > w+ j QED^2=4 QCD^2=4`, used for the point-by-point check, has no finite rate with either exporter: the recombination must be off, and a quark and a collinear photon are then two objects for the cuts.
+
+**`e+ e- > b b~ mu- mu+ g`**, √s = 1 TeV, in 1e-3 pb:
+
+| | main, Fortran | branch, Fortran | mg7 |
+|---|---|---|---|
+| MC@NLO | 1.634 ± 0.025 (6 seeds) | 1.674 ± 0.019 (12) | 1.681 ± 0.013 (25) |
+| MC@NLO without the Higgs (`/ h`), same six seed numbers | 1.722 ± 0.012 | 1.719 ± 0.012 | 1.691 ± 0.011 |
+| Fixed order without the Higgs | 1.710 ± 0.009 | 1.710 ± 0.009 | 1.702 ± 0.011 |
+
+The three agree. Main and the branch in Fortran give the same rate seed by seed without the Higgs (0.08 ± 0.11 %). With the Higgs there is **no fixed-order rate**: a peak of 6.4 MeV width (Z H, H → b b̄ with two partons) gives rare large points, and no run asked for 1 % finished in 16 hours, in main either. For the same reason the seeds of main scatter more than their errors (χ² 15.2 for 5).
+
+### Events
+
+All comparisons at parton level and after Pythia8 pass (DY, DY+j, t t̄, t t̄j, W⁺j, e⁺e⁻jj, four leptons, e⁺e⁻ > b b̄ b b̄, bb̄μμg). Three needed new seeds, with the variable and the limit (p > 0.01) named before the runs. bb̄μμg was within its limit, and got an extra test because several variables were low:
+
+| | First | New seeds |
+|---|---|---|
+| t t̄, p_T of jet 1 after Pythia8 | 0.0025 | 0.23 and 0.49 |
+| t t̄j, the same | 0.0023 | 0.45 and 0.032 |
+| four leptons, number of jets after Pythia8 | 0.0005 | 0.80 |
+| bb̄μμg, six variables (extra test) | 0.0044 (smallest) | 0.012 to 0.95 |
+
+The flavours in t t̄j looked odd in the first seeds (jet 1 = s high). 24 new seeds per side give +0.6 sd. At `vector_size` 1, mg7 and Fortran with the same seed share 7155 of 10,000 events, all with the same flavours.
+
+**MadSpin with mg7 decays** on NLO events of t t̄ and t t̄j (W into light quarks and leptons): every event is decayed, no merged code is left in the record, and flavours, spectra and angles agree with the madevent decays (p 0.20 to 0.91).
+
+### Timing
+
+`e+ e- > b b~ mu- mu+ g / h`, MC@NLO, 2000 events, six seeds, whole CascadeLake nodes, against Fortran of **main**: CPU ratio **3.42 ± 0.07**, with helicity recycling **5.29 ± 0.09**. The wall ratio (3.5 and 5.1 from the summed times) depends on the longest grid job.
+
+### Defects found
+
+None comes from the flavour grouping.
+
+| | What | State |
+|---|---|---|
+| K54 | Fortran outputs of the merged code evaluate every helicity again at each change of α_s: 4.9 times slower in the channel measured, results right. Do not use them as a speed reference | fixed in v1.0.1 (`ac6a425e6b`), merged 2026-12-29 (`34224056f6`) |
+| MadSpin | a decay into `all all` with massless b stops the mg7 decay generator: the off-shell channel W → Z W is kept and no point passes. At LO too | reported, open |
+| MC@NLO summary | the final "Total cross section" leaves out the channels that got no event: −3.5 % for t t̄jj with 2000 events, at most 0.3 % elsewhere. The event files are right. In the code since 2015 | reported, open |
+
+**Open question, both exporters, grouped and ungrouped:** the MC@NLO events do not always add up to the rate of their own run: for the real-only runs +5 to +6 % in e⁺e⁻jj (6 to 8 sd) and +3 to +7 % in t t̄jj (1 to 4 sd), +1 to +2 % for DY and four leptons. Points above the upper bound of the generation lose weight (4.6 % of the events of e⁺e⁻jj), but this does not explain it. After adding the lost weight, DY, four leptons and e⁺e⁻ > b b̄ b b̄ agree with their rate within 2 sd, and e⁺e⁻jj does not (−3.7 ± 1.7 %; its test seeds did not show the excess to begin with).
+
+### Not covered
+
+GPU backends, `vector_size` 64 and 256, Condor, folding, the shower of FxFx events, and the timing of the processes of the first campaign on this code. Polarised Born legs stay a refusal by decision.
