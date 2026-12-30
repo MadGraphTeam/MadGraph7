@@ -578,12 +578,13 @@ class TestLoopInducedOutput(unittest.TestCase):
         """validate_model is called before create_loop_induced's check_add, so
         it has to bootstrap the model itself."""
 
-        interface = MGCmd.MasterCmd()
-        interface.no_notification()
-        self.assertFalse(interface._curr_model)
-        interface.exec_cmd('generate %s' % LOOP_INDUCED_PROCESS,
-                           printcmd=False, precmd=True)
-        self.assertEqual(interface._curr_model.get('name'), 'loop_sm')
+        for command in ('generate', 'add process'):
+            interface = MGCmd.MasterCmd()
+            interface.no_notification()
+            self.assertFalse(interface._curr_model)
+            interface.exec_cmd('%s %s' % (command, LOOP_INDUCED_PROCESS),
+                               printcmd=False, precmd=True)
+            self.assertEqual(interface._curr_model.get('name'), 'loop_sm')
 
     def test_standalone_output_of_merged_flavours(self):
         """The main functions of a standalone library evaluate one flavour:

@@ -4526,6 +4526,9 @@ class MadGraphCmd(HelpToCmd, CheckValidForCmd, CompleteForCmd, CmdExtended):
     # expanded depending on it, so an output asking for the other answer must
     # not reuse them; see generate_matrix_elements in _export.
     _curr_me_folds_crossings = None
+    # the loop-induced process lines, to replay with physical flavours:
+    # (line, get_generation_settings) of each
+    _loop_induced_lines = ()
     _done_export = False
     _curr_decaymodel = None
 
@@ -7577,8 +7580,6 @@ This implies that with decay chains:
         self._process_lines = []
         self._line_ranges = []
         self._auto_fd_lines = set()
-        # the loop-induced ones, to replay with physical flavours:
-        # (line, get_generation_settings) of each
         self._loop_induced_lines = ()
         self._auto_gauge_freeze_logged = False
         # Reset the diagrams kept for an 'auto' merge_quartic_vertices, they
