@@ -396,31 +396,41 @@ _fermion_terms = {
     'Gamma(3,2,-1)*ProjM(-1,1)': {'L': 1},
     'Gamma(3,2,-1)*ProjP(-1,1)': {'R': 1},
     'Gamma(3,2,1)': {'L': 1, 'R': 1},
+    'Gamma5(-1,1)*Gamma(3,2,-1)': {'R': 1, 'L': -1},
+    'Gamma(3,2,-1)*Gamma5(-1,1)': {'R': 1, 'L': -1},
     'ProjP(2,1)': {'P': 1},
     'ProjM(2,1)': {'M': 1},
     'Gamma5(2,1)': {'P': 1, 'M': -1},
+    'Identity(2,1)': {'P': 1, 'M': 1},
+    'Identity(1,2)': {'P': 1, 'M': 1},
     }
 
-_fermion_term_pattern = re.compile(r'([+-]?)(?:(\d+(?:\.\d*)?)\*)?(%s)' % '|'.join(
-    re.escape(term) for term in
-    sorted(_fermion_terms, key=len, reverse=True)))
+# sign, number*term/number, with or without parentheses around number*term
+_fermion_term_pattern = re.compile(
+    r'([+-]?)(\()?([+-]?)(?:(\d+(?:\.\d*)?)\*)?(%s)(?(2)\))(?:/(\d+(?:\.\d*)?))?'
+    % '|'.join(re.escape(term) for term in
+               sorted(_fermion_terms, key=len, reverse=True)))
 
 def parse_fermion_structure(structure):
-    """A two-fermion lorentz structure as weights on the chiral basis, or
-    None when it is not a plain combination of the terms above -- a model
-    writes the neutral current as one structure as often as two
-    (Gamma(3,2,-1)*ProjM(-1,1) + 4*Gamma(3,2,-1)*ProjP(-1,1))."""
+    """A two-fermion lorentz structure as weights (exact fractions) on the
+    chiral basis, or None when it is not a plain combination of the terms
+    above -- a model writes the neutral current as one structure as often as two
+    (Gamma(3,2,-1)*ProjM(-1,1) + (8*Gamma(3,2,-1)*ProjP(-1,1))/5.)."""
 
     text = structure.replace(' ', '')
+    # the summed index can have a name: Gamma(3,2,'s1')*ProjM('s1',1)
+    text = re.sub(r"""Gamma\(3,2,((['"])\w+\2)\)\*(\w+)\(\1,1\)""",
+                  r'Gamma(3,2,-1)*\3(-1,1)', text)
     out, at = {}, 0
     for match in _fermion_term_pattern.finditer(text):
         if match.start() != at:
             return None        # something between the terms we do not know
         at = match.end()
-        factor = float(match.group(2)) if match.group(2) else 1.
-        if match.group(1) == '-':
+        sign, _, inner_sign, number, term, divisor = match.groups()
+        factor = fractions.Fraction(number or 1) / fractions.Fraction(divisor or 1)
+        if (sign == '-') != (inner_sign == '-'):
             factor = -factor
-        for key, weight in _fermion_terms[match.group(3)].items():
+        for key, weight in _fermion_terms[term].items():
             out[key] = out.get(key, 0) + factor * weight
     if at != len(text) or not out:
         return None
@@ -1349,22 +1359,48 @@ class UFOMG5Converter(object):
             interaction['couplings'][(color, new_l)] = coup  
 
     def optimise_FFV(self, interaction, ffv_coeff):
-        """ handle the case where a FFV vertex has two couplings but not in the correct base
-            This routine will define the new coupling and potentially new lorentz structure
-            and return the new interaction. """
-        
-        def get_new_expr(expr1, coeff1, expr2, coeff2):
-            if coeff1 != 0 and coeff2 != 0:
-                if coeff1 == coeff2:
-                    return '%s*(%s+(%s))' %(coeff1, expr1, expr2)
-                elif coeff1 == - coeff2:
-                    return '%s*(%s-(%s))' %(coeff1, expr1, expr2)
-                else:
-                    return '%s*(%s) + (%s)*(%s)' %(coeff1, expr1 , coeff2,expr2)
-            elif coeff1 == 0:
-                return '%s*(%s)' %(coeff2,expr2)
-            else:
-                return '%s*(%s)' %(coeff1,expr1)
+        """Rewrite a FFV vertex on the chiral basis (see reshape_FFV_coeff).
+
+        ffv_coeff holds one line per entry of interaction['lorentz'], in that
+        order: the weights of this structure on the elements of the basis.
+        In FD gauge the vertex can also carry the FFS structures of the
+        goldstone, hence the last two elements of the basis.
+
+        The new coupling of a basis element is the sum over the entries of the
+        vertex, so a colour can have any number of them, and two of them can
+        share the same coupling. An element that nothing contributes to does
+        not get any coupling."""
+
+        # not yet in self.model['couplings'], and the goldstone merging can have
+        # put couplings of the converter (or a sign) in the vertex
+        definitions = dict((c.name, c) for c in
+                    list(self.ufomodel.all_couplings) + self.additional_couplings)
+
+        # (color, index in the basis) -> [(weight, expression), ...]
+        terms = collections.OrderedDict()
+        order = None
+        for (color, lor), name in sorted(interaction.get('couplings').items()):
+            sign, name = (-1, name[1:]) if name.startswith('-') else (1, name)
+            coupling = definitions[name]
+            if order is None:
+                order = coupling.order
+            elif order != coupling.order:
+                #not compatible for optimization
+                return
+            for i, weight in enumerate(ffv_coeff[lor]):
+                if weight:
+                    terms.setdefault((color, i), []).append(
+                                               (sign * weight, coupling.value))
+
+        def get_new_expr(entries):
+            weights = [weight for weight, _ in entries]
+            if len(entries) == 2 and abs(weights[0]) == abs(weights[1]):
+                return '%s*(%s%s(%s))' % (weights[0], entries[0][1],
+                                          '+' if weights[0] == weights[1] else '-',
+                                          entries[1][1])
+            elif len(entries) == 1:
+                return '%s*(%s)' % entries[0]
+            return ' + '.join('(%s)*(%s)' % entry for entry in entries)
 
         lorentz_structures = ['Gamma(3,2,-1)*ProjP(-1,1)','Gamma(3,2,-1)*ProjM(-1,1)', 'ProjP(2,1)', 'ProjM(2,1)']
         proj = []
@@ -1374,46 +1410,17 @@ class UFOMG5Converter(object):
                 proj.append(lorentz[0])
             else:
                 proj.append(self.add_lorentz(None, structure, [2,2,3] if 'Gamma' in structure else [2,2,1]))
-            
-        nametospin = {}
-        for namel in interaction.get('lorentz'):
-            lorentz = [l for l in self.model['lorentz'] if l.get('name') == namel] 
-            nametospin[namel] = lorentz[0].get('spins') if lorentz else None
-
 
         #define the new couplings
-        #warning self.model['couplings'] is not yet filled need to use self.ufomodel.all_couplings
-        all_color = set([c for c, l in interaction.get('couplings')])
         new_coups = {}
-        for col in all_color:
-
-            valid_coup_ffv = set([name for (c,l) , name in interaction.get('couplings').items() if c == col if nametospin[interaction.get('lorentz')[l]] == [2,2,3]])
-            valid_coup_ffs = set([name for (c,l) , name in interaction.get('couplings').items() if c == col if nametospin[interaction.get('lorentz')[l]] == [2,2,1]]) 
-            coup_ffv = [c for c in self.ufomodel.all_couplings if c.name in valid_coup_ffv]
-            coup_ffs = [c for c in self.ufomodel.all_couplings if c.name in valid_coup_ffs] 
-            # FFV case:
-            assert len(coup_ffv) == 2 
-            expr1_ffv = coup_ffv[0].value
-            expr2_ffv = coup_ffv[1].value
-            if coup_ffv[0].order != coup_ffv[1].order:
-                #not compatible for optimization
-                return
-            # FFV case
-            new_expr1 = get_new_expr(expr1_ffv, ffv_coeff[0][0], expr2_ffv, ffv_coeff[1][0])
-            new_expr2 = get_new_expr(expr1_ffv, ffv_coeff[0][1], expr2_ffv, ffv_coeff[1][1])
-            if new_expr1 in [c.value for c in self.additional_couplings]:
-                new_coup1 = [c for c in self.additional_couplings if c.value == new_expr1][0]
+        for key, entries in sorted(terms.items()):
+            expr = get_new_expr(entries)
+            for coupling in self.additional_couplings:
+                if coupling.value == expr:
+                    break
             else:
-                new_coup1 = self.add_coupling(new_expr1, coup_ffv[0].order, 'GC_FFV_%d' % len(self.additional_couplings))
-            if new_expr2 in [c.value for c in self.additional_couplings]:
-                new_coup2 = [c for c in self.additional_couplings if c.value == new_expr2][0]
-            else:
-                new_coup2 = self.add_coupling(new_expr2, coup_ffv[0].order, 'GC_FFV_%d' % len(self.additional_couplings))
-            assert len(coup_ffs) == 0
-
-        for (color, lor) in interaction.get('couplings'):
-            new_coups[(col, 0)] = new_coup1.name 
-            new_coups[(col, 1)] = new_coup2.name  
+                coupling = self.add_coupling(expr, order, 'GC_FFV_%d' % len(self.additional_couplings))
+            new_coups[key] = coupling.name
 
         # Initialize a new interaction but keep id tag
         new_interaction = base_objects.Interaction({'id':interaction.get('id')})                
@@ -1466,97 +1473,17 @@ class UFOMG5Converter(object):
         
         if lorentzs[0].get('spins') != [2,2,3]:
             return None
-        
-        def projection(lor, spin):
-            def get_coeff(lor):
-                try:
-                    return int(re.findall(r'([\+\-]?\s*\d+)\*Gamma\(3,2', lor)[0])
-                except:
-                    if re.search(r'-\s*Gamma\(3,2', lor):
-                        return -1
-                    else: 
-                        return 1
-                    
-            def get_coeffS(lor):
-                try:
-                    return int(re.findall(r'([\+\-]?\s*\d+)\*Proj\w\(2,1\)', lor)[0])
-                except:
-                    if re.search(r'-\s*Proj\w\(2,1\)', lor):
-                        return -1
-                    else: 
-                        return 1
-                    
-            def get_coeffI(lor):
-                try:
-                    return int(re.findall(r'([\+\-]?\s*\d+)\*Identity\([12],[12]\)', lor)[0])
-                except:
-                    if re.search(r'-\s*Identity\(', lor):
-                        return -1
-                    else: 
-                        return 1
-            if " - " in lor:
-                p1, p2 = lor.split(" - ")
-                r1 = projection(p1, spin)
-                if r1 is None:
-                    return None
-                r2 = projection(p2, spin)
-                if r2 is None:
-                    return None
-                c1, c2, s1, s2 = r1
-                c3, c4, s3, s4 = r2
-                return c1-c3, c2-c4, s1-s3, s2-s4
-            elif " + " in lor:
-                p1, p2 = lor.split(" + ")
-                r1 = projection(p1, spin)
-                if r1 is None:
-                    return None
-                r2 = projection(p2, spin)
-                if r2 is None:
-                    return None
-                c1, c2, s1, s2 = r1
-                c3, c4, s3, s4 = r2
-                return c1+c3, c2+c4, s1+s3, s2+s4
-            elif "ProjP(-1,1)" in lor:
-                return get_coeff(lor), 0, 0, 0
-            elif "ProjM(-1,1)" in lor:
-                return 0, get_coeff(lor), 0, 0
-            elif re.search(r"ProjP\((['\"])[\w\s]*\1,1\)" , lor): 
-                return get_coeff(lor), 0, 0, 0
-            elif re.search(r"ProjM\((['\"])[\w\s]*\1,1\)" , lor):
-                return 0, get_coeff(lor), 0, 0
-            elif  'Gamma(3,2,1)' == lor:
-                c = get_coeff(lor)
-                return c, c, 0, 0
-            elif 'Gamma5' in lor:
-                lor = re.sub(
-                        r"Gamma5\(\s*([^)]+)\s*\)\s*(\*\w+)",
-                        r"ProjP(\1)\2 - ProjM(\1)\2",
-                        lor)
-
-                return projection(lor, spin)
-
-            elif spin != [2,2,1]:
-                # Unknown FFV Lorentz structure: ignore this interaction's
-                # projection (it will be handled correctly in flavor merging)
-                return None
-            # BELOW IS FOR FD GAUGE SUPPORT (projection on PROJP(2,1) and PROJM(2,1)
-            elif "ProjP(2,1)" in lor:
-                return 0,0 , get_coeffS(lor), 0
-            elif "ProjM(2,1)" in lor:
-                return 0,0, 0, get_coeffS(lor)
-            elif "Identity(1,2)" in lor or "Identity(2,1)" in lor:
-                a = get_coeffI(lor)
-                return a, a
-            else:
-                return None
 
         all_c = []
         for lor in lorentzs:
-            result = projection(lor.get('structure'), lor.get('spins'))
-            if result is None:
+            weights = parse_fermion_structure(lor.get('structure'))
+            # Unknown structure: keep the vertex (the flavor merging supports
+            # any structure). The same for a number with too many digits, the
+            # expressions of the couplings are written with seven of them.
+            if weights is None or any(max(abs(w.numerator), w.denominator) >= 10**6
+                                      for w in weights.values()):
                 return None
-            c1, c2, cs1, cs2 = result
-            all_c.append((c1,c2,cs1,cs2))
+            all_c.append(tuple(weights.get(key, 0) for key in 'RLPM'))
         
         #avoid useless trigger if already  in the right basis
         def is_trivial_quadruple(t):
