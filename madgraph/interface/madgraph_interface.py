@@ -223,6 +223,20 @@ def iter_tree_amplitudes(amplitudes):
             yield amp
 
 
+def high_spin_particles(amp):
+    """The names of the particles of spin 3/2 and 2 of an Amplitude, external
+    or in its diagrams"""
+
+    process = amp.get('process')
+    pdgs = set(leg.get('id') for leg in process.get('legs'))
+    for diagram in amp.get('diagrams'):
+        for vertex in diagram.get('vertices'):
+            pdgs.update(leg.get('id') for leg in vertex.get('legs'))
+    particles = [process.get('model').get_particle(pdg) for pdg in pdgs]
+    return set(particle.get_name() for particle in particles
+               if particle and particle.get('spin') > 3)
+
+
 def fd_gauge_criterion(amplitudes):
     """Whether tree-level amplitudes are better computed in the FD gauge.
 
@@ -291,17 +305,8 @@ def _fd_gauge_excluded(amplitudes):
         if isinstance(amp, loop_diagram_generation.LoopAmplitude):
             return True
         process = amp.get('process')
-        if process.get('perturbation_couplings'):
+        if process.get('perturbation_couplings') or high_spin_particles(amp):
             return True
-        model = process.get('model')
-        pdgs = set(leg.get('id') for leg in process.get('legs'))
-        for diagram in amp.get('diagrams'):
-            for vertex in diagram.get('vertices'):
-                pdgs.update(leg.get('id') for leg in vertex.get('legs'))
-        for pdg in pdgs:
-            particle = model.get_particle(pdg)
-            if particle and particle.get('spin') > 3:
-                return True
     return False
 
 
@@ -14618,6 +14623,15 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                         % (format, ', '.join(
                                diagram_generation.TREE_INTERFERENCE_FORMATS)))
 
+        # The particles that MadMatrix refuses (check_spins), also ahead of the
+        # directory cleaning.
+        if 'mg7' in (self._export_format, me_exporter) or \
+                'standalone' in (self._export_format, me_exporter):
+            from madmatrix.output import ProcessExporterMadMatrix
+            for amp in iter_tree_amplitudes(self._curr_amps):
+                ProcessExporterMadMatrix.refuse_high_spins(
+                    amp.get('process'), high_spin_particles(amp))
+
         # check: never write into the current directory itself (e.g. 'output
         # matrix auto', for the formats without an automatic directory name),
         # but into a new PROC_<format>_<i> directory in it
@@ -16475,6 +16489,8 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
             gauge = self.options.get('gauge')
             if gauge and gauge not in ('unitary', 'default'):
                 fsock.write('set gauge %s\n' % gauge)
+            # a decay into given flavours: grouping has no subprocess to merge
+            fsock.write('set nlo_flavor_grouping False --no_save\n')
             fsock.write('import model %s\n' % model_ref)
             fsock.write('generate %s\n' % process)
             fsock.write('output mcatnlo_fortran %s -f\n' % proc_dir)

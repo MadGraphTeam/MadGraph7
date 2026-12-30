@@ -25,6 +25,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+import madgraph.core.base_objects as base_objects
 import madgraph.core.helas_objects as helas_objects
 import madgraph.interface.master_interface as master_interface
 from madgraph import InvalidCmd, MadMatrixRefusal
@@ -42,6 +43,8 @@ class NLOOutputTestCase(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmpdir, True)
 
     def interface(self, process, low_mem=False):
+        # the names of the flavour couplings (FLV_<nb>) as in a new session
+        base_objects.FLV_Coupling.nb = 0
         interface = master_interface.MasterCmd()
         interface.no_notification()
         self.addCleanup(self.run_cmd, interface,
@@ -235,6 +238,23 @@ class TestHighSpins(NLOOutputTestCase):
             if wf.get('pdg_code') == 22:
                 wf.get('particle').set('spin', spin)
         return me
+
+    def test_lo_outputs_keep_the_directory(self):
+        """The refusal comes before the directory is replaced"""
+        cmd = self.interface('e+ e- > mu+ mu- / z')
+        photon = cmd._curr_model.get_particle(22)
+        self.addCleanup(photon.set, 'spin', photon.get('spin'))
+        photon.set('spin', 5)
+        mine = pjoin(self.path('OUT'), 'mine')
+        os.mkdir(self.path('OUT'))
+        open(mine, 'w').close()
+        for line in ('output %s', 'output mg7 %s', 'output standalone %s',
+                     'output madevent %s --me_exporter=standalone'):
+            with self.subTest(line=line):
+                self.assertRaisesRegex(
+                    MadMatrixRefusal, r'spin 3/2 or 2 \(a\)', self.run_cmd, cmd,
+                    (line + ' -f -nojpeg') % self.path('OUT'))
+                self.assertTrue(os.path.exists(mine))
 
     def test_spin_2(self):
         exporters = [madmatrix_output.ProcessExporterMadMatrix,

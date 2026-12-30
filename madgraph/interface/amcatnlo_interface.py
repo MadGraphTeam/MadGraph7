@@ -754,8 +754,7 @@ generating the process (see arXiv:1804.10017).""" % (corr, ', '.join(resonances)
                     'model, labels or options changed since then: use "set '
                     'nlo_flavor_grouping False" before the first process.'
                     % reason)
-        logger.info('No flavor grouping: %s. The model keeps its physical '
-                    "flavours until the next 'import model'." % reason)
+        logger.info('No flavor grouping: %s.' % reason)
         self.reload_model_with_physical_flavors()
         self._fks_multi_proc = fks_base.FKSMultiProcess()
         self._fks_process_lines = ()

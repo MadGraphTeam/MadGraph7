@@ -1072,6 +1072,11 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
         run_card.create_default_for_process(self.proc_characteristic, 
                                             history,
                                             processes)
+        if self.proc_characteristic['me_exporter'] != 'mg7':
+            # the backend of input/default_run_card_nlo.dat is for the MadMatrix
+            # outputs: the launch of a Fortran one refuses it
+            run_card.set('nlo_real_backend', 'auto')
+            run_card.user_set.discard('nlo_real_backend')
         if 'nlo_real_vector_size' in self.opt:
             # str: --vector_size without a value is True, and is refused like
             # any other text
