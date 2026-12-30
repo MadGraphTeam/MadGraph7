@@ -6390,6 +6390,10 @@ class RunCardNLO(RunCard):
     """A class object for the run_card for a (aMC@)NLO process"""
      
     LO = False
+
+    # events per job of the event generation: grouped flavours leave too few
+    # channels to occupy all the cores with one job per channel (-1)
+    default_nevt_job = 5000
     
     blocks = [heavy_ion_block, frame_block_nlo, running_block_nlo,
               madmatrix_block_nlo, hel_recycling_block_nlo]
@@ -6416,7 +6420,7 @@ class RunCardNLO(RunCard):
         self.add_param('run_tag', 'tag_1', include=False)
         self.add_param('nevents', 10000)
         self.add_param('req_acc', -1.0, include=False)
-        self.add_param('nevt_job', -1, include=False)
+        self.add_param('nevt_job', self.default_nevt_job, include=False)
         self.add_param(
             'vector_size', 0, include=False, hidden=True,
             comment='maximum independent native MINT draws per integration batch. '

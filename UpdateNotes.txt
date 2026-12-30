@@ -15,6 +15,8 @@
          nlo_real_backend (default auto: the best of the CPU) are shown for the MadMatrix outputs,
          which also use helicity recycling (hel_recycling_real, hel_recycling_born). A run_card
          without these lines still works, and gets these defaults.
+       - NLO run_card: nevt_job is now 5000 by default (it was -1, one job per channel), so that event
+         generation uses all the cores with the fewer channels of the shared flavours.
    OM: output mg7 and standalone (LO): a process with a particle of spin 3/2 or 2 is now refused, its
        matrix element was wrong. Use "output madevent" or "output standalone_fortran". MadSpin
        generates such decays with madevent (spinmode none if the decaying particle has this spin).

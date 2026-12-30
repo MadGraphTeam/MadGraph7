@@ -707,9 +707,26 @@ Two more settings to decide here, from the timing on Turin (2026-12-27, MC@NLO, 
 - Compilation: 1.3 to 1.6 times as long as the Fortran output with recycling, since the build work of 2026-12-28 (tt̄j: 115 s against 71 s, `dev/notes/nlo_madmatrix_compile_time.md`). The runs of the table were made before it (432 s against 98 s).
 - What is left: phase space, PDFs and the integrand take about half of the CPU time in tt̄j and over 60 % in e⁺e⁻j, 20 to 50 % more than on main. The matrix elements are no longer the largest part.
 
+Decided by the user on 2026-12-30 (decision 30): grouping stays on for every process that supports it, at fixed order too, and `nevt_job` is 5000 by default. Measured on a 24-core Xeon Silver 4214, three seeds or fewer, rates in agreement:
+
+| Fixed order, CPU for equal precision (main, Fortran = 1) | mg7 grouped | mg7 ungrouped | mg7 grouped, `simd_256` |
+|---|---|---|---|
+| `p p > e+ e-` | 1.36 ± 0.18 | 0.83 ± 0.07 | 0.91 ± 0.05 |
+| `e+ e- > j j` | 1.56 ± 0.60 | 0.86 ± 0.21 | 1.23 ± 0.48 |
+| `p p > e+ e- mu+ mu-` | 1.13 | 0.47 | 0.85 |
+| `p p > w+ j` | 0.91 ± 0.10 | 0.97 ± 0.18 | 0.72 ± 0.11 |
+
+| MC@NLO, wall time | main, -1 | main, 5000 | grouped mg7, -1 | 1000 | 2500 | 5000 | 10000 |
+|---|---|---|---|---|---|---|---|
+| `p p > e+ e-`, 500k events | 434 s | 183 s | 1056 s | 306 s | 299 s | 306 s | 320 s |
+| `p p > e+ e- j`, 100k events | 375 s | 323 s | 358 s | 163 s | 171 s | 181 s | 238 s |
+
+At the same `nevt_job` of 5000, grouped mg7 is slower than main for DY (306 s against 183 s; 222 s with `simd_256`) and faster with one jet (181 s against 323 s; 148 s with `simd_256`).
+
+So the cost of grouping at fixed order for a Born with one quark line is accepted; `set nlo_flavor_grouping False` avoids it. The multicore reweighting does not follow the default 5000: it keeps one process per core, since each process loads the matrix elements again. Open: the automatic backend takes `simd_512` on this processor, where `simd_256` needs 25 to 30 % less CPU.
+
 State on 2026-12-30, evening: the switch, the tests, the documentation and the grouped `[noborn=]` are merged on `claude/nlo-phase5-defaults`. The whole unit suite passes there but for the known macOS failures and the known IOTest drifts. Left:
 
-- The values of two defaults, from the timing jobs on manneback: `nevt_job`, and whether `auto` should keep physical flavours at fixed order when the Born has one quark line. For DY and four leptons, ungrouped mg7 is there 1.6 to 2.8 times cheaper than grouped; with jets the two are close.
 - The full CI, and the IOTest references (not touched: the user decides).
 - Before a release with grouped `[noborn=]`: PR [#731](https://github.com/MadGraphTeam/MadGraph7/pull/731). A flavour class compares only the first coupling of a vertex, so a model beyond the SM whose flavours differ in a later one would silently get a wrong matrix element. The shipped loop models are safe.
 - `[LIxtree=]` keeps physical flavours: its event generation stops (CT692), so no rate with several flavours could be checked.
@@ -918,3 +935,4 @@ Lessons from the #512 timing work apply:
 27. **`e+ e- > b b~ mu- mu+ g` is timed without the Higgs (`/ h`)** (the user, 2026-12-28). With it, one Z H point on the 6.4 MeV wide peak can dominate a run, so the time depends on whether a seed hits the peak. The validation of the rates keeps the process with the Higgs. The reference of the speed-up is main, not the Fortran of this branch (K54).
 28. **The way back to Fortran is `output mcatnlo_fortran PATH`** (the user, 2026-12-29). It is the output mode that decision 25 asks for. It does not exist yet: `check_output` of `amcatnlo_interface.py` takes the word as the directory name today, so it has to be added to the output formats, the completion, the help and the messages that now point to `--me_exporter=fortran`.
 29. **MadSpin and NLO reweighting run on the events of an mg7 output** (the user, 2026-12-30: "Remove both"). Phase 3e refused the Fortran modes of MadSpin (PA with `auto_zero_width_PA`, `madspin_v1`, `onshell_v1`, loop-induced production, madevent decays without madspace) and every NLO reweighting there. That was a rule, not a technical limit: both generate their own matrix elements from the banner and the events. G7 covers the output and the NLO run only. The same mg7 events give identical results in an mg7 and in a Fortran output, for a reweighting and for PA, `madspin_v1` and `onshell_v1`: `dev/notes/nlo_mg7_fortran_free_phase3e.md`.
+30. **Grouping on by default everywhere, `nevt_job` 5000** (the user, 2026-12-30: "keep group on by default, and put 5k as default for nevt_job"). The proposal to keep physical flavours for Borns with one quark line and no gluon was not taken. Numbers in Phase 5.

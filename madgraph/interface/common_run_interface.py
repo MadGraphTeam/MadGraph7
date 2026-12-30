@@ -2225,6 +2225,16 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
         self.update_status('End of systematics computation', level='parton', makehtml=False)
         
         
+    def get_reweight_nevt_job(self):
+        """number of events per process of a multicore reweighting: nevt_job
+        when the run_card changes it, one process per core otherwise (each of
+        them loads the matrix elements again)."""
+
+        if 'nevt_job' in self.run_card and self.run_card['nevt_job'] not in \
+                                 [-1, banner_mod.RunCardNLO.default_nevt_job]:
+            return self.run_card['nevt_job']
+        return max(2500, self.run_card['nevents']/self.options['nb_core'])
+
     ############################################################################
     def do_reweight(self, line):
         """ syntax is "reweight RUN_NAME"
@@ -2454,10 +2464,7 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
                 # prepare multi-core  job:
                 import madgraph.various.lhe_parser as lhe_parser
                 # args now always contain the path to the valid files
-                if 'nevt_job' in self.run_card and self.run_card['nevt_job'] !=-1:
-                    nevt_job = self.run_card['nevt_job']
-                else:
-                    nevt_job = max(2500, self.run_card['nevents']/self.options['nb_core'])
+                nevt_job = self.get_reweight_nevt_job()
                 logger.info("split the event file in bunch of %s events" % nevt_job)
                 nb_file = lhe_parser.EventFile(new_args[0]).split(nevt_job)
                 starttime = time.time()

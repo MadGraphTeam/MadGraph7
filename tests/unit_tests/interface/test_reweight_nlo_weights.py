@@ -23,8 +23,8 @@
   ReweightInterface.get_amcatnlo_param_card restores the card it really used.
 * The reweighting runs in several processes that all rewrite the same
   rw_me/Cards/param_card.dat: ReweightInterface.write_card_atomically.
-* An output made with --me_exporter=mg7 has no generated Fortran matrix
-  elements: CommonRunCmd.do_reweight refuses the reweighting of its events.
+* The reweighting generates its own matrix elements: the events of an output
+  with MadMatrix (mg7) matrix elements are reweighted too.
 """
 
 from __future__ import absolute_import

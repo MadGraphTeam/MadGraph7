@@ -56,9 +56,9 @@ outputs. The option acts on `generate`, not on `output`.
 - `True` also groups the MadLoop standalone outputs, and stops when a process does not
   allow it.
 
-Grouping makes fewer integration channels. With the default `nevt_job = -1`, event
-generation has one job per channel, which may leave cores idle. A value such as
-`5000 = nevt_job` in the run card splits the jobs.
+Grouping makes fewer integration channels. To keep all the cores busy, event generation
+is split in jobs of at most `nevt_job` events (run card, default 5000). For a very large
+sample on a cluster, a larger value makes fewer jobs. `-1` gives one job per channel.
 
 ## Run card
 

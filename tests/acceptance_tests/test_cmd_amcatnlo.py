@@ -279,8 +279,8 @@ class MECmdShell(IOTests.IOTestManager):
         self.generate(['p p > e+ ve QED^2=4 QCD^2=0 [QCD] '], 'sm',
                       output_format='mcatnlo_fortran')
         card = open('%s/Cards/run_card_default.dat' % self.path).read()
-        self.assertIn(' -1 = nevt_job', card)
-        card = card.replace(' -1 = nevt_job', '500 = nevt_job')
+        self.assertIn(' 5000 = nevt_job', card)
+        card = card.replace(' 5000 = nevt_job', '500 = nevt_job')
         open('%s/Cards/run_card.dat' % self.path, 'w').write(card)
         self.cmd_line.exec_cmd('set  cluster_temp_path /tmp/ --no_save')
         self.do('generate_events -pf')
@@ -810,7 +810,7 @@ class MECmdShell(IOTests.IOTestManager):
         #change splitevent generation
         self.set_parton_shower('HERWIG6')
         card = open('%s/Cards/run_card.dat' % self.path).read()
-        open('%s/Cards/run_card.dat' % self.path, 'w').write(card.replace(' -1 = nevt_job', ' 1000 = nevt_job'))
+        open('%s/Cards/run_card.dat' % self.path, 'w').write(card.replace(' 5000 = nevt_job', ' 1000 = nevt_job'))
         self.do('generate_events aMC@NLO -fp')        
         
         # test the lhe event file exists
