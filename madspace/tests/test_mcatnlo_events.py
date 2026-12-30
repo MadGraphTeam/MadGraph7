@@ -339,6 +339,72 @@ def test_events(name, madnis_batches):
 
 
 @needs_outputs
+def test_max_overweight(tmp_path):
+    """The part max_overweight of the cross section in points above the maximum
+    weights: with 0 all events have the same weight, with more some have a
+    larger one, up to about that part of their sum, and fewer points are needed
+    for them. The events are on the grids of the integration, which the event
+    step leaves as they are."""
+    from madgraph.mg7.nlo.mcatnlo import MCatNLORun
+
+    data = reference(
+        os.path.join(
+            OUTPUT_DIR, "test_data", "mcatnlo_cross_section", "epem_jj_pythia8.json"
+        )
+    )
+
+    class Run(MCatNLORun):
+        def grids(self):
+            return [
+                self.context.get_global(f"nlo{k}.vegas_grid").torch().numpy().copy()
+                for k in range(len(self.channels))
+            ]
+
+        def calls(self):
+            return sum(
+                i.matrix_element_calls()["born"]["evaluations"] for i in self.integrands
+            )
+
+        def generate_events(self):
+            grids, calls = self.grids(), self.calls()
+            events = super().generate_events()
+            for before, after in zip(grids, self.grids()):
+                np.testing.assert_array_equal(before, after)
+            self.event_calls = self.calls() - calls
+            return events
+
+    weights, calls = {}, {}
+    for part in (0.0, 0.1):
+        run = Run(
+            fks_output(data["output"]),
+            run_card=data["run_card"],
+            param_card=data["param_card"],
+            fks_params=data["fks_params"],
+            run_path=str(tmp_path / f"{part}"),
+            seed=4711,
+            accuracy=0.0,
+            grid_points=1000,
+            grid_iterations=3,
+            points=2000,
+            max_iterations=3,
+            events=EVENTS,
+            max_overweight=part,
+        )
+        events = run.run()["events"]
+        records = read_lhe(events["path"])[2]
+        weights[part] = np.abs([r["head"][2] for r in records])
+        calls[part] = run.event_calls
+        assert len(records) == EVENTS
+        np.testing.assert_allclose(
+            weights[part].mean(), events["abs"]["sigma"], rtol=1e-9
+        )
+    np.testing.assert_allclose(weights[0.0], weights[0.0][0], rtol=1e-9)
+    above = weights[0.1] > weights[0.1].min() * (1 + 1e-9)
+    assert 0 < weights[0.1][above].sum() / weights[0.1].sum() < 0.15
+    assert calls[0.1] < 0.7 * calls[0.0]
+
+
+@needs_outputs
 def test_pythia8():
     """Pythia8 showers the events with the settings of the shower interface
     of MG5aMC for MC@NLO (pythia8_settings of madgraph.various.mcatnlo_shower,

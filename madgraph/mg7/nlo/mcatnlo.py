@@ -10,7 +10,7 @@ and real flavor. MCatNLORun integrates them through the C++ event generator
 of madspace (MCatNLOIntegrand), as the grid setup of an MC@NLO run of MG5aMC:
 
     python -m madgraph.mg7.nlo.mcatnlo OUTPUT [--name RUN] [--accuracy ACC]
-        [--madnis-batches N] [--events N]
+        [--madnis-batches N] [--events N] [--max-overweight F]
 
 with the cross section and the ABS cross section in the info.json of the run
 and, with events, unweighted events in events.lhe of the run, as the event
@@ -19,7 +19,10 @@ picked with the probability of its absolute value (pick_unweight_contr of
 MadFKS), with the ABS cross section as weight and the sign of the picked
 one, the colors of the S event (the Born flow) or of the H event, the
 shower scale of the event as SCALUP and the alpha of QED of the model as
-AQEDUP. The LHE file has IDWTUP -4, the
+AQEDUP. The maximum weight of a channel leaves the points with a part F of
+the cross section above it (MAX_OVERWEIGHT by default). Their events keep
+the larger weight, so that the events stay unbiased, where MG5aMC cuts off
+what is above its bound. The LHE file has IDWTUP -4, the
 #aMCatNLO line of MadFKS after the particles of every event (1 for S, 2 for
 H events, with i_fks and j_fks) and the <MCatNLOMatching> block that the
 shower interface of MG5aMC reads. The events are on the masses of the
@@ -88,6 +91,11 @@ from madgraph.mg7.nlo.fks import XI_SAMPLINGS, check_xi_sampling
 from madgraph.mg7.nlo.provider import FortranProvider
 
 SHOWERS = ("PYTHIA8", "HERWIG7")
+# the part of the cross section in points above the maximum weights of the
+# channels. The S and H events have rare large weights, so that a smaller part
+# costs many points: with 1% p p > e+ e- j takes 3 times as many as with 3%, for
+# events with 4% more statistical power
+MAX_OVERWEIGHT = 0.03
 # the LHAPDF numbers of the PDF sets of pdlabel (setrun.f of the NLO template)
 PDF_SETS = {"nn23lo": 246800, "nn23lo1": 247000, "nn23nlo": 244800}
 # the Sudakov tables of MC@NLO-Delta by the path of their source
@@ -737,7 +745,9 @@ class MCatNLORun(NLORun):
     With madnis_batches the integration and the events take the flows of a
     MadNIS training on the sum of the absolute values of the S and H events
     (see NLORun). With events after the integration that many events in
-    events.lhe of the run (generate_events). Histograms are not there yet.
+    events.lhe of the run (generate_events), with about the part
+    max_overweight of the cross section in points above the maximum weights.
+    Histograms are not there yet.
     """
 
     scheme = "mcatnlo"
@@ -755,6 +765,7 @@ class MCatNLORun(NLORun):
         accuracy=None,
         xi_sampling="quadratic",
         events=0,
+        max_overweight=MAX_OVERWEIGHT,
         **options,
     ):
         from madgraph.mg7.nlo.core import read_run_card
@@ -771,6 +782,7 @@ class MCatNLORun(NLORun):
             )
         self.xi_sampling = check_xi_sampling(xi_sampling)
         self.event_count = int(events)
+        self.max_overweight = float(max_overweight)
         self.events = None
         self.flows = None
         super().__init__(output, name=name, accuracy=accuracy, **options)
@@ -810,8 +822,9 @@ class MCatNLORun(NLORun):
         events.lhe of the run with an LHECompleter of the S and H events of
         every subprocess (lhe_subprocesses). The events average to the cross
         section, each with the ABS cross section and the sign of its weight
-        (IDWTUP -4, event_norm average of MG5aMC). Gives the path, the count
-        and the cross sections of the events."""
+        (IDWTUP -4, event_norm average of MG5aMC), those above the maximum
+        weight of their channel with their larger weight. Gives the path, the
+        count and the cross sections of the events."""
         ms = madspace()
         subprocesses, offsets = [], []
         for integrand in self.integrands:
@@ -825,6 +838,7 @@ class MCatNLORun(NLORun):
         config.start_batch_size = self.batch
         config.survey_min_iters = 1
         config.survey_max_iters = 1
+        config.max_overweight_truncation = self.max_overweight
         config.target_count = self.event_count
         # AQEDUP, the alpha of the model as MadFKS writes it
         config.alpha_qed = self.integrands[0].alpha
@@ -1043,6 +1057,13 @@ def main(argv=None):
     parser.add_argument(
         "--events", type=int, default=0, help="unweighted events after the run"
     )
+    parser.add_argument(
+        "--max-overweight",
+        type=float,
+        default=MAX_OVERWEIGHT,
+        help="part of the cross section in points above the maximum weights, whose "
+        "events keep their larger weight",
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     run = MCatNLORun(
@@ -1058,6 +1079,7 @@ def main(argv=None):
         threads=args.threads,
         madnis_batches=args.madnis_batches,
         events=args.events,
+        max_overweight=args.max_overweight,
     )
     result = run.run()
     kind = "MC@NLO-Delta" if result["mcatnlo_delta"] else "MC@NLO"
