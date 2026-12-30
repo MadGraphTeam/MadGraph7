@@ -3785,12 +3785,12 @@ class MadSpinInterface(extended_cmd.Cmd):
         the final state of the production. The Python-side propagator of
         those particles keeps its width.
 
-        Empty with density_debug: the matrix element it compares with has
-        these resonances on shell, and diverges without their width.
+        Empty when density_debug is active: the matrix element it compares
+        with has these resonances on shell, and diverges without their width.
         """
         if self.options['spinmode'] != 'PA' or \
                 not self.options['auto_zero_width_PA'] or \
-                self.options['density_debug']:
+                (self.options['density_debug'] and self._density_debug_active()):
             return []
         # Only particles the production does have in its final state: the
         # default card carries 'decay z > ...' for every process, which must
@@ -3817,8 +3817,9 @@ class MadSpinInterface(extended_cmd.Cmd):
 
     def _announce_zero_width(self):
         """Say which widths auto_zero_width_PA zeroes (PA only)."""
-        if self.options['spinmode'] == 'PA' and self.options['density_debug'] \
-                and self.options['auto_zero_width_PA']:
+        if self.options['spinmode'] == 'PA' and \
+                self.options['auto_zero_width_PA'] and \
+                self._density_debug_active():
             logger.warning("MadSpin PA: density_debug switches "
                            "auto_zero_width_PA off, the matrix element it "
                            "compares with needs the width of the resonances.")
@@ -5271,6 +5272,20 @@ class MadSpinInterface(extended_cmd.Cmd):
                        % getattr(self, '_nb_decaying', '?')
                        if asked == 'auto' else 'set explicitly')
         return mode
+
+    def _density_debug_active(self):
+        """Whether density_debug compares anything in this run: only with the
+        joint accept/reject. If not, the run has to be the one without the
+        option (same widths, no matrix element with the decays).
+
+        do_launch asks before the decay groups are resolved, so a group tag in
+        the card counts as a group: the answer is the same during all the run."""
+        if not self.options['density_debug'] or not self._spinmode_has_density():
+            return False
+        if any(self._split_group_tag(branch)[1] is not None
+               for branches in self.list_branches.values() for branch in branches):
+            return True
+        return not self._sequential_active(True)
 
     def _warn_density_debug_ignored(self, density_method=True):
         """density_debug is a check of the joint accept/reject: say it when the
@@ -12359,7 +12374,7 @@ class MadSpinInterface(extended_cmd.Cmd):
                 for dec in decays[pdg]:
                     #print(f"dec = {dec}")
                     decay_me *= self.calculate_matrix_element(dec)
-        elif self.options['density_debug']:
+        elif self.options['density_debug'] and self._density_debug_active():
             # before the offshell modes reshuffle the decays
             decay_me_debug = 1.0
             for pdg in decays:
@@ -12430,7 +12445,8 @@ class MadSpinInterface(extended_cmd.Cmd):
             full_event = None
             # a mass set the recoil floor refused (jac_reshuffle 0) has weight
             # zero and nothing reshuffled to compare with
-            if self.options['density_debug'] and jac_reshuffle != 0:
+            if self.options['density_debug'] and jac_reshuffle != 0 and \
+                    self._density_debug_active():
                 self._check_density(production, decays, decay_dict, full_me,
                                     prod_density_cached, dec_diag, decay_me_debug)
             if build_event:
@@ -12486,7 +12502,9 @@ class MadSpinInterface(extended_cmd.Cmd):
         - dec_diag, the product of the |M|^2 (or of the traces) of the decays,
           with decay_me, from calculate_matrix_element;
         - full_me, the production/decay contraction, with |M|^2 of the
-          production with its decays, which has all the spin correlations.
+          production with its decays, which has all the spin correlations. Not
+          with pure_interference, where full_me is the interference block only,
+          nor for a resonance too narrow for the precision of the momenta.
         """
         tolerance = self.options['density_tolerance']
         def compare(what, density, me, tolerance=tolerance):
@@ -12503,6 +12521,21 @@ class MadSpinInterface(extended_cmd.Cmd):
         compare('production matrix element', prod_density.trace().real,
                 self.calculate_matrix_element(production, permute=False))
         compare('decay matrix element', dec_diag, decay_me)
+        if self._pure_interference():
+            return
+        for pdg in decays:
+            width, mass = decay_dict[pdg][:2]
+            # The 11 digits of the events leave an error of about 2e-10 E^2 on
+            # p^2, and the propagator is only known if this is small against
+            # M Gamma (not for a tau, 4e-12 GeV^2).
+            if any(2e-10 * dec[0].E**2 > 1e-2 * mass * width for dec in decays[pdg]):
+                if not getattr(self, '_ms_narrow_reported', False):
+                    self._ms_narrow_reported = True
+                    logger.warning('MadSpin: density_debug does not compare the '
+                        'matrix element of the production with its decays: the '
+                        'width of pdg %s (%s GeV) is below the precision of the '
+                        'momenta.', pdg, width)
+                return
 
         full_event = production.copy().add_decays(decays)
         expected = self.calculate_matrix_element(full_event, permute=False)
@@ -12520,7 +12553,9 @@ class MadSpinInterface(extended_cmd.Cmd):
                 # pslash + sqrt(p^2) for a fermion, p p/M^2 against p p/p^2 for a
                 # vector (zero for massless products). At most
                 # 1.1 |p^2-M^2|/M^2 per top over 2300 trials of p p > t t~.
-                if spin != 1 and (spin != 3 or any(p.mass for p in dec[1:])):
+                # The reshuffling leaves a rounding mass on massless products.
+                if spin != 1 and (spin != 3 or
+                                  any(p.mass > 1e-3 * mass for p in dec[1:])):
                     tolerance += 2. * abs(delta) / mass**2
         compare('matrix element of the production with its decays', full_me,
                 expected, tolerance)

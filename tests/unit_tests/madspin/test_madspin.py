@@ -66,7 +66,7 @@ def _borrow_decision_helpers(namespace):
     AttributeError; it still *is* an AttributeError, so `getattr(self, x, d)`
     and `hasattr` keep behaving as before.
     """
-    for name in ('_load_density_modules',
+    for name in ('_load_density_modules', '_density_debug_active',
                  '_auto_unweighting_mode', '_density_pole_approximation',
                  '_density_do_reshuffle', '_density_needs_reshuffle',
                  '_spinmode_has_density', '_is_upfront_scheme',
@@ -15583,7 +15583,9 @@ class TestDensityDebug(unittest.TestCase):
             stub.options[name] = value
         stub._revert_merged = self.MERGED
         stub._input_on_mc_mass_shell = False
-        stub.model = {'merged_particles': {81: [1, 2, 3, 4]}}
+        stub.model = {'merged_particles': {81: [1, 2, 3, 4]},
+                      'name2pdg': {'z': 23}}
+        stub.list_branches = {}
         stub.all_f2py = {}
         full = lhe_parser.LegOrder(((81, 21), (81, -81, 81)),
                                    {'': [(23, (2, 3))]})
@@ -15635,23 +15637,25 @@ class TestDensityDebug(unittest.TestCase):
         self.assertEqual(len(stub.modules[0].calls), 3)
         self.assertGreater(abs(average / (2 * jet) - 1), 1e-2)
 
-    def _check(self, mz, spin=3, scale=(1., 1., 1.), massive=False, bw=True):
+    def _check(self, mz, spin=3, scale=(1., 1., 1.), massive=False, bw=True,
+               width=None, **options):
         """_check_density with the values the matrix elements ask for, times
         scale (production, decays, both)"""
-        stub = self._stub()
+        stub = self._stub(**options)
+        width = width or self.WZ
         production, decays = self._events(mz)
         if massive:
             for particle in decays[23][0][1:]:
-                particle.mass = 4.7
+                particle.mass = massive
         me = 2 * production[3].E
         # the density has the propagator at the pole
-        pole = 1 + ((mz**2 - self.MZ**2) / (self.MZ * self.WZ))**2 if bw else 1
+        pole = 1 + ((mz**2 - self.MZ**2) / (self.MZ * width))**2 if bw else 1
         rho = type('Rho', (), {'trace': lambda self: complex(me * scale[0])})()
         logger = interface_madspin.logger
         disabled, logger.disabled = logger.disabled, True   # prints the events
         try:
             stub._check_density(production, decays,
-                                {23: [self.WZ, self.MZ, 1, spin]},
+                                {23: [width, self.MZ, 1, spin]},
                                 me * pole * scale[2], rho, 5. * scale[1], 5.)
         finally:
             logger.disabled = disabled
@@ -15678,14 +15682,26 @@ class TestDensityDebug(unittest.TestCase):
         scale = (1., 1., 1.02)
         mz = 1.02 * self.MZ
         self._check(mz, spin=2, scale=scale)
-        self._check(mz, spin=3, scale=scale, massive=True)
-        for options in ({'spin': 3}, {'spin': 1}):
+        self._check(mz, spin=3, scale=scale, massive=4.7)
+        # 1e-6: what the reshuffling leaves on a massless product
+        for options in ({'spin': 3}, {'spin': 1}, {'spin': 3, 'massive': 1e-6}):
             self.assertRaisesRegex(RuntimeError, 'with its decays', self._check,
                                    mz, scale=scale, **options)
         self.assertRaisesRegex(RuntimeError, 'with its decays', self._check,
                                self.MZ, spin=2, scale=scale)
         self.assertRaisesRegex(RuntimeError, 'with its decays', self._check,
                                mz, spin=2, scale=(1., 1., 1.2))
+
+    def test_nothing_to_compare_with(self):
+        """pure_interference: the contraction is the interference block only;
+        a tau-like width: p^2 - M^2 is rounding. The traces are still compared"""
+        for options in ({'pure_interference': 'z = 0 T'}, {'width': 1e-12}):
+            messages = self._warnings(lambda: self._check(
+                self.MZ, scale=(1., 1., -0.1), **options))
+            self.assertEqual(len(messages), int('width' in options))
+            for scale in ((1.001, 1., 1.), (1., 1.001, 1.)):
+                self.assertRaisesRegex(RuntimeError, 'matrix element from',
+                                       self._check, self.MZ, scale=scale, **options)
 
     def _warnings(self, function):
         messages = []
@@ -15710,10 +15726,13 @@ class TestDensityDebug(unittest.TestCase):
 
     def test_widths_are_kept(self):
         """auto_zero_width_PA: the resonances on shell need their width"""
-        for debug in (False, True):
-            stub = self._stub('PA', density_debug=debug)
+        # only if the check runs: PA uses the sequential unweighting by default
+        for option, unweighting, tag, debug in (
+                (False, 'joint', '', False), (True, 'joint', '', True),
+                (True, 'auto', '', False), (True, 'auto', ' @1', True)):
+            stub = self._stub('PA', density_debug=option, unweighting=unweighting)
             stub.final_state = [23]
-            stub.list_branches = {'z': ['z > u u~']}
+            stub.list_branches = {'z': ['z > u u~' + tag]}
             stub._label_to_abs_pdgs = lambda label: [23]
             self.assertEqual(stub._zero_width_pdgs(), [] if debug else [23])
             messages = self._warnings(stub._announce_zero_width)
@@ -15751,9 +15770,15 @@ class TestDensityDebug(unittest.TestCase):
         for debug in (False, True):
             generator = Generator(debug)
             generator.generate_all_matrix_element()
-            # the production, then the decays
-            self.assertEqual(generator.widths, [not debug, True])
+            # the production, then the decays (the internal w of h > w+ e- ve~)
+            self.assertEqual(generator.widths, [not debug, not debug])
             self.assertTrue(generator.mgcmd.options['zerowidth_external'])
+        def fail(*args, **opts):
+            raise KeyboardInterrupt
+        generator = Generator(True)
+        generator.output_density_me = fail
+        self.assertRaises(KeyboardInterrupt, generator.generate_all_matrix_element)
+        self.assertTrue(generator.mgcmd.options['zerowidth_external'])
 
 
 class TestDensityLibtag(unittest.TestCase):
