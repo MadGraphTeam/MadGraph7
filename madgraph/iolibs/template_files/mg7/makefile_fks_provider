@@ -8,10 +8,23 @@ include makefile
 PROVIDER = $(RUN) fks_provider.o fks_provider_worker.o fks_provider_ewsudakov.o \
 	fks_provider_ewsudakov_calls.o BinothLHA.o write_event.o handling_lhe_events.o
 
+# setrun of Source without the PDF, which the provider does not evaluate and
+# whose table takes 65 MB (nn23nlo) in each worker process. The couplings of a
+# model with RUNNING take alpha_s from the PDF.
+ifeq ("$(wildcard ../../Source/RUNNING)","")
+PROVIDER += fks_provider_setrun.o
+endif
+
+fks_provider_setrun.f: ../../Source/setrun.f
+	sed -e '/call pdfwrap/d' -e 's/call numberPDFm(1,nmemPDF(1))/nmemPDF(1)=1/' $< > $@
+
+fks_provider_setrun.o: FFLAGS += -I../../Source
+fks_provider_setrun.o: fks_provider_setrun.f ../../Source/run_card.inc
+
 fks_provider.o: $(RUN) BinothLHA.o
 
 fks_provider_worker.o: fks_provider_worker.c fks_provider_worker.h worker_process.h
 	$(CC) -O2 -c $< -o $@
 
-fks_provider: $(PROVIDER) $(libmadloop) makefile $(LIBS)
+fks_provider: $(PROVIDER) $(libmadloop) makefile makefile_provider $(LIBS)
 	$(FC) -o fks_provider $(PROVIDER) $(NLOLIBS) $(APPLLIBS) $(LINKLIBS) $(FJLIBS) $(FO_EXTRAPATHS) $(FO_EXTRALIBS) $(LDFLAGS)

@@ -361,17 +361,21 @@ def test_threads(name):
 
 
 def child_processes():
-    """The pids of the child processes of this process, zombies included."""
-    command = ["ps", "-A", "-o", "ppid=,pid="]
+    """The memory in kB of the child processes of this process by their pid, zombies
+    included."""
+    command = ["ps", "-A", "-o", "ppid=,pid=,rss="]
     with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as ps:
-        rows = [line.split() for line in ps.stdout]
-    return {int(pid) for parent, pid in rows if int(parent) == os.getpid()} - {ps.pid}
+        rows = [[int(value) for value in line.split()] for line in ps.stdout]
+    return {
+        pid: rss for parent, pid, rss in rows if parent == os.getpid() and pid != ps.pid
+    }
 
 
 @pytest.mark.parametrize("name", ["epem_jjj", "pp_epem"])
 def test_close(name):
     """close ends the worker processes of the libraries, while their context lives
-    on, and leaves no zombie. The libraries give the same values afterwards."""
+    on, and leaves no zombie. The libraries give the same values afterwards. The
+    processes do not hold the table of the PDF (65 MB for nn23nlo)."""
     threads = 6
     context = ms.Context(device=ms.cpu_device(), thread_count=threads)
     with fks_setup(name) as run:
@@ -405,11 +409,13 @@ def test_close(name):
         # those of other tests with the same output
         close()
         # the providers of the run have processes of their own
-        others = child_processes()
+        others = child_processes().keys()
         first = evaluate()
-        assert len(child_processes() - others) >= len(calls)
+        workers = child_processes()
+        assert len(workers.keys() - others) >= len(calls)
+        assert max(workers[pid] for pid in workers.keys() - others) < 45_000
         close()
-        assert not child_processes() - others
+        assert not child_processes().keys() - others
         for ours, theirs in zip(evaluate(), first):
             np.testing.assert_array_equal(ours, theirs)
         close()
