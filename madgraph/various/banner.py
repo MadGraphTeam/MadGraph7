@@ -6360,6 +6360,16 @@ template_on = \
 """
 running_block_nlo = RunBlock('RUNNING', template_on=template_on, template_off="")
 
+# MadMatrix matrix elements at NLO -----------------------------------------------------------------
+template_on = \
+"""#***********************************************************************
+# Evaluation of the matrix elements                                    *
+#***********************************************************************
+ %(vector_size)s = vector_size ! points evaluated together (0: automatic on a CPU, set it for a GPU)
+ %(nlo_real_backend)s = nlo_real_backend ! auto (best of this CPU), scalar, simd_128, simd_256, avx512y, simd_512, cuda, hip
+"""
+madmatrix_block_nlo = RunBlock('madmatrix', template_on=template_on, template_off="")
+
 # Helicity recycling at NLO ------------------------------------------------------------------------
 template_on = \
 """#***********************************************************************
@@ -6382,7 +6392,7 @@ class RunCardNLO(RunCard):
     LO = False
     
     blocks = [heavy_ion_block, frame_block_nlo, running_block_nlo,
-              hel_recycling_block_nlo]
+              madmatrix_block_nlo, hel_recycling_block_nlo]
 
     dummy_fct_file = {"dummy_cuts": pjoin("SubProcesses","dummy_fct.f"),
                       "user_dynamical_scale": pjoin("SubProcesses","dummy_fct.f"),
@@ -6408,8 +6418,10 @@ class RunCardNLO(RunCard):
         self.add_param('req_acc', -1.0, include=False)
         self.add_param('nevt_job', -1, include=False)
         self.add_param(
-            'vector_size', 1, include=False, hidden=True,
-            comment='maximum independent native MINT draws per integration batch')
+            'vector_size', 0, include=False, hidden=True,
+            comment='maximum independent native MINT draws per integration batch. '
+                    '0 chooses 16 for an output made with --me_exporter=mg7, '
+                    '1 for a Fortran one')
         self.add_param(
             'nlo_gen_vector_size', 0, include=False, hidden=True,
             comment='maximum generation candidates per batch, capped by vector_size. '
@@ -7158,6 +7170,9 @@ class RunCardNLO(RunCard):
         model = proc_def[0].get('model')
         if model['running_elements']:
             self.display_block.append('RUNNING')
+
+        if proc_characteristic.get('me_exporter') == 'mg7':
+            self.display_block.append('madmatrix')
 
         # A polarised massive particle (or a density matrix) makes the matrix
         # element not Lorentz invariant: show the choice of the frame in the
