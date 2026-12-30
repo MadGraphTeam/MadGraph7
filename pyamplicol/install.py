@@ -179,8 +179,9 @@ def install_release_wheel(wheel: str | None, target: Path | None) -> None:
     if wheel is None:
         sys.exit(
             "ERROR: there is no pre-compiled pyamplicol for this MadGraph and this "
-            "platform:\na MadGraph release tarball provides one for Linux x86_64 and "
-            "macOS.\nBuild from source instead (--source)."
+            "platform:\na MadGraph release provides one for Linux x86_64 and for "
+            "macOS on Apple silicon\n(arm64); since MadGraph7 1.0.0 none for Intel "
+            "Macs.\nBuild from source instead (--source)."
         )
     cmd = [sys.executable, "-m", "pip", "install", wheel]
     if target is not None:

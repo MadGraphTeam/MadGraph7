@@ -285,7 +285,7 @@ jobs:
           find validated -name 'pyamplicol-*.whl' -exec cp {} dist/ \;
           find validated -name 'pyamplicol-*.tar.gz' -exec cp {} dist/ \;
           ls -l dist
-      # Exactly the three platform wheels and the one sdist, and no candidate
+      # Exactly the two platform wheels and the one sdist, and no candidate
       # build. Only the wheels are attached.
       - name: Verify the pyamplicol package inventory
         shell: python
@@ -295,12 +295,13 @@ jobs:
           files = sorted(path for path in Path("dist").iterdir() if path.is_file())
           wheels = [path for path in files if path.suffix == ".whl"]
           sdists = [path for path in files if path.name.endswith(".tar.gz")]
-          if len(wheels) != 3 or len(sdists) != 1 or len(files) != 4:
+          # No macOS x86_64 wheel since 1.0.0 (see pyamplicol.yml, macos-wheels).
+          if len(wheels) != 2 or len(sdists) != 1 or len(files) != 3:
               raise SystemExit(
-                  f"expected three wheels and one sdist, found {len(wheels)} wheels "
+                  f"expected two wheels and one sdist, found {len(wheels)} wheels "
                   f"and {len(sdists)} sdists"
               )
-          expected = {"macosx_11_0_arm64", "macosx_11_0_x86_64", "manylinux_2_28_x86_64"}
+          expected = {"macosx_11_0_arm64", "manylinux_2_28_x86_64"}
           found = {
               next((tag for tag in expected if tag in path.name), None) for path in wheels
           }
