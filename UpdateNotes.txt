@@ -79,6 +79,10 @@
    VD: density mode of the reweighting:it was helding the complex conjugate of the density matrix 
    OM: NLO output with --me_exporter=mg7 and low_mem_multicore_nlo_generation True: a stray file
        EvaluateDiagrams.inc was written in the directory MadGraph was started from.
+   OM: aMC@NLO event generation with mixed QCD and QED orders (p p > t t~ [LOonly=QCD QED])
+       stopped with "more than one possibility for clustering", since the t t~ pair can come
+       from a gluon or from a photon/Z. A light quark pair that recoils against another
+       particle still stops: there, the scale depends on the diagram.
        
 - 1.0.0 (16/12/26)
    MG7: First release of MG7
