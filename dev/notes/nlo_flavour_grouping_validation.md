@@ -1472,11 +1472,11 @@ The first four items are taken up in the repeat below.
 - **Not covered:** GPU backends, `vector_size` 64 and 256, Condor.
 - `madgraph/various/fortran_me_inventory.py` still lists `ewsudakov_wrapper.f`, which holds no matrix element in an mg7 output any more.
 
-## Phase 4b, repeat on the merged code (2026-12-28 and 29)
+## Phase 4b, repeat on the merged code (2026-12-28 to 30)
 
 The same comparison on `b9cabdb0cc`, which has everything the first campaign did not cover: the smaller kernel of the virtual (K53), NinjaRS batches, the Born algebra on SIMD registers, the direct Born lookup, helicity recycling and [PR #679](https://github.com/MadGraphTeam/MadGraph7/pull/679). New here: `e+ e- > b b~ mu- mu+ g [QCD]`, t t̄jj with the virtual, `[QCD QED]`, FxFx at `vector_size` 16, MadSpin with mg7 decays, and recycling as an axis. All outputs were generated again; backend `simd_256`, `vector_size` 16. Criteria were written down before the runs.
 
-**Result: no defect of the grouping or of the mg7 matrix elements found.** The batch audit of bb̄μμg is still running, marked *pending* below.
+**Result: no defect of the grouping or of the mg7 matrix elements found.**
 
 ### Reference
 
@@ -1511,7 +1511,7 @@ The ungrouped Fortran runs of Phase 4a are used again. The Fortran exporter of `
 
 The points left in W⁺W⁻HH are rounding, as in the first campaign. Over the 52,410 points where the two exporters differ by more than 1e-12, both are equally far from quadruple precision: median 5.9e-12 (mg7) and 6.3e-12 (Fortran), 99th percentile 4.6e-9 and 4.9e-9; mg7 is more than ten times worse 3457 times, Fortran 3895 times.
 
-The batch audit passes for the first nine processes of the table; bb̄μμg is *pending*.
+The batch audit passes for the first nine processes of the table and for bb̄μμg (247 million requests in 151 traces, 2000 events). t t̄jj was audited in the first campaign only, with real emission alone.
 
 ### Rates
 
