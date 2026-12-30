@@ -4221,6 +4221,12 @@ class HelasMatrixElement(base_objects.PhysicsObject):
     # charge-forbidden) are still trimmed.
     enumerate_all_flavors = False
 
+    # Set by the export while it builds the matrix elements of an output that
+    # integrates over the beams without mirror processes
+    # (needs_both_beam_orders of its exporter): `u d` and `d u` are then two
+    # flavors, instead of leaving the second one to the mirror process.
+    keep_beam_orders = False
+
     def default_setup(self):
         """Default values for all properties"""
 
@@ -4338,6 +4344,8 @@ class HelasMatrixElement(base_objects.PhysicsObject):
         # standalone/LO callers retain their existing class-level default.
         if enumerate_all_flavors is not None:
             self.enumerate_all_flavors = bool(enumerate_all_flavors)
+        # kept in case the flavors are enumerated again after the generation
+        self.keep_beam_orders = type(self).keep_beam_orders
 
         if amplitude != None:
             if isinstance(amplitude, diagram_generation.Amplitude):
@@ -6131,7 +6139,8 @@ class HelasMatrixElement(base_objects.PhysicsObject):
         and apply the per-leg restriction; callers layer their own dedup and
         validity checking on top of the signature.
         """
-        symmetry = self.get('processes')[0].get_leg_symmetry()
+        symmetry = self.get('processes')[0].get_leg_symmetry(
+                                    mirror_beams=not self.keep_beam_orders)
         for one_flavor, one_flavor_pdg in zip(
             itertools.product(*[to_map.get(abs(id), [1]) for id in pdgs]),
             itertools.product(*[to_map.get(abs(id), [abs(id)]) for id in pdgs]),
@@ -6472,7 +6481,8 @@ class HelasMatrixElement(base_objects.PhysicsObject):
                              enumerate(to_map.get(abs(pdg), [1])))
                         for pdg in pdgs]
             valid = {flavor for flavors in diag_flavors for flavor in flavors}
-            symmetry = self.get('processes')[0].get_leg_symmetry()
+            symmetry = self.get('processes')[0].get_leg_symmetry(
+                                    mirror_beams=not self.keep_beam_orders)
             for one_flavor in sorted(valid,
                     key=lambda f: [pos[v] for pos, v in zip(position, f)]):
                 one_flavor_pdg = tuple(value if abs(pdg) in to_map else abs(pdg)

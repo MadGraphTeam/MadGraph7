@@ -49,6 +49,8 @@
        - two processes that differ by which leg has which quark were taken for the same one
          (e+ e- > z q q~, z > q q~; q q > z q{L} q{R}; beams with some flavours in common only);
        - two decays with the same grouped legs but other diagrams were counted twice (MSSM).
+   OM: LO flavour grouping, madevent output with 'set group_subprocesses False': one order of the
+       beams was missing (d u without u d in q q > q q QCD=0), hence a too low rate.
    OM: polarised processes: a process that reuses the diagrams of another one kept its polarisations
        (e+ e- > w+{0} w-{T}), and which polarised particle has which decay was ignored.
    OM: output madevent/standalone_fortran of two definitions with the same particles
