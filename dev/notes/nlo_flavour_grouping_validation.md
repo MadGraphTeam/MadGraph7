@@ -1459,9 +1459,15 @@ With mixed orders, a real emission can have a second underlying Born at another 
 
 **Not covered.** No run in a cluster, and no process with leptons run (only the rows of `g g > l+ l- g` are tested).
 
-**Can `[noborn=]` be grouped by default?**
+**`auto` groups `[noborn=]` (2026-12-30).** The grouping is chosen at `generate`, before the output format is known.
 
-- *`output madevent`:* yes, from these checks.
-- *Standalone MadLoop outputs:* no. `SLOOPMATRIX`, `SLOOPMATRIX_THRES`, `SLOOPMATRIXHEL` and the Python `get_me` have no flavour argument and give the first row, without a message. Only the `_FLAVOR` entry points reach the others, and the caller has to find the row of its PDG codes from the group positions of `GET_VIRTUAL_FLAVOR`. External codes that link such an output would get the matrix element of the wrong flavour. `check` and `launch` also print the first row only.
-- A default also needs the return to physical flavours: `p p > h j / u [noborn=QCD]` raises `FlavorGroupingError`, which only `aMCatNLOInterface` catches (`add_with_physical_flavors`).
-- The grouping is chosen at `generate`, before the output format is known. A default for madevent only needs the standalone outputs to refuse several rows, or to return to physical flavours.
+- *`output madevent`* keeps the merged flavours.
+- *The other outputs* (`standalone_fortran`, plugins) go back to physical flavours: `output` prints a message, reloads the model and generates the recorded lines again. `SLOOPMATRIX`, `SLOOPMATRIX_THRES`, `SLOOPMATRIXHEL` and the Python `get_me` have no flavour argument, and external codes link them. The format has to be in `LOOP_INDUCED_GROUPED_FORMATS` (`export_v4.py`) to keep the merged flavours.
+- *`nlo_flavor_grouping True`* still writes merged flavours in these outputs, with a warning: the tests of the `_FLAVOR` functions need them.
+- *A line that the grouping does not support* (`p p > h j / u`) gets physical flavours, and so do the lines before it. The mechanism is the one of the aMC@NLO interface (`CommonLoopInterface.generate_or_ungroup`). Each line is generated again with the labels and options it had.
+- *`check`* of a `[noborn=]` process has physical flavours, as for `[virt=]`. With the merged ones it evaluated rows without diagrams (`u d~ > h g`), and a gauge check failed. With `True`, `check` of a multiparticle process still does that, for `[virt=]` and `[sqrvirt=]` too.
+- *Mixed lines.* A loop-induced line with a tree-level, `[virt=]` or NLO one is refused, in both orders. The earlier processes could be lost in silence.
+- *MadSpin* asks for physical flavours, and the reweighting turns the grouping off for any process with loops.
+- *`[LIxtree=]`* keeps physical flavours. Its matrix elements agree, but no rate with several flavours was ever obtained (see CT692 above).
+
+Default options against `nlo_flavor_grouping False`, `p p > h j` in `loop_sm`, 2000 events, same seed: 9.504 ± 0.051 pb in both, 1643 identical events, χ² of the flavour shares 16.8 for 17. `output standalone_fortran` of the default gives the four directories of the ungrouped output, and `launch` the same values to every digit (`u u~ > h g`: 7.6795219883805485e-05).
