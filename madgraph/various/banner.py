@@ -6506,6 +6506,11 @@ class RunCardNLO(RunCard):
 
         #technical
         self.add_param('folding', [1,1,1], include=False)
+        self.add_param('mc_overweight_limit', 0.07, include=False, hidden=True,
+            comment="(N)LO+PS: events above the upper bound of the event generation get their "
+                    "true weight, unless more than this share of the absolute cross section is "
+                    "above the bound (narrow peaks): a few events would then dominate. "
+                    "0: always equal weights, 1: always the true weights")
         self.add_param('born_spreading', False, fortran_name='born_spreading',
             comment="Redistribute the Born contribution across the FKS energy and angle bins. "
                     "The normalized table is fitted during integration step 0.")
@@ -6751,6 +6756,9 @@ class RunCardNLO(RunCard):
         if len(self['rw_fscale']) != len(set(self['rw_fscale'])):
                 raise InvalidRunCard("'rw_fscale' has two or more identical entries. They have to be all different for the code to work correctly.")
 
+    # Check the weights of the events above the upper bound
+        if not 0 <= self['mc_overweight_limit'] <= 1:
+            raise InvalidRunCard("'mc_overweight_limit' should be between 0 and 1")
     # Check the folding parameters
         if len(self['folding']) != 3:
             raise InvalidRunCard("'folding' should contain exactly three integers")

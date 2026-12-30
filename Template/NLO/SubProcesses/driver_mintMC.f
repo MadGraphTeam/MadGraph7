@@ -45,6 +45,8 @@ C
 
       integer lunlhe
       parameter (lunlhe=98)
+      integer lunwgt
+      double precision overweight
 c
 c     Global
 c
@@ -312,6 +314,11 @@ c determine how many events for the virtual and how many for the no-virt
      $        ,ncall_novi
 
          open(unit=lunlhe,file='events.lhe',status='unknown')
+c The events get equal weights here. This file keeps the weight above the
+c upper bound, that madgraph/various/mcatnlo_weights.py puts in the events
+c once those of all the channels are known: one line per event with the
+c stream (vn), |f|/bound (at least 1) and the absolute weight in events.lhe
+         open(newunit=lunwgt,file='event_weights.dat',status='replace')
 
 c fill the information for the write_header_init common block
          ifile=lunlhe
@@ -353,11 +360,14 @@ c Randomly pick the contribution that will be written in the event file
                call decision_context(current_draw,0,stage_output)
                call select_native_event(event_weight,x,weight)
                call finalize_event(x,weight,lunlhe,putonshell,p_label)
+               overweight=accepted_overweight
                call trace_mc_draw('WRITE')
             else
                call write_requested_event(abrv,vn,native_mc_capacity,
-     $              event_weight,putonshell,p_label,lunlhe)
+     $              event_weight,putonshell,p_label,lunlhe,weight
+     $              ,overweight)
             endif
+            write(lunwgt,'(i1,2(1x,es22.15))') vn,overweight,abs(weight)
          enddo
          if (native_mc_capacity.gt.1) call finish_native_generation()
          call deallocate_weight_lines
@@ -365,6 +375,7 @@ c Randomly pick the contribution that will be written in the event file
          call gen(sigintF,3,vn,x) ! print counters generation efficiencies
          write (lunlhe,'(a)') "</LesHouchesEvents>"
          close(lunlhe)
+         close(lunwgt)
       endif
 
       if(rejected_born_flow_points.gt.0)write(*,*)

@@ -11,6 +11,8 @@ module mc_event_records
 
   type :: native_event_record
      integer(int64) :: draw_id = 0_int64
+     ! Weight written in the event, and |f|/bound (at least 1) of its point
+     double precision :: weight = 0d0, overweight = 1d0
      character(:), allocatable, private :: text
      integer(int64), private :: used = 0
      logical, private :: ready = .false.

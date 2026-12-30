@@ -354,6 +354,7 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
           pjoin('various','misc.py'),
           pjoin('various','shower_card.py'),
           pjoin('various','mcatnlo_shower.py'),
+          pjoin('various','mcatnlo_weights.py'),
           pjoin('various','FO_analyse_card.py'),
           pjoin('various','histograms.py'),      
           pjoin('various','banner.py'),          

@@ -373,6 +373,8 @@ case('fold_and_hit')
  do i=1,3
    call generate_mc_trials(trials,fold_and_hit,i,hits)
    if (any(hits.neqv.[.true.,.false.,.true.])) error stop 'wrong trial accepted'
+   ! |f| is twice the bound: the event must get twice the weight
+   if (any(trials%overweight/=[2d0,1d0,2d0])) error stop 'wrong weight above the bound'
  enddo
  if (any(gen_counters(3:10)/=[9,3,3,6,2,2,2,3])) error stop 'wrong generation accounting'
 case('draw_scalar','draw_cohort')

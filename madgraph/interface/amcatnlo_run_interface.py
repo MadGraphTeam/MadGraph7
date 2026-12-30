@@ -86,6 +86,7 @@ except ImportError:
     import internal.lhe_parser as lhe_parser
     import internal.collect_events as collect_events
     import internal.mcatnlo_shower as mcatnlo_shower
+    import internal.mcatnlo_weights as mcatnlo_weights
 else:
     # import from madgraph directory
     aMCatNLO = False
@@ -104,6 +105,7 @@ else:
     from madgraph import InvalidCmd, aMCatNLOError, MadGraph5Error,MG5DIR
     import madgraph.various.collect_events as collect_events
     import madgraph.various.mcatnlo_shower as mcatnlo_shower
+    import madgraph.various.mcatnlo_weights as mcatnlo_weights
 
 class aMCatNLOError(Exception):
     pass
@@ -2210,6 +2212,7 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
         integration, generation = self.native_mint_widths()
         digests = {}
         operational = {'iseed', 'nevents', 'nevt_job', 'run_tag', 'req_acc',
+                       'mc_overweight_limit',
                        'req_acc_fo', 'npoints_fo_grid', 'niters_fo_grid', 'npoints_fo',
                        'niters_fo', 'fo_lhe_weight_ratio', 'fo_lhe_postprocessing',
                        'vector_size', 'nlo_gen_vector_size', 'nlo_real_backend'}
@@ -3569,7 +3572,7 @@ RESTART = %(mint_mode)s
         return
 
 
-    def print_summary(self, options, step, mode, scale_pdf_info=[], done=True):
+    def print_summary(self, options, step, mode, scale_pdf_info=[], done=True, overweight=None):
         """print a summary of the results contained in self.cross_sect_dict.
         step corresponds to the mintMC step, if =2 (i.e. after event generation)
         some additional infos are printed"""
@@ -3635,6 +3638,8 @@ RESTART = %(mint_mode)s
             message = message + \
                       '\n      %(xsec_string)s: %(xsect)8.3e +- %(errt)6.1e %(unit)s' % \
                       self.cross_sect_dict
+            if overweight:
+                message = message + '\n      ' + overweight.summary()
             message = message + \
                       '\n   --------------------------------------------------------------'
             if scale_pdf_info and (self.run_card['nevents']>=10000 or mode in ['NLO', 'LO']):
@@ -4175,10 +4180,56 @@ RESTART = %(mint_mode)s
         return message, debug_msg
 
 
+    def set_event_weights(self, event_norm):
+        """Give the events above the upper bound of the event generation their
+        true weight (see mcatnlo_weights). Return its Report, or None if the
+        events keep the weights they were generated with."""
+        with open(pjoin(self.me_dir, 'SubProcesses', 'nevents_unweighted')) as file:
+            lines = [line.split() for line in file if line.strip()]
+        paths = [pjoin(self.me_dir, 'SubProcesses', line[0]) for line in lines if line[1] != '0']
+        limit = self.run_card['mc_overweight_limit']
+        # Here the event file declares equal weights (IDWTUP=-3), and showers
+        # only use their sign
+        equal_weights = event_norm.lower() not in ('average', 'bias')
+        try:
+            report = mcatnlo_weights.set_event_weights(paths, 0. if equal_weights else limit)
+        except mcatnlo_weights.EventWeightError as error:
+            logger.warning('The weights above the upper bound of the event generation are not '
+                           'included: %s\nThe sum of the event weights can differ from the '
+                           'integrated cross section.' % error)
+            return None
+        logger.debug('Weights of the events above the upper bound: %s' % vars(report))
+        if report.applied:
+            if report.efficiency < 0.5:
+                logger.warning('A few events have a large weight: the largest is %.2g%% of the '
+                               'absolute sum, and the sample is worth %.2g%% of its number of '
+                               'events. Generate more events, or set mc_overweight_limit to 0 in '
+                               'the run_card for equal weights (the sum of the weights then '
+                               'changes by %s).' % (100*report.heaviest, 100*report.efficiency,
+                                                    report.bias_text()))
+        elif report.above:
+            if equal_weights:
+                advice = "Use 'average' for event_norm to include it"
+            else:
+                advice = ('This is more than mc_overweight_limit (%s), usually because of a narrow '
+                          'peak. With a larger value in the run_card it is included, but the '
+                          'sample is then worth %.2g%% of its number of events'
+                          % (limit, 100*report.efficiency))
+            level = logging.WARNING if limit > 0 else logging.INFO
+            logger.log(level, 'The events do not include the %.2g%% of the absolute cross section '
+                       'above the upper bound of the event generation. The estimated effect on the '
+                       'sum of the event weights is %s; the integrated cross section is not '
+                       'affected. %s.' % (100*report.lost, report.bias_text(), advice))
+        return report
+
+
     def reweight_and_collect_events(self, options, mode, nevents, event_norm):
         """this function calls the reweighting routines and creates the event file in the 
         Event dir. Return the name of the event file created
         """
+        # The scale and PDF weights are computed from the weight of the event
+        overweight = self.set_event_weights(event_norm)
+
         if any(self.run_card['reweight_scale']) or any(self.run_card['reweight_PDF']) or \
            len(self.run_card['dynamical_scale_choice']) > 1 or len(self.run_card['lhaid']) > 1\
            or self.run_card['store_rwgt_info']:
@@ -4225,7 +4276,7 @@ RESTART = %(mint_mode)s
         )
         
         if not options['reweightonly']:
-            self.print_summary(options, 2, mode, scale_pdf_info)
+            self.print_summary(options, 2, mode, scale_pdf_info, overweight=overweight)
             res_files = misc.glob('res*.txt', pjoin(self.me_dir, 'SubProcesses'))
             for res_file in res_files:
                 files.mv(res_file,pjoin(self.me_dir, 'Events', self.run_name))

@@ -102,6 +102,8 @@ module mint_module
   integer, public :: ncalls0,ndim,itmax,imode,n_ord_virt,nchans,iconfig,ichan,ifold_energy,ifold_yij,ifold_phi
   integer, dimension(ndimmax), public :: ifold
   integer, public :: native_mc_capacity=1
+  ! |f|/bound of the last trial that passed the hit-or-miss, at least 1
+  double precision, public :: accepted_overweight=1d0
   integer(int64), private :: issued_draws=0,calibration_draws=0,cohorts_evaluated=0
   integer, private :: peak_cohort=0
   integer, dimension(maxchannels), public :: iconfigs
@@ -229,6 +231,7 @@ module mint_module
      double precision :: integrals(nintegrals)=0d0, virtual_approx(0:n_ave_virt)=0d0
      double precision :: virtual_weight(0:n_ave_virt)=0d0, born_weight(0:n_ave_virt)=0d0
      logical :: first=.true., passed_cuts=.false., complete=.false.
+     double precision :: overweight=1d0
      type(surrogate_point) :: surrogate
      integer, allocatable :: schannel_order(:)
      integer :: spread_bin=1, spread_sector=1
@@ -3095,6 +3098,7 @@ contains
        call increase_gen_counters_middle(vn)
        call decision_context(current_draw,0,stage_hit)
        call check_upper_bound(vn,accepted(lane))
+       draws(lane)%overweight=accepted_overweight
        call trace_mc_draw('COMMIT')
        call trace_mc_draw(merge('ACCEPT','REJECT',accepted(lane)))
     enddo
@@ -3114,6 +3118,8 @@ contains
 !              one. nevaluated returns the number of lanes evaluated.
 !  gen_mode=2: count one event of type vn written to the event file.
 !  gen_mode=3: print the counters.
+! Nothing calls this routine at present. A driver that does must also give
+! each event its weight above the bound, like check_upper_bound does.
    use driver_vec
     implicit none
     integer :: vn,gen_mode
@@ -3255,10 +3261,14 @@ contains
   end subroutine increase_gen_counters_end_vec
 
   subroutine check_upper_bound(vn,found_point)
+! The hit-or-miss samples min(f(1),upper_bound). The event of a point above
+! the bound needs the weight accepted_overweight to compensate for that.
     implicit none
     logical :: found_point
     integer :: vn
+    accepted_overweight=1d0
     if (f(1).gt.upper_bound) then
+       if (upper_bound.gt.0d0) accepted_overweight=f(1)/upper_bound
        if (vn.eq.2) then
           gen_counters(7)=gen_counters(7)+1
        elseif (vn.eq.1) then
