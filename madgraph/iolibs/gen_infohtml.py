@@ -372,11 +372,13 @@ class make_info_html_nlo(make_info_html):
             madmatrix_reals = {} if files_dict['real'] else self.get_madmatrix_reals(proc)
             files_dict['real'] = files_dict['real'] or sorted(
                 madmatrix_reals, key=lambda name: int(name[len('matrix_'):-len('.f')]))
+            madmatrix = dict(madmatrix_reals)
+            madmatrix.update(self.get_madmatrix_virtual(proc, files_dict['virt'][0]))
             
             for type in ['born', 'virt', 'real']:
                 for file in files_dict[type]:
-                    if file in madmatrix_reals:
-                        idnames, diagrams = madmatrix_reals[file]
+                    if file in madmatrix:
+                        idnames, diagrams = madmatrix[file]
                     else:
                         idnames = self.get_subprocesses_info_from_file(proc, file)
                         diagrams = None
@@ -428,6 +430,16 @@ class make_info_html_nlo(make_info_html):
                      if line.strip().startswith('// Process:')]
             result['matrix_%d.f' % real['id']] = ({'': [names]}, real['diagram_count'])
         return result
+
+    def get_madmatrix_virtual(self, proc, filename):
+        """The same for the virtual (nlo_virtual_manifest.json), under filename,
+        its MadLoop file in a Fortran output."""
+        path = os.path.join(self.dir, 'SubProcesses', proc, 'nlo_virtual_manifest.json')
+        if not os.path.exists(path):
+            return {}
+        with open(path) as stream:
+            virtual = json.load(stream)
+        return {filename: ({'': [virtual['processes']]}, virtual['diagram_count'])}
 
     def get_subprocesses_info_from_file(self, proc, filename):
         """ return the list of processes with their name in case without grouping

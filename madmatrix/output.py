@@ -1315,6 +1315,13 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             'running': self.running_entry(running),
             # the extra scale of running.py that its couplings read for each event
             'extra_scale': extra_scale,
+            # for HTML/info.html, with the loop diagrams that MadLoop draws
+            'processes': [proc.nice_string().replace('Process: ', '')
+                          for proc in loop_me.get('processes')],
+            'diagram_count': len([
+                diagram for diagram in
+                loop_me.get('base_amplitude').get('loop_diagrams')
+                if diagram.get('type') > 0]),
         }
         # the Fortran bridge (virtual_madmatrix.f) in place of MadLoop
         with open(pjoin(process_path, 'nlo_virtual.inc'), 'w') as stream:

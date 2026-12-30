@@ -806,15 +806,16 @@ class TestCompiledCardOfEachExecutable(unittest.TestCase):
 
 
 class TestInfoHtml(unittest.TestCase):
-    """info.html lists the reals of an mg7 output as of a Fortran one."""
+    """info.html lists the reals and the virtuals of an mg7 output as of a
+    Fortran one."""
 
     @staticmethod
     def rows(path):
         text = read(pjoin(path, 'HTML', 'info.html'))
-        return re.findall(r'<TD>\s*(real)\s*</TD>\s*<TD>\s*(\d+)\s*</TD>\s*<TD>\s*(\d+)\s*</TD>',
+        return re.findall(r'<TD>\s*(real|virt)\s*</TD>\s*<TD>\s*(\d+)\s*</TD>\s*<TD>\s*(\d+)\s*</TD>',
                           text)
 
-    def test_same_real_rows(self):
+    def test_same_rows(self):
         for mg7, ref in (('dy_mg7', 'dy_ref'), ('tt_mg7', 'tt_ref')):
             with self.subTest(output=mg7):
                 rows, reference = self.rows(output(mg7)), self.rows(output(ref))
