@@ -12542,6 +12542,10 @@ class MadSpinInterface(extended_cmd.Cmd):
         # the identical-particle factors of the two sides
         expected *= self._decay_chain_identical_factor(production, decays)
         expected /= self._decay_symmetry_factor(decays)
+        # the same without spin correlations: the size of the terms that add up
+        uncorrelated = prod_density.trace().real * dec_diag \
+                       / self._decay_symmetry_factor(decays)
+        offshell = 0.
         for pdg in decays:
             width, mass, _, spin = decay_dict[pdg]
             for dec in decays[pdg]:
@@ -12549,14 +12553,19 @@ class MadSpinInterface(extended_cmd.Cmd):
                 # virtuality is drawn along the Breit-Wigner.
                 delta = lhe_parser.FourMomentum(dec[0]).mass_sqr - mass**2
                 expected *= 1. + (delta / (mass * width))**2
+                uncorrelated /= (mass * width)**2
                 # Off the pole the numerators differ too: pslash + M against
                 # pslash + sqrt(p^2) for a fermion, p p/M^2 against p p/p^2 for a
                 # vector (zero for massless products). At most
-                # 1.1 |p^2-M^2|/M^2 per top over 2300 trials of p p > t t~.
+                # 1.1 |p^2-M^2|/M^2 per top over 110000 trials of p p > t t~,
+                # relative to the uncorrelated value where the spin correlations
+                # suppress the matrix element.
                 # The reshuffling leaves a rounding mass on massless products.
                 if spin != 1 and (spin != 3 or
                                   any(p.mass > 1e-3 * mass for p in dec[1:])):
-                    tolerance += 2. * abs(delta) / mass**2
+                    offshell += 2. * abs(delta) / mass**2
+        if offshell and expected:
+            tolerance += offshell * max(1., abs(uncorrelated / expected))
         compare('matrix element of the production with its decays', full_me,
                 expected, tolerance)
 

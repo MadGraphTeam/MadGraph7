@@ -15638,7 +15638,7 @@ class TestDensityDebug(unittest.TestCase):
         self.assertGreater(abs(average / (2 * jet) - 1), 1e-2)
 
     def _check(self, mz, spin=3, scale=(1., 1., 1.), massive=False, bw=True,
-               width=None, **options):
+               width=None, decay=5., **options):
         """_check_density with the values the matrix elements ask for, times
         scale (production, decays, both)"""
         stub = self._stub(**options)
@@ -15656,7 +15656,7 @@ class TestDensityDebug(unittest.TestCase):
         try:
             stub._check_density(production, decays,
                                 {23: [width, self.MZ, 1, spin]},
-                                me * pole * scale[2], rho, 5. * scale[1], 5.)
+                                me * pole * scale[2], rho, decay * scale[1], decay)
         finally:
             logger.disabled = disabled
         # the events are still the undecayed ones
@@ -15691,6 +15691,10 @@ class TestDensityDebug(unittest.TestCase):
                                self.MZ, spin=2, scale=scale)
         self.assertRaisesRegex(RuntimeError, 'with its decays', self._check,
                                mz, spin=2, scale=(1., 1., 1.2))
+        # unless the spin correlations suppress the matrix element, here to a
+        # tenth of the product of the traces
+        self._check(mz, spin=2, scale=(1., 1., 1.2),
+                    decay=10. * (self.MZ * self.WZ)**2)
 
     def test_nothing_to_compare_with(self):
         """pure_interference: the contraction is the interference block only;
