@@ -39,10 +39,14 @@ while ( -e "matrix_$imatrix.ps"){
   if ($pages > $max_jpg){
     $pages -= 1;
   }
-# Find name of process
-  open PROCESS, "grep Process matrix_$imatrix.f |" or print "Error: can't do grep\n";
-  $proc = <PROCESS>;
-  if ($proc =~ /Process: (.+?)(\s\w+=\d+)*$/) { $proc = $1; }
+# Find name of process (MadMatrix outputs have no matrix_*.f)
+  $proc = "real emission $imatrix";
+  if (-e "matrix_$imatrix.f") {
+    open PROCESS, "grep Process matrix_$imatrix.f |" or print "Error: can't do grep\n";
+    $line = <PROCESS>;
+    if (defined $line && $line =~ /Process: (.+?)(\s\w+=\d+)*$/) { $proc = $1; }
+    close(PROCESS);
+  }
   print PAGE "<P>\<A HREF\=\"matrix_$imatrix.ps\" id\=\"$imatrix\"\> Postscript Diagrams for $proc\<\/A\> \<BR\> \n";
   for($j=1;$j<$pages;$j++){
     print PAGE "\<IMG SRC=\"matrix_$imatrix$j.jpg\" ALT=\"Page $j of $pages \" \> \<BR\> \n";
