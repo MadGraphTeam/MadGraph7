@@ -8239,6 +8239,26 @@ class MadLoopInitializer(object):
         file.write(check_sa)
         file.close()
 
+    @staticmethod
+    def filter_files(run_dir, MLCard,
+                     req_files=('HelFilter.dat','LoopFilter.dat')):
+        """The filter files (without the process prefix) among req_files that
+        MadLoop writes for the process in run_dir with the parameters MLCard.
+        With several flavours, filter_flavors.txt lists those with their own
+        files (HelFilter_<flavour>.dat), 0 if the filters are off."""
+
+        used = {'LoopFilter.dat': MLCard['UseLoopFilter'],
+                'HelFilter.dat': MLCard['HelicityFilterLevel'] != 0}
+        files = [name for name in req_files if used.get(name, True)]
+        flavors = pjoin(run_dir, 'filter_flavors.txt')
+        if not os.path.exists(flavors):
+            return files
+        with open(flavors) as fsock:
+            flavors = [flavor for flavor in fsock.read().split()
+                       if flavor != '0']
+        return [name.replace('.dat', '_%s.dat' % flavor)
+                for name in files for flavor in flavors]
+
     @staticmethod    
     def run_initialization(run_dir=None, SubProc_dir=None, infos=None,\
                             req_files = ['HelFilter.dat','LoopFilter.dat'],
@@ -8288,7 +8308,6 @@ class MadLoopInitializer(object):
 
         to_attempt = list(attempts)
         to_attempt.reverse()
-        my_req_files = list(req_files)
 
         MLCardPath = pjoin(SubProc_dir,'MadLoopParams.dat')
         if not os.path.isfile(MLCardPath):
@@ -8298,18 +8317,8 @@ class MadLoopInitializer(object):
             MLCard      = banner_mod.MadLoopParam(MLCardPath) 
             MLCard_orig = banner_mod.MadLoopParam(MLCard)
         
-        # Make sure that LoopFilter really is needed.
-        if not MLCard['UseLoopFilter']:
-            try:
-                my_req_files.remove('LoopFilter.dat')
-            except ValueError:
-                pass
-
-        if MLCard['HelicityFilterLevel']==0:
-            try:
-                my_req_files.remove('HelFilter.dat')
-            except ValueError:
-                pass
+        my_req_files = MadLoopInitializer.filter_files(run_dir, MLCard,
+                                                       req_files)
 
         def need_init():
             """ True if init not done yet."""
@@ -8389,19 +8398,6 @@ class MadLoopInitializer(object):
                                                                      %MLCardPath)        
         MLCard      = banner_mod.MadLoopParam(MLCardPath) 
 
-        req_files = ['HelFilter.dat','LoopFilter.dat']
-        # Make sure that LoopFilter really is needed.
-        if not MLCard['UseLoopFilter']:
-            try:
-                req_files.remove('LoopFilter.dat')
-            except ValueError:
-                pass
-        if MLCard['HelicityFilterLevel']==0:
-            try:
-                req_files.remove('HelFilter.dat')
-            except ValueError:
-                pass
-        
         for v_folder in glob.iglob(pjoin(proc_dir,'SubProcesses',
                                                          '%s*'%subproc_prefix)):        
             # Make sure it is a valid MadLoop directory
@@ -8412,7 +8408,7 @@ class MadLoopInitializer(object):
             proc_prefix = proc_prefix_file.read()
             proc_prefix_file.close()
             if need_init(pjoin(proc_dir,'SubProcesses','MadLoop5_resources'),
-                                                        proc_prefix, req_files):
+                proc_prefix, MadLoopInitializer.filter_files(v_folder, MLCard)):
                 return True
         
         return False

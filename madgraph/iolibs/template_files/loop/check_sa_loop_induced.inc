@@ -222,6 +222,11 @@ c     CALL %(proc_prefix)sSET_COUPLINGORDERS_TARGET(SOTARGET)
 C
 C     Now we can call the matrix element
 C
+## if(FilterPerFlavor) {
+C     Every flavour evaluated by this output has its own MadLoop filters: set
+C     those of the others up too. The results below are for the first one.
+%(filter_flavor_calls)s
+## }
       CALL %(proc_prefix)sSLOOPMATRIX_THRES(P,MATELEM,-1.0d0,PREC_FOUND,RETURNCODE)
 
 C      CALL %(proc_prefix)sCOMPUTE_RES_FROM_JAMP(RES,HEL_MULT)

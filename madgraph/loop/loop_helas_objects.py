@@ -18,6 +18,7 @@ devoted to the treatment of Loop processes"""
 
 from __future__ import absolute_import
 import array
+import contextlib
 import copy
 import logging
 import itertools
@@ -373,6 +374,18 @@ class LoopHelasAmplitude(helas_objects.HelasAmplitude):
                 not self.get('wavefunctions'):
             return super(LoopHelasAmplitude, self).propagate_flavor_tag(
                 model, debug=debug, fct=fct, tag_name=tag_name)
+        with contextlib.closing(
+                self._closed_flavors(model, tag_name)) as closed:
+            closes = any(True for _ in closed)
+        self[tag_name] = 1 if closes else 0
+        return closes
+
+    def _closed_flavors(self, model, tag_name):
+        """For each flavour of the L-cut particle with which the loop closes,
+        yield its loop wavefunctions after the L-cut one, tagged with their
+        flavours, or None if this loop line sums over them. Close the iterator
+        when it is not exhausted: it removes the tags at its end."""
+
         final = self.get_final_loop_wavefunction()
         chain = [final]
         while chain[-1].get_loop_mother():
@@ -380,33 +393,49 @@ class LoopHelasAmplitude(helas_objects.HelasAmplitude):
         start = chain.pop()
         chain.reverse()
         if not chain:
-            self[tag_name] = 1
-            return True
+            yield chain
+            return
 
         merged = model.get('merged_particles')
         start_pdg = abs(start.get_pdg_code())
         flavors = list(range(1, len(merged[start_pdg]) + 1)) \
             if start_pdg in merged else [1]
-        closes = False
         try:
             for flavor in flavors:
                 start[tag_name] = flavor
                 if all(wf.propagate_flavor_tag(model, tag_name)
                        for wf in chain) and final[tag_name] == flavor:
-                    closes = True
-                    break
+                    yield chain
         except helas_objects.HelasWavefunction.FlavorTagError:
             # A loop line of a merged particle made from unmerged particles
             # through a coupling with several flavours: its flavour is summed
             # over, as before this check.
-            closes = True
+            yield None
         finally:
             # The loop wavefunctions carried no tag before this check.
             for wf in [start] + chain:
                 if tag_name in wf:
                     del wf[tag_name]
-        self[tag_name] = 1 if closes else 0
-        return closes
+
+    def get_coupling_for_flavor(self, model, tag_name='flavortag'):
+        """The couplings around the loop for the external flavours tagged on
+        the mothers, once for each flavour with which the loop closes. Without
+        them two rows whose external quark couples to a Z inside the loop only
+        (g u > z u and g d > z d) would pass for the same matrix element."""
+
+        if not self.get('amplitudes') or not self.get('wavefunctions'):
+            return super(LoopHelasAmplitude, self).get_coupling_for_flavor(
+                                                    model, tag_name=tag_name)
+        with contextlib.closing(
+                self._closed_flavors(model, tag_name)) as closed:
+            # the flavours of the attached wavefunctions where the couplings
+            # are not known: this only separates the rows that differ in them
+            return tuple(
+                tuple(mother[tag_name] for mother in self.get('mothers'))
+                if chain is None else
+                tuple(wf.get_coupling_for_flavor(model, tag_name)
+                      for wf in chain)
+                for chain in closed)
 
     def get_lcut_size(self):
         """ Return the wavefunction size (i.e. number of elements) based on the

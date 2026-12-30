@@ -1461,6 +1461,13 @@ PARAMETER(MAX_SPIN_EXTERNAL_PARTICLE=%(max_spin_external_particle)d)
                 replace_dict["include_vector"] = "include '../../Source/vector.inc'"
             else:
                replace_dict["include_vector"] = '' 
+            # written with FilterPerFlavor only: see get_context
+            replace_dict['filter_flavor_calls'] = '\n'.join(
+                '      CALL %sSLOOPMATRIX_THRES_FLAVOR(P,%d,MATELEM(0,0),'
+                '-1.0d0,PREC_FOUND,RETURNCODE)' % (
+                    replace_dict['proc_prefix'], row)
+                for row in self.get_virtual_filter_rows(matrix_element) or []
+                if row != 1)
         file=file%replace_dict
         #we add the context to distinguish density mode from regular mode
         writer.writelines(file, context=self.get_context(matrix_element))
@@ -2220,6 +2227,24 @@ C               ENDIF""")%replace_dict
             return rows[0]
         return -1
 
+    @classmethod
+    def write_filter_flavors(cls, path, matrix_element):
+        """List in path the virtual rows with filter files of their own
+        (HelFilter_<row>.dat), 0 if MadLoop has no filter, for the
+        initialisation of MadLoop (madevent_interface.MadLoopInitializer).
+        No file is written with the usual HelFilter.dat."""
+
+        filter_flavor = matrix_element.virtual_filter_flavor
+        if filter_flavor > 0:
+            return
+        rows = [0]
+        # MadLoop switches the helicity filter off for three external legs
+        if filter_flavor == -1 and \
+                         matrix_element.get_nexternal_ninitial()[0] > 3:
+            rows = cls.get_virtual_filter_rows(matrix_element)
+        with open(path, 'w') as fsock:
+            fsock.write(' '.join(str(row) for row in rows) + '\n')
+
     @staticmethod
     def set_virtual_flavor_writer_state(fortran_model, replace_dict,
                                         matrix_element=None):
@@ -2826,6 +2851,7 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
         calls = self.write_loopmatrix(writers.FortranWriter(filename),
                                       matrix_element,
                                       OptimizedFortranModel)    
+        self.write_filter_flavors('filter_flavors.txt', matrix_element)
         
         filename = 'check_sa.f'
         self.write_check_sa(writers.FortranWriter(filename),matrix_element)
@@ -4310,6 +4336,15 @@ class LoopInducedExporterME(LoopProcessOptimizedExporterFortranSA):
 
         return libraries_list
 
+    def generate_loop_subprocess(self, matrix_element, *args, **opts):
+        """The wrapper of write_matrix_element_v4 evaluates the first row of
+        each class of identical flavours: only these need MadLoop filters."""
+
+        matrix_element.evaluated_flavor_pdgs = [pdgs[0] for pdgs in
+            matrix_element.get_external_flavors_with_iden(return_pdgs=True)[1]]
+        return super(LoopInducedExporterME, self).generate_loop_subprocess(
+                                                matrix_element, *args, **opts)
+
     def link_files_in_SubProcess(self, Ppath):
         """ Add the loop-induced related links to the P* directory Ppath"""
         
@@ -4370,16 +4405,6 @@ class LoopInducedExporterME(LoopProcessOptimizedExporterFortranSA):
         if not matrix_element.get('processes') or \
                not matrix_element.get('diagrams'):
             return 0
-
-        # The wrapper always evaluates the first flavour row of the virtual.
-        n_flavors = len(matrix_element.get_external_flavors())
-        if n_flavors > 1:
-            raise InvalidCmd(
-                "The madevent output of loop-induced processes supports one "
-                "flavour row per matrix element, and %s has %d. Generate it "
-                "with 'set nlo_flavor_grouping False'." % (matrix_element.get(
-                    'processes')[0].nice_string().replace('Process: ', ''),
-                    n_flavors))
 
         if not isinstance(writer, writers.FortranWriter):
             raise writers.FortranWriter.FortranWriterError(\
@@ -4454,20 +4479,23 @@ class LoopInducedExporterME(LoopProcessOptimizedExporterFortranSA):
         n_tot_diags = len(matrix_element.get_loop_diagrams())
         replace_dict['n_tot_diags'] = n_tot_diags
 
-        # Flavor table for GET_FLAVOR<proc_id>, called by the flavor dispatcher
-        # in auto_dsig of the MadEvent output (otherwise auto_dsig fails to link
-        # with 'undefined reference to get_flavor<proc_id>_'). Loop-induced
-        # subprocesses carry only the trivial all-1 flavor (the loop ME exposes
-        # no merged-flavor position data), matching the FLAVOR /NEXTERNAL*1/
-        # convention used elsewhere in the loop matrix template.
-        nexternal, _ = matrix_element.get_nexternal_ninitial()
-        all_flav = matrix_element.get_external_flavors_with_iden()
+        # The flavors of the MadEvent output (IFLAV): the classes of rows with
+        # the same matrix element, as in the tree-level output. GET_FLAVOR
+        # gives the first row of a class to auto_dsig, and ML_FLAV is the
+        # number of this row in MadLoop, which evaluates it for the class.
+        all_flav = [flavors[0] for flavors in
+                    matrix_element.get_external_flavors_with_iden()]
+        pdg_to_group_pos, max_group_size = self._build_flavor_group_lookup(
+            matrix_element.get('processes')[0].get('model'))
         replace_dict['max_flavor'] = len(all_flav)
-        get_flavor_matrix = ''
-        for i in range(len(all_flav)):
-            get_flavor_matrix += ' DATA (FLAVOR(i,  %d),i=  1, NEXTERNAL) /%s/\n' \
-                                 % (i+1, ', '.join(['1'] * nexternal))
-        replace_dict['get_flavor_matrix'] = get_flavor_matrix
+        replace_dict['get_flavor_matrix'] = ''.join(
+            ' DATA (FLAVOR(i,  %d),i=  1, NEXTERNAL) /%s/\n' % (i + 1,
+                ', '.join(str(self._map_flavor_to_group_pos(
+                    f, pdg_to_group_pos, max_group_size)) for f in flavor))
+            for i, flavor in enumerate(all_flav))
+        replace_dict['ml_flavors'] = ','.join(
+            str(matrix_element.get_external_flavor_index(flavor))
+            for flavor in all_flav)
 
         file = open(pjoin(_file_path, \
                           'iolibs/template_files/%s' % self.matrix_file)).read()
@@ -4493,9 +4521,8 @@ class LoopInducedExporterMEGroup(LoopInducedExporterME,
     elements"""
     
     matrix_file = "matrix_loop_induced_madevent_group.inc"
-    # GOODHEL(NCOMB, MAXSPROC) / NTRY(MAXSPROC) in matrix_file
-    goodhel_dims = 'MAXSPROC'
-    ntry_dims = 'MAXSPROC'
+    # NTRY of matrix_file, not kept per beam orientation
+    ntry_dims = 'MAXFLAVPERPROC, MAXSPROC'
 
     def make_source_links(self,*args, **opts):
         """ In the loop-induced output with MadEvent, we need the files from the 
