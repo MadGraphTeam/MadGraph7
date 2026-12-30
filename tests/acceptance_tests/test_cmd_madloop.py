@@ -34,6 +34,7 @@ import tests.IOTests as IOTests
 logger = logging.getLogger('test_cmd')
 
 import tests.unit_tests.iolibs.test_file_writers as test_file_writers
+from tests.acceptance_tests.fks_rows import born_processes_of_rows
 
 import madgraph.interface.master_interface as MGCmd
 import madgraph.interface.amcatnlo_run_interface as NLOCmd
@@ -143,6 +144,21 @@ class TestCmdLoop(unittest.TestCase):
         new_call = '\n        '.join(calls)
         self.assertEqual(check_source.count(old_call), 1)
         check_source = check_source.replace(old_call, new_call)
+        # As BinothLHA.f before each virtual: UPDATE_AS_PARAM refreshes the
+        # R2 and UV couplings only on request.
+        update = 'CALL UPDATE_AS_PARAM()'
+        self.assertEqual(check_source.count(update), 1)
+        check_source = check_source.replace(
+            update, 'CALL UPDATE_LOOP_COUPLINGS()')
+        check_source += '''
+      SUBROUTINE UPDATE_LOOP_COUPLINGS()
+      LOGICAL UPDATELOOP
+      COMMON /TO_UPDATELOOP/UPDATELOOP
+      UPDATELOOP=.TRUE.
+      CALL UPDATE_AS_PARAM()
+      UPDATELOOP=.FALSE.
+      END
+'''
         driver = pjoin(virtual_dir, 'check_grouped_flavor.f')
         with open(driver, 'w') as stream:
             stream.write(check_source)
@@ -193,13 +209,17 @@ class TestCmdLoop(unittest.TestCase):
 
     def _check_grouped_virtual_oracle(self, process, oracle_name, expected,
                                       extra_checks=None, model='loop_sm',
-                                      setup=(), definitions=(), warmup=0):
+                                      setup=(), definitions=(), warmup=0,
+                                      grouping='True'):
         """Compare grouped virtual rows with a pre-grouping physical oracle.
 
         ``expected`` maps each generated P directory to a tuple
         ``(row_sequence, references, nctamps)``: the explicit virtual rows,
         evaluated sequentially in one executable, the reference values of
-        each row, and the generated number of counterterm amplitudes.  Both
+        each row, and the generated number of counterterm amplitudes.  A row
+        is its index, or the flavour of each leg (d, u, s, c = 1 to 4).  Of
+        these, only the rows that a run uses are evaluated; every physical
+        flavour has to use a row with its own reference values.  Both
         MadLoop exporters are generated and compared with the same oracle.
         """
 
@@ -235,7 +255,7 @@ class TestCmdLoop(unittest.TestCase):
                     stream.write('\n'.join([
                         'set automatic_html_opening False --no_save',
                         'set apply_flavor_grouping True --no_save',
-                        'set nlo_flavor_grouping True --no_save',
+                        'set nlo_flavor_grouping %s --no_save' % grouping,
                         'set loop_optimized_output %s --no_save' % optimized,
                         *setup,
                         'import model %s' % model,
@@ -288,10 +308,27 @@ class TestCmdLoop(unittest.TestCase):
                         indices = {tuple(entries[start:start + nlegs]):
                                    start // nlegs + 1
                                    for start in range(0, len(entries), nlegs)}
+                        used = born_processes_of_rows(
+                            os.path.dirname(virtual_dir),
+                            'VIRTUAL_FLAVOR_INDEX_D')
+                        flavours = set()
+                        for row, processes in used.items():
+                            flavor = tuple(entries[(row - 1) * nlegs:
+                                                   row * nlegs])
+                            for pdgs in processes:
+                                physical = tuple(abs(pdg) if abs(pdg) < 5
+                                                 else 1 for pdg in pdgs)
+                                self.assertEqual(references[physical],
+                                                 references[flavor],
+                                                 (p_name, pdgs, row))
+                                flavours.add(physical)
+                        self.assertEqual(flavours, set(row_sequence), p_name)
                         references = {indices[flavor]: value
                                       for flavor, value in references.items()}
                         row_sequence = tuple(indices[flavor]
-                                             for flavor in row_sequence)
+                                             for flavor in row_sequence
+                                             if indices[flavor] in used)
+                        self.assertEqual(set(row_sequence), set(used))
 
                     actual_rows = self._evaluate_grouped_virtual_rows(
                         virtual_dir, row_sequence, ps_input, env, warmup)
@@ -463,21 +500,25 @@ class TestCmdLoop(unittest.TestCase):
             definitions=('define p = g d u s c d~ u~ s~ c~',), warmup=8)
 
     def test_grouped_qed_forbidden_internal_flavor_matches_oracle(self):
-        """An internal s exclusion must preserve the external s beam row."""
+        """The grouping can not exclude an internal s only: True refuses it,
+        auto (the default) gives every quark its own process. The external
+        s beam stays."""
         oracle = 'nlo_pre_grouping_dy_qed_forbidden_oracle.json'
         with open(pjoin(MG5DIR, 'tests', 'input_files', oracle)) as stream:
             references = json.load(stream)['virtual']['oracles']
-        rows = tuple((q, q, 1, 1) for q in (1, 2, 3, 4, 4, 3, 2, 1))
-        expected = {}
-        for grouped, orientation in (('QQx', '%s%sx'), ('QxQ', '%sx%s')):
-            values = {(q, q, 1, 1): references['P0_%s_emep_no_s' %
-                       (orientation % (flavor, flavor))]
-                      for q, flavor in enumerate(('d', 'u', 's', 'c'), 1)}
-            expected['P0_%s_emep_no_s' % grouped] = (rows, values, None)
-        self._check_grouped_virtual_oracle('p p > e+ e- / s [QED]', oracle,
-            expected, model='loop_qcd_qed_sm_Gmu_4FS',
+        process = 'p p > e+ e- / s [QED]'
+        settings = dict(
+            model='loop_qcd_qed_sm_Gmu_4FS',
             setup=('set complex_mass_scheme True --no_save',),
             definitions=('define p = g d u s c d~ u~ s~ c~',), warmup=8)
+        with self.assertRaisesRegex(AssertionError, 'FlavorGroupingError'):
+            self._check_grouped_virtual_oracle(process, oracle, {}, **settings)
+        self.assertEqual(len(references), 8)
+        self._check_grouped_virtual_oracle(
+            process, oracle,
+            {name: ((1,), {1: values}, None)
+             for name, values in references.items()},
+            grouping='auto', **settings)
 
     def test_grouped_loop_induced_ggzz_matches_physical_oracle(self):
         """Neutral fermion boxes sum physical charges in both loop exporters."""
