@@ -934,6 +934,10 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
         text, card = self.written_run_card('mg7', default)
         self.assertEqual([card[key] for key in keys], [4, 'scalar'])
         self.assertEqual(text.count('= nlo_real_backend'), 1)
+        # a Fortran output does not take the backend of the default card: its
+        # launch refuses it
+        _, card = self.written_run_card('fortran', default)
+        self.assertEqual([card[key] for key in keys], [4, 'auto'])
         for me_exporter in ('mg7', 'fortran'):
             _, card = self.written_run_card(me_exporter, default,
                                             nlo_real_vector_size='32')

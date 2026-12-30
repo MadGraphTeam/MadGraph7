@@ -348,10 +348,11 @@ def update_hel_recycling(me_dir, run_card, gpu_reals, mg5_path=None, nb_core=Non
         if asked:
             logger.warning('%s: not used. %s' % (', '.join(asked), (
                 'The matrix elements of this output cannot be recycled (several '
-                'amplitude orders, parameters that running.py evolves, a particle of '
-                'spin 3/2 or 2, or an output made with --hel_recycling=False).'
+                'amplitude orders, parameters that running.py evolves, or an '
+                'output made with --hel_recycling=False).'
                 if misc.glob(pjoin('SubProcesses', 'PMM_*'), me_dir) else
-                'It needs an output made with --me_exporter=mg7.')))
+                'This output has generated Fortran matrix elements, not those of '
+                'MadMatrix (mg7).')))
         return
     if gpu_reals and flags['hel_recycling_real']:
         logger.info('hel_recycling_real: not used on a GPU backend.')
@@ -2431,13 +2432,14 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
             if p_dir not in manifests:
                 if requested not in ('auto', 'fortran'):
                     raise aMCatNLOError(
-                        'nlo_real_backend = %s needs an output made with '
-                        '--me_exporter=mg7.' % requested)
+                        'nlo_real_backend = %s is for the MadMatrix (mg7) matrix '
+                        'elements, and this output has generated Fortran ones: '
+                        'use auto.' % requested)
                 continue
             if requested == 'fortran':
                 raise aMCatNLOError(
-                    'nlo_real_backend = fortran: an output made with '
-                    '--me_exporter=mg7 has no Fortran real matrix elements. '
+                    'nlo_real_backend = fortran: a MadMatrix (mg7) output has '
+                    'no Fortran real matrix elements. '
                     'Choose a MadMatrix backend (auto by default), or make '
                     'the output with "output mcatnlo_fortran".')
             backend = self.nlo_real_backend()

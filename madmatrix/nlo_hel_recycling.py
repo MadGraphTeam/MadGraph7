@@ -10,8 +10,8 @@
 # distribution.
 #
 ################################################################################
-"""Helicity recycling in the MadMatrix libraries of an NLO output made with
---me_exporter=mg7 (SubProcesses/PMM_*).
+"""Helicity recycling in the MadMatrix libraries of an NLO output
+(SubProcesses/PMM_*).
 
 The recycled code, its filter and the probe that measures it are those of a
 leading-order output (madmatrix/hel_recycling_filter.py). At output every
@@ -61,8 +61,8 @@ def directories(me_dir, flag):
 
 def not_recyclable(me_dir, flag):
     """The number of libraries of flag that have no recipe: several amplitude
-    orders, parameters that running.py evolves (hel_recycling_refusal), EW
-    Sudakov amplitudes or a particle of spin 3/2 or 2 (nlo_output_options)."""
+    orders, parameters that running.py evolves (hel_recycling_refusal) or EW
+    Sudakov amplitudes (nlo_output_options)."""
     names = [os.path.basename(path) for path in
              glob.glob(pjoin(me_dir, 'SubProcesses', 'PMM_*'))]
     return len([name for name in names if GROUPS[flag].match(name)]) - \

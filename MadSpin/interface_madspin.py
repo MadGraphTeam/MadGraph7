@@ -37,6 +37,7 @@ if '__main__' == __name__:
     sys.path.append(pjoin(os.path.dirname(__file__), '..'))
 
 import madgraph
+from madgraph import MadMatrixRefusal
 import madgraph.interface.extended_cmd as extended_cmd
 import madgraph.interface.madgraph_interface as mg_interface
 import madgraph.interface.master_interface as master_interface
@@ -4112,6 +4113,9 @@ class MadSpinInterface(extended_cmd.Cmd):
                         'get the mg7 generator, or "set decay_generator '
                         'madevent" in the madspin card to stop asking.')
                     output_format = 'madevent'
+                elif os.path.exists(pjoin(decay_dir, 'bin', 'madevent')):
+                    # a decay that MadMatrix refused, below: this refills it
+                    output_format = 'madevent'
             if not os.path.exists(decay_dir):
                 # Amplitude generation and code writing, paid once per decay
                 # directory (a pool refill reuses it).
@@ -4129,8 +4133,17 @@ class MadSpinInterface(extended_cmd.Cmd):
                 # output_format, so the two must agree: mg7 for the native
                 # generator, madevent for the legacy / gridpack path.
                 with ms_phase(self, 'decay_me_output'):
-                    mg5.exec_cmd("output %s %s -f" % (output_format, decay_dir))
-                
+                    try:
+                        mg5.exec_cmd("output %s %s -f" % (output_format, decay_dir))
+                    except MadMatrixRefusal as error:
+                        logger.warning(
+                            'MadSpin: the mg7 generator cannot evaluate this '
+                            'decay. Generating its events with madevent instead '
+                            '(as "set decay_generator madevent" does for all). '
+                            'The reason: %s', error)
+                        output_format = 'madevent'
+                        mg5.exec_cmd("output madevent %s -f" % decay_dir)
+
                 options = dict(mg5.options)
                 if use_gridpack and output_format == 'mg7':
                     # ms_dir with the mg7 generator: the decay directory

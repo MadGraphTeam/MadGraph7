@@ -378,7 +378,7 @@ class TestRunCardEntries(unittest.TestCase):
         os.makedirs(os.path.join(self.root, 'SubProcesses'))
         with self.assertLogs(run_interface.logger, 'WARNING') as logs:
             self.assertIsNone(self.launch(self.card(**{REAL: True})))
-        self.assertIn('--me_exporter=mg7', logs.output[0])
+        self.assertIn('generated Fortran', logs.output[0])
         # an mg7 output of mixed orders: no library has a recipe
         os.makedirs(os.path.join(self.root, 'SubProcesses', 'PMM_B1_R1'))
         with self.assertLogs(run_interface.logger, 'WARNING') as logs:
@@ -434,15 +434,11 @@ class TestRunCardEntries(unittest.TestCase):
         those that cannot use one"""
         exporter = madmatrix_output.ProcessExporterMadMatrixNLOReal.__new__(
             madmatrix_output.ProcessExporterMadMatrixNLOReal)
-        model = lambda *spins: mock.Mock(**{'get_all_spin.return_value': set(spins)})
-        for options, unit, tree_model, expected in (
-                ({}, False, model(1, 2, 3), 'auto'),
-                ({}, False, None, 'auto'),
-                ({'hel_recycling': 'False'}, False, model(1, 2, 3), 'False'),
-                ({}, True, model(1, 2, 3), False),      # EW Sudakov amplitudes
-                ({}, False, model(1, 2, 3, 5), False)):  # a graviton
+        for options, unit, expected in (
+                ({}, False, 'auto'),
+                ({'hel_recycling': 'False'}, False, 'False'),
+                ({}, True, False)):      # EW Sudakov amplitudes
             exporter.opt = {'output_options': options}
-            exporter._nlo_tree_model = tree_model
             self.assertEqual(
                 exporter.nlo_output_options(library_unit=unit)['hel_recycling'], expected)
             self.assertNotIn('hel_recycling', {} if options else exporter.opt['output_options'])

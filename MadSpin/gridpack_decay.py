@@ -295,6 +295,14 @@ def prepare(card, events, ms_dir, seed=None, nb_core=None):
         _run_madspin(command_file)
     finally:
         shutil.rmtree(work, ignore_errors=True)
+    # the decays that MadSpin gave to madevent (MadMatrix cannot evaluate them)
+    madevent = glob.glob(os.path.join(ms_dir, 'decay_*', 'run.sh'))
+    if madevent:
+        raise GridpackDecayError(
+            "a gridpack generates its decays with mg7 decay gridpacks, and %s "
+            "needed madevent: the warnings of MadSpin give the reason. Decay the "
+            "events of the gridpack in a run of MadSpin of its own" % ', '.join(
+                sorted(os.path.basename(os.path.dirname(path)) for path in madevent)))
     clean_prepared(ms_dir)
     with open(os.path.join(ms_dir, CARD_NAME), 'w') as fsock:
         fsock.write(body)

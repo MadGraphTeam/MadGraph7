@@ -483,6 +483,9 @@ correction ``Gamma_NLO - Gamma_LO`` of MC@NLO is, in GeV (SMWidth in parentheses
 Not supported yet
 -----------------
 
+A process with a particle of spin 3/2 or 2 (gravitino, graviton), external or not, is
+refused by ``output mg7``: use ``output madevent``.
+
 The following MadEvent features have no MG7 equivalent. Settings for them are ignored.
 
 * Matching and merging settings other than MLM (``ickkw = 1``, ``xqcut``,

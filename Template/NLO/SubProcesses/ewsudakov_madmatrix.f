@@ -120,8 +120,8 @@ c and leg, old and new PDG code of the one or two legs that change.
       amp_split_ewsud_qcd(:)=(0d0,0d0)
       amp_split_ewsud_parqcd(:)=(0d0,0d0)
       if (sud_mod.ne.0.and.sud_mod.ne.1) then
-         write (*,*) 'ERROR: the EW Sudakov of an output with '/
-     $        /'--me_exporter=mg7 has no sud_mod=',sud_mod,
+         write (*,*) 'ERROR: the EW Sudakov of a MadMatrix (mg7) '/
+     $        /'output has no sud_mod=',sud_mod,
      $        ': use "output mcatnlo_fortran"'
          stop 1
       endif

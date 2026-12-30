@@ -2133,10 +2133,9 @@ class ProcCharacteristic(ConfigFile):
         # a beam (default_max_jet_flavor). 0: no hadronic beam, or a model
         # with no flavour scheme, and then nothing is enforced.
         self.add_param('max_jet_flavor', 0)
-        # NLO output: what evaluates the tree matrix elements, 'fortran' (the
-        # generated Fortran) or 'mg7' (MadMatrix, --me_exporter=mg7, which has
-        # no Fortran real matrix element: NLO reweighting and the Fortran
-        # modes of MadSpin are refused)
+        # NLO output: what evaluates the matrix elements, 'mg7' (MadMatrix) or
+        # 'fortran' (output mcatnlo_fortran, and the directories made before
+        # this entry)
         self.add_param('me_exporter', 'fortran')
 
     def read(self, finput):
@@ -6373,9 +6372,10 @@ madmatrix_block_nlo = RunBlock('madmatrix', template_on=template_on, template_of
 # Helicity recycling at NLO ------------------------------------------------------------------------
 template_on = \
 """#***********************************************************************
-# Helicity recycling of the matrix elements of an output made with     *
-#   --me_exporter=mg7: the wavefunctions that several helicities share *
-#   are computed once, and the amplitudes that vanish are skipped.     *
+# Helicity recycling of the matrix elements of MadMatrix (mg7): the    *
+#   wavefunctions that several helicities share are computed once, and *
+#   the amplitudes that vanish are skipped ("output mcatnlo_fortran":  *
+#   not used).                                                         *
 #   The results do not change. The first run after a change of these   *
 #   two or of the param_card measures what vanishes, and recompiles    *
 #   the matrix elements for which that changed.                        *
@@ -6420,8 +6420,8 @@ class RunCardNLO(RunCard):
         self.add_param(
             'vector_size', 0, include=False, hidden=True,
             comment='maximum independent native MINT draws per integration batch. '
-                    '0 chooses 16 for an output made with --me_exporter=mg7, '
-                    '1 for a Fortran one')
+                    '0 chooses 16 for a MadMatrix (mg7) output, 1 for a '
+                    'Fortran one (output mcatnlo_fortran)')
         self.add_param(
             'nlo_gen_vector_size', 0, include=False, hidden=True,
             comment='maximum generation candidates per batch, capped by vector_size. '
@@ -6432,12 +6432,12 @@ class RunCardNLO(RunCard):
                      'avx512y', 'simd_512', 'cuda', 'hip'],
             comment='real-emission matrix-element backend: auto (the best '
                     'CPU backend of the machine) or a MadMatrix backend for '
-                    'an output made with --me_exporter=mg7, auto or fortran '
-                    'for one made with --me_exporter=fortran')
+                    'a MadMatrix (mg7) output, auto or fortran for a Fortran '
+                    'one (output mcatnlo_fortran)')
         self.add_param(
             'hel_recycling_real', True, include=False, hidden=True,
-            comment='real-emission matrix elements of an output made with '
-                    '--me_exporter=mg7: compute once the wavefunctions that '
+            comment='real-emission matrix elements of a MadMatrix (mg7) '
+                    'output: compute once the wavefunctions that '
                     'several helicities share, and skip the amplitudes that '
                     'vanish. The results do not change. CPU backends only')
         self.add_param(

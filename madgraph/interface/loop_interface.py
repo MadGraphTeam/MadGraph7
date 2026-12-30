@@ -375,7 +375,8 @@ class CommonLoopInterface(mg_interface.MadGraphCmd):
             raise self.InvalidCmd('NLO generation requires physical flavours. '
                 'Use "set apply_flavor_grouping False" before importing and '
                 'modifying this model.')
-        logger.info('Reloading the model with physical flavours for NLO.')
+        logger.info('Reloading the model with physical flavours, which it keeps '
+                    "until the next 'import model'.")
         model = self._curr_model.get('modelpath+restriction')
         import_flags = [flag for flag in self.history.get('full_model_line').split()
                         if flag in ('-modelname', '--modelname', '--noprefix')]

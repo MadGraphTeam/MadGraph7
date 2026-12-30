@@ -11,7 +11,7 @@ Scope
 
 The MadGraph7 workflow covers leading-order event generation. The LO workflow from
 MG5_aMC@NLO is still reachable through the ``output madevent`` mode. The NLO workflow
-is also available (with only minor updates). The AmpliCol backend is available for the
+is that of MG5_aMC@NLO, with the matrix elements of MG7 (:doc:`nlo_output`). The AmpliCol backend is available for the
 MG7 output: ``generate p p > j j j [amplicol]`` takes the matrix elements from AmpliCol
 instead of Feynman diagrams (see the pyAmpliCol pages below).
 
@@ -40,8 +40,9 @@ The previous major version, MadGraph5_aMC@NLO, remains available from the
    :caption: NLO and MadLoop
    :hidden:
 
-   real_channels
+   nlo_output
    nlo_hel_recycling
+   real_channels
    loop_pole_selection
    madloop_return_codes
    ninjars_benchmarks

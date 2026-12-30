@@ -376,21 +376,29 @@ class ProcessExporterMadMatrix(export_cpp.ProcessExporterMG7):
             '' if not dropped else ', dropping %s' % ', '.join(dropped),
             so['nampso'])
 
-    @staticmethod
-    def check_spins(matrix_element):
+    @classmethod
+    def check_spins(cls, matrix_element):
         """Refuse a matrix element with particles of spin 3/2 or 2, external or
         not: they have 16 components, a wavefunction of MadMatrix nwave
         (model_handling), of which their routines would write past the end."""
-        names = sorted(set(wf.get('particle').get_name()
-                           for wf in matrix_element.get_all_wavefunctions()
-                           if wf.get('spin') > 3))
+        cls.refuse_high_spins(
+            matrix_element.get('processes')[0],
+            set(wf.get('particle').get_name()
+                for wf in matrix_element.get_all_wavefunctions()
+                if wf.get('spin') > 3))
+
+    @staticmethod
+    def refuse_high_spins(process, names):
+        """The refusal of check_spins for the particles names of process. An LO
+        output calls it with those of the diagrams, before it replaces the
+        directory (madgraph_interface.do_output)."""
         if names:
             raise MadMatrixRefusal(
                 '%s has particles of spin 3/2 or 2 (%s), which only the generated '
                 'Fortran matrix elements evaluate (output madevent, '
                 'standalone_fortran or, at NLO, mcatnlo_fortran).'
-                % (matrix_element.get('processes')[0].nice_string(
-                    print_weighted=False, prefix=False), ', '.join(names)))
+                % (process.nice_string(print_weighted=False, prefix=False),
+                   ', '.join(sorted(names))))
 
     # AV - add debug printouts (in addition to the default one from OM's tutorial)
     def generate_subprocess_directory(self, matrix_element, cpp_helas_call_writer, proc_number=None):
@@ -547,7 +555,6 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         """Install only the common files required by generated real MEs."""
         if self._nlo_model_prepared:
             return
-        self._nlo_tree_model = model
         for directory in ('src', 'lib', 'SubProcesses'):
             os.makedirs(pjoin(self.dir_path, directory), exist_ok=True)
         destinations = ('src', 'src/rambo', 'SubProcesses', 'backend/common',
@@ -624,9 +631,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         build of its own and is compiled for the derivatives too, which are
         never recycled: it stays plain."""
         output_options = dict(self.opt.get('output_options') or {})
-        model = getattr(self, '_nlo_tree_model', None)
-        if library_unit or (model and any(spin > 3 for spin in model.get_all_spin())):
-            # no amplitude split for spin 3/2 and 2, as in an LO output
+        if library_unit:
             output_options['hel_recycling'] = False
         else:
             output_options.setdefault('hel_recycling', 'auto')

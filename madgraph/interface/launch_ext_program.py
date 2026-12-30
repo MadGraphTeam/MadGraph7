@@ -721,10 +721,9 @@ class FKSSALauncher(ExtLauncher):
             backend = banner_mod.RunCardNLO(run_card_path)['nlo_real_backend']
         if backend == 'fortran':
             raise MadGraph5Error(
-                'nlo_real_backend = fortran: an output made with '
-                '--me_exporter=mg7 has no Fortran real matrix elements. Choose '
-                'a MadMatrix backend (auto by default), or make the output '
-                'with "output mcatnlo_fortran".')
+                'nlo_real_backend = fortran: a MadMatrix (mg7) output has no '
+                'Fortran real matrix elements. Choose a MadMatrix backend (auto '
+                'by default), or make the output without --me_exporter=mg7.')
         subprocesses = pjoin(me_dir, 'SubProcesses')
         p_dirs = [os.path.basename(path)
                   for path in misc.glob('P*', subprocesses)]
