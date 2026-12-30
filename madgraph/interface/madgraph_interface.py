@@ -15271,8 +15271,14 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                                   group_subprocs.DecayChainSubProcessGroup.\
                                   group_amplitudes(dc_amps, grouping_criteria,
                                       matrix_elements_opts=matrix_elements_opts)
-                        subproc_groups.extend(dc_subproc_group.\
+                        try:
+                            subproc_groups.extend(dc_subproc_group.\
                                     generate_helas_decay_chain_subproc_groups())
+                        except helas_objects.HelasMatrixElement.NoFlavorError:
+                            # none of the decay chains has a flavor: the
+                            # processes without decays can still have one
+                            if not subproc_groups:
+                                raise
 
                     subproc_groups.remove_groups_without_flavor()
                     ndiags = sum([len(m.get('diagrams')) for m in \
