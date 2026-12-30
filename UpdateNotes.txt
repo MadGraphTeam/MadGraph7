@@ -79,6 +79,12 @@
    VD: density mode of the reweighting:it was helding the complex conjugate of the density matrix 
    OM: NLO output with --me_exporter=mg7 and low_mem_multicore_nlo_generation True: a stray file
        EvaluateDiagrams.inc was written in the directory MadGraph was started from.
+   OM: LO flavour grouping (the default), `output mg7_v5` and the C++ column of `check language`:
+       |M|^2 was zero for the d quark when the model has five massless quarks (g d > z d with
+       sm-no_b_mass), and for a grouped flavour with a running coupling (g u > go ul in the
+       MSSM). The mg7, standalone and Fortran outputs were right.
+   OM: output matchbox_cpp: the process code (CPPProcess.cc) did not compile, for any process.
+       calculate_wavefunctions takes the flavour of each leg as third argument.
        
 - 1.0.0 (16/12/26)
    MG7: First release of MG7

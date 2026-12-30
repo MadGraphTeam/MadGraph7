@@ -35,12 +35,16 @@ public:
   static const int nprocesses = %(nprocesses)d;
   
   // for Matchbox public functions to calculate the matrix element for all subprocesses
+  // flavor[i] is the position, starting from 0, of the particle of leg i in the
+  // group of flavors merged in the process (merged_particles of the model),
+  // 0 for a leg which is not merged.
   %(all_sigma_kin_definitions)s
+  std::complex<double> amp[%(namp)d];
 
    private:
 
-  // Pointer to the model parameters
-  Parameters_%(model_name)s* pars;
+  // The model parameters
+  Parameters_%(model_name)s pars;
 
   // vector with external particle masses
   vector<double> mME;

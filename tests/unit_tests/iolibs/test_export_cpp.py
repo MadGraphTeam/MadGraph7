@@ -20,11 +20,13 @@ import fractions
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 from tests import test_manager
 
 import tests.unit_tests as unittest
 
+import aloha
 import aloha.aloha_writers as aloha_writers
 import aloha.create_aloha as create_aloha
 
@@ -910,6 +912,267 @@ class TestFlavorTableGuard(unittest.TestCase):
                         {(1, 0, 0): 'GC_XD', (3, 0, 0): 'GC_XS'},
                         {(0, 2, 0): 'GC_1'}):
             converter._assert_flv_couplings_supported([FLV(flavors=flavors)])
+
+
+#===============================================================================
+# TestMergedFlavorCPP
+#===============================================================================
+class TestMergedFlavorCPP(unittest.TestCase):
+    """The scalar C++ export (check language) and matchbox_cpp with merged
+    flavors: every flavor has to give what the ungrouped output gives."""
+
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp(prefix='mg5_test_merged_cpp_')
+        self.old_gauge = aloha.unitary_gauge
+
+    def tearDown(self):
+        aloha.unitary_gauge = self.old_gauge
+        shutil.rmtree(self.tmpdir, ignore_errors=True)
+
+    def matrix_element(self, ids, grouping, gauge=1, ninitial=2,
+                       model='sm-no_b_mass'):
+        """Matrix element of a process given by its codes, 81 being the merged
+        quark of the grouped model."""
+
+        aloha.unitary_gauge = gauge
+        model = import_ufo.import_model(
+            model, options={'apply_flavor_grouping': grouping})
+        legs = base_objects.LegList(
+            [base_objects.Leg({'id': pdg, 'state': i >= ninitial})
+             for i, pdg in enumerate(ids)])
+        amplitude = diagram_generation.Amplitude(
+            base_objects.Process({'legs': legs, 'model': model}))
+        return helas_objects.HelasMatrixElement(amplitude)
+
+    def export(self, exporter_class, matrix_element, name):
+        """Write and compile an output, return its P directory"""
+
+        path = pjoin(self.tmpdir, name)
+        exporter = exporter_class(path, {'cpp_compiler': 'g++'})
+        model = matrix_element.get('processes')[0].get('model')
+        exporter.copy_template(model)
+        directory = exporter.generate_subprocess_directory(
+            matrix_element, helas_call_writer.CPPUFOHelasCallWriter(model), 0)
+        # the merged couplings are not hashable: one entry per name
+        couplings = dict((c if isinstance(c, str) else c.get('name'), c)
+                         for l in matrix_element.get_used_couplings()
+                         for c in l)
+        exporter.convert_model(
+            model, misc.make_unique(matrix_element.get_used_lorentz()),
+            list(couplings.values()))
+        exporter.finalize()
+        return pjoin(path, 'SubProcesses', directory)
+
+    def run_command(self, command, cwd):
+        process = subprocess.Popen(command, cwd=cwd, stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT)
+        output = process.communicate()[0].decode(errors='replace')
+        self.assertEqual(process.returncode, 0, output)
+        return output
+
+    def standalone_values(self, matrix_element, name):
+        """{pdg codes: |M|^2} printed by check_sa.cpp"""
+
+        directory = self.export(export_cpp.ProcessExporterCPP, matrix_element,
+                                name)
+        self.run_command(['make', 'check'], directory)
+        output = self.run_command(['./check', '1000'], directory)
+        return dict((tuple(int(i) for i in pdgs.split()), float(value))
+                    for pdgs, value in re.findall(
+                        r'PDG([-\d ]+)\n\s*Matrix element = (\S+)', output))
+
+    def matchbox_values(self, matrix_element, name, flavors):
+        """Sum over the helicities of |jamp|^2 (first color flow) for each
+        entry of flavors, evaluated through the interface of matchbox_cpp"""
+
+        directory = self.export(export_cpp.ProcessExporterMatchbox,
+                                matrix_element, name)
+        helicities = export_cpp.OneProcessExporterMatchbox.get_helicity_matrix(
+            None, matrix_element)
+        with open(pjoin(directory, 'driver.cc'), 'w') as driver:
+            driver.write('''#include "CPPProcess.h"
+#include "rambo.h"
+#include <cstdio>
+int main() {
+  CPPProcess process;
+  process.initProc("../../Cards/param_card.dat");
+  const int ncomb = %(ncomb)d, nexternal = %(nexternal)d;
+  %(helicities)s
+  const int flavors[%(nflavor)d][nexternal] = {%(flavors)s};
+  vector<double> masses;
+  double all[] = {%(masses)s};
+  int perm[nexternal];
+  for (int i = 0; i < nexternal; i++) { masses.push_back(all[i]); perm[i] = i; }
+  double weight;
+  vector<double*> p = get_momenta(process.ninitial, 1000., masses, weight);
+  process.setMomenta(p);
+  for (int f = 0; f < %(nflavor)d; f++) {
+    double total = 0.;
+    for (int h = 0; h < ncomb; h++) {
+      process.calculate_wavefunctions(perm, helicities[h], flavors[f]);
+      total += norm(process.get_jamp(0));
+    }
+    printf("JAMP2 %%.12e\\n", total);
+  }
+}
+''' % {'ncomb': matrix_element.get_helicity_combinations(),
+       'nexternal': len(flavors[0]), 'nflavor': len(flavors),
+       'helicities': helicities,
+       'flavors': ', '.join('{%s}' % ', '.join(str(i) for i in f)
+                            for f in flavors),
+       'masses': ', '.join(
+           {'mdl_MZ': '91.188', 'mdl_MW': '80.419', 'mdl_MT': '173.'}.get(
+               wf.get('mass'), '0.')
+           for wf in matrix_element.get_external_wavefunctions())})
+        library = [f for f in os.listdir(pjoin(self.tmpdir, name, 'lib'))
+                   if f.endswith('.a')][0]
+        self.run_command(['g++', '-O1', '-I../../src', '-I.', 'driver.cc',
+                          'CPPProcess.cc', '../../lib/%s' % library, '-o',
+                          'driver'], directory)
+        output = self.run_command(['./driver'], directory)
+        return [float(v) for v in re.findall(r'JAMP2 (\S+)', output)]
+
+    def assertClose(self, value, reference, tolerance=1e-6):
+        self.assertGreater(reference, 0.)
+        self.assertLess(abs(value / reference - 1.), tolerance,
+                        '%s != %s' % (value, reference))
+
+    def test_cpp_merged_five_flavors(self):
+        """g q > z q with a massless b: the coupling tables hold the five
+        merged quarks (they had four slots: the fifth one overwrote the entry
+        of the d quark, whose matrix element was zero)"""
+
+        merged = self.standalone_values(
+            self.matrix_element([21, 81, 23, 81], True), 'merged')
+        self.assertEqual(sorted(merged), [(21, 1, 23, 1), (21, 2, 23, 2)])
+        for pdg in (1, 2):
+            codes = (21, pdg, 23, pdg)
+            alone = self.standalone_values(
+                self.matrix_element(codes, False), 'alone%d' % pdg)
+            self.assertClose(merged[codes], alone[codes])
+
+    def test_cpp_flavor_table_of_the_b_quark(self):
+        """the row of a flavor is the position in the merged group, for the b
+        quark (and the squarks) too"""
+
+        matrix_element = self.matrix_element([21, 81, 23, 81], True)
+        matrix_element['allowed_flavors_with_iden'] = [[(1, 5, 1, 5)],
+                                                       [(1, 2, 1, 2)]]
+        exporter = export_cpp.OneProcessExporterCPP(
+            matrix_element, helas_call_writer.CPPUFOHelasCallWriter(
+                matrix_element.get('processes')[0].get('model')))
+        table = exporter.get_flavor_table(matrix_element)
+        self.assertIn('{{0,4,0,4},{0,1,0,1}}', table.replace(' ', ''))
+
+    def test_cpp_running_flavor_couplings_are_set(self):
+        """the tables of the couplings proportional to a power of g_s are
+        filled as well (they were left empty: g q > go sq was zero)"""
+
+        model = import_ufo.import_model(
+            'sm', options={'apply_flavor_grouping': True})
+        coupling = base_objects.FLV_Coupling(
+            name='FLV_RUN', flavors={(1, 0, 0): 'GC_11', (2, 0, 0): 'GC_11'})
+        converter = export_cpp.UFOModelConverterCPP(
+            model, self.tmpdir, [], ['GC_11', coupling])
+        self.assertEqual(converter.coups_flv_dep, [coupling])
+        _, source = converter.generate_parameters_class_files()
+        self.assertIn('FLV_RUN.partner[1] = 0;', source)
+        self.assertIn('FLV_RUN.val[1]  =  &GC_11;', source)
+
+    def test_matchbox_cpp_merged_flavors(self):
+        """the process code of matchbox_cpp compiles, and gives for the u and
+        d quarks the color flow of the ungrouped output"""
+
+        merged = self.matchbox_values(
+            self.matrix_element([21, 81, 23, 81], True), 'merged',
+            [(0, 0, 0, 0), (0, 1, 0, 1), (0, 4, 0, 4)])
+        self.assertClose(merged[2], merged[0])
+        for pdg, value in zip((1, 2), merged):
+            alone = self.matchbox_values(
+                self.matrix_element([21, pdg, 23, pdg], False),
+                'alone%d' % pdg, [(0, 0, 0, 0)])
+            self.assertClose(value, alone[0])
+
+    def test_matchbox_cpp_merged_combined_routines(self):
+        """g b > t w- in FD gauge: the W and its goldstone are summed by a
+        routine which calls the ones of the merged flavors (FFV2M, FFS3M) with
+        their coupling tables (it gave them a number: no compilation)"""
+
+        merged = self.matchbox_values(
+            self.matrix_element([21, 81, 6, -24], True, gauge=3), 'merged',
+            [(0, 4, 0, 0)])
+        alone = self.matchbox_values(
+            self.matrix_element([21, 5, 6, -24], False, gauge=3), 'alone',
+            [(0, 0, 0, 0)])
+        self.assertClose(merged[0], alone[0])
+
+    def test_cpp_merged_couplings_off_diagonal(self):
+        """two couplings in one routine, for a vertex changing the flavor (a
+        W' with both chiralities): each coupling follows its own F1 -> F2
+        table, and one without entry for the flavor does not contribute"""
+
+        aloha.unitary_gauge = 1
+        model = import_ufo.import_model('sm')
+        aloha_model = create_aloha.AbstractALOHAModel.from_model(
+            model, explicit_combine=True)
+        aloha_model.add_Lorentz_object(model.get('lorentz'))
+        names = ('FFV2', 'FFV3')
+        aloha_model.compute_subset(
+            [(names, tag, out) for tag in ((), ('M',)) for out in (0, 1, 2, 3)])
+        with open(pjoin(MG5DIR, 'aloha', 'template_files',
+                        'aloha_aux_functions.h')) as stream:
+            source = [stream.read(), '''
+struct FLV_COUPLING { int partner[4]; int partner2[4];
+                      std::complex<double>* val[4]; };''']
+        for routine in aloha_model.values():
+            source.extend(reversed(routine.write(
+                output_dir=None, language='CPP', mode='no_include')))
+        source.append('''
+#include <cstdio>
+typedef std::complex<double> C;
+double diff(const ALOHAOBJ &a, const ALOHAOBJ &b) {
+  double d = 0., n = 0.;
+  for (int i = 0; i < 4; i++) { d += abs(a.W[i] - b.W[i]); n += abs(b.W[i]); }
+  return n > 0. ? d / n : 1.;
+}
+void check(FLV_COUPLING c1, FLV_COUPLING c2, C g1, C g2) {
+  ALOHAOBJ f1, f2, v, a, b;
+  for (int i = 0; i < 4; i++) {
+    f1.p[i] = 1. + 2. * i; f2.p[i] = 3. - i; v.p[i] = 7. - 3. * i * i;
+    f1.W[i] = C(1. + i, 2.); f2.W[i] = C(3., 1. - i); v.W[i] = C(i, 2. - i);
+  }
+  C x, y;
+  f1.flv_index = 2; f2.flv_index = 1;    // F1 -> F2: 2 -> 1
+  FFV2_3M_0(f1, f2, v, c1, c2, x);
+  FFV2_3M_3(f1, f2, c1, c2, 80., 2., a);
+  f2.flv_index = 2; FFV2_3_0(f1, f2, v, g1, g2, y);
+  printf("%.3e\\n", abs(x - y) / abs(y));
+  FFV2_3_3(f1, f2, g1, g2, 80., 2., b); printf("%.3e\\n", diff(a, b));
+  f2.flv_index = 1;
+  FFV2_3M_1(f2, v, c1, c2, 0., 0., a); FFV2_3_1(f2, v, g1, g2, 0., 0., b);
+  printf("%.3e\\n%d\\n", diff(a, b), a.flv_index - 2);
+  FFV2_3M_2(f1, v, c1, c2, 0., 0., a); FFV2_3_2(f1, v, g1, g2, 0., 0., b);
+  printf("%.3e\\n%d\\n", diff(a, b), a.flv_index - 1);
+}
+int main() {
+  C g1(0.3, 0.1), g2(-0.7, 0.2), zero(0., 0.);
+  FLV_COUPLING none = {{-1, -1, -1, -1}, {-1, -1, -1, -1}, {0, 0, 0, 0}};
+  FLV_COUPLING c1 = none, c2 = none;
+  c1.partner[2] = c2.partner[2] = 1; c1.partner2[1] = c2.partner2[1] = 2;
+  c1.val[2] = &g1; c2.val[2] = &g2;
+  check(c1, c2, g1, g2);
+  check(c1, none, g1, zero);
+  check(none, c2, zero, g2);
+}
+''')
+        with open(pjoin(self.tmpdir, 'aloha.cc'), 'w') as stream:
+            stream.write('#include <cmath>\nusing namespace std;\n'
+                         + '\n'.join(source))
+        self.run_command(['g++', '-O0', 'aloha.cc', '-o', 'aloha'], self.tmpdir)
+        output = self.run_command(['./aloha'], self.tmpdir).split()
+        self.assertEqual(len(output), 18)
+        for value in output:
+            self.assertLess(abs(float(value)), 1e-12, ' '.join(output))
 
 
 #===============================================================================
