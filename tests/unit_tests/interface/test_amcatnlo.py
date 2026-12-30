@@ -549,7 +549,8 @@ class TestRealBackendCheck(unittest.TestCase):
         for exe in ('madevent_mintFO', 'madevent_mintMC'):
             self.check('fortran', exe, False)
             self.assertRaisesRegex(amcatnlo_run.aMCatNLOError,
-                '--me_exporter=mg7', self.check, 'simd_128', exe, False)
+                'this output has generated Fortran ones: use auto',
+                self.check, 'simd_128', exe, False)
 
     def test_nocompile_needs_the_compiled_backend(self):
         # an --me_exporter=mg7 output is known by its real manifest

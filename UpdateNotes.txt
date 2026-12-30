@@ -9,8 +9,8 @@
        - Quarks and leptons that differ only by their flavour share their matrix elements, as at LO.
          "set nlo_flavor_grouping False" before "generate" gives separate directories (such as u u~
          and d d~), as before. A process or model that the grouping does not support is generated
-         so, with a message. [virt=] and [noborn=] processes are grouped only with
-         "set nlo_flavor_grouping True".
+         so, with a message. [virt=] processes and standalone outputs keep separate flavours;
+         "output madevent" of a loop-induced process ([noborn=]) shares them.
        - NLO run_card: vector_size (default 0: 16 with MadMatrix, 1 with Fortran) and
          nlo_real_backend (default auto: the best of the CPU) are shown for the MadMatrix outputs,
          which also use helicity recycling (hel_recycling_real, hel_recycling_born). A run_card

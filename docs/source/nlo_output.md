@@ -51,9 +51,10 @@ outputs. The option acts on `generate`, not on `output`.
   `[real=QCD]`). When the model or the process does not allow it (for example `/ b`
   with a massless b, or `--ewsudakov`), a message gives the reason and the process has
   physical flavours. The model then keeps them for the next processes: `import model`
-  brings the grouping back.
-- `True` also groups the MadLoop processes (`[virt=QCD]`, `[noborn=QCD]`), and stops
-  when a process does not allow it.
+  brings the grouping back. Loop-induced processes (`[noborn=QCD]`) are grouped for
+  `output madevent`; their standalone outputs and `[virt=QCD]` keep physical flavours.
+- `True` also groups the MadLoop standalone outputs, and stops when a process does not
+  allow it.
 
 Grouping makes fewer integration channels. With the default `nevt_job = -1`, event
 generation has one job per channel, which may leave cores idle. A value such as
