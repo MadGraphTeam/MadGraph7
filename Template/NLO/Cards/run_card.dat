@@ -40,6 +40,10 @@
 #***********************************************************************
   %(time_of_flight)s = time_of_flight ! threshold (in mm) below which the invariant lifetime is not written (-1 means not written)
   %(event_norm)s =  event_norm       ! average/sum/bias. Normalization of the weight in the LHEF
+  %(keep_overweight)s = keep_overweight ! True: the few events above the maximum weight of the
+                                     ! generator keep their true weight, with the same sum of
+                                     ! all weights. False: all events have the same |weight|
+                                     ! (without bias)
 #***********************************************************************
 # Number of points per integration channel (ignored for aMC@NLO runs)   *
 #***********************************************************************
@@ -107,6 +111,20 @@ $ion_pdf
                             ! scale by this factor
   %(mcatnlo_delta)s = MCatNLO_DELTA ! use MC@NLO-Delta matching, arXiv:2002.12716
                         ! (only with Pythia8309 or later)
+  %(delta_scalar_h)s = delta_scalar_h ! MC@NLO-Delta without merging: starting scale of the
+                        ! shower of the H events. False one scale for each dipole,
+                        ! True the scalar scale of MC@NLO. The weights are the same
+#***********************************************************************
+# MC@NLO-rho (deltar_mode = 3). It needs the MC@NLO-Delta matching      *
+# above, see nlo_delta_options.rst in the documentation                *
+#***********************************************************************
+ %(deltar_mode)s = deltar_mode ! 3 MC@NLO-rho: the first emission is generated together
+                    ! with the hard process and the shower starts at its scale.
+                    ! 0 off. 3 needs Pythia8, proton beams, QCD corrections
+                    ! only, no scale, PDF or systematics reweighting, and
+                    ! MCVirtualInS .true. in FKS_params.dat. The recommended
+                    ! settings are in nlo_delta_options.rst
+$deltar
 #***********************************************************************
 # Renormalization and factorization scales                             *
 # (Default functional form for the non-fixed scales is the sum of      *

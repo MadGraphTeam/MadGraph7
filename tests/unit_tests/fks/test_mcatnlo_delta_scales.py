@@ -76,7 +76,8 @@ class TestMCatNLODeltaMatching(unittest.TestCase):
                              'parameter(nexternal=5,nincoming=2)',
             'born_nhel.inc': 'integer max_bcol\nparameter(max_bcol=1)',
             'nFKSconfigs.inc': 'integer fks_configs\nparameter(fks_configs=1)',
-            'run.inc': 'integer lpp(2)\ncommon/test_lpp/lpp',
+            'run.inc': 'integer lpp(2)\ncommon/test_lpp/lpp\n'
+                       'logical delta_scalar_h\ncommon/c_delta_scalar_h/delta_scalar_h',
             'orders.inc': '',
             'genps.inc': 'integer maxproc\nparameter(maxproc=1)',
             'born_leshouche.inc': 'integer iproc_born\nparameter(iproc_born=1)\n'
@@ -121,6 +122,23 @@ class TestMCatNLODeltaMatching(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('PASS native Delta matching and starting-scale veto', result.stdout)
 
+    def test_table_with_zero_at_the_starting_scale(self):
+        for case, warnings in (('zero', 1), ('one', 1), ('both', 0), ('gluon', 1), ('first', 1)):
+            with self.subTest(case=case):
+                result = subprocess.run([str(self.executable), 'table_' + case],
+                                        capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn('PASS table_' + case, result.stdout)
+                self.assertEqual(result.stdout.count('WARNING: Sudakov table is zero'), warnings)
+
+    def test_invalid_value_of_the_table_is_fatal(self):
+        for case in ('negative', 'large'):
+            with self.subTest(case=case):
+                result = subprocess.run([str(self.executable), 'table_' + case],
+                                        capture_output=True, text=True, timeout=15)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn('Denominator is zero in Sudakov', result.stdout)
+
     def test_reconstruction_error_is_fatal(self):
         result = subprocess.run([str(self.executable), 'invalid'],
                                 capture_output=True, text=True)
@@ -158,7 +176,8 @@ class TestStartingScaleIntegration(unittest.TestCase):
         shutil.copyfile(TEMPLATE / 'fks_powers.inc', work / 'fks_powers.inc')
         (work / 'routines.f').write_text('\n'.join([
             mc_counterterm_test_module(('compute_damping_weight', 'emscafun')),
-            fortran_routine(TEMPLATE / 'fks_singular.f', 'update_shower_scale_Sevents_v2')]))
+            fortran_routine(TEMPLATE / 'fks_singular.f', 'update_shower_scale_Sevents_v2'),
+            fortran_routine(TEMPLATE / 'fks_singular.f', 'pick_S_scale_owner')]))
         cls.executable = work / 'check_s_scales'
         result = subprocess.run([
             shutil.which('gfortran'), '-O2', '-std=legacy', '-fcheck=all',

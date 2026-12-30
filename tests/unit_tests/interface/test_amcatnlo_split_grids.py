@@ -1,10 +1,53 @@
-"""Combine fixed-order fallback grids while retaining one native virtual fit."""
+"""Combine fixed-order fallback grids while retaining one native virtual fit.
+Messages of stopped jobs."""
 
 from pathlib import Path
+import os
 import tempfile
 import unittest
+from unittest import mock
 
 from madgraph.interface.amcatnlo_run_interface import aMCatNLOCmd, aMCatNLOError
+
+
+class TestStoppedJob(unittest.TestCase):
+    """The reason of a Fortran ERROR STOP reaches the user."""
+
+    def setUp(self):
+        tempdir = tempfile.TemporaryDirectory(prefix='mg5_stopped_job_')
+        self.addCleanup(tempdir.cleanup)
+        self.command = object.__new__(aMCatNLOCmd)
+        self.command.stop_for_runweb = True
+        self.command.me_dir = tempdir.name
+        self.logs = []
+        for channel, text in enumerate(('ERROR STOP earlier run\n', 'step 1\nERROR STOP qcut too small\n',
+                                        'step 1\n')):
+            folder = Path(tempdir.name) / 'SubProcesses/P0_test' / ('GF%d' % channel)
+            folder.mkdir(parents=True)
+            self.logs.append(folder / 'log.txt')
+            self.logs[-1].write_text(text)
+        os.utime(self.logs[0], (1, 1))
+
+    def wait(self, error):
+        self.command.cluster = mock.Mock(wait=mock.Mock(side_effect=error))
+        with mock.patch('madgraph.interface.amcatnlo_run_interface.logger') as logger:
+            with self.assertRaises(type(error)):
+                self.command.wait_for_complete('test')
+        self.command.cluster.remove.assert_called_once_with()
+        return [call.args[0] for call in logger.error.call_args_list]
+
+    def test_reason_of_the_present_run(self):
+        reason = 'ERROR STOP qcut too small\n(from %s)' % self.logs[1]
+        self.assertEqual(self.wait(Exception('non zero status')), [reason])
+        self.assertEqual(self.wait(KeyboardInterrupt()), [])
+        jobs = [{'dirname': str(self.logs[1].parent)}]
+        with self.assertRaises(aMCatNLOError) as error:
+            self.command.append_the_results(jobs, 0)
+        self.assertTrue(str(error.exception).endswith(reason))
+
+    def test_no_reason(self):
+        self.logs[1].unlink()
+        self.assertEqual(self.wait(Exception('non zero status')), [])
 
 
 class TestSplitOrderGrids(unittest.TestCase):

@@ -1,9 +1,11 @@
 c Wrapper routines for the fixed order analyses
       subroutine initplot
+      use mint_module, only: fo_text_step,set_fo_text_checkpoint
       use extra_weights
       implicit none
       include 'run.inc'
       include "nexternal.inc"
+      procedure(fo_text_step) save_fo_text
       integer nwgt
       character(len=50),allocatable :: weights_info(:),ctemp(:)
       character*13 temp
@@ -11,6 +13,7 @@ c Wrapper routines for the fixed order analyses
       double precision xsecScale_acc(maxscales,maxscales,maxdynscales)
      $     ,xsecPDFr_acc(0:maxPDFs,maxPDFsets)
       common /scale_pdf_print/xsecScale_acc,xsecPDFr_acc
+      save /scale_pdf_print/
       logical pineappl
       common /for_pineappl/ pineappl
       include "pineappl_common.inc"
@@ -108,27 +111,36 @@ c Initialize grid parameters to negative values.
          appl_xorder  = -1
       endif
       call analysis_begin(nwgt,weights_info)
-c To keep track of the accumulated results:
-      do kk=1,dyn_scale(0)
-         if (lscalevar(kk)) then
-            do ii=1,nint(scalevarF(0))
-               do jj=1,nint(scalevarR(0))
-                  xsecScale_acc(jj,ii,kk)=0d0
-               enddo
-            enddo
-         else
-            xsecScale_acc(1,1,kk)=0d0
-         endif
-      enddo
-      do nn=1,lhaPDFid(0)
-         if (lpdfvar(nn)) then
-            do n=0,nmemPDF(nn)
-               xsecPDFr_acc(n,nn)=0d0
-            enddo
-         else
-            xsecPDFr_acc(0,nn)=0d0
-         endif
-      enddo
+c Prepare the text summary for a new integration, including restarts.
+c Keep the last accepted raw sums so rejections can undo later fills.
+      xsecScale_acc=0d0
+      xsecPDFr_acc=0d0
+      if (do_rwgt_scale.or.do_rwgt_pdf) then
+         call save_fo_text(.true.)
+         call set_fo_text_checkpoint(save_fo_text)
+      else
+         call set_fo_text_checkpoint()
+      endif
+      return
+      end
+
+      subroutine save_fo_text(keep)
+      use extra_weights, only: maxscales,maxdynscales,maxPDFs,maxPDFsets
+      implicit none
+      logical, intent(in) :: keep
+      double precision scales(maxscales,maxscales,maxdynscales)
+     $     ,pdfs(0:maxPDFs,maxPDFsets)
+      common /scale_pdf_print/scales,pdfs
+      save /scale_pdf_print/
+      double precision, save :: last_scales(maxscales,maxscales,
+     $     maxdynscales),last_pdfs(0:maxPDFs,maxPDFsets)
+      if (keep) then
+         last_scales=scales
+         last_pdfs=pdfs
+      else
+         scales=last_scales
+         pdfs=last_pdfs
+      endif
       return
       end
 
@@ -146,6 +158,7 @@ c To keep track of the accumulated results:
       double precision xsecScale_acc(maxscales,maxscales,maxdynscales)
      $     ,xsecPDFr_acc(0:maxPDFs,maxPDFsets)
       common /scale_pdf_print/xsecScale_acc,xsecPDFr_acc
+      save /scale_pdf_print/
       logical pineappl
       common /for_pineappl/ pineappl
       include "pineappl_common.inc"
@@ -187,6 +200,7 @@ c Write the accumulated results to a file
       endif
       write (34,*) " "
       close(34)
+      call set_fo_text_checkpoint()
       return                
       end
 
@@ -229,6 +243,7 @@ C *WARNING**WARNING**WARNING**WARNING**WARNING**WARNING**WARNING**WARNING*
       double precision xsecScale_acc(maxscales,maxscales,maxdynscales)
      $     ,xsecPDFr_acc(0:maxPDFs,maxPDFsets)
       common /scale_pdf_print/xsecScale_acc,xsecPDFr_acc
+      save /scale_pdf_print/
       integer amp_pos_plot
       common /campposplot/ amp_pos_plot
       logical pineappl

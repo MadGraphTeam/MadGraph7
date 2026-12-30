@@ -18,7 +18,7 @@ class TestClusterOptimization(unittest.TestCase):
         cls.addClassCleanup(cls.tempdir.cleanup)
         cls.work = work = Path(cls.tempdir.name)
         includes = {
-            'run.inc': 'integer lpp(2)\ndouble precision bwcutoff\n'
+            'run.inc': 'integer lpp(2),ickkw\nparameter(ickkw=3)\ndouble precision bwcutoff\n'
                        'common/test_run/bwcutoff,lpp',
             'cuts.inc': 'integer maxjetflavor\nparameter(maxjetflavor=5)',
             'nexternal.inc': 'integer nexternal,nincoming\nparameter(nexternal=6,nincoming=2)',

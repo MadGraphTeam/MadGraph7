@@ -40,6 +40,7 @@ The previous major version, MadGraph5_aMC@NLO, remains available from the
    :caption: NLO and MadLoop
    :hidden:
 
+   nlo_delta_options
    real_channels
    loop_pole_selection
    madloop_return_codes

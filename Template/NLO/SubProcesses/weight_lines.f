@@ -34,6 +34,22 @@
      $        ,cpower(:),plot_wgts(:,:),shower_scale(:),unwgt(:,:)
      $        ,unwgt_B(:,:),unwgt_noB(:,:)
      $        ,bias_wgt(:)
+! deltar_mode=3 and MCSFoldCopies: sector and fold that own the shower
+! start of the S event, and the upper limit of this start per flavour.
+         integer :: deltar_scale_owner(2)=0
+         double precision, allocatable :: deltar_ceiling(:)
+! deltar_mode=3, for every line: start of the shower, kind of the event
+! (0 S0, 1 W, 2 F), result of the jet cut on the record, and with
+! MCExplicitKLSum whether it belongs to another sector (first_term=1) and
+! to which real point (first_cell). first_label is the sector chosen for
+! such an event. first_aux: number of folds of the ordinary integral.
+         double precision, allocatable :: first_scale(:)
+         integer, allocatable :: outer_class(:,:)
+         integer :: first_aux=0
+         integer, allocatable :: first_kind(:),first_term(:),first_cell(:)
+         integer :: first_label(2)=0
+! .true. at the sites of the first emission.
+         logical :: first_proposal=.false.
 ! Transfer the live contribution store between the legacy evaluator and
 ! one point. Each allocatable retains its shape, lower bounds and optional
 ! allocation status. No momentum, flavour row or diagram is copied.
@@ -67,6 +83,8 @@
      $        ,cpower(:),plot_wgts(:,:),shower_scale(:),unwgt(:,:)
      $        ,unwgt_B(:,:),unwgt_noB(:,:)
      $        ,bias_wgt(:)
+         integer :: deltar_scale_owner(2)=0
+         double precision, allocatable :: deltar_ceiling(:)
          end type
 ! Stores of finished native points, kept at their grown capacity for the
 ! next fresh point instead of regrowing a store from one contribution.
@@ -90,6 +108,7 @@ c packed group lists, scale weights, and any optional legacy snapshots.
          bytes=4*(24*c+2*n*(c+1)+2*n*p*c+n*c)
      $        +8*(12*n*c+16*c+2*w*c+2*p*c+2*p*f)
          largest=max(8*8*n*c,8*w*c,8*p*c,8*p*f,4*n*p*c)
+         if(allocated(deltar_ceiling))bytes=bytes+8*size(deltar_ceiling,kind=8)
          if(legacy)then
             bytes=bytes+4*(n*p*c+(c+1)*c+2*n*c)
             largest=max(largest,4*(c+1)*c)
@@ -142,6 +161,9 @@ c packed group lists, scale weights, and any optional legacy snapshots.
          call move_alloc(plot_wgts,state%plot_wgts)
          call move_alloc(shower_scale,state%shower_scale)
          call move_alloc(unwgt,state%unwgt)
+         state%deltar_scale_owner=deltar_scale_owner
+         deltar_scale_owner=0
+         call move_alloc(deltar_ceiling,state%deltar_ceiling)
          call move_alloc(unwgt_B,state%unwgt_B)
          call move_alloc(unwgt_noB,state%unwgt_noB)
          call move_alloc(bias_wgt,state%bias_wgt)
@@ -223,6 +245,8 @@ c packed group lists, scale weights, and any optional legacy snapshots.
          call move_alloc(state%plot_wgts,plot_wgts)
          call move_alloc(state%shower_scale,shower_scale)
          call move_alloc(state%unwgt,unwgt)
+         deltar_scale_owner=state%deltar_scale_owner
+         call move_alloc(state%deltar_ceiling,deltar_ceiling)
          call move_alloc(state%unwgt_B,unwgt_B)
          call move_alloc(state%unwgt_noB,unwgt_noB)
          call move_alloc(state%bias_wgt,bias_wgt)
@@ -282,6 +306,8 @@ c packed group lists, scale weights, and any optional legacy snapshots.
          nonfinite_sector=0
          nonfinite_history=0
          call release_born_spread_lines
+         deltar_scale_owner=0
+         if(allocated(deltar_ceiling))deallocate(deltar_ceiling)
          if(allocated(parton_pdf))deallocate(parton_pdf)
          if(allocated(icontr_sum))deallocate(icontr_sum)
          if(allocated(icolour_con))deallocate(icolour_con)
@@ -308,6 +334,23 @@ c packed group lists, scale weights, and any optional legacy snapshots.
          event_owner=nFKS(ict)
          if (event_nFKS(ict).gt.0) event_owner=event_nFKS(ict)
          end function event_owner
+
+         integer function event_flavour(ict,iproc,flavours)
+! Flavour index of line ict in the sector of the event. The other
+! histories of a real point can have the flavours in another order.
+         integer, intent(in) :: ict,iproc,flavours(:,:)
+         integer hist,j
+         event_flavour=iproc
+         hist=native_ids(3,ict)
+         if (hist.le.0) return
+         do j=1,size(flavours,1)
+            if (flavours(j,hist).eq.iproc) then
+               event_flavour=j
+               return
+            endif
+         enddo
+         error stop 'Missing event flavour map'
+         end function event_flavour
 
          subroutine add_group_member(igroup,ict)
          integer, intent(in) :: igroup,ict
@@ -338,6 +381,10 @@ c packed group lists, scale weights, and any optional legacy snapshots.
          end function group_member
 
          integer function picked_scale_contr()
+         picked_scale_contr=group_scale_contr(icontr_picked)
+         end function picked_scale_contr
+
+         integer function group_scale_contr(leader)
 ! The contribution whose scales and strong coupling are those of the
 ! event picked for writing. The summed contributions need not share
 ! their scales: take the first one evaluated at the scales of the event
@@ -346,19 +393,63 @@ c packed group lists, scale weights, and any optional legacy snapshots.
 !           n-body kinematics (types 11 and 12, real-emission scales).
 ! H events: the real emission or MC term (types 1 and 13). Outside FxFx
 !           the G-function terms (8-10) use their counterevent scales.
+         integer, intent(in) :: leader
          integer k,ict
-         picked_scale_contr=icontr_picked
-         do k=1,group_size(icontr_picked)
-            ict=group_member(k,icontr_picked)
+         group_scale_contr=leader
+         do k=1,group_size(leader)
+            ict=group_member(k,leader)
             if (H_event(ict)) then
                if (itype(ict).ne.1 .and. itype(ict).ne.13) cycle
             elseif (itype(ict).eq.11 .or. itype(ict).eq.12) then
                cycle
             endif
-            picked_scale_contr=ict
+            group_scale_contr=ict
             return
          enddo
-         end function picked_scale_contr
+         end function group_scale_contr
+
+         subroutine combine_history_rows(nlegs,flavours)
+! MCGroupHistoryRows: add the weights of H events that are equal but have
+! their flavours in a different order. Lines of the same sector and fold
+! have the same colours and shower scales. The sums are for the nominal
+! weight only and cannot be reweighted.
+         integer, intent(in) :: nlegs,flavours(:,:)
+         integer i,j,ii,jj,hist,row,leaders(icontr),nleaders,k
+         nleaders=0
+         do i=1,icontr
+            if (.not.H_event(i).or.group_size(i).eq.0) cycle
+            do k=1,nleaders
+               ii=leaders(k)
+               if (ifold_cnt(i).ne.ifold_cnt(ii).or.
+     $             event_owner(i).ne.event_owner(ii)) cycle
+               if (y_bst(i).ne.y_bst(ii).or.
+     $             any(momenta(:,1:nlegs,i).ne.momenta(:,1:nlegs,ii)).or.
+     $             any(need_match(1:nlegs,i).ne.need_match(1:nlegs,ii))) cycle
+               if (g_strong(group_scale_contr(i)).ne.
+     $             g_strong(group_scale_contr(ii))) cycle
+               hist=native_ids(3,ii)
+               do j=1,niproc(i)
+                  if (unwgt(j,i).eq.0d0) cycle
+                  row=event_flavour(i,j,flavours)
+                  jj=row
+                  if (hist.gt.0) then
+                     if (row.gt.size(flavours,1)) cycle
+                     jj=flavours(row,hist)
+                  endif
+                  if (jj.le.0.or.jj.gt.niproc(ii)) cycle
+                  if (unwgt(jj,ii).eq.0d0) cycle
+                  if (any(parton_pdg(1:nlegs,j,i).ne.
+     $                    parton_pdg(1:nlegs,jj,ii))) cycle
+                  unwgt(jj,ii)=unwgt(jj,ii)+unwgt(j,i)
+                  unwgt(j,i)=0d0
+               enddo
+            enddo
+            if (any(unwgt(1:niproc(i),i).ne.0d0)) then
+               nleaders=nleaders+1
+               leaders(nleaders)=i
+            endif
+         enddo
+         end subroutine combine_history_rows
 
          subroutine allocate_born_spread_lines(nfolds)
          integer, intent(in) :: nfolds
@@ -388,6 +479,60 @@ c packed group lists, scale weights, and any optional legacy snapshots.
          born_spread_fold_capacity=0
          end subroutine release_born_spread_lines
       end module weight_lines
+
+      subroutine append_event_row(leader)
+! Append a copy of a line with zero weight: same momenta, sector, scales
+! and flavours (deltar_mode=3 with MCExplicitKLSum).
+      use weight_lines
+      implicit none
+      integer,intent(in) :: leader
+      integer n
+      if (allocated(icontr_sum).or.allocated(icolour_con).or.allocated(parton_pdf))
+     $     error stop 'append_event_row: unsupported weight storage'
+      n=icontr+1
+      call weight_lines_allocated(size(momenta,2),n,max_wgt,max_iproc)
+      icontr=n
+      H_event(n)=H_event(leader)
+      itype(n)=itype(leader)
+      nFKS(n)=nFKS(leader)
+      fks_flavor_class(n)=fks_flavor_class(leader)
+      born_flavor_class(n)=born_flavor_class(leader)
+      event_nFKS(n)=event_nFKS(leader)
+      native_ids(:,n)=native_ids(:,leader)
+      QCDpower(n)=QCDpower(leader)
+      pdg(:,n)=pdg(:,leader)
+      pdg_uborn(:,n)=pdg_uborn(:,leader)
+      parton_pdg_uborn(:,:,n)=parton_pdg_uborn(:,:,leader)
+      parton_pdg(:,:,n)=parton_pdg(:,:,leader)
+      plot_id(n)=plot_id(leader)
+      ifold_cnt(n)=ifold_cnt(leader)
+      niproc(n)=niproc(leader)
+      ipr(n)=ipr(leader)
+      orderstag(n)=orderstag(leader)
+      amppos(n)=amppos(leader)
+      vector_index(n)=vector_index(leader)
+      momenta(:,:,n)=momenta(:,:,leader)
+      momenta_m(:,:,:,n)=momenta_m(:,:,:,leader)
+      wgt(:,n)=0d0
+      wgt_ME_tree(:,n)=wgt_ME_tree(:,leader)
+      bjx(:,n)=bjx(:,leader)
+      scales2(:,n)=scales2(:,leader)
+      g_strong(n)=g_strong(leader)
+      y_bst(n)=y_bst(leader)
+      cpower(n)=cpower(leader)
+      bias_wgt(n)=bias_wgt(leader)
+      shower_scale(n)=shower_scale(leader)
+      need_match(:,n)=need_match(:,leader)
+      wgts(:,n)=0d0
+      plot_wgts(:,n)=0d0
+      parton_iproc(:,n)=0d0
+      unwgt(:,n)=0d0
+      group_size(n)=1
+      group_start(n)=n
+      group_members(n)=n
+      group_owner(n)=n
+      group_cursor(n)=n
+      end
 
       subroutine deallocate_born_spread_lines
       use weight_lines, only: release_born_spread_lines
@@ -783,6 +928,8 @@ c update maximum
       if (allocated(plot_wgts)) deallocate(plot_wgts)
       if (allocated(shower_scale)) deallocate(shower_scale)
       if (allocated(unwgt)) deallocate(unwgt)
+      deltar_scale_owner=0
+      if (allocated(deltar_ceiling)) deallocate(deltar_ceiling)
       call release_born_spread_lines
       if (allocated(need_match)) deallocate(need_match)
       if (allocated(vector_index)) deallocate(vector_index)

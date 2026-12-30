@@ -9,6 +9,7 @@ c callers. Soft coordinate recovery takes its endpoint direction explicitly.
       public get_massive_fsr_bounds,getangles,gentcms,lambda,yminmax,
      $     get_recoil,boost_isr_recoil,isr_recoil_boost,
      $     prepare_isr_recoil_boost,apply_isr_recoil_boost
+      public boost_generated_momenta
       public dot,rho,sumdot,pt,deltaR,delta_phi,delta_y,HTo2,HT,
      $     boost_n1_to_its_cms,boost_n1_to_lab,get_xi_from_p,
      $     get_yij_from_p,get_phi_from_p,flip_momenta,
@@ -420,18 +421,42 @@ c A dot product of large momenta can lose several ulps near |y|=1.
         double precision,dimension(0:3) :: p1
         rho=sqrt(dot3(p1,p1))
       end function rho
-      subroutine boost_z_momenta(p,yb,pb)
+      subroutine boost_generated_momenta(p,mass,yborn,p_lab,p_cm)
+c Boost generated momenta, which are on shell with these masses, to the
+c laboratory frame and to their centre-of-mass frame.
+        implicit none
+        double precision p(0:3,nexternal),mass(nexternal),yborn,
+     $       p_lab(0:3,nexternal),p_cm(0:3,nexternal),y
+        y=log(((p(0,1)+p(3,1))+(p(0,2)+p(3,2)))/
+     $     ((p(0,1)-p(3,1))+(p(0,2)-p(3,2))))/2d0
+        call boost_z_momenta(p,y,p_cm,mass)
+        call boost_z_momenta(p,-yborn,p_lab,mass)
+      end subroutine boost_generated_momenta
+
+      subroutine boost_z_momenta(p,yb,pb,mass)
 c The rapidity is shared by every momentum in this frame conversion.
         implicit none
         real(kind=8),dimension(0:3,nexternal) :: p,pb
+        real(kind=8),optional :: mass(nexternal)
         real(kind=8) :: yb,pplus,pminus,exp_minus_y,exp_plus_y
         integer i
 c Scale light-cone components instead of subtracting boosted E/pz.
         exp_minus_y=exp(-yb)
         exp_plus_y=exp(yb)
         do i=1,nexternal
-           pplus=(p(0,i)+p(3,i))*exp_minus_y
-           pminus=(p(0,i)-p(3,i))*exp_plus_y
+           pplus=p(0,i)+p(3,i)
+           pminus=p(0,i)-p(3,i)
+c In the asymmetric ISR Born frame one component can be O(1/z)
+c larger. Recover the smaller from the mass shell before boosting.
+           if(present(mass).and.i.gt.nincoming)then
+              if(pplus.gt.pminus.and.pplus.gt.0d0)then
+                 pminus=(mass(i)**2+sum(p(1:2,i)**2))/pplus
+              elseif(pminus.gt.pplus.and.pminus.gt.0d0)then
+                 pplus=(mass(i)**2+sum(p(1:2,i)**2))/pminus
+              endif
+           endif
+           pplus=pplus*exp_minus_y
+           pminus=pminus*exp_plus_y
            pb(0,i)=0.5d0*(pplus+pminus)
            pb(1:2,i)=p(1:2,i)
            pb(3,i)=0.5d0*(pplus-pminus)

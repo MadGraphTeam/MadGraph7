@@ -23,7 +23,9 @@ class TestMCBornCuts(unittest.TestCase):
             includes = {
                 'nexternal.inc': 'integer nexternal,nincoming\n'
                                  'parameter(nexternal=7,nincoming=2)',
-                'run.inc': 'integer ickkw\ncommon/test_run/ickkw',
+                'run.inc': 'integer ickkw\ncommon/test_run/ickkw\n'
+                           'double precision deltar_outer_ptj\nlogical fxfx_delta\n'
+                           'common/test_fx_outer/deltar_outer_ptj,fxfx_delta',
                 'cuts.inc': 'integer maxjetflavor\nparameter(maxjetflavor=5)\n'
                             'double precision ptj,ptgmin\nlogical gamma_is_j\n'
                             'common/test_cuts/ptj,ptgmin,gamma_is_j',

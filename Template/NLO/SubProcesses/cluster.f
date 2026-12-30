@@ -430,6 +430,59 @@ c Stop if a particle type not implemented
 
 CCCCCCCCCCCCCCC-- MAIN CLUSTER ROUTINE -- CCCCCCCCCCCCCCCC
 
+      subroutine fxfx_cluster_frame(next,p)
+c FxFx merging: boost the momenta to be clustered to the partonic
+c centre-of-mass frame, so that a real emission from the initial state
+c and its Born process are clustered in the same frame.
+      implicit none
+      include 'run.inc'
+      integer next,i
+      double precision p(0:4,next),r,plus,minus,energy,err
+     $     ,large,small,pt2
+      if (ickkw.ne.3.or.any(lpp.eq.0)) return
+      if (any(p(0,1:2).le.0d0)) return
+      if (any(p(1:2,1:2).ne.0d0)) return
+      if (any(abs(p(3,1:2)).ne.p(0,1:2))) return
+      if (p(3,1)*p(3,2).ge.0d0) return
+      if (p(0,1).eq.p(0,2)) then
+c The CM equator uses positive z, including signed zero.
+         where (p(3,3:next).eq.0d0) p(3,3:next)=0d0
+         return
+      endif
+      r=sqrt(p(0,2)/p(0,1))
+      if (p(3,1).lt.0d0) r=1d0/r
+      energy=sqrt(p(0,1)*p(0,2))
+      do i=1,2
+         p(0,i)=energy
+         p(3,i)=sign(energy,p(3,i))
+      enddo
+      do i=3,next
+         large=p(0,i)+abs(p(3,i))
+         small=p(0,i)-abs(p(3,i))
+c At high rapidity E-|pz| has no precision left. For a massless
+c parton that is on shell within precision use pt2/(E+|pz|) instead.
+         if (p(4,i).eq.0d0.and.large.gt.0d0.and.
+     $        small.lt.sqrt(epsilon(1d0))*large) then
+            pt2=p(1,i)**2+p(2,i)**2
+            if (abs(small*large-pt2).le.
+     $           4d0*epsilon(1d0)*large**2) small=pt2/large
+         endif
+         if (p(3,i).ge.0d0) then
+            plus=large*r
+            minus=small/r
+         else
+            plus=small*r
+            minus=large/r
+         endif
+c Set pz to zero only if it is compatible with zero after the boost.
+         err=4d0*epsilon(1d0)*min(p(0,i)*max(r,1d0/r),
+     $        16d0*(abs(plus)+abs(minus)))
+         p(0,i)=(plus+minus)*0.5d0
+         p(3,i)=(plus-minus)*0.5d0
+         if (abs(p(3,i)).le.err) p(3,i)=0d0
+      enddo
+      end
+
       subroutine cluster(next,p,nconf,nbr,cluster_list,config_masks,
      $     cluster_pdg,qcd_mask,itree
      $     ,ipdg,prmass,prwidth,iconfig,sprop,cluster_conf
@@ -442,6 +495,7 @@ c clusterings.  Returns the diagram corresponding to the clustering
 c (cluster_conf), the order of the clusterings (cluster_ij) and the
 c clustering scales (cluster_scales).
       implicit none
+      include 'run.inc'
       include 'nexternal.inc'
       include 'maxconfigs.inc'
 c Generated multiplicities bound the scratch space at compile time;
@@ -455,13 +509,16 @@ c automatic arrays would allocate it on every clustering call.
      $     -nbr:-1),cluster_type(maskr(next)),get_color,ico
      $     ,particle_type(nexternal)
       double precision p(0:3,next),pcl(0:4,nexternal),cluster_scales(0:nbr)
-     $     ,scale,p_inter(0:4,0:2,0:nexternal-3),prmass(-nbr:-1),prwidth(-nbr:-1)
+     $     ,pair_scale,p_inter(0:4,0:2,0:nexternal-3),prmass(-nbr:-1),prwidth(-nbr:-1)
      $     ,djb_clus,get_mass_from_id,mt_2to2,mass
       integer(kind=8) config_masks((nconf+63)/64,*),
      $     valid_words(ishft(lmaxconfigs+63,-6))
       logical valid_conf(lmaxconfigs),is_bw,cluster_according_to_iconfig
       parameter (cluster_according_to_iconfig=.false.)
       external djb_clus,get_mass_from_id,get_color,qcd_vertex_mask
+      double precision hard_pt(nexternal),saved_daughter(0:4)
+      integer origin(nexternal),first_child(nexternal-3),child,mask
+      logical coloured
       mt_2to2=-1d0
       do i=1,next
          do j=0,3
@@ -469,13 +526,16 @@ c automatic arrays would allocate it on every clustering call.
          enddo
          mass=get_mass_from_id(ipdg(i))
          pcl(4,i)=abs(mass)
+         hard_pt(i)=sqrt(p(1,i)**2+p(2,i)**2)
 c imap links the current particle labels with the binary coding.
          imap(i)=ishft(1,i-1)
+         origin(i)=i
 c fill the type for the external particles
          particle_type(i)=0
          ico=get_color(ipdg(i))
          call set_particle_type(particle_type(i),ico,mass,.true.)
       enddo
+      if (nbr.gt.0) call fxfx_cluster_frame(next,pcl)
 c Set all diagrams (according to which we cluster) as valid
       call reset_valid_confs(nconf,nvalid,valid_conf)
       if (cluster_according_to_iconfig) 
@@ -504,7 +564,7 @@ c should be 'nbr' (number of branchings) clusterings.
 c Do one clustering (returning iwin, jwin and win_id and the scale)
          call cluster_one_step(nleft,pcl(0,1),imap(1),nbr,nconf
      $        ,valid_words,config_masks,iBWlist,iwin,jwin,win_id
-     $        ,scale,is_bw,cluster_type,particle_type)
+     $        ,pair_scale,is_bw,cluster_type,particle_type,hard_pt)
 c Remove diagrams that do not have the win_id among its clusterings
          call update_valid_confs(win_id,nconf,valid_words,config_masks)
          if (nleft.eq.4 .and. (btest(win_id,0).or.btest(win_id,1))) then
@@ -512,6 +572,16 @@ c Remove diagrams that do not have the win_id among its clusterings
             ! since it will set the final cluster_scale below
             mT_2to2=sqrt(djb_clus(pcl(0,7-iwin)))
          endif
+c update_momenta puts iwin in column 1. Track each slot as a
+c positive external index or the negative step that produced it.
+         first_child(iclus)=origin(iwin)
+         origin(jwin)=-iclus
+c Use the scalar sum of original transverse momenta as a tie key.
+         hard_pt(jwin)=hard_pt(jwin)+hard_pt(iwin)
+         do j=iwin,nleft-1
+            hard_pt(j)=hard_pt(j+1)
+            origin(j)=origin(j+1)
+         enddo
 c Combine the momenta (and update particle types)
          call update_momenta(nleft,pcl(0,1),iwin,jwin,p_inter(0,0
      $        ,iclus),is_bw,particle_type,cluster_type(win_id))
@@ -520,7 +590,7 @@ c binary labeling). Since we combine particles, we need to update the
 c corresponding imap label with the combined particle label.
          call update_imap(nleft,imap(1),iwin,jwin,win_id)
 c Save the cluster scales and cluster IDs.
-         cluster_scales(iclus)=scale
+         cluster_scales(iclus)=pair_scale
          cluster_ij(iclus)=win_id
          nleft=nleft-1    ! 'nleft' particles are left after the cluster
       enddo
@@ -581,6 +651,28 @@ c (this is correct for both massless and massive particles).  Also, if
 c final 2->2 process is s-channel QCD process (e.g. qqbar->ttbar),
 c update the central hard scale and the final cluster scale to the
 c geometric mean of the transverse masses in the 2->2 system.
+c The colour mask follows diagram order. With a coloured mother
+c and just one coloured daughter, align the scratch momenta with
+c the selected vertex. Resolve earlier branches in that diagram.
+c The central 2->1 step already uses beam order in both arrays.
+c Without merging this is left out, and the scale of such a vertex can
+c contain the momentum of the colourless daughter.
+      if (ickkw.eq.3) then
+         do i=1,nbr
+            mask=qcd_mask(iord(i),cluster_conf)
+            if (mask.ne.3.and.mask.ne.5) cycle
+            child=first_child(i)
+            if (child.gt.0) then
+               coloured=abs(get_color(ipdg(child))).gt.1
+            else
+               coloured=btest(qcd_mask(iord(-child),cluster_conf),0)
+            endif
+            if (coloured.eqv.btest(mask,1)) cycle
+            saved_daughter=p_inter(:,1,i)
+            p_inter(:,1,i)=p_inter(:,2,i)
+            p_inter(:,2,i)=saved_daughter
+         enddo
+      endif
       call update_cluster_scales(nbr,p_inter,cluster_scales
      $     ,qcd_mask(:,cluster_conf),cluster_ij,iord,qcd_count)
       return
@@ -970,20 +1062,22 @@ c For every clustering label, record the configurations containing it.
 
       subroutine cluster_one_step(next,p,imap,nbr,nconf,valid_words
      $     ,config_masks,iBWlist,iwin,jwin,win_id,min_scale,is_bw
-     $     ,cluster_type,particle_type)
+     $     ,cluster_type,particle_type,hard_pt)
 c Finds the pair of particles with the smallest clustering scale and
 c returns that pair (and the scale) in 'iwin', 'jwin', 'win_id' and
 c 'min_scale'. Any clustering that is possible among the diagram
 c topologies is considered (irrespective of it being a QCD or EW (or
 c anything else) cluster).
       implicit none
+      include 'run.inc'
       integer next,imap(next),iwin,jwin,id_ij,win_id,nbr,nconf
      $     ,i,j,iBWlist(2,0:nbr),cluster_type(*),particle_type(next)
      $     ,cl(0:2),word,nwords
       integer(kind=8) valid_words((nconf+63)/64),
      $     config_masks((nconf+63)/64,*)
-      double precision p(0:4,next),cluster_scale,min_scale,scale
-      logical is_bw,candidate_is_bw,allowed
+      double precision p(0:4,next),cluster_scale,min_scale,pair_scale
+      double precision hard_pt(next)
+      logical is_bw,candidate_is_bw,allowed,prefer,aligned,previous
       external cluster_scale
       nwords=(nconf+63)/64
       iwin=-1 ! set iwin to -1, so that we can track if a single valid
@@ -1012,10 +1106,33 @@ c anything else) cluster).
             cl(0)=cluster_type(id_ij)
             cl(1)=particle_type(i)
             cl(2)=particle_type(j)
-            scale=cluster_scale(iBWlist,nbr,j,id_ij,p(0,i),p(0,j),cl
+            pair_scale=cluster_scale(iBWlist,nbr,j,id_ij,p(0,i),p(0,j),cl
      $           ,candidate_is_bw)
-            if (scale.lt.min_scale) then
-               min_scale=scale
+            prefer=pair_scale.lt.min_scale
+c After a beam recoil the last two massless legs can have equal
+c beam distances by momentum conservation. Within roundoff take the
+c leg with the larger scalar sum of the original pT, so that the
+c history does not depend on the order of identical partons.
+            if (ickkw.eq.3.and.all(lpp.ne.0).and.next.eq.4
+     $           .and.iwin.ne.-1.and.j.le.2) then
+               if (jwin.le.2) then
+c A clustered massless leg can carry a small invariant mass. If the
+c last two massless legs balance in transverse momentum, rank them as
+c the massless Born momenta would be: first by the hemisphere of the
+c beam, as in cluster_scale, and then by the sum of the original pT.
+                  if (i.ne.iwin.and.p(4,i).eq.0d0.and.p(4,iwin).eq.0d0.and.
+     $                any(popcnt(imap(1:next)).gt.1).and.
+     $                sum((p(1:2,i)+p(1:2,iwin))**2).le.epsilon(1d0)*min_scale**2) then
+                     aligned=sign(1d0,p(3,i)).eq.sign(1d0,p(3,j))
+                     previous=sign(1d0,p(3,iwin)).eq.sign(1d0,p(3,jwin))
+                     prefer=merge(hard_pt(i).gt.hard_pt(iwin),aligned,aligned.eqv.previous)
+                  elseif (abs(min_scale-pair_scale).le.128d0*epsilon(1d0)*min_scale) then
+                     prefer=hard_pt(i).gt.hard_pt(iwin)
+                  endif
+               endif
+            endif
+            if (prefer) then
+               min_scale=pair_scale
                iwin=i
                jwin=j
                win_id=id_ij
@@ -2380,8 +2497,15 @@ c***************************************************************************
            endif
            p1a = dsqrt(pt1+p1(3)**2)
            p2a = dsqrt(pt2+p2(3)**2)
-           eta1 = 0.5d0*log((p1a+p1(3))/(p1a-p1(3)))
-           eta2 = 0.5d0*log((p2a+p2(3))/(p2a-p2(3)))
+c At very high rapidity |p| rounds to |pz|, and the logarithm is
+c not finite.
+           if (p1a.le.abs(p1(3)).or.p2a.le.abs(p2(3))) then
+              eta1 = asinh(p1(3)/dsqrt(pt1))
+              eta2 = asinh(p2(3)/dsqrt(pt2))
+           else
+              eta1 = 0.5d0*log((p1a+p1(3))/(p1a-p1(3)))
+              eta2 = 0.5d0*log((p2a+p2(3))/(p2a-p2(3)))
+           endif
            dj_clus = max(m1,m2)**2+min(pt1,pt2)*2d0*(cosh(eta1-eta2)-
      &          (p1(1)*p2(1)+p1(2)*p2(2))/dsqrt(pt1*pt2))/D**2
            if (dj_clus.lt.0d0 .or. dj_clus.ne.dj_clus)

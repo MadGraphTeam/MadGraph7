@@ -23,7 +23,10 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import hashlib
 import heapq
+import json
+import math
 import mmap
 import os
 import random
@@ -40,12 +43,13 @@ try:
 except ImportError:  # non-POSIX
     resource = None
 
+from array import array
 from collections import OrderedDict
 from contextlib import contextmanager
 from dataclasses import dataclass
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Iterable, Iterator, List, Optional, Sequence, Tuple, Union
+from typing import Dict, Iterable, Iterator, List, Optional, Sequence, Tuple, Union
 
 PATT_LHE_OPEN = re.compile(rb"<\s*LesHouchesEvents\b[^>]*>", re.I)
 PATT_LHE_CLOSE = re.compile(rb"</\s*LesHouchesEvents\s*>", re.I)
@@ -55,6 +59,7 @@ PATT_INIT_OPEN = re.compile(rb"<\s*init\b[^>]*>", re.I)
 PATT_INIT_CLOSE = re.compile(rb"</\s*init\s*>", re.I)
 PATT_EVENT_OPEN = re.compile(rb"<\s*event\b", re.I)
 PATT_EVENT_CLOSE = re.compile(rb"</\s*event\s*>", re.I)
+PATT_EVENT_WEIGHT = re.compile(rb"(\s*\d+\s+-?\d+\s+)(\S+)")
 PATT_XML_DECL = re.compile(rb"^\s*<\?xml[^>]*>\s*", re.I | re.S)
 PATT_CDATA_LINE = re.compile(rb"(?m)^\s*(<!\[CDATA\[|\]\]>)\s*(?:\r?\n)?")
 PATT_ISEED_LINE = re.compile(rb"(?m)^(?P<indent>\s*).*=\s*iseed\b.*(?:\r?\n)?")
@@ -1113,6 +1118,171 @@ def collect_events(
         print("Done.")
 
     return output_path
+
+# ============================
+# Events above the bound of the generator
+# ============================
+
+OVERWEIGHT_FILE = "overweight.dat"
+OVERWEIGHT_DONE = "overweight.done"
+
+@dataclass
+class OverweightSummary:
+    events: int = 0
+    above: int = 0
+    share: float = 0.       # part of the sum of |weight| that lies above the bounds
+    largest: float = 1.
+
+    def __str__(self) -> str:
+        if not self.above:
+            return f"No event above the bound of the generator among {self.events} (keep_overweight)."
+        return (
+            f"{self.above} of {self.events} events lie above the bound of the generator and keep their "
+            f"weight ({100 * self.share:.3g} % of the sum of |weight| restored, largest factor {self.largest:.4g})."
+        )
+
+def _fortran_e14_8(value: float) -> bytes:
+    """The weight format of the event files (e14.8: 0.12345678E+03, -.12345678E+03)."""
+    digits, exponent = f"{abs(value):.7e}".split("e")
+    power = int(exponent) + 1 if value else 0
+    if abs(power) > 99:
+        raise RuntimeError(f"Event weight {value} does not fit the format of the event file")
+    return f"{'-' if value < 0 else '0'}.{digits.replace('.', '')}E{power:+03d}".encode()
+
+def _read_overweights(path: Path) -> Tuple[array, array]:
+    """Stream and factor of each event of one job, as written by driver_mintMC."""
+    streams, factors = array("b"), array("d")
+    with open(path) as f:
+        for line in f:
+            if len(line) != 29:  # i0,1x,es26.17e3 and the line end
+                raise RuntimeError(f"{path}: incomplete line")
+            stream, factor = line.split()
+            streams.append(int(stream))
+            factors.append(float(factor))
+    if any(s not in (1, 2, 3) for s in set(streams)) or not all(1. <= c < math.inf for c in factors):
+        raise RuntimeError(f"{path}: invalid stream or factor")
+    return streams, factors
+
+def _digest(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+def _scale_event_file(path: Path, streams, factors, means: Dict[int, float]) -> Tuple[float, float]:
+    """Multiply the weight of each event by factor/mean of its stream. Returns
+    the sum of |weight| and the part of it above the bounds."""
+    done = path.with_name(OVERWEIGHT_DONE)
+    used = {str(stream): means[stream] for stream in sorted(set(streams))}
+    finished = False
+    if done.is_file():
+        # Written before the file was replaced. Any other content is that
+        # of a new generation, or of a run that was stopped in between.
+        try:
+            record = json.loads(done.read_text())
+            size, digest, mean = record["size"], record["sha256"], record["mean"]
+        except (ValueError, KeyError, TypeError) as error:
+            raise RuntimeError(f"{done} cannot be read. Generate the events again.") from error
+        finished = size == path.stat().st_size and digest == _digest(path)
+        if finished and mean != used:
+            raise RuntimeError(
+                f"The event weights in {path} were set with other jobs of the same channel. "
+                "Generate the events of all jobs again."
+            )
+    change = not finished and any(mean != 1. for mean in used.values())
+    total, excess = [], []
+    temporary = path.with_name(path.name + ".scaled")
+    with open(path, "rb") as f, open(temporary if change else os.devnull, "wb") as out:
+        mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+        try:
+            copied = count = 0
+            for ref in iter_lhe_events(path, 0):
+                if count == len(factors):
+                    raise RuntimeError(f"{path} has more events than {OVERWEIGHT_FILE}")
+                start = mm.find(b"\n", ref.start) + 1
+                line = mm[start:mm.find(b"\n", start)]
+                match = PATT_EVENT_WEIGHT.match(line)
+                if not match:
+                    raise RuntimeError(f"{path}: cannot read the weight of event {count + 1}")
+                weight, factor = float(match.group(2)), factors[count]
+                if change:
+                    weight *= factor / means[streams[count]]
+                    out.write(mm[copied:start + match.start(2)])
+                    out.write(_fortran_e14_8(weight))
+                    copied = start + match.end(2)
+                total.append(abs(weight))
+                if factor > 1.:
+                    excess.append(abs(weight) * (1. - 1. / factor))
+                count += 1
+            if count != len(factors):
+                raise RuntimeError(f"{path} has {count} events but {OVERWEIGHT_FILE} has {len(factors)}")
+            if change:
+                out.write(mm[copied:])
+                out.flush()
+                os.fsync(out.fileno())
+        finally:
+            mm.close()
+    if change:
+        record = {"size": temporary.stat().st_size, "sha256": _digest(temporary), "mean": used}
+        partial = path.with_name(OVERWEIGHT_DONE + ".new")
+        with open(partial, "w") as f:
+            f.write(json.dumps(record) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(partial, done)
+        os.replace(temporary, path)
+    return math.fsum(total), math.fsum(excess)
+
+def restore_overweights(event_files: Sequence[PathLike]) -> OverweightSummary:
+    """Give the events above the bound of the generator their true weight.
+
+    An event is accepted with probability min(1, f/b), where b is the bound of
+    its phase-space cell. With the factor c = max(1, f/b) the accepted events
+    follow f again, also where f exceeds the bound. The number of events of
+    a channel and the common weight already contain its cross section, so c is
+    divided by its mean. This keeps the sum of |weight|.
+
+    The separate virtual contribution has its own bound, and the choice
+    between it and the rest already follows their cross sections. The mean is
+    therefore taken for each stream of a channel, over all its split jobs.
+
+    The files are changed in place, before the scale and PDF weights are
+    computed from them. A second call leaves them as they are.
+    """
+    names = [Path(os.path.abspath(path)) for path in event_files]
+    paths = [name.resolve() for name in names]
+    if len(set(paths)) != len(paths):
+        raise RuntimeError("An event file is listed twice")
+    data, groups = [], {}
+    for name, path in zip(names, paths):
+        streams, factors = _read_overweights(path.with_name(OVERWEIGHT_FILE))
+        data.append((streams, factors))
+        # Split jobs of the channel GF2.0 run in GF2.0_1, GF2.0_2, ... These
+        # folders can be links to folders with other names.
+        channel = name.parent.with_name(re.sub(r"_\d+$", "", name.parent.name))
+        group = groups.setdefault(channel, {})
+        for stream in set(streams):
+            group.setdefault(stream, []).append(len(data) - 1)
+    summary = OverweightSummary()
+    total, excess = [], []
+    for channel, group in groups.items():
+        means = {}
+        for stream, members in group.items():
+            # fsum does not depend on the order of the jobs.
+            chosen = [c for i in members for s, c in zip(*data[i]) if s == stream]
+            means[stream] = math.fsum(chosen) / len(chosen)
+        for i in sorted({i for members in group.values() for i in members}):
+            sums = _scale_event_file(paths[i], *data[i], means)
+            total.append(sums[0])
+            excess.append(sums[1])
+    for streams, factors in data:
+        summary.events += len(factors)
+        summary.above += sum(c > 1. for c in factors)
+        summary.largest = max(summary.largest, max(factors, default=1.))
+    if math.fsum(total):
+        summary.share = math.fsum(excess) / math.fsum(total)
+    return summary
 
 # ============================
 # CLI

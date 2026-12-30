@@ -33,9 +33,14 @@ class TestMCHistoryWeights(unittest.TestCase):
                               'common/test_amplitudes/amp_split',
                 'pmass.inc': 'pmass=0d0\npmass(3)=test_mass',
                 'run.inc': 'integer ickkw,lpp(2)\n'
+                           'logical,parameter :: fxfx_delta=.false.\n'
+                           'real(8),parameter :: deltar_shared=0d0\n'
                            'double precision scale,q2fact(2),xbk(2)\n'
                            'double precision real_channels_x0\nparameter(real_channels_x0=0d0)\n'
+                           'integer,parameter :: deltar_mode=0,deltar_isr_control=0\n'
+                           'double precision,parameter :: deltar_qcut=1d0\n'
                            'common/test_run/scale,q2fact,xbk,ickkw,lpp',
+                'cuts.inc': 'double precision,parameter :: ptj=0d0',
                 'q_es.inc': 'double precision QES2\ncommon/test_qes/QES2',
                 'fks_info.inc': 'integer fks_i_d(1),fks_flavor_class_d(1),born_flavor_index_d(1)\n'
                                 'parameter(fks_i_d=[5],fks_flavor_class_d=[1],born_flavor_index_d=[1])',
@@ -58,7 +63,8 @@ class TestMCHistoryWeights(unittest.TestCase):
                 'integer :: QCD_squared_selected=-1,QED_squared_selected=-1\n'
                 'contains\ninteger function get_fks_isr_mapping(nlo_ps,shower) result(mapping)\n'
                 'logical nlo_ps\ncharacter(*) shower\nmapping=2\nend function\nend module\n'
-                'module mint_module\nlogical :: pass_cuts_check=.false.,fixed_order=.false.\nend module\n'
+                'module mint_module\ninteger,parameter :: ndimmax=5,max_fold=1\n'
+                'integer :: imode=1,ndim=5\nlogical :: pass_cuts_check=.false.,fixed_order=.false.\nend module\n'
                 'module mc_counterterms\n'
                 'double precision :: gfactsf,gfactcl,gfactazi\nend module\n')
             routines = ('compute_native_NLOPS_weights', 'prepare_native_NLOPS_weights', 'compute_real_emission',

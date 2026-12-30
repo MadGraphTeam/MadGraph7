@@ -15,7 +15,9 @@ TEMPLATE = ROOT / 'Template/NLO/SubProcesses'
 def production_fixture():
     """Compile the actual FKS choice/subtraction blocks with small input stubs."""
     source = (TEMPLATE / 'fks_singular.f').read_text()
-    choice = source.split('c The scalar fit is valid only for one virtual Born order normalized by', 1)[1]
+    # The blocks before this comment belong to the virtual inside S events.
+    source = source.split('c The scalar fit is valid only for one virtual Born order normalized by', 1)[1]
+    choice = source
     choice = choice[:choice.index('      if (first_virtual_evaluation) then\n         vs_vcomp=.false.')]
     choice = 'c The scalar fit is valid only for one virtual Born order normalized by'+choice
     ratio = re.search(r'^            virtual_over_born=0d0\n.*?(?=^            virt_wgt = 0d0)', source, re.M | re.S).group()

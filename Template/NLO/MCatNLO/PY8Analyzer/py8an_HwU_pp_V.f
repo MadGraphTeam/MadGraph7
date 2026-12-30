@@ -53,7 +53,7 @@ c
      $     ,wwwi(max_weight_shower)
 c
       do i=1,nnn
-         weights_info(i+1)=wwwi(i)
+         weights_info(i)=wwwi(i)
       enddo
       nwgt=nnn
 c Initialize histograms

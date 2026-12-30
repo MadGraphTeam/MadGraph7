@@ -17,6 +17,7 @@ c Decisions whose lifetime spans the folds of a single MINT draw.
          integer :: group=0,born_flow=0,fold_number=0
          double precision :: group_probability=0d0,flow_probability=0d0
          integer,allocatable :: partner(:)
+         double precision,allocatable :: s_uniform(:,:)
          logical :: rejected=.false.
       end type
       type, public :: native_flow_cursor

@@ -600,6 +600,9 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
             seed.write_text('r=43')
             command.run_card['nevents'] = 200
             command.bind_native_mint_checkpoint([job], verify=True)
+            # It changes the event weights only, not the bounds.
+            command.run_card['keep_overweight'] = True
+            command.bind_native_mint_checkpoint([job], verify=True)
             self.assertEqual(job['native_mc_checkpoint']['integration_seed'], 42)
             cut = command.run_card['ptj']
             command.run_card['ptj'] = cut + 1

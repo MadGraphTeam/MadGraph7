@@ -80,6 +80,11 @@ class TestNLOFOBornReuse(unittest.TestCase):
         if compiler is None:
             self.skipTest('gfortran is required for the Born lifecycle probe')
         source = (Path(MG5DIR)/'Template/NLO/SubProcesses/driver_mintFO.f').read_text()
+        helper = source[source.index('      subroutine fill_collinear_born()'):
+                        source.index('      end subroutine fill_collinear_born')]
+        helper += '      end subroutine fill_collinear_born\n'
+        self.assertEqual(source.count('call fill_collinear_born()'), 10)
+        self.assertEqual(source.count('call sborn_amp_frame(p_born_coll,'), 1)
         sites = list(re.finditer(r'(?im)^ *call sreal_deg_buffered\(', source))
         self.assertEqual(len(sites), 4)
         refresh = 'call refresh_born_cache()'
@@ -90,8 +95,6 @@ class TestNLOFOBornReuse(unittest.TestCase):
             # the actual collinear consumer call.
             start = source.rfind(refresh, 0, site.start())
             self.assertGreaterEqual(start, 0)
-            start = source.rfind(refresh, 0, start)
-            self.assertGreaterEqual(start, 0)
             start = source.rfind('\n', 0, start)+1
             end = source.index('call sreal_store_buffered(', site.end())
             end = source.index('\n', end)+1
@@ -99,8 +102,9 @@ class TestNLOFOBornReuse(unittest.TestCase):
                 end = source.index('\n', end)+1
             block = source[start:end]
             # A stale anchor must fail here, not compile an empty block.
-            self.assertEqual(block.count(refresh), 4, block)
-            self.assertEqual(block.count('call sborn_amp_frame('), 4, block)
+            self.assertEqual(block.count(refresh), 2, block)
+            self.assertEqual(block.count('call sborn_amp_frame('), 2, block)
+            self.assertEqual(block.count('call fill_collinear_born()'), 2, block)
             blocks.append(block)
         program = '''      module probe_state
       implicit none
@@ -164,6 +168,24 @@ c hook 2 changes the model only, leaving it to the next refresh.
       p_born_coll=3d0
       p1_cnt=1d0
       xi_i_fks_cnt=.2d0
+c A missing projection must neither train the provider on the sentinel
+c nor leave a previous event's collinear amplitudes in the buffers.
+      p_born_coll(0,1)=-99d0
+      coll_amp2=7d0
+      coll_jamp2=7d0
+      coll_amp_split=7d0
+      coll_amp_split_cnt=(7d0,3d0)
+      wgt_coll=7d0
+      coll_ans_cnt=(7d0,3d0)
+      coll_saveamp=(7d0,3d0)
+      call fill_collinear_born()
+      if(calls.ne.0.or.check_amps.or.calculatedBorn) stop 20
+      if(any(coll_amp2.ne.0d0).or.any(coll_jamp2.ne.0d0)) stop 21
+      if(any(coll_amp_split.ne.0d0).or.wgt_coll.ne.0d0) stop 22
+      if(any(coll_amp_split_cnt.ne.0d0)) stop 23
+      if(any(coll_ans_cnt.ne.0d0)) stop 24
+      if(any(coll_saveamp.ne.0d0)) stop 25
+      p_born_coll(0,1)=3d0
 '''
         for index, block in enumerate(blocks, 1):
             program += '      if (site.eq.%d) then\n'%index+block
@@ -172,6 +194,7 @@ c hook 2 changes the model only, leaving it to the next refresh.
       if (any(born_amp_split_cnt.ne.coll_amp_split_cnt)) stop 19
 '''
             program += '      endif\n'
+        program += '      contains\n' + helper
         program += '''      end
       subroutine refresh_born_cache()
 c Both branches of the real routine. With a coupling record

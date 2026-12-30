@@ -19,7 +19,8 @@ class TestIEEEScope(unittest.TestCase):
             # misses IEEE imports propagated through their .mod interfaces.
             mint_support(work)
             result = subprocess.run([
-                'gfortran', '-O', '-c', 'params.f90',
+                'gfortran', '-O', '-c', '-I', str(work),
+                str(TEMPLATE / 'FKSParams.f90'), 'params.f90',
                 str(TEMPLATE / 'virtual_surrogate.f90'),
                 *mint_runtime_modules(work),
                 str(TEMPLATE / 'mint_module.f90'),

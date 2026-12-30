@@ -1,6 +1,6 @@
       subroutine add_write_info(p_born,pp,ybst_til_tolab,iconfig,Hevents
      &     ,putonshell,ndim,x,jpart,npart,pb,shower_scale_a)
-      use fks_phase_space_data, only: p1_cnt
+      use fks_phase_space_data, only: p1_cnt,shower_mass_replay
 c Computes all the info needed to write out the events including the
 c intermediate resonances. It also boosts the events to the lab frame
       use fks_phase_space, only: fks_phase_space_point,generate_born_event,
@@ -301,7 +301,9 @@ c the cm energy is smaller than sum of masses - keep massless partons
            goto 888
          endif
          wgt=1d0
-c generate a phase-space point with the MC masses
+c generate a phase-space point with the MC masses, keeping the maps with
+c which finalize_event has just generated it with the MG masses
+         shower_mass_replay=.true.
          if(Hevents)then
             call generate_momenta(ndim,iconfig,wgt,x,p,p_lab,p_cms)
             call set_cms_stuff(mohdr)
@@ -322,6 +324,7 @@ c include initial state masses
             call put_on_MC_mshell_in(p1_cnt(0,1,0),xm1,xm2,mfail)
          endif
  888     continue
+         shower_mass_replay=.false.
 c restore the common block for the masses to the original MG masses
          call put_on_MG_mshell()
          if (mfail.eq.0) then 
@@ -590,9 +593,18 @@ c
 ! write the ptclusstring that knows about which partons should be
 ! considered in the MLM-like matching
 
-      if (ickkw.eq.3) then
+      if (fxfx_delta) then
+c A stable W+ or top pair, without intermediate resonances. The order
+c of the partons in the event file must be that of the matrix element,
+c to which the matching labels refer.
+         if (nincoming.ne.2.or.nres.ne.0.or.nexpart.gt.6)
+     $        error stop 'fxfx_delta: unsupported resonance or multiplicity'
+         do i=1,nexpart
+            if (ito(i).ne.i) error stop 'fxfx_delta: reordered event'
+         enddo
+         ptclusstring=' '
+      elseif (ickkw.eq.3) then
          if (ndelS.ne.1 .or. ndelH.ne.1) then
-            ! TODO : IMPLEMENT FXFX-DELTA.
             write (*,*) 'FxFx only implemented for non-Delta matching.'
             stop 1
          endif

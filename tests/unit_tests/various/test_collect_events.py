@@ -17,14 +17,20 @@
 from __future__ import absolute_import
 import collections
 import gzip
+import json
+import math
 import os
+import random
 import resource
 import shutil
+import subprocess
 import tempfile
 import threading
 import time
 import traceback
 import unittest
+from pathlib import Path
+from unittest import mock
 
 import madgraph.various.collect_events as collect_events
 
@@ -339,3 +345,225 @@ class TestFDReaderSelection(unittest.TestCase):
         self.assertGreaterEqual(fan_in, collect_events.FD_MERGE_MIN_FAN_IN)
         self.assertGreaterEqual(capacity, 1)
 
+
+class TestRestoreOverweights(unittest.TestCase):
+    """keep_overweight: events above the bound of the generator get their true
+    weight, and the sum of |weight| of each stream of a channel stays the same."""
+
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory(prefix='overweight_test_')
+        self.addCleanup(self.tmpdir.cleanup)
+        self.root = Path(self.tmpdir.name)
+
+    def job(self, name, events):
+        """The directory of one job. events: (stream, factor, weight)."""
+        path = self.root / name
+        path.mkdir(parents=True)
+        lhe = path / 'events.lhe'
+        lhe.write_text(
+            '<LesHouchesEvents version="3.0">\n<header>\n</header>\n<init>\n 2212 2212 6.5e3 6.5e3\n</init>\n'
+            + ''.join('  <event>\n  5     66 %s 0.91187600E+02 0.75467711E-02 0.11800000E+00\n'
+                      '       21 -1    0    0  501  502  0.12345678901234567E+02 body %d\n'
+                      '#aMCatNLO 1  5  3 0.12345678E+03\n  </event>\n'
+                      % (collect_events._fortran_e14_8(weight).decode(), i)
+                      for i, (_, _, weight) in enumerate(events))
+            + '</LesHouchesEvents>\n')
+        (path / 'overweight.dat').write_text(''.join('%d %26.17E\n' % event[:2] for event in events))
+        return lhe
+
+    @staticmethod
+    def weights(path):
+        return [float(event.split('\n')[1].split()[2]) for event in path.read_text().split('<event>')[1:]]
+
+    def sample(self):
+        """Two split jobs of one channel with two streams, and another channel."""
+        jobs = {'P0_gg_ttx/GF1_1': [(2, 1., 2.), (2, 3., -2.), (1, 1., 2.)],
+                'P0_gg_ttx/GF1_2': [(1, 2., 2.), (2, 1., 2.), (2, 1., -2.), (2, 1.5, 2.)],
+                'P0_gg_ttx/GF2': [(3, 1., -2.), (3, 1.25, 2.)],
+                'P0_uux_ttx/GF1_1': [(2, 1., 2.), (2, 1., 2.)]}
+        return jobs, {name: self.job(name, events) for name, events in jobs.items()}
+
+    def test_factors_are_divided_by_the_mean_of_their_stream(self):
+        jobs, files = self.sample()
+        before = {name: path.read_text() for name, path in files.items()}
+        summary = collect_events.restore_overweights(list(files.values()))
+        rest, virtual, born = 5 / 7.5, 2 / 3., 2 / 2.25
+        expected = {'P0_gg_ttx/GF1_1': [2 * rest, -6 * rest, 2 * virtual],
+                    'P0_gg_ttx/GF1_2': [4 * virtual, 2 * rest, -2 * rest, 3 * rest],
+                    'P0_gg_ttx/GF2': [-2 * born, 2.5 * born],
+                    'P0_uux_ttx/GF1_1': [2., 2.]}
+        for name, path in files.items():
+            for got, value in zip(self.weights(path), expected[name], strict=True):
+                self.assertAlmostEqual(got, value, delta=1e-7 * abs(value))
+            # Only the weight changes.
+            old = [line.split() for line in before[name].splitlines()]
+            new = [line.split() for line in path.read_text().splitlines()]
+            changed = [(a, b) for a, b in zip(old, new, strict=True) if a != b]
+            self.assertTrue(all(a[:2] + a[3:] == b[:2] + b[3:] for a, b in changed))
+            self.assertEqual(len(path.read_text()), len(before[name]))
+        # Without an event above the bound the file stays the same file.
+        self.assertEqual(files['P0_uux_ttx/GF1_1'].read_text(), before['P0_uux_ttx/GF1_1'])
+        self.assertFalse((self.root / 'P0_uux_ttx/GF1_1/overweight.done').exists())
+        self.assertEqual((summary.events, summary.above, summary.largest), (11, 4, 3.))
+        restored = rest * (4. + 1.) + virtual * 2. + born * .5
+        self.assertAlmostEqual(summary.share, restored / 22.)
+        self.assertIn('4 of 11 events lie above the bound', str(summary))
+
+    def test_sum_of_the_weights_and_the_restored_shares(self):
+        """A generator that cuts the highest part of the density at its bound."""
+        rng = random.Random(7)
+        events = []
+        while len(events) < 20000:
+            x = rng.random()
+            f = 3. if x > .9 else .5
+            if rng.random() < f:
+                events.append((2, max(1., f), math.copysign(2.5, x - .3)))
+        half = [self.job('P0/GF1_%d' % (i + 1), events[i::2]) for i in range(2)]
+        collect_events.restore_overweights(half)
+        weights = self.weights(half[0]) + self.weights(half[1])
+        self.assertAlmostEqual(sum(map(abs, weights)) / (2.5 * len(events)), 1., delta=1e-7)
+        # .3 of .75 of the integrand lies above x = .9, but .1 of .55 of the events.
+        above = sum(w for w in weights if w > 2.5) / sum(map(abs, weights))
+        self.assertAlmostEqual(above, .4, delta=.015)
+
+    def test_a_second_call_changes_nothing(self):
+        _, files = self.sample()
+        first = collect_events.restore_overweights(list(files.values()))
+        text = {name: path.read_bytes() for name, path in files.items()}
+        second = collect_events.restore_overweights(list(files.values())[::-1])
+        self.assertEqual({name: path.read_bytes() for name, path in files.items()}, text)
+        self.assertEqual((second.events, second.above, second.largest), (first.events, first.above, first.largest))
+        self.assertAlmostEqual(second.share, first.share, delta=1e-7)
+
+    def test_an_interrupted_call_can_be_repeated(self):
+        jobs, files = self.sample()
+        real, reference = os.replace, self.root / 'reference'
+        shutil.copytree(self.root / 'P0_gg_ttx', reference / 'P0_gg_ttx')
+        paths = [path for name, path in files.items() if 'gg' in name]
+        collect_events.restore_overweights([reference / path.relative_to(self.root) for path in paths])
+        # Each of the 2 replacements of the 3 files can be the last one.
+        for stop in range(6):
+            calls = []
+
+            def replace(source, target):
+                calls.append(target)
+                if len(calls) > stop:
+                    raise KeyboardInterrupt
+                real(source, target)
+
+            for name in jobs:
+                shutil.rmtree(self.root / name)
+            jobs, files = self.sample()
+            with mock.patch.object(collect_events.os, 'replace', replace):
+                self.assertRaises(KeyboardInterrupt, collect_events.restore_overweights, paths)
+            collect_events.restore_overweights(paths)
+            for path in paths:
+                self.assertEqual(path.read_bytes(), (reference / path.relative_to(self.root)).read_bytes())
+
+    def test_new_events_are_not_taken_for_finished_ones(self):
+        path = self.job('P0/GF1', [(2, 1., 2.), (2, 3., 2.)])
+        fresh = path.read_bytes()
+        collect_events.restore_overweights([path])
+        scaled = path.read_bytes()
+        self.assertNotEqual(fresh, scaled)
+        path.write_bytes(fresh)
+        collect_events.restore_overweights([path])
+        self.assertEqual(path.read_bytes(), scaled)
+
+    def test_an_unreadable_note_is_refused(self):
+        path = self.job('P0/GF1', [(2, 1., 2.), (2, 3., 2.)])
+        before = path.read_bytes()
+        for note in ('', '{"size": 1', '[]', '{"size": 1}'):
+            path.with_name('overweight.done').write_text(note)
+            with self.assertRaisesRegex(RuntimeError, 'Generate the events again'):
+                collect_events.restore_overweights([path])
+            self.assertEqual(path.read_bytes(), before)
+
+    @unittest.skipUnless(os.path.isdir('/proc/self/fd'), 'requires the names of open files')
+    def test_the_note_is_on_disk_before_a_file_is_replaced(self):
+        path = self.job('P0/GF1', [(2, 1., 2.), (2, 3., 2.)])
+        real, steps = (os.fsync, os.replace), []
+
+        def fsync(handle):
+            steps.append(('fsync', Path(os.readlink('/proc/self/fd/%d' % handle)).name))
+            real[0](handle)
+
+        def replace(source, target):
+            steps.append(('replace', Path(target).name))
+            real[1](source, target)
+
+        with mock.patch.object(collect_events.os, 'fsync', fsync), mock.patch.object(collect_events.os, 'replace', replace):
+            collect_events.restore_overweights([path])
+        self.assertEqual(steps, [('fsync', 'events.lhe.scaled'), ('fsync', 'overweight.done.new'),
+                                 ('replace', 'overweight.done'), ('replace', 'events.lhe')])
+
+    def test_job_folders_can_be_links(self):
+        """The channel is the name of the folder and not that of its target."""
+        events = {'store/job_1': [(2, 1., 2.), (2, 3., 2.)], 'store/job_2': [(2, 1., 2.), (2, 1., 2.)],
+                  'store/other': [(2, 1., 2.), (2, 1., 2.)]}
+        files = {name: self.job(name, rows) for name, rows in events.items()}
+        channels = self.root / 'P0'
+        channels.mkdir()
+        for name, target in (('GF7.0_1', 'job_1'), ('GF7.0_2', 'other'), ('GF8.0', 'job_2')):
+            (channels / name).symlink_to(self.root / 'store' / target)
+        collect_events.restore_overweights([channels / name / 'events.lhe' for name in ('GF7.0_1', 'GF7.0_2', 'GF8.0')])
+        for name, expected in (('store/job_1', [4 / 3., 4.]), ('store/other', [4 / 3.] * 2), ('store/job_2', [2.] * 2)):
+            for got, value in zip(self.weights(files[name]), expected, strict=True):
+                self.assertAlmostEqual(got, value, delta=1e-7 * value)
+
+    def test_a_channel_cannot_change_its_jobs_afterwards(self):
+        _, files = self.sample()
+        files = list(files.values())
+        collect_events.restore_overweights(files[:2])
+        with self.assertRaisesRegex(RuntimeError, 'other jobs of the same channel'):
+            collect_events.restore_overweights(files[:1])
+
+    def test_planted_errors_are_refused(self):
+        def change(edit):
+            def apply(path):
+                path.write_text(edit(path.read_text()))
+            return apply
+
+        def lines(edit):
+            return change(lambda text: ''.join(edit(text.splitlines(True))))
+
+        factors, events = 'overweight.dat', 'events.lhe'
+        cases = [
+            (factors, lines(lambda x: x[:-1]), 'more events than'),
+            (factors, lines(lambda x: x + x[-1:]), 'has 4 events but overweight.dat has 5'),
+            (factors, change(lambda x: x.replace('3.0', '0.9')), 'invalid stream or factor'),
+            (factors, change(lambda x: x.replace('3.00000000000000000E+00', '%23s' % 'Infinity')), 'invalid stream or factor'),
+            (factors, change(lambda x: x.replace('3.00000000000000000E+00', '%23s' % 'NaN')), 'invalid stream or factor'),
+            (factors, change(lambda x: '4' + x[1:]), 'invalid stream or factor'),
+            (factors, change(lambda x: x[:-20]), 'incomplete line'),
+            (events, change(lambda x: x.replace('  5     66 ', '  5 ', 1)), 'cannot read the weight'),
+            (events, lines(lambda x: x[:-2]), 'without a closing'),
+        ]
+        sample = [(2, 1., 2.), (2, 3., -2.), (1, 1., 2.), (2, 1., 2.)]
+        for i, (name, damage, message) in enumerate(cases):
+            with self.subTest(case=i):
+                path = self.job('P0/GF%d' % (i + 1), sample)
+                damage(path.with_name(name))
+                before = path.read_bytes()
+                with self.assertRaisesRegex((RuntimeError, ValueError), message):
+                    collect_events.restore_overweights([path])
+                self.assertEqual(path.read_bytes(), before)
+                self.assertFalse(path.with_name('overweight.done').exists())
+        path = self.job('P0/GF20', sample)
+        self.assertRaisesRegex(RuntimeError, 'listed twice', collect_events.restore_overweights, [path, path])
+        path.with_name(factors).unlink()
+        self.assertRaises(FileNotFoundError, collect_events.restore_overweights, [path])
+
+    @unittest.skipUnless(shutil.which('gfortran'), 'requires gfortran')
+    def test_weights_have_the_format_of_the_event_file(self):
+        rng = random.Random(3)
+        values = [rng.choice([-1, 1]) * rng.uniform(1, 10) * 10.**rng.randint(-60, 60) for _ in range(500)]
+        values += [0., 1., -1., .1, 9.99999994e2, 9.99999996e2, 1.23456785e-1, -99999999.5]
+        (self.root / 'values').write_text(''.join('%r\n' % value for value in values))
+        (self.root / 'write.f').write_text(
+            '      double precision x\n      open(9,file="values")\n 1    read(9,*,end=2) x\n'
+            '      write(*,"(1x,e14.8)") x\n      goto 1\n 2    end\n')
+        subprocess.run(['gfortran', 'write.f', '-o', 'write'], cwd=self.root, check=True)
+        written = subprocess.run(['./write'], cwd=self.root, check=True, stdout=subprocess.PIPE).stdout.split()
+        self.assertEqual([collect_events._fortran_e14_8(value) for value in values], written)
+        self.assertRaises(RuntimeError, collect_events._fortran_e14_8, 1e150)

@@ -46,7 +46,8 @@ def production_fixture():
 
 
 CONTEXT = '''module mint_module
-integer :: ichan=1,VirtTrickSurrogate=0,born_spread_phase=0
+integer :: ichan=1,VirtTrickSurrogate=0,born_spread_phase=0,imode=0
+logical :: MCVirtualInS=.false.,nlo_ps=.false.
 logical :: use_poly_virtual=.false.
 real(8) :: polyfit(0:1)=0d0,average_virtual(0:1,1)=1d0,virtual_fraction(1)=1d0
 end module

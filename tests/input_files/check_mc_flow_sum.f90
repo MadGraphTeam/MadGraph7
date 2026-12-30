@@ -1,5 +1,10 @@
 ! Controlled native histories around the production flow dispatcher.
 ! The oracle keeps the correlation of each flow's P, MC kernel and G term.
+module mint_module
+  implicit none
+  integer :: imode=1  ! Use the integration branch of the native flow dispatcher.
+end module
+
 module fks_phase_space_data
   implicit none
   real(8) :: p_born(0:3,4),p1_cnt(0:3,5,-2:2)

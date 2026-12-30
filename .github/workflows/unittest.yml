@@ -852,7 +852,7 @@ jobs:
         run: |
             cd $GITHUB_WORKSPACE
             gfortran --version
-            ./tests/test_manager.py TestRealChannelExport TestBornGscale test_amcatnlo_real_channels test_real_channels_weights test_real_channels_phase_space test_born_spreading test_fks_explicit_sum test_mc_flow_sum test_born_flow_rejection test_tau_cut_cache test_mint_channels test_mint_uncertainty test_folding_virtual test_virtual_surrogate test_virtual_surrogate_mixed test_nlo_call_arguments test_real_channels_auto -t0
+            ./tests/test_manager.py TestRealChannelExport TestBornGscale test_amcatnlo_real_channels test_real_channels_weights test_real_channels_phase_space test_born_spreading test_fks_explicit_sum test_mc_flow_sum test_born_flow_rejection test_tau_cut_cache test_mint_channels test_mint_uncertainty test_folding_virtual test_virtual_surrogate test_virtual_surrogate_mixed test_nlo_call_arguments test_real_channels_auto test_fo_booking test_fo_scale_summary test_mint_strata test_shower_mass_replay test_fxfx_fixed_order test_fxfx_delta test_fxfx_top test_hard_sum test_deltar_first test_compile_drivers -t0
       - name: Cancel the other CI runs of this commit (fail fast)
         if: ${{ failure() && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'run-ci') }}
         env:
@@ -915,7 +915,7 @@ jobs:
       - uses: ./.github/actions/restore-pip-cache
       - name: Check shared Born providers and native subtraction
         run: |
-          ./tests/test_manager.py test_born_support test_born_amplitude_cache test_compact_model_state test_model_state_layout test_real_helicity_filter test_native_frame_masks TestPythia8FxFxPlugin test_amcatnlo_shower_preflight test_mcatnlo_delta_scales test_herwig7_scales test_soft_col_limits test_momentum_maps test_mc_dead_zones test_mc_kernels test_mc_event_colours test_event_alphas test_mc_history_weights test_rwgt_momenta_labels test_pdf_luminosity_cache test_cluster test_pythia8 test_pythia8_matching test_qed_mc_kernels test_pythia8_qed_dipoles test_qed_shower_scales test_pythia8_qed_support -t0
+          ./tests/test_manager.py test_born_support test_born_amplitude_cache test_compact_model_state test_model_state_layout test_real_helicity_filter test_native_frame_masks TestPythia8FxFxPlugin test_amcatnlo_shower_preflight test_mcatnlo_delta_scales test_herwig7_scales test_soft_col_limits test_momentum_maps test_mc_dead_zones test_mc_kernels test_mc_event_colours test_event_alphas test_mc_history_weights test_rwgt_momenta_labels test_pdf_luminosity_cache test_cluster test_pythia8 test_pythia8_matching test_qed_mc_kernels test_pythia8_qed_dipoles test_qed_shower_scales test_pythia8_qed_support test_deltar_card test_keep_overweight TestFxFxDeltaContract -t0
 
       # Leave /tmp empty for the next job on this self-hosted machine.
       - if: always()
@@ -987,12 +987,10 @@ jobs:
     # mg7 launcher, which builds it) run in unittest_mg7_launch of
     # acceptancetest_mg7.yml.
     # Not here: test_mcatnlo_pythia8_driver (live Pythia8 runs, opt-in through
-    # MG7_TEST_PYTHIA8), TestSudGen (needs $PYTHIA8) and
+    # MG7_TEST_PYTHIA8), TestSudGen (needs $PYTHIA8), TestFxFxDeltaVeto (needs
+    # $PYTHIA8 with version 8.318 or later) and
     # TEST_import_python_lhapdf.test_import_without_ld_library_path (needs the
     # HEPTools lhapdf6_py3 under the MG root): they would skip, which fails the step.
-    # Also not here: test_fxfx_fixed_order. Its fixture
-    # (tests/input_files/check_fxfx_fixed_order.f90) models sigint before the
-    # buffered rework of driver_mintFO.f in #512 and has to be ported to it.
     # Each step runs even when an earlier one failed.
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || fromJSON('["self-hosted", "alma10"]') }}
     if: ${{ (github.event_name != 'pull_request' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.fork == true)) || (github.event_name == 'pull_request') }}

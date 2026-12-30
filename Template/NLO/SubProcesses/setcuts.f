@@ -254,7 +254,7 @@ c inputs; running couplings and sampled momenta do not enter these bounds.
       end type TauCutEntry
       type(TauCutEntry),save::cache(cache_size)
       integer key_i(7),slot,lookup,mode_index,recent_config
-      double precision key_r(7)
+      double precision key_r(7),tau_ptj
       logical key_l(3)
       integer,save::recent_slot(fks_configs,2,recent_configs)=0
       integer(8),save::clock=0
@@ -273,7 +273,14 @@ c Scalar stores avoid compiler-allocated array-constructor temporaries.
       key_i(5)=ichan
       key_i(6)=granny_i
       key_i(7)=granny_j
+c With FxFx merging the cut is applied in passcuts to the clustering
+c scales, and not to all light partons. ptj is then no lower bound on
+c the transverse momentum of each outgoing parton.
+c It is still used for the sampling of tau, see taumin_s below.
+      tau_ptj=ptj
+      if (ickkw.eq.3) tau_ptj=0d0
       key_r(1)=ptj
+      if (ickkw.eq.3) key_r(1)=-ptj
       key_r(2)=ptgmin
       key_r(3)=ptl
       key_r(4)=mll
@@ -386,13 +393,13 @@ C Skip i_fks
 c Add the minimal jet pTs to tau
                if(IS_A_J(i)) then
                   if  (j_fks.gt.nincoming .and. j_fks.lt.nexternal) then
-                     taumin(iFKS,ichan)=taumin(iFKS,ichan)+dsqrt(ptj**2 +emass(i)**2)
-                     taumin_s(iFKS,ichan)=taumin_s(iFKS,ichan)+dsqrt(ptj**2 +emass(i)**2)
-                     taumin_j(iFKS,ichan)=taumin_j(iFKS,ichan)+dsqrt(ptj**2 +emass(i)**2)
+                     taumin(iFKS,ichan)=taumin(iFKS,ichan)+dsqrt(tau_ptj**2 +emass(i)**2)
+                     taumin_s(iFKS,ichan)=taumin_s(iFKS,ichan)+dsqrt(tau_ptj**2 +emass(i)**2)
+                     taumin_j(iFKS,ichan)=taumin_j(iFKS,ichan)+dsqrt(tau_ptj**2 +emass(i)**2)
                   elseif (j_fks.ge.1 .and. j_fks.le.nincoming) then
                      taumin(iFKS,ichan)=taumin(iFKS,ichan)+emass(i)
-                     taumin_s(iFKS,ichan)=taumin_s(iFKS,ichan)+dsqrt(ptj**2 +emass(i)**2)
-                     taumin_j(iFKS,ichan)=taumin_j(iFKS,ichan)+dsqrt(ptj**2 +emass(i)**2)
+                     taumin_s(iFKS,ichan)=taumin_s(iFKS,ichan)+dsqrt(tau_ptj**2 +emass(i)**2)
+                     taumin_j(iFKS,ichan)=taumin_j(iFKS,ichan)+dsqrt(tau_ptj**2 +emass(i)**2)
                   elseif (j_fks.eq.nexternal) then
                      write (*,*)
      &                    'ERROR, j_fks cannot be the final parton'
@@ -403,7 +410,7 @@ c Add the minimal jet pTs to tau
      &                    ,j_fks
                      stop
                   endif
-                  xm(i)=emass(i)+ptj
+                  xm(i)=emass(i)+tau_ptj
 c Add the minimal photon pTs to tau
                elseif(IS_A_PH(i))then
                   if (abs(emass(i)).gt.vtiny) then
@@ -713,6 +720,10 @@ c If the lower bound found here is smaller than the hard bound,
 c simply set the soft bound equal to the hard bound.
             taumin_s(iFKS,ichan)=
      &           max(taumin_j(iFKS,ichan),taumin_s(iFKS,ichan))
+c The map in tau needs a positive soft bound, also if all particles are
+c massless. It removes no phase space.
+            if (ickkw.eq.3.and..not.native_mapping) taumin_s(iFKS,ichan)=
+     &           max(taumin_s(iFKS,ichan),2d0*ptj)
 c
 c For the bound, we have to square and divide by stot.
             tau_lower_bound_resonance=taumin_s(iFKS,ichan)**2/stot

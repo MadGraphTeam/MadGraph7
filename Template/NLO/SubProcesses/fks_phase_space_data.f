@@ -36,6 +36,12 @@ c their existing owners. This module still describes one active point.
       public tau_Born_lower_bound,tau_lower_bound_resonance,tau_lower_bound
       public resonance_momentum,resonance_mass2,resonance_recoil,resonance_members
       public initial_recoil_leg
+      public shower_mass_replay
+
+c True only while add_write_info repeats an accepted point with the
+c shower masses in /to_mass/. The s-channel maps must then be the ones
+c that generated the point with the masses of the matrix element.
+      logical :: shower_mass_replay=.false.
 
 c Former /pborn/ fields.
       double precision :: p_born(0:3,nexternal-1)=0d0

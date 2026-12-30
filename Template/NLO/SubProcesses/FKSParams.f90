@@ -19,7 +19,19 @@ module FKSParams
   ! Native virtual surrogate: 0 = grid/polynomial, 1 = colour dipoles,
   ! 2 = colour dipoles and logarithms of all Born pairs (default).
   integer :: VirtTrickSurrogate=2
+  logical :: MCVirtualInS=.false.
+  logical :: MCSumVirtualHelicities=.false.
+  double precision :: MCVirtualEnvelopeFactor=1d0
+  double precision :: MCOrdinaryEnvelopeFactor=1d0
   logical :: MCExplicitKLSum=.false.
+  ! MCExplicitKLSum with deltar_mode=3 (see FKS_params.dat): the shared
+  ! hard remainder (hard_law=1, set by set_hard_law), the survival factor
+  ! used as reference and the shower start of these events.
+  integer :: hard_law=0,hard_law_survival=0,hard_law_start=0
+  logical :: MCGroupHistoryRows=.false.
+  logical :: MCSumHistoryFlows=.false.
+  integer :: MCHistoryScaleFolds=1
+  integer :: MCSFoldCopies=1
   logical :: MCSubtractionAtFixedFlow=.true.
   logical :: FKSExplicitSum=.true.
   logical :: FxFxPythia8FiniteTerms=.false.
@@ -31,6 +43,7 @@ module FKSParams
 contains
 
   subroutine FKSParamReader(filename, printParam, force)
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     ! Reads the file 'filename' and sets the parameters found in that file.
     implicit none
     logical, save :: HasReadOnce=.False.,paramPrinted=.false.
@@ -107,8 +120,36 @@ contains
                 write(*,*) 'Pythia8MMaxGamma must be between 0.001 and 5000 GeV.'
                 stop 1
              endif
+          else if (buff .eq. '#MCVirtualEnvelopeFactor') then
+             read(68,*,end=999) MCVirtualEnvelopeFactor
+             if (.not.ieee_is_finite(MCVirtualEnvelopeFactor).or.MCVirtualEnvelopeFactor<1d0) &
+                  error stop 'MCVirtualEnvelopeFactor must be finite and at least one'
+          else if (buff .eq. '#MCOrdinaryEnvelopeFactor') then
+             read(68,*,end=999) MCOrdinaryEnvelopeFactor
+             if (.not.ieee_is_finite(MCOrdinaryEnvelopeFactor).or.MCOrdinaryEnvelopeFactor<1d0) &
+                  error stop 'MCOrdinaryEnvelopeFactor must be finite and at least one'
+          else if (buff .eq. '#MCVirtualInS') then
+             read(68,*,end=999) MCVirtualInS
+          else if (buff .eq. '#MCSumVirtualHelicities') then
+             read(68,*,end=999) MCSumVirtualHelicities
           else if (buff .eq. '#MCExplicitKLSum') then
              read(68,*,end=999) MCExplicitKLSum
+          else if (buff .eq. '#hard_law_survival') then
+             read(68,*,end=999) hard_law_survival
+             if (hard_law_survival<0.or.hard_law_survival>2) error stop 'hard_law_survival must be 0, 1 or 2'
+          else if (buff .eq. '#hard_law_start') then
+             read(68,*,end=999) hard_law_start
+             if (hard_law_start<0.or.hard_law_start>2) error stop 'hard_law_start must be 0, 1 or 2'
+          else if (buff .eq. '#MCGroupHistoryRows') then
+             read(68,*,end=999) MCGroupHistoryRows
+          else if (buff .eq. '#MCSumHistoryFlows') then
+             read(68,*,end=999) MCSumHistoryFlows
+          else if (buff .eq. '#MCHistoryScaleFolds') then
+             read(68,*,end=999) MCHistoryScaleFolds
+             if (MCHistoryScaleFolds.lt.1) error stop 'MCHistoryScaleFolds must be positive'
+          else if (buff .eq. '#MCSFoldCopies') then
+             read(68,*,end=999) MCSFoldCopies
+             if (.not.any(MCSFoldCopies==[1,2,4])) error stop 'MCSFoldCopies must be 1, 2 or 4'
           else if (buff .eq. '#MCSubtractionAtFixedFlow') then
              read(68,*,end=999) MCSubtractionAtFixedFlow
           else if (buff .eq. '#FxFxPythia8FiniteTerms') then
@@ -253,7 +294,16 @@ contains
        write(*,*) ' > FKSFinalRecoil            = ',FKSFinalRecoil
        write(*,*) ' > FKSISRMapping             = ',FKSISRMapping
        write(*,*) ' > Pythia8MMaxGamma           = ',Pythia8MMaxGamma
+       write(*,*) ' > MCVirtualEnvelopeFactor   = ',MCVirtualEnvelopeFactor
+       write(*,*) ' > MCOrdinaryEnvelopeFactor  = ',MCOrdinaryEnvelopeFactor
+       write(*,*) ' > MCVirtualInS              = ',MCVirtualInS
+       write(*,*) ' > MCSumVirtualHelicities    = ',MCSumVirtualHelicities
        write(*,*) ' > MCExplicitKLSum           = ',MCExplicitKLSum
+       write(*,*) ' > hard_law_survival, start  = ',hard_law_survival,hard_law_start
+       write(*,*) ' > MCGroupHistoryRows        = ',MCGroupHistoryRows
+       write(*,*) ' > MCSumHistoryFlows         = ',MCSumHistoryFlows
+       write(*,*) ' > MCHistoryScaleFolds       = ',MCHistoryScaleFolds
+       write(*,*) ' > MCSFoldCopies             = ',MCSFoldCopies
        write(*,*) ' > MCSubtractionAtFixedFlow  = ',MCSubtractionAtFixedFlow
        write(*,*) ' > FKSExplicitSum            = ',FKSExplicitSum
        write(*,*) ' > FxFxPythia8FiniteTerms     = ',FxFxPythia8FiniteTerms
@@ -284,7 +334,18 @@ contains
     FKSFinalRecoil=0
     FKSISRMapping=0
     Pythia8MMaxGamma=10d0
+    MCVirtualEnvelopeFactor=1d0
+    MCOrdinaryEnvelopeFactor=1d0
+    MCVirtualInS=.false.
+    MCSumVirtualHelicities=.false.
     MCExplicitKLSum=.false.
+    hard_law=0
+    hard_law_survival=0
+    hard_law_start=0
+    MCGroupHistoryRows=.false.
+    MCSumHistoryFlows=.false.
+    MCHistoryScaleFolds=1
+    MCSFoldCopies=1
     MCSubtractionAtFixedFlow=.true.
     FKSExplicitSum=.true.
     FxFxPythia8FiniteTerms=.false.
@@ -305,6 +366,13 @@ contains
     enddo
   end subroutine DefaultFKSParam
 
+
+  subroutine set_hard_law(mode3)
+    ! With deltar_mode=3, MCExplicitKLSum shares only the hard remainder
+    ! among the histories.
+    logical,intent(in) :: mode3
+    hard_law=merge(1,0,mode3.and.MCExplicitKLSum)
+  end subroutine set_hard_law
 
   subroutine configure_fxfx_sudakov(ickkw,nlo_ps,shower,printParam)
     ! The run context is separate from the card so a later card read cannot

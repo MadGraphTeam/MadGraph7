@@ -1966,6 +1966,7 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
     def run(self, mode, options):
         """runs aMC@NLO. Returns the name of the event file created"""
         logger.info('Starting run')
+        self.overweight_message = ''
 
         if not 'only_generation' in list(options.keys()):
             options['only_generation'] = False
@@ -2057,7 +2058,15 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                 logger.info('Generating events without running the shower.')
             elif options['only_generation']:
                 logger.info('Generating events starting from existing results')
-            
+
+            if self.run_card['keep_overweight'] and \
+                    self.run_card['event_norm'].lower() in ['sum', 'unity']:
+                logger.warning('keep_overweight with event_norm = %s: the event weights do not '
+                               'average to the cross section, although the event file has '
+                               'IDWTUP = -4. Use event_norm = average for programs that take '
+                               'the cross section from the mean weight.'
+                               % self.run_card['event_norm'])
+
             jobs_to_run,jobs_to_collect,integration_step = self.create_jobs_to_run(options,p_dirs, \
                                             req_acc,mode_dict[mode],1,mode,fixed_order=False)
             # Make sure to update all the jobs to be ready for the event generation step
@@ -2136,6 +2145,82 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
         """Use a single value for all settings that disable real channels."""
         return value if 0.0 < value < 1.0 else -1.0
 
+    def check_deltar_mode(self, mode):
+        """Refuse deltar_mode > 0 and fxfx_delta for anything but NLO+PS
+        event generation of a process with QCD corrections only, and without
+        the main settings of FKS_params.dat that the Fortran code requires.
+        It checks the others itself."""
+        if not (self.run_card.get('deltar_mode', 0) or
+                self.run_card.get('fxfx_delta', False)):
+            return
+        proc_charac = getattr(self, 'proc_characteristics', None)
+        try:
+            self.run_card.check_deltar_run(mode, proc_charac)
+        except banner_mod.InvalidRunCard as error:
+            raise self.InvalidCmd(str(error))
+        merged = self.run_card['fxfx_delta']
+        path = pjoin(self.me_dir, 'Cards', 'FKS_params.dat')
+        needed = {'MCVirtualInS': '.false.', 'FKSExplicitSum': '.true.',
+                  'MCSubtractionAtFixedFlow': '.true.'}
+        if merged:
+            needed['MCSumVirtualHelicities'] = '.false.'
+        for name, default in needed.items():
+            value = mcatnlo_shower.read_fks_param(path, name, default)
+            if value.strip('.')[:1].lower() != 't':
+                raise self.InvalidCmd('%s needs %s = .true. in %s.' % (
+                    'fxfx_delta' if merged else 'deltar_mode = 3', name, path))
+        if int(mcatnlo_shower.read_fks_param(path, 'MCSFoldCopies', '1')) != 1:
+            raise self.InvalidCmd('%s needs MCSFoldCopies = 1 in %s.' % (
+                'fxfx_delta' if merged else 'deltar_mode = 3', path))
+
+    deltar_pythia8 = None   # DELTAR_PYTHIA8 as set by set_deltar_pythia8
+
+    def set_deltar_pythia8(self, options):
+        """The first emission of MC@NLO-rho (deltar_mode = 3) reads its inputs
+        from Pythia8 if deltar_evolution > 0. The makefile takes the installation
+        from the variable DELTAR_PYTHIA8. The default is pythia8_path."""
+        # A value set here follows a change of pythia8_path
+        if os.environ.get('DELTAR_PYTHIA8') and \
+                os.environ['DELTAR_PYTHIA8'] == aMCatNLOCmd.deltar_pythia8:
+            del os.environ['DELTAR_PYTHIA8']
+        if not self.run_card.get('deltar_mode', 0) or \
+                not self.run_card['deltar_evolution'] or \
+                os.environ.get('DELTAR_PYTHIA8') or options.get('nocompile'):
+            return
+        path = self.options['pythia8_path']
+        if not path or not os.path.exists(pjoin(path, 'include', 'Pythia8Plugins',
+                                                'DeltaREvolution.h')):
+            raise aMCatNLOError(
+                'deltar_evolution > 0 needs the Pythia8 version '
+                'https://github.com/ValentinHirschi/pythia8/tree/mcatnlo_deltar. '
+                'Set pythia8_path or the environment variable DELTAR_PYTHIA8 to '
+                'its directory.')
+        os.environ['DELTAR_PYTHIA8'] = aMCatNLOCmd.deltar_pythia8 = os.path.abspath(path)
+
+    def prepare_deltar_buffers(self, options):
+        """Write the jet cuts that follow from the buffers of the run card
+        into Cards/run_card.dat, which is copied to the event files."""
+        if not self.run_card.resolve_deltar_buffers():
+            return
+        if options.get('nocompile'):
+            raise self.InvalidCmd("deltar_reference_ptj changes the jet cuts, which "
+                                  "are compiled into the code. Remove --nocompile.")
+        text = self.banner['mgruncard']
+        for name in (*self.run_card.DELTAR_BUFFERS, 'deltar_outer_sample',
+                     'ptj', 'deltar_outer_ptj'):
+            pattern = r'(?im)^[^!#=\n]*=[ \t]*%s(?=[ \t]*(?:[!#]|$))' % name
+            if len(re.findall(pattern, text)) > 1:
+                raise self.InvalidCmd("%s is set twice in the run card" % name)
+            if name in self.run_card.JET_CUT_DEFAULTS:
+                line = ' %s = %s' % (self.run_card[name], name)
+                text, count = re.subn(pattern, line, text)
+                if not count:
+                    text = text.rstrip('\n') + '\n' + line + '\n'
+        if text != self.banner['mgruncard']:
+            with open(pjoin(self.me_dir, 'Cards', 'run_card.dat'), 'w') as stream:
+                stream.write(text)
+            self.banner.add_text('run_card', text)
+
     def check_real_channels_mode(self,mode):
         """Real-diagram channels are supported only for ordinary fixed-order NLO.
         The run_card of a process can enable them by default (chosen at output),
@@ -2210,7 +2295,10 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
         operational = {'iseed', 'nevents', 'nevt_job', 'run_tag', 'req_acc',
                        'req_acc_fo', 'npoints_fo_grid', 'niters_fo_grid', 'npoints_fo',
                        'niters_fo', 'fo_lhe_weight_ratio', 'fo_lhe_postprocessing',
-                       'vector_size', 'nlo_gen_vector_size', 'nlo_real_backend'}
+                       'vector_size', 'nlo_gen_vector_size', 'nlo_real_backend',
+                       'keep_overweight'}
+        # The buffers act only through the two jet cuts, which are compared
+        operational.update(banner_mod.RunCardNLO.DELTAR_BUFFERS)
         physics_card = {key: copy.deepcopy(value) for key, value in self.run_card.items()
                         if key.lower() not in operational}
 
@@ -2428,6 +2516,12 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
             if not os.path.isdir(dirname):
                 os.makedirs(dirname)
             self.write_input_file(job,fixed_order)
+            if job['mint_mode'] == 2:
+                # If a job stops before it writes its events, those of a
+                # previous generation must not be taken for them
+                files.rm([pjoin(dirname, name) for name in ('events.lhe', 'events.lhe.rwgt',
+                                                            collect_events.OVERWEIGHT_FILE,
+                                                            collect_events.OVERWEIGHT_DONE)])
             # link or copy the grids from the base directory to the split directory:
             if not fixed_order:
                 if job['split'] != 0:
@@ -2505,6 +2599,10 @@ RESTART = %(mint_mode)s
                     content=content+\
 """%(p_label)s %(xseca)10.8e %(erra)6.4e %(xsect)10.8e %(errt)6.4e ! nevents, xsecABS, errABS, xsec, err
 """ % self.cross_sect_dict[p_label]
+                if self.run_card.get('keep_overweight', False):
+                    content=content+\
+"""keep_overweight ! events above the maximum weight keep their true weight
+"""
 
         with open(pjoin(job['dirname'], 'input_app.txt'), 'w') as input_file:
             input_file.write(content)
@@ -3074,7 +3172,7 @@ RESTART = %(mint_mode)s
         if error_found:
             raise aMCatNLOError('An error occurred during the collection of results.\n' + 
                    'Please check the .log files inside the directories which failed:\n' +
-                                '\n'.join(error_log)+'\n')
+                                '\n'.join(error_log)+'\n'+self.error_stop(error_log))
 
 
     def getSysSummaryFromLog(self, kpath=None,knext_name=None):
@@ -3613,6 +3711,8 @@ RESTART = %(mint_mode)s
             message = message + \
                       '\n      %(xsec_string)s: %(xsect)8.3e +- %(errt)6.1e %(unit)s' % \
                       self.cross_sect_dict
+            if mode not in ['LO', 'NLO'] and getattr(self, 'overweight_message', ''):
+                message = message + '\n      ' + self.overweight_message
             message = message + \
                       '\n   --------------------------------------------------------------'
             if scale_pdf_info and (self.run_card['nevents']>=10000 or mode in ['NLO', 'LO']):
@@ -4157,6 +4257,8 @@ RESTART = %(mint_mode)s
         """this function calls the reweighting routines and creates the event file in the 
         Event dir. Return the name of the event file created
         """
+        # Before the reweighting: the scale and PDF weights follow the event weight.
+        self.restore_overweights(options)
         if any(self.run_card['reweight_scale']) or any(self.run_card['reweight_PDF']) or \
            len(self.run_card['dynamical_scale_choice']) > 1 or len(self.run_card['lhaid']) > 1\
            or self.run_card['store_rwgt_info']:
@@ -4182,6 +4284,9 @@ RESTART = %(mint_mode)s
             mcatnlo_shower.add_contract_to_banner_file(banner, contract)
             logger.debug('MC@NLO matching contract:\n%s' % contract.to_text())
         except Exception as error:
+            if self.run_card.get('fxfx_delta', False) or \
+                    isinstance(error, mcatnlo_shower.HardLawError):
+                raise
             logger.warning('Could not record the MC@NLO matching information '
                            'in the event file: %s' % error)
 
@@ -4210,6 +4315,29 @@ RESTART = %(mint_mode)s
         self.results.add_detail('nb_event', nevents)
         self.update_status('Events generated', level='parton', update_results=True)
         return evt_file[:-3]
+
+
+    def restore_overweights(self, options):
+        """With keep_overweight, give the events above the bound of the
+        generator their true weight (see collect_events.restore_overweights)."""
+        self.overweight_message = ''
+        keep = bool(self.run_card.get('keep_overweight', False))
+        with open(pjoin(self.me_dir, 'SubProcesses', 'nevents_unweighted')) as file:
+            lines = [line.split() for line in file if line.strip()]
+        evt_files = [pjoin(self.me_dir, 'SubProcesses', line[0])
+                     for line in lines if line[1] != '0']
+        found = [os.path.exists(pjoin(os.path.dirname(path), collect_events.OVERWEIGHT_FILE))
+                 for path in evt_files]
+        if any(present != keep for present in found):
+            raise aMCatNLOError(
+                'keep_overweight = %s, but %d of the %d event files in SubProcesses were '
+                'generated with keep_overweight = %s. Generate the events again, or set '
+                'keep_overweight back.' % (keep, sum(p != keep for p in found), len(found), not keep))
+        if not keep:
+            return
+        self.overweight_message = str(collect_events.restore_overweights(evt_files))
+        if options['reweightonly']:
+            logger.info(self.overweight_message)
 
 
     def collect_shower_logs(self, rundir):
@@ -5114,7 +5242,7 @@ RESTART = %(mint_mode)s
 
         Event files written before these were recorded get a reconstruction
         from the current cards, with a warning."""
-        contract = mcatnlo_shower.MatchingContract.from_banner(self.banner)
+        contract = mcatnlo_shower.MatchingContract.from_banner(self.banner, evt_file)
         if contract is None:
             contract = mcatnlo_shower.legacy_contract(self.banner, self.me_dir, evt_file)
             logger.warning(
@@ -5259,6 +5387,8 @@ RESTART = %(mint_mode)s
                'mc_masses': mc_masses, 'masses': masses, 'widths': widths,
                'pdf': self.get_shower_pdf(evt_file),
                'pdf_fallback': abs(int(card['pdfcode'])) == 1,
+               'deltar_evolution': int(self.banner.get_detail(
+                   'run_card', 'deltar_evolution', default=0) or 0),
                'seed': card['rnd_seed'] or derive_shower_seed(0)}
         settings = mcatnlo_shower.pythia8_settings(contract, card, run, installation)
         for note in settings.notes:
@@ -5633,9 +5763,34 @@ RESTART = %(mint_mode)s
                       starttime=starttime, level='parton', update_results=True)
         try:
             self.cluster.wait(self.me_dir, update_status)
-        except:
+        except BaseException as error:
             self.cluster.remove()
+            if isinstance(error, Exception):
+                logs = misc.glob(pjoin('SubProcesses', 'P*', 'G*', 'log.txt'), self.me_dir)
+                reason = self.error_stop(logs, since=starttime - 60)
+                if reason:
+                    logger.error(reason)
             raise
+
+    @staticmethod
+    def error_stop(logs, since=0):
+        """Why the integration or generation code stopped (Fortran ERROR STOP).
+        It writes the reason only in the log file of the channel. Return the
+        reason of the newest log file written after since, or ''."""
+        found = []
+        for path in logs:
+            try:
+                time_stamp = os.path.getmtime(path)
+                if time_stamp < since:
+                    continue
+                with open(path, errors='replace') as log:
+                    reasons = [line.strip() for line in log
+                               if line.lstrip().startswith('ERROR STOP')]
+            except OSError:
+                continue
+            if reasons:
+                found.append((time_stamp, '%s\n(from %s)' % (reasons[-1], path)))
+        return max(found)[1] if found else ''
 
     def run_all(self, job_dict, arg_list, run_type='monitor', split_jobs = False):
         """runs the jobs in job_dict (organized as folder: [job_list]), with arguments args"""
@@ -5986,6 +6141,7 @@ RESTART = %(mint_mode)s
         self.get_characteristics(pjoin(self.me_dir,
                                       'SubProcesses', 'proc_characteristics'))
         self.check_shower_compatibility(mode, options)
+        self.set_deltar_pythia8(options)
         # the run directory may already exist (e.g. created by
         # setup_citation_tracking for Events/<run>/citations)
         if not os.path.exists(pjoin(self.me_dir, 'Events', self.run_name)):
@@ -6531,6 +6687,8 @@ RESTART = %(mint_mode)s
         if not mode =='onlyshower':
             self.run_card = self.banner.charge_card('run_card')
             self.check_real_channels_mode(mode)
+            self.check_deltar_mode(mode)
+            self.prepare_deltar_buffers(options)
             self.run_tag = self.run_card['run_tag']
             #this is if the user did not provide a name for the current run
             if not hasattr(self, 'run_name') or not self.run_name:

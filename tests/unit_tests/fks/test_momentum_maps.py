@@ -167,6 +167,7 @@ class TestMomentumMaps(unittest.TestCase):
                    str(TEMPLATE / "initial_recoil.f"),
                    str(ROOT / "HELAS/boostx.F"), str(ROOT / "HELAS/rotxxx.F"),
                    str(ROOT / "tests/input_files/check_native_projection.f90"),
+                   str(ROOT / "tests/input_files/check_generated_boost.f90"),
                    str(ROOT / "tests/input_files/check_isr_mapping.f90"),
                    str(ROOT / "tests/input_files/check_momentum_maps.f90"),
                    "-o", str(cls.executable)]
@@ -193,6 +194,12 @@ class TestMomentumMaps(unittest.TestCase):
     def test_onshell_isr_inverse_boost_at_large_rapidity(self):
         self.check_map("isr_onshell_boost")
 
+    def test_generated_momenta_boost_keeps_mass_shell(self):
+        self.check_map("generated_boost")
+
+    def test_dijet_small_z_isr_generation_passes_native_histories(self):
+        self.check_map("dijet_generated_boost")
+
     def test_wjet_native_projection_near_radiation_boundary(self):
         self.check_map("wjet_boundary")
 
@@ -217,6 +224,9 @@ class TestMomentumMaps(unittest.TestCase):
 
     def test_public_initial_state_mode_overrides_legacy_common(self):
         self.check_map("isr_nlops_api")
+
+    def test_resolved_initial_state_angular_coverage(self):
+        self.check_map("isr_nlops_cover")
 
     def test_matched_initial_state_log_upper_endpoint(self):
         self.check_map("isr_nlops_endpoints")
