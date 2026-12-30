@@ -8678,6 +8678,21 @@ CF2PY integer, intent(out) :: NCALL
                 '      data %s /%s/' % (name, ','.join(map(str, values)))
                 for name, values in flat]
 
+    def write_flavor_order_madspin(self, writer, matrix_element, prefix=''):
+        """flavor_order.inc, included by MadSpin/src/driver.f: the order of the
+        legs in which the matrix element has the flavors MadSpin asks for"""
+
+        template_dir = pjoin(_file_path, 'iolibs', 'template_files')
+        template = open(pjoin(template_dir, 'madspin_flavor_order.inc')).read()
+        text = template % {
+            'leg_exchanges': '\n'.join(self._leg_exchanges_data(
+                                         prefix, [0], 'legcls', 'blocks')),
+            'nblk': len(self.leg_exchanges[prefix][0][1]),
+            'nflav': self._build_flav_table_flat(matrix_element)[0]}
+        for name in ('order_match', 'order_repair'):
+            text += open(pjoin(template_dir, 'f2py_flavor_%s.inc' % name)).read()
+        writer.writelines(text)
+
     def _prefix_ncomb(self, prefix):
         """NCOMB of the matrix element written with proc_prefix `prefix`."""
         return max(info[2] for _, info in self._all_prefix_info()
@@ -9235,6 +9250,12 @@ C     of a density move with their legs).
             ncomb=matrix_element.get_helicity_combinations()
             self.write_helamp_madspin(writers.FortranWriter(filename),
                              ncomb)
+
+            self.leg_exchanges[proc_prefix] = self.get_leg_exchanges(
+                                 matrix_element.get('processes')[0], {})
+            self.write_flavor_order_madspin(
+                writers.FortranWriter(pjoin(dirpath, 'flavor_order.inc')),
+                matrix_element, proc_prefix)
             
         filename = pjoin(dirpath, 'nexternal.inc')
         self.write_nexternal_file(writers.FortranWriter(filename),

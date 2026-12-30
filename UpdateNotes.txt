@@ -79,6 +79,10 @@
    VD: density mode of the reweighting:it was helding the complex conjugate of the density matrix 
    OM: NLO output with --me_exporter=mg7 and low_mem_multicore_nlo_generation True: a stray file
        EvaluateDiagrams.inc was written in the directory MadGraph was started from.
+   OM: MadSpin, spinmode madspin_v1 with flavour grouping: for two equal particles that decay to
+       different flavours (p p > z z, z > q q~), one of the two orders of the decays, u u~ then
+       d d~, had their momenta and helicities exchanged in the matrix element: the decay angles
+       and the helicities of the u and d quarks were wrong. The rate was right.
        
 - 1.0.0 (16/12/26)
    MG7: First release of MG7
