@@ -2,8 +2,8 @@
 ! the Born of the current point, two independent Poisson lists of
 ! radiation sites are added to the folds X of the radiation integral.
 ! Their real and MC lines give the rate Gamma of the first emission,
-! Eq. (6.10), and with it the weights of the S events, W and F.
-! Equation numbers refer to the MC@NLO-rho publication, see
+! Eq. (7.18), and with it the weights of the S events, W and F.
+! Equation numbers refer to version 1 of arXiv:2612.46139, see
 ! deltar_first.f90 for the formulae.
       module deltar_local
       use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
@@ -421,7 +421,7 @@
 
 ! Ratio of the parton densities at the scale q of the emission,
 !    [f_R(x_R,q)/f_R(x_R,mu_R)] [f_B(x_B,mu_B)/f_B(x_B,q)],
-! for the beam that emits, part of Eq. (6.14). With deltar_evolution 2
+! for the beam that emits, part of Eq. (7.21). With deltar_evolution 2
 ! or 3 all four densities are those of the shower, otherwise those of
 ! the hard process. The ratio is one if a density is not positive.
       double precision function evolution(beam,q,ir,jr,ib,jb)
@@ -526,7 +526,7 @@
       enddo
       end function
 
-! Profile psi of the restored ISR term, Eq. (6.24), as in local_combine.
+! Profile psi of the restored ISR term, Eq. (7.33), as in local_combine.
       double precision function local_profile(q,q0,ids,energy)
       implicit none
       include 'run.inc'
@@ -999,7 +999,7 @@
             enddo
             if (f.le.naux) then
 ! F comes from the folds X, times the mean of Delta(q) from the two
-! lists, Eq. (6.17). What F gets is subtracted from the S weight: of
+! lists, Eq. (7.25). What F gets is subtracted from the S weight: of
 ! each list with the factor of the other list, or with deltar_ordered
 ! only from the outcomes at or below its scale.
                if (deltar_sudakov_remnant) then
@@ -1028,7 +1028,7 @@
                         fin(a)=0.5d0*(fx1+fx2)
                      endif
                      if (deltar_isr_restore.and.projected(a).ne.0d0) then
-! Profile psi of Eq. (6.24), with the coupling at its upper end pT0.
+! Profile psi of Eq. (7.33), with the coupling at its upper end pT0.
                         if (deltar_isr_shape.ne.0.and.res(a).lt.deltar_pt0) then
                            if (is.le.0) error stop 'deltar_isr_restore: no Born line'
                            if (.not.deltar_running) then
@@ -1148,7 +1148,7 @@
       do i=1,icontr
          wgts(1,i)=sum(unwgt(1:niproc(i),i))
       enddo
-! Check for every draw that S0 + W + F is the NLO weight, Eq. (6.37).
+! Check for every draw that S0 + W + F is the NLO weight, Eq. (7.38).
 ! deltar_shared changes it by moved, the difference of two estimates of
 ! the same integral.
       signed_w=sum(wgts(1,1:icontr))

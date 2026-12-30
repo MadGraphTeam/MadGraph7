@@ -16,7 +16,7 @@ NLO events for PYTHIA 8 can be generated with three matching methods.
    * - MC@NLO-Δ (`arXiv:2002.12716 <https://arxiv.org/abs/2002.12716>`_)
      - ``True = mcatnlo_delta``
      - from the shower, below one scale for each dipole
-   * - MC@NLO-ρ (S. Frixione and V. Hirschi, in preparation)
+   * - MC@NLO-ρ (`arXiv:2612.46139 <https://arxiv.org/abs/2612.46139>`_)
      - ``True = mcatnlo_delta``, ``3 = deltar_mode``
      - generated together with the hard process
 
@@ -347,8 +347,9 @@ together.
 Settings of the paper
 ---------------------
 
-The samples of the paper (S. Frixione and V. Hirschi, in preparation) use
-the settings above and those of this section, for proton beams at 13 TeV. The
+The samples of the paper (S. Frixione and V. Hirschi, `arXiv:2612.46139
+<https://arxiv.org/abs/2612.46139>`_) use the settings above and those of this
+section, for proton beams at 13 TeV. The
 `cards of all samples
 <https://mcatnlo-rho.pages.dev/papers/MCatNLO-rho-cards.tar.gz>`_ are public.
 
@@ -409,7 +410,7 @@ are stable:
        as above, ``nn23nlo = pdlabel``
 
 ``nn23nlo`` is the built-in set NNPDF2.3 NLO with QED and αs(mZ) = 0.119, number
-244800 of LHAPDF. The set 334700 is NNPDF4.0 NLO with four flavours.
+247200 of LHAPDF. The set 334700 is NNPDF4.0 NLO with four flavours.
 
 Higgs production with 0, 1 and 2 jets and dijets have additional coupling
 orders. For all other processes ``[QCD]`` after the particles is enough, as in
@@ -464,7 +465,7 @@ the example above.
      - 1
 
 The columns ``deltar_`` apply to MC@NLO-ρ only. In the public cards ``pdfcode``
-is 244800 instead of 1, which is the same set. The merged samples of MC@NLO-Δ
+is 247200 instead of 1, which is the same set. The merged samples of MC@NLO-Δ
 and MC@NLO use ``10.0 = ptj`` for every multiplicity. MC@NLO events have no
 folding. For merged MC@NLO samples, and only for them, ``MCVirtualInS`` and
 ``MCSumVirtualHelicities`` are off, because they are not available there. Some

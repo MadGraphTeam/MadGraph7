@@ -1,23 +1,23 @@
 ! First emission of MC@NLO-rho (deltar_mode=3).
-! S. Frixione and V. Hirschi, in preparation. Equation numbers are those
-! of this paper.
+! S. Frixione and V. Hirschi, arXiv:2612.46139. Equation numbers are those
+! of this paper (version 1).
 !
 ! At a fixed Born B the first emission has the rate
 !    Gamma = a lambda M/B,   a = kappa omega,
-! Eqs. (6.10) to (6.14), where M is the MC counterterm, q the scale of the
+! Eqs. (7.18) to (7.22), where M is the MC counterterm, q the scale of the
 ! emission, omega = q^2/(q^2+pT0^2) for ISR and 1 for FSR, lambda the ratio
 ! of the coupling and parton densities at q to those in M, and kappa <= 1
 ! the largest factor for which the total rate does not exceed the density
 ! g of the sites below. The Sudakov factor is
-!    Delta(t) = exp( - int_{q>t} Gamma ),  Eq. (6.15).
+!    Delta(t) = exp( - int_{q>t} Gamma ),  Eq. (7.23).
 ! The code never evaluates this exponential. A Poisson list of radiation
 ! sites with density g and the acceptance probability Gamma/g of each
 ! site gives it on average (thinning). Two independent lists are used,
 ! because the weights contain products of two Sudakov factors:
 !    S0   no emission above the resolution scale q0,
-!    W    the hardest emission of a list, Eq. (6.16),
-!    F    the rest of the real emission, times Delta(q), Eq. (6.17).
-! The S weight is NLO minus F, Eq. (6.18), so that the sum of the three is
+!    W    the hardest emission of a list, Eq. (7.24),
+!    F    the rest of the real emission, times Delta(q), Eq. (7.25).
+! The S weight is NLO minus F, Eq. (7.26), so that the sum of the three is
 ! the NLO weight for every draw.
 !
 ! A site is one point of the radiation cube. Its marks are the FKS sectors
@@ -59,7 +59,7 @@ module deltar_first
      procedure :: draw
   end type
 contains
-  ! Profile psi of the restored ISR term, Eq. (6.24):
+  ! Profile psi of the restored ISR term, Eq. (7.33):
   !    psi = exp[ -alpha C/pi (l^2 + 2 H max(0, l-(1-x))) ],
   ! x = (t-q0)/(pt0-q0), l = log(1/x), C = sum of the colour factors of
   ! the incoming partons. H = log(energy/(pt0-q0)) for shape 2, H = 0
@@ -229,7 +229,7 @@ contains
     q = min(ei,ej)*sqrt(max(0._dp, 2*angle))
   end function
 
-  ! Start of the shower after an emission at scale t, Eq. (6.33). It is t,
+  ! Start of the shower after an emission at scale t, Eq. (7.34). It is t,
   ! except for ISR in F (complement) with ordering 2, where the transverse
   ! momentum of the emitted parton is an additional upper limit.
   pure function continuation_pt(p, i, j, ordering, complement, t) result(q)
@@ -469,7 +469,7 @@ contains
     self%emission = self%emission+merge(credited-raw,credited,q<=cut)
   end subroutine
 
-  ! Restored ISR term C (raw) at scale cut, Eqs. (6.21) to (6.23). The real
+  ! Restored ISR term C (raw) at scale cut, Eqs. (7.30) to (7.32). The real
   ! event gets the weight C*E1*E2, where E1 and E2 are the estimates of
   ! Delta(cut) from the two lists. Each list subtracts C times the survival
   ! of the other list from its outcomes at or below cut.
@@ -534,7 +534,7 @@ contains
   end subroutine
 
   ! Weights w of the radiative events W and w0 of the empty event S0 from
-  ! the two lists, Eqs. (6.16) and (6.18):
+  ! the two lists, Eqs. (7.24) and (7.26):
   !    w  = 1/2 S [ B (target-k) + k A_l ],   w0 = 1/2 sum_l empty_l A_l,
   ! where S is the survival of the mark in its own list l and
   !    A_l = base - sum_{other list} B S (target-k)
@@ -588,7 +588,7 @@ contains
 end module
 
 ! Average over the assignment of the sites to the two lists
-! (deltar_label_average), see the text below Eq. (6.40).
+! (deltar_label_average), see the text below Eq. (7.43).
 !
 ! The union U of the two lists is a Poisson list of density 2g, and each
 ! site belongs to list 1 or 2 with probability 1/2. This module replaces
