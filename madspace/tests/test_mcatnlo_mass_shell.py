@@ -23,7 +23,7 @@ import os
 
 import numpy as np
 import pytest
-from fks_testing import FKS_OUTPUTS, fks_output
+from fks_testing import FKS_OUTPUTS, fks_output, virtual_coefficients
 
 import madspace as ms
 
@@ -358,7 +358,7 @@ def test_mg_masses_give_the_events(name, context):
                     out["event_random"],
                     out["pick_random"],
                     np.ones(points),
-                    np.zeros((points, channel_integrand.nlo_order_count())),
+                    virtual_coefficients(channel_integrand, points),
                     np.ones(points),
                 )
                 expected = dict(

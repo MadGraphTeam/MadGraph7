@@ -34,7 +34,7 @@ import os
 
 import numpy as np
 import pytest
-from fks_testing import FKS_OUTPUTS, fks_output
+from fks_testing import FKS_OUTPUTS, fks_output, virtual_coefficients
 from mcatnlo_testing import FILES, OUTPUTS, process_name
 
 import madspace as ms
@@ -277,8 +277,9 @@ def test_against_madfks(path, context):
                     runtimes[ichan] = (
                         ms.FunctionRuntime(generator.function(), context),
                         list(generator.return_types().keys()),
+                        virtual_coefficients(generator, 1),
                     )
-                runtime, names = runtimes[ichan]
+                runtime, names, coefficients = runtimes[ichan]
                 count = len(configurations)
                 out = runtime(
                     np.array([found[k][3] for k in configurations]),
@@ -287,7 +288,7 @@ def test_against_madfks(path, context):
                     np.full(count, 0.25),
                     np.full(count, 0.5),
                     np.ones(count),
-                    np.zeros((count, integrand.nlo_count)),
+                    np.repeat(coefficients, count, axis=0),
                     np.ones(count),
                 )
                 out = dict(zip(names, (np.asarray(o) for o in out)))

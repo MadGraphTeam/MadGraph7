@@ -105,7 +105,9 @@ namespace madspace {
  *   choice of the configuration.
  * - `virtual_mask` – `float`, shape `(batch,)` – nonzero for the points that
  *   take the virtual.
- * - `virtual_ratio` – `float`, shape `(batch, o)` – @f$r_o@f$.
+ * - `virtual_coefficients` – `float`, shape `(batch, o, f)` – the coefficients
+ *   @f$c_{oa}@f$ of the approximation of the virtual (see @ref virtual_trick),
+ *   `f` = @ref virtual_feature_count of the Born.
  * - `virtual_fraction` – `float`, shape `(batch,)` – @f$f@f$.
  *
  * **Returns**
@@ -114,6 +116,8 @@ namespace madspace {
  *   cross section from the evaluated virtual.
  * - `virtual` – `float`, shape `(batch, o)` – the virtual where it is
  *   evaluated, zero elsewhere.
+ * - `virtual_features` – `float`, shape `(batch, f)` – the features of the
+ *   approximation of the virtual.
  * - `born` – `float`, shape `(batch, b)` – the Born where it is evaluated,
  *   zero elsewhere.
  * - `evaluated` – `float`, shape `(batch,)` – one where the virtual is
@@ -275,7 +279,7 @@ private:
  * fixed order (see @ref EventGenerator::integrate): @ref FKSChannelIntegrand
  * at random numbers through an optional @ref VegasMapping or @ref Flow, with
  * the FKS configuration and the points with the virtual drawn per point from
- * the probabilities, fraction and ratios that its @ref NLOIterationState
+ * the probabilities, fraction and coefficients that its @ref NLOIterationState
  * adapts. A @ref DiscreteFlow can choose the configuration instead, from the
  * random numbers of the kinematics and with the probabilities of the state as
  * its prior.
@@ -306,10 +310,10 @@ private:
  * - `lo_weight`, `virtual_residual` and, where the cross section gives them,
  *   `scale_variations`, `pdf_variations` and `ew_sudakov_weights` – those of
  *   @ref FKSChannelIntegrand.
- * - `virtual`, `born`, `evaluated`, `configuration_weight` – those of
- *   @ref FKSChannelIntegrand, the first two with the weight of the Born (see
- *   @ref weighted_virtual), the last the inverse probability of the
- *   configuration.
+ * - `virtual`, `virtual_features`, `born`, `evaluated`,
+ *   `configuration_weight` – those of @ref FKSChannelIntegrand, the first three
+ *   with the weight of the Born (see @ref weighted_virtual), the last the
+ *   inverse probability of the configuration.
  * - `momenta`, `event_weight`, `soft_momenta`, `soft_weight`,
  *   `collinear_momenta`, `collinear_weight`, `soft_collinear_momenta`,
  *   `soft_collinear_weight`, `born_momenta`, `nbody_weight` – the kinematics
@@ -380,7 +384,7 @@ public:
     );
     /// Define the globals of the state on @p context and those of a VEGAS
     /// grid: the grid uniform, the configurations equally likely, the
-    /// fraction of the first iteration and zero ratios. The globals of a
+    /// fraction of the first iteration and zero coefficients. The globals of a
     /// @ref Flow and a @ref DiscreteFlow are left to them.
     void initialize_globals(ContextPtr context) const;
     /// The adaptive mapping.
@@ -395,8 +399,8 @@ public:
     const std::string& probability_name() const { return _probability_name; }
     /// Global of the fraction of the virtual.
     const std::string& fraction_name() const { return _fraction_name; }
-    /// Global of the ratios of the virtual.
-    const std::string& ratio_name() const { return _ratio_name; }
+    /// Global of the coefficients of the approximation of the virtual.
+    const std::string& coefficients_name() const { return _coefficients_name; }
 
     std::size_t particle_count() const override { return _particle_count; }
     const NamedVector<Type>& event_types() const override { return return_types(); }
@@ -437,10 +441,11 @@ private:
     AdaptiveMapping _adaptive_map;
     AdaptiveDiscrete _discrete;
     std::optional<FKSObservableHistograms> _histograms;
-    std::string _probability_name, _fraction_name, _ratio_name;
+    std::string _probability_name, _fraction_name, _coefficients_name;
     double _virtual_fraction, _min_virtual_fraction, _floor;
     bool _madnis_training;
     std::size_t _random_dim, _particle_count, _configuration_count, _nlo_orders;
+    std::size_t _virtual_features;
     NamedVector<Type> _channel_types;
 
     friend class FKSIntegrandPart;

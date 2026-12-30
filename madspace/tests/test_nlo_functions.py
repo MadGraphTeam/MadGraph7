@@ -19,7 +19,7 @@ import tempfile
 
 import numpy as np
 import pytest
-from fks_testing import fks_output
+from fks_testing import fks_output, virtual_coefficients
 from madgraph.mg7.nlo.cs import CSBornIntegrand, CSRun
 from madgraph.mg7.nlo.fks import FKSRun
 from madgraph.mg7.nlo.functions import Function, NLOFunctions
@@ -77,7 +77,6 @@ def test_fks_channel_integrand(name):
             k = rng.integers(0, channel.choices, POINTS).astype(np.int32)
             ours = weights(random=x, fks_index=k)
             assert set(weights.outputs) == set(ours)
-            orders = weights.function.nlo_order_count()
             theirs = explicit(
                 weights.function,
                 nlo.context,
@@ -85,7 +84,7 @@ def test_fks_channel_integrand(name):
                 k,
                 np.ones(POINTS),
                 np.ones(POINTS),
-                np.zeros((POINTS, orders)),
+                virtual_coefficients(weights.function, POINTS),
                 np.ones(POINTS),
             )
             for key, value in theirs.items():
@@ -112,8 +111,8 @@ def test_cs_channel_integrands():
             x = rng.random((POINTS, channel.dimension))
             ours = weights(random=x)
             if born:
-                orders = len(integrand.nlo_powers)
-                args = (x, np.ones(POINTS), np.zeros((POINTS, orders)), np.ones(POINTS))
+                coefficients = virtual_coefficients(weights.function, POINTS)
+                args = (x, np.ones(POINTS), coefficients, np.ones(POINTS))
             else:
                 args = (x,)
             theirs = explicit(weights.function, nlo.context, *args)

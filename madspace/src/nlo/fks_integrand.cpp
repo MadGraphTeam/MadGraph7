@@ -125,7 +125,13 @@ FKSChannelIntegrand::FKSChannelIntegrand(
             {"fks_index", batch_int},
             {"configuration_weight", batch_float},
             {"virtual_mask", batch_float},
-            {"virtual_ratio", batch_float_array(real_order_count(reals))},
+            {"virtual_coefficients",
+             Type(
+                 DataType::dt_float64,
+                 batch_size,
+                 {real_order_count(reals),
+                  static_cast<int>(virtual_feature_count(born.particle_count()))}
+             )},
             {"virtual_fraction", batch_float},
         },
         [&] {
@@ -137,6 +143,12 @@ FKSChannelIntegrand::FKSChannelIntegrand(
             }
             returns.push_back("virtual_residual", batch_float);
             returns.push_back("virtual", batch_float_array(real_order_count(reals)));
+            returns.push_back(
+                "virtual_features",
+                batch_float_array(
+                    static_cast<int>(virtual_feature_count(born.particle_count()))
+                )
+            );
             returns.push_back(
                 "born", batch_float_array(static_cast<int>(born.squared_order_count()))
             );
@@ -722,14 +734,16 @@ NamedVector<Value> FKSChannelIntegrand::build_function_impl(
         column += width;
     }
 
-    // the virtual trick: r B everywhere, (V - r B) / f where evaluated
-    auto [used, approximations] = virtual_trick(
-        fb,
-        virtual_value,
+    // the virtual trick: its approximation A everywhere, (V - A) / f where evaluated
+    auto [approximation, virtual_features] = fb.virtual_approximation(
+        values.at("born_momenta"),
         born,
-        args.at("virtual_ratio"),
-        args.at("virtual_fraction"),
-        evaluated
+        color,
+        born_ren_scale.value_or(full(1.)),
+        args.at("virtual_coefficients")
+    );
+    auto [used, approximations] = virtual_trick(
+        fb, virtual_value, approximation, args.at("virtual_fraction"), evaluated
     );
 
     // the cross section with the virtual of the trick and with its
@@ -764,6 +778,7 @@ NamedVector<Value> FKSChannelIntegrand::build_function_impl(
         fb.sub(with_virtual.at("cross_section"), without.at("cross_section"))
     );
     out.push_back("virtual", virtual_value);
+    out.push_back("virtual_features", virtual_features);
     out.push_back("born", born);
     out.push_back("evaluated", evaluated);
     for (auto& name : kinematics_names) {
@@ -813,7 +828,7 @@ fks_event_types(const FKSChannelIntegrand& integrand, bool madnis_training) {
             out.push_back(name, types.at(name));
         }
     }
-    for (std::string name : {"virtual", "born", "evaluated"}) {
+    for (std::string name : {"virtual", "virtual_features", "born", "evaluated"}) {
         out.push_back(name, types.at(name));
     }
     out.push_back("configuration_weight", batch_float);
@@ -928,7 +943,7 @@ FKSIntegrand::FKSIntegrand(
     _histograms(histograms),
     _probability_name(prefixed_name(prefix, "fks_probabilities")),
     _fraction_name(prefixed_name(prefix, "virtual_fraction")),
-    _ratio_name(prefixed_name(prefix, "virtual_ratio")),
+    _coefficients_name(prefixed_name(prefix, "virtual_coefficients")),
     _virtual_fraction(virtual_fraction),
     _min_virtual_fraction(min_virtual_fraction),
     _floor(floor),
@@ -937,6 +952,7 @@ FKSIntegrand::FKSIntegrand(
     _particle_count(integrand.born_particle_count() + 1),
     _configuration_count(integrand.configuration_count()),
     _nlo_orders(integrand.nlo_order_count()),
+    _virtual_features(virtual_feature_count(integrand.born_particle_count())),
     _channel_types(fks_channel_types(_random_dim)) {
     std::size_t map_dim = std::visit(
         Overloaded{
@@ -1005,8 +1021,10 @@ void FKSIntegrand::initialize_globals(ContextPtr context) const {
             _probability_name, DataType::dt_float64, {_configuration_count}
         );
     }
-    if (!context->global_exists(_ratio_name)) {
-        context->define_global(_ratio_name, DataType::dt_float64, {_nlo_orders});
+    if (!context->global_exists(_coefficients_name)) {
+        context->define_global(
+            _coefficients_name, DataType::dt_float64, {_nlo_orders, _virtual_features}
+        );
     }
     if (!context->global_exists(_fraction_name)) {
         context->define_global(_fraction_name, DataType::dt_float64, {});
@@ -1016,7 +1034,7 @@ void FKSIntegrand::initialize_globals(ContextPtr context) const {
         fks_event_types(_integrand, false),
         _probability_name,
         _fraction_name,
-        _ratio_name,
+        _coefficients_name,
         _configuration_count,
         _virtual_fraction,
         _min_virtual_fraction,
@@ -1101,7 +1119,7 @@ std::shared_ptr<IterationState> FKSIntegrand::iteration_state() const {
         return_types(),
         _probability_name,
         _fraction_name,
-        _ratio_name,
+        _coefficients_name,
         _configuration_count,
         _virtual_fraction,
         _min_virtual_fraction,
@@ -1176,15 +1194,11 @@ NamedVector<Value> FKSIntegrand::build_common_part(
     Value det = args.at("map_det");
     Value batch = fb.batch_size({x});
     auto fraction = fb.global(_fraction_name, DataType::dt_float64, {});
-    auto ratios =
-        fb.global(_ratio_name, DataType::dt_float64, {static_cast<int>(_nlo_orders)});
     // the training takes no virtual
     Value virtual_mask = _madnis_training
         ? fb.full({0., batch})
         : fb.cut_one(args.at("virtual_random"), 0., fraction);
     Value virtual_fraction = fb.mul(fb.full({1., batch}), fraction);
-    Value virtual_ratio =
-        fb.mul(fb.full({1., batch, static_cast<me_int_t>(_nlo_orders)}), ratios);
     Value configuration_weight = args.at("configuration_weight");
     auto out = _integrand.build_function(
         fb,
@@ -1192,7 +1206,9 @@ NamedVector<Value> FKSIntegrand::build_common_part(
          args.at("fks_index"),
          configuration_weight,
          virtual_mask,
-         virtual_ratio,
+         virtual_coefficients(
+             fb, batch, _coefficients_name, _nlo_orders, _virtual_features
+         ),
          virtual_fraction}
     );
     NamedVector<Value> result;
@@ -1231,10 +1247,11 @@ NamedVector<Value> FKSIntegrand::build_common_part(
             result.push_back(name, weighted(name));
         }
     }
-    auto [virtual_value, born] =
-        weighted_virtual(fb, out.at("virtual"), out.at("born"), weighted("lo_weight"));
-    result.push_back("virtual", virtual_value);
-    result.push_back("born", born);
+    auto fit = weighted_virtual(fb, out, weighted("lo_weight"));
+    auto names = fit.keys();
+    for (auto [value, name] : zip(fit, names)) {
+        result.push_back(name, value);
+    }
     result.push_back("evaluated", out.at("evaluated"));
     result.push_back("configuration_weight", args.at("configuration_weight"));
     for (auto& [momenta, weight] : histogram_kinematics) {

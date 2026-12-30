@@ -23,7 +23,12 @@ import tempfile
 
 import numpy as np
 import pytest
-from fks_testing import assert_weighted_virtual, fks_output
+from fks_testing import (
+    assert_virtual_trick,
+    assert_weighted_virtual,
+    fks_output,
+    virtual_coefficients,
+)
 from madgraph.mg7.nlo.fks import FKSRun
 from nlo_reference import DiscreteChoice, VirtualTrick
 from test_fks_cross_section import reference
@@ -97,13 +102,12 @@ def test_first_iteration(name):
                     out["configuration_weight"], count, rtol=1e-14
                 )
                 assert set(np.unique(out["fks_index"])) <= set(range(count))
-                orders = channel_integrand.nlo_order_count()
                 expected = ms.FunctionRuntime(channel_integrand.function(), context)(
                     out["random"],
                     out["fks_index"].astype(np.int32),
                     out["configuration_weight"],
                     np.ones(POINTS),
-                    np.zeros((POINTS, orders)),
+                    virtual_coefficients(channel_integrand, POINTS),
                     np.ones(POINTS),
                 )
                 expected = outputs_by_name(channel_integrand, expected)
@@ -115,10 +119,60 @@ def test_first_iteration(name):
                 assert_weighted_virtual(out, expected)
 
 
+def test_virtual_fit():
+    """The fit of the virtual from the points of one iteration leaves less of
+    the virtual at other points than its ratio to the Born, and the cross section
+    does not depend on it."""
+    with fks_setup("pp_ttx") as run:
+        context = run.context
+        integrand = run.integrands[0]
+        generator = integrand.generator_integrand(
+            0, context, "fit", 1.0, 0.005, 50, None, None
+        )
+        state = ms.NLOIterationState(
+            generator.return_types(),
+            generator.probability_name(),
+            generator.fraction_name(),
+            generator.coefficients_name(),
+            integrand.choice_count(0),
+            1.0,
+            0.005,
+            0.1,
+        )
+        runtime = ms.FunctionRuntime(generator.function(), context)
+
+        def points():
+            values = runtime(np.array([4000], dtype=np.int64))
+            return values, outputs_by_name(generator, values)
+
+        values, out = points()
+        state.add(values)
+        state.end_iteration([context])
+        ratios = np.array(state.virtual_ratios())
+        coefficients = np.array(state.virtual_coefficients()).reshape(len(ratios), -1)
+        assert np.any(coefficients[:, 1:] != 0)
+        # the first iteration has all points with the virtual, the next a quarter
+        assert out["evaluated"].mean() > 0.5
+        assert state.virtual_fraction() == 0.25
+        _, out = points()
+        used = out["evaluated"] != 0
+        features, virtual = out["virtual_features"][used], out["virtual"][used]
+        weight = np.abs(features[:, 0])
+
+        def residual(approximation):
+            return np.sum((virtual - approximation) ** 2 / weight[:, None])
+
+        with_ratio = residual(features[:, :1] * ratios)
+        assert residual(features @ coefficients.T) < 0.5 * with_ratio
+        # the virtual residual vanishes on average
+        rest = out["virtual_residual"]
+        assert abs(rest.mean()) < 4 * rest.std() / len(rest) ** 0.5
+
+
 def test_adaptation():
     """After an iteration the state takes the probabilities of DiscreteChoice,
-    the ratios and fraction of VirtualTrick on the same points, writes them
-    into the globals of the context, and its results are the sums of the
+    the ratios, the fit and the fraction of VirtualTrick on the same points,
+    writes them into the globals of the context, and its results are the sums of the
     points of the iterations since its reset, each with its own variance."""
     with fks_setup("pp_ttx") as run:
         context = run.context
@@ -130,7 +184,7 @@ def test_adaptation():
             generator.return_types(),
             generator.probability_name(),
             generator.fraction_name(),
-            generator.ratio_name(),
+            generator.coefficients_name(),
             integrand.choice_count(0),
             0.5,
             0.005,
@@ -150,7 +204,7 @@ def test_adaptation():
                 (out["weight"] - out["nbody_weight"]) / out["configuration_weight"],
             )
             choice.adapt()
-            trick.add(out["virtual"], out["born"], out["evaluated"] != 0)
+            trick.add(out["virtual"], out["virtual_features"], out["evaluated"] != 0)
             trick.adapt(
                 out["virtual_residual"].std() / math.sqrt(POINTS),
                 out["weight"].std() / math.sqrt(POINTS),
@@ -158,16 +212,13 @@ def test_adaptation():
             np.testing.assert_allclose(
                 state.configuration_probabilities(), choice.probabilities, rtol=1e-12
             )
-            np.testing.assert_allclose(state.virtual_ratios(), trick.ratios, rtol=1e-12)
-            assert state.virtual_fraction() == pytest.approx(trick.fraction, rel=1e-12)
+            assert_virtual_trick(state, trick, context, generator)
             probabilities = np.from_dlpack(
                 context.get_global(generator.probability_name())
             )
             np.testing.assert_array_equal(
                 probabilities.reshape(-1), state.configuration_probabilities()
             )
-            fraction = np.from_dlpack(context.get_global(generator.fraction_name()))
-            assert fraction.reshape(-1)[0] == state.virtual_fraction()
             iterations.append(np.vstack([out["weight"], out["lo_weight"]]))
         # the sums of both iterations, the variance of each about its mean
         sums = sum(v.sum(1) for v in iterations)

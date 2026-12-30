@@ -83,47 +83,64 @@ private:
     bool _has_color;
 };
 
+/// Number of features of the approximation of the virtual of a Born with
+/// @p particles legs (the instruction `virtual_approximation`): the Born, three sums
+/// over the color-correlated Borns and two powers of a logarithm per pair of legs.
+inline std::size_t virtual_feature_count(std::size_t particles) {
+    return 4 + particles * (particles - 1);
+}
+
 /**
- * The virtual of the virtual trick of MadFKS: with the average @f$r_o@f$ of
- * @f$V_o / B@f$ per NLO order and the fraction @f$f@f$ of the points with
- * the virtual, @f$r_o B + (V_o - r_o B) / f@f$ where the virtual is evaluated
- * and @f$r_o B@f$ elsewhere, with @f$B@f$ the sum of the Born orders.
+ * The virtual of the virtual trick of MadFKS: with an approximation
+ * @f$A_o = \sum_a c_{oa} F_a@f$ of the virtual @f$V_o@f$ per NLO order (the
+ * instruction `virtual_approximation`) and the fraction @f$f@f$ of the points with
+ * the virtual, @f$A_o + (V_o - A_o) / f@f$ where the virtual is evaluated and
+ * @f$A_o@f$ elsewhere. Exact for any coefficients, which @ref NLOIterationState
+ * fits.
  *
  * @param fb          The function builder.
  * @param virtual_value The virtual, shape `(batch, o)`, zero where it is not
  *                    evaluated.
- * @param born        The Born orders, shape `(batch, b)`.
- * @param ratio       @f$r_o@f$, shape `(batch, o)`.
+ * @param approximation @f$A_o@f$, shape `(batch, o)`.
  * @param fraction    @f$f@f$, shape `(batch,)`.
  * @param evaluated   One where the virtual is evaluated, zero elsewhere.
  * @return The columns of the virtual of the trick and those of its
- *         approximation @f$r_o B@f$.
+ *         approximation.
  */
 std::pair<ValueVec, ValueVec> virtual_trick(
     FunctionBuilder& fb,
     Value virtual_value,
-    Value born,
-    Value ratio,
+    Value approximation,
     Value fraction,
     Value evaluated
 );
 
+/// The coefficients of the approximation of the virtual at @p batch points from the
+/// global @p name, shape `(batch, orders, features)`.
+Value virtual_coefficients(
+    FunctionBuilder& fb,
+    Value batch,
+    const std::string& name,
+    std::size_t orders,
+    std::size_t features
+);
+
 /**
- * The virtual and the Born of a point for the averages @f$r_o@f$ of the
- * virtual trick, times the weight of the Born of the point: with them
- * @f$r_o@f$ is the average of @f$V_o / B@f$ over the LO cross section, as in
- * MINT of MadFKS, whatever the grid the points are drawn from. The bare matrix
- * elements would give an average over the density of the points, which changes
- * with the grid and is far from the ratio of least residuals on a flat one.
+ * The virtual, the features of its approximation and the Born of a point for the fit
+ * of the coefficients, times the weight of the Born of the point: with them the fit
+ * averages over the LO cross section, as in MINT of MadFKS, whatever the grid the
+ * points are drawn from. The bare matrix elements would give an average over the
+ * density of the points, which changes with the grid and is far from the coefficients
+ * of least residuals on a flat one.
  *
  * @param fb          The function builder.
- * @param virtual_value The virtual, shape `(batch, o)`.
- * @param born        The Born orders, shape `(batch, b)`.
+ * @param out         The outputs `virtual`, `virtual_features` and `born` of a channel
+ *                    integrand.
  * @param lo_weight   The LO part of the weight of the point, shape `(batch,)`.
- * @return @f$w V_o@f$ and @f$w B_b@f$ with @f$w@f$ the LO weight over the sum
- *         of the Born orders, zero without a Born.
+ * @return The three outputs times the LO weight over the sum of the Born orders, zero
+ *         without a Born.
  */
-std::pair<Value, Value>
-weighted_virtual(FunctionBuilder& fb, Value virtual_value, Value born, Value lo_weight);
+NamedVector<Value>
+weighted_virtual(FunctionBuilder& fb, const NamedVector<Value>& out, Value lo_weight);
 
 } // namespace madspace

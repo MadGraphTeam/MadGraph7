@@ -78,6 +78,8 @@ std::size_t largest_size(const nested_vector2<me_int_t>& table) {
 }
 
 NamedVector<Type> integrand_args(const FKSKinematics& kinematics, std::size_t o) {
+    auto features =
+        virtual_feature_count(kinematics.return_types().at("momenta").shape.at(0) - 1);
     return {
         {"random", kinematics.arg_types().at("random")},
         {"flow_random", batch_float},
@@ -85,7 +87,12 @@ NamedVector<Type> integrand_args(const FKSKinematics& kinematics, std::size_t o)
         {"event_random", batch_float},
         {"pick_random", batch_float},
         {"virtual_mask", batch_float},
-        {"virtual_ratio", batch_float_array(static_cast<int>(o))},
+        {"virtual_coefficients",
+         Type(
+             DataType::dt_float64,
+             batch_size,
+             {static_cast<int>(o), static_cast<int>(features)}
+         )},
         {"virtual_fraction", batch_float},
     };
 }
@@ -142,6 +149,8 @@ NamedVector<Type> integrand_returns(
         {"lo_weight", batch_float},
         {"virtual_residual", batch_float},
         {"virtual", batch_float_array(static_cast<int>(o))},
+        {"virtual_features",
+         batch_float_array(static_cast<int>(virtual_feature_count(momenta.at(0) - 1)))},
         {"born", batch_float_array(static_cast<int>(b))},
         {"evaluated", batch_float},
         {"momenta", Type(DataType::dt_float64, batch_size, per_configuration)},
@@ -1086,13 +1095,15 @@ NamedVector<Value> MCatNLOChannelIntegrand::build_function_impl(
          nbody_of(born_scales.at("fact_scale1")),
          nbody_of(born_scales.at("fact_scale2"))}
     );
-    auto [used, approximations] = virtual_trick(
-        fb,
-        virtual_value,
+    auto [approximation, virtual_features] = fb.virtual_approximation(
+        nbody_momenta,
         nbody_born,
-        args.at("virtual_ratio"),
-        args.at("virtual_fraction"),
-        evaluated
+        nbody_color,
+        nbody_ren,
+        args.at("virtual_coefficients")
+    );
+    auto [used, approximations] = virtual_trick(
+        fb, virtual_value, approximation, args.at("virtual_fraction"), evaluated
     );
     // spread over the radiation as MadFKS does: by the soft counter-event of
     // the n-body configuration over its volume xi_max s_hat / (16 pi^2),
@@ -1264,6 +1275,7 @@ NamedVector<Value> MCatNLOChannelIntegrand::build_function_impl(
     out.push_back("lo_weight", fb.reduce_sum(nbody_lines.at(0)));
     out.push_back("virtual_residual", residual);
     out.push_back("virtual", virtual_value);
+    out.push_back("virtual_features", virtual_features);
     out.push_back("born", nbody_born);
     out.push_back("evaluated", evaluated);
     out.push_back("momenta", per_configuration(values.at("momenta")));
@@ -1320,7 +1332,8 @@ NamedVector<Type> mcatnlo_event_types(
     } else {
         out.push_back("weight", batch_float);
         out.push_back("signed_weight", batch_float);
-        for (std::string name : {"virtual_residual", "virtual", "born", "evaluated"}) {
+        for (std::string name :
+             {"virtual_residual", "virtual", "virtual_features", "born", "evaluated"}) {
             out.push_back(name, types.at(name));
         }
     }
@@ -1433,7 +1446,7 @@ MCatNLOIntegrand::MCatNLOIntegrand(
     _integrand(integrand),
     _adaptive_map(adaptive_map),
     _fraction_name(prefixed_name(prefix, "virtual_fraction")),
-    _ratio_name(prefixed_name(prefix, "virtual_ratio")),
+    _coefficients_name(prefixed_name(prefix, "virtual_coefficients")),
     _virtual_fraction(virtual_fraction),
     _min_virtual_fraction(min_virtual_fraction),
     _events(events),
@@ -1443,6 +1456,7 @@ MCatNLOIntegrand::MCatNLOIntegrand(
     _random_dim(integrand.arg_types().at("random").shape.at(0)),
     _particle_count(integrand.born_particle_count() + 1),
     _nlo_orders(integrand.nlo_order_count()),
+    _virtual_features(virtual_feature_count(integrand.born_particle_count())),
     _channel_types(mcatnlo_channel_types(_random_dim)) {
     std::size_t map_dim = std::visit(
         Overloaded{
@@ -1491,10 +1505,12 @@ void MCatNLOIntegrand::initialize_globals(ContextPtr context) const {
         vegas && !(_events && context->global_exists(vegas->grid_name()))) {
         vegas->initialize_globals(context);
     }
-    bool defined =
-        context->global_exists(_ratio_name) && context->global_exists(_fraction_name);
-    if (!context->global_exists(_ratio_name)) {
-        context->define_global(_ratio_name, DataType::dt_float64, {_nlo_orders});
+    bool defined = context->global_exists(_coefficients_name) &&
+        context->global_exists(_fraction_name);
+    if (!context->global_exists(_coefficients_name)) {
+        context->define_global(
+            _coefficients_name, DataType::dt_float64, {_nlo_orders, _virtual_features}
+        );
     }
     if (!context->global_exists(_fraction_name)) {
         context->define_global(_fraction_name, DataType::dt_float64, {});
@@ -1507,7 +1523,7 @@ void MCatNLOIntegrand::initialize_globals(ContextPtr context) const {
         mcatnlo_event_types(_integrand, false),
         "",
         _fraction_name,
-        _ratio_name,
+        _coefficients_name,
         1,
         _virtual_fraction,
         _min_virtual_fraction,
@@ -1569,7 +1585,7 @@ std::shared_ptr<IterationState> MCatNLOIntegrand::iteration_state() const {
         return_types(),
         "",
         _fraction_name,
-        _ratio_name,
+        _coefficients_name,
         1,
         _virtual_fraction,
         _min_virtual_fraction,
@@ -1628,15 +1644,11 @@ NamedVector<Value> MCatNLOIntegrand::build_common_part(
     Value det = args.at("map_det");
     Value batch = fb.batch_size({x});
     auto fraction = fb.global(_fraction_name, DataType::dt_float64, {});
-    auto ratios =
-        fb.global(_ratio_name, DataType::dt_float64, {static_cast<int>(_nlo_orders)});
     // the training takes no virtual
     Value virtual_mask = _madnis_training
         ? fb.full({0., batch})
         : fb.cut_one(args.at("virtual_random"), 0., fraction);
     Value virtual_fraction = fb.mul(fb.full({1., batch}), fraction);
-    Value virtual_ratio =
-        fb.mul(fb.full({1., batch, static_cast<me_int_t>(_nlo_orders)}), ratios);
     auto out = _integrand.build_function(
         fb,
         {x,
@@ -1645,7 +1657,9 @@ NamedVector<Value> MCatNLOIntegrand::build_common_part(
          args.at("event_random"),
          args.at("pick_random"),
          virtual_mask,
-         virtual_ratio,
+         virtual_coefficients(
+             fb, batch, _coefficients_name, _nlo_orders, _virtual_features
+         ),
          virtual_fraction}
     );
     NamedVector<Value> result;
@@ -1707,11 +1721,11 @@ NamedVector<Value> MCatNLOIntegrand::build_common_part(
         result.push_back("weight", fb.mul(out.at("abs_weight"), det));
         result.push_back("signed_weight", fb.mul(out.at("weight"), det));
         result.push_back("virtual_residual", fb.mul(out.at("virtual_residual"), det));
-        auto [virtual_value, born] = weighted_virtual(
-            fb, out.at("virtual"), out.at("born"), fb.mul(out.at("lo_weight"), det)
-        );
-        result.push_back("virtual", virtual_value);
-        result.push_back("born", born);
+        auto fit = weighted_virtual(fb, out, fb.mul(out.at("lo_weight"), det));
+        auto names = fit.keys();
+        for (auto [value, name] : zip(fit, names)) {
+            result.push_back(name, value);
+        }
         result.push_back("evaluated", out.at("evaluated"));
     }
     result.push_back("random", args.at("random"));

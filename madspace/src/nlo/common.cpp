@@ -133,42 +133,53 @@ Value ColorMatrix::build(FunctionBuilder& fb, Value born, Value pairs) const {
 std::pair<ValueVec, ValueVec> madspace::virtual_trick(
     FunctionBuilder& fb,
     Value virtual_value,
-    Value born,
-    Value ratio,
+    Value approximation,
     Value fraction,
     Value evaluated
 ) {
-    // r B everywhere, (V - r B) / f where evaluated
-    Value born_sum = fb.reduce_sum(born);
-    ValueVec ratios = fb.unstack(ratio);
+    // A everywhere, (V - A) / f where evaluated
+    ValueVec approximations = fb.unstack(approximation);
     ValueVec virtual_columns = fb.unstack(virtual_value);
-    ValueVec used, approximations;
-    for (std::size_t k = 0; k < ratios.size(); ++k) {
-        Value approximation = fb.mul(ratios.at(k), born_sum);
+    ValueVec used;
+    for (std::size_t k = 0; k < approximations.size(); ++k) {
         Value residual = fb.mul(
-            evaluated, fb.div(fb.sub(virtual_columns.at(k), approximation), fraction)
+            evaluated,
+            fb.div(fb.sub(virtual_columns.at(k), approximations.at(k)), fraction)
         );
-        approximations.push_back(approximation);
-        used.push_back(fb.add(approximation, residual));
+        used.push_back(fb.add(approximations.at(k), residual));
     }
     return {used, approximations};
 }
 
-std::pair<Value, Value> madspace::weighted_virtual(
-    FunctionBuilder& fb, Value virtual_value, Value born, Value lo_weight
+Value madspace::virtual_coefficients(
+    FunctionBuilder& fb,
+    Value batch,
+    const std::string& name,
+    std::size_t orders,
+    std::size_t features
 ) {
-    Value born_sum = fb.reduce_sum(born);
+    auto o = static_cast<me_int_t>(orders), f = static_cast<me_int_t>(features);
+    return fb.mul(
+        fb.full({1., batch, o, f}), fb.global(name, DataType::dt_float64, {o, f})
+    );
+}
+
+NamedVector<Value> madspace::weighted_virtual(
+    FunctionBuilder& fb, const NamedVector<Value>& out, Value lo_weight
+) {
+    Value born_sum = fb.reduce_sum(out.at("born"));
     Value tiny =
         fb.full({std::numeric_limits<double>::min(), fb.batch_size({lo_weight})});
     // lo_weight / born_sum, zero where the Born is
     Value weight =
         fb.div(fb.mul(lo_weight, born_sum), fb.add(fb.square(born_sum), tiny));
-    auto times_weight = [&](Value value) {
+    NamedVector<Value> weighted;
+    for (std::string name : {"virtual", "virtual_features", "born"}) {
         ValueVec columns;
-        for (Value column : fb.unstack(value)) {
+        for (Value column : fb.unstack(out.at(name))) {
             columns.push_back(fb.mul(column, weight));
         }
-        return fb.stack(columns);
-    };
-    return {times_weight(virtual_value), times_weight(born)};
+        weighted.push_back(name, fb.stack(columns));
+    }
+    return weighted;
 }

@@ -20,7 +20,7 @@ import tempfile
 
 import numpy as np
 import pytest
-from fks_testing import fks_output, replace_user_scale
+from fks_testing import fks_output, replace_user_scale, virtual_coefficients
 from madgraph.mg7.nlo.core import Runtime
 from nlo_reference import CSReferenceRun, VirtualTrick
 from test_cs_cross_section import reference
@@ -104,7 +104,7 @@ def compare_with_reference(run):
             ours = runtime(
                 x,
                 mask.astype(float),
-                np.tile(trick.ratios, (POINTS, 1)),
+                virtual_coefficients(function, POINTS, trick.ratios),
                 np.full(POINTS, FRACTION),
             )
             np.testing.assert_array_equal(ours["momenta"], theirs["momenta"])

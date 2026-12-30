@@ -31,7 +31,7 @@ import os
 
 import numpy as np
 import pytest
-from fks_testing import FKS_OUTPUTS, fks_output
+from fks_testing import FKS_OUTPUTS, fks_output, virtual_coefficients
 from mcatnlo_testing import channel_data, masses
 
 import madspace as ms
@@ -548,7 +548,7 @@ def test_integrand_against_madfks(path, context):
                         np.full(1, 0.25),
                         np.full(1, 0.5),
                         np.ones(1),
-                        np.zeros((1, integrand.nlo_count)),
+                        virtual_coefficients(generator, 1),
                         np.ones(1),
                     )
                     return dict(zip(names, (np.asarray(o) for o in out)))

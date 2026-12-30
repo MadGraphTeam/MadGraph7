@@ -24,7 +24,7 @@ import tempfile
 
 import numpy as np
 import pytest
-from fks_testing import FKS_OUTPUTS, fks_output
+from fks_testing import FKS_OUTPUTS, fks_output, virtual_coefficients
 from test_mcatnlo_cross_section import OUTPUT_DIR, reference
 
 import madspace as ms
@@ -110,7 +110,7 @@ def test_training_outputs(name, delta):
             grid.return_types(),
             "",
             grid.fraction_name(),
-            grid.ratio_name(),
+            grid.coefficients_name(),
             1,
             0.5,
             0.005,
@@ -119,8 +119,9 @@ def test_training_outputs(name, delta):
         values = ms.FunctionRuntime(grid.function(), context)(BATCH)
         state.add(values)
         state.end_iteration([context])
-        ratios = np.array(state.virtual_ratios())
-        assert np.any(ratios != 0)
+        assert np.any(np.array(state.virtual_ratios()) != 0)
+        shape = channel_integrand.arg_types()["virtual_coefficients"].shape
+        coefficients = np.array(state.virtual_coefficients()).reshape(1, *shape)
         grid_out = outputs_by_name(grid, values)
         grid_name = grid.adaptive_map().grid_name()
         optimizer = ms.VegasGridOptimizer([context], grid_name, 1.5)
@@ -168,7 +169,7 @@ def test_training_outputs(name, delta):
                 out["event_random"],
                 out["pick_random"],
                 np.zeros(POINTS),
-                np.tile(ratios, (POINTS, 1)),
+                np.tile(coefficients, (POINTS, 1, 1)),
                 np.full(POINTS, state.virtual_fraction()),
             ),
         )
@@ -191,7 +192,7 @@ def test_training_outputs(name, delta):
                 out["event_random"],
                 out["pick_random"],
                 np.zeros(POINTS),
-                np.zeros((POINTS, len(ratios))),
+                virtual_coefficients(channel_integrand, POINTS),
                 np.full(POINTS, state.virtual_fraction()),
             ),
         )

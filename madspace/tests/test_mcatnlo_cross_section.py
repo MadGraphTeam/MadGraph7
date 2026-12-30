@@ -33,7 +33,12 @@ import tempfile
 
 import numpy as np
 import pytest
-from fks_testing import FKS_OUTPUTS, assert_weighted_virtual, fks_output
+from fks_testing import (
+    FKS_OUTPUTS,
+    assert_weighted_virtual,
+    fks_output,
+    virtual_coefficients,
+)
 
 import madspace as ms
 
@@ -228,7 +233,6 @@ def test_first_iteration(name):
                         generator.return_types().keys(), [np.asarray(v) for v in values]
                     )
                 )
-                orders = channel_integrand.nlo_order_count()
                 expected = ms.FunctionRuntime(channel_integrand.function(), context)(
                     out["random"],
                     out["flow_random"],
@@ -236,7 +240,7 @@ def test_first_iteration(name):
                     out["event_random"],
                     out["pick_random"],
                     np.ones(FIRST_POINTS),
-                    np.zeros((FIRST_POINTS, orders)),
+                    virtual_coefficients(channel_integrand, FIRST_POINTS),
                     np.ones(FIRST_POINTS),
                 )
                 expected = dict(

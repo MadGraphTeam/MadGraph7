@@ -20,7 +20,7 @@ from functools import cache
 
 import numpy as np
 import pytest
-from fks_testing import FKS_OUTPUTS, fks_output
+from fks_testing import FKS_OUTPUTS, fks_output, virtual_coefficients
 from mcatnlo_testing import FILES, OUTPUTS, channel_data, masses, process_name
 
 import madspace as ms
@@ -295,8 +295,9 @@ def test_integrand(path, context):
                     runtimes[ichan] = (
                         ms.FunctionRuntime(generator.function(), context),
                         list(generator.return_types().keys()),
+                        virtual_coefficients(generator, 1),
                     )
-                runtime, names = runtimes[ichan]
+                runtime, names, coefficients = runtimes[ichan]
                 ks = sorted(events)
                 count = len(ks)
                 random = np.array([found[k][3] for k in ks])
@@ -310,7 +311,7 @@ def test_integrand(path, context):
                         np.asarray(event_random, dtype=float),
                         np.full(count, 0.5),
                         np.zeros(count),
-                        np.zeros((count, integrand.nlo_count)),
+                        np.repeat(coefficients, count, axis=0),
                         np.ones(count),
                     )
                     return dict(zip(names, (np.asarray(o) for o in out)))

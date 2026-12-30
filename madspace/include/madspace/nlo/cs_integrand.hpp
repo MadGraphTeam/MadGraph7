@@ -72,8 +72,9 @@ namespace madspace {
  *   convolution of K and P.
  * - `virtual_mask` – `float`, shape `(batch,)` – nonzero for the points that
  *   take the virtual.
- * - `virtual_ratio` – `float`, shape `(batch, o)` – @f$r_o@f$ of the virtual
- *   trick.
+ * - `virtual_coefficients` – `float`, shape `(batch, o, f)` – the coefficients
+ *   @f$c_{oa}@f$ of the approximation of the virtual (see @ref virtual_trick),
+ *   `f` = @ref virtual_feature_count of the Born.
  * - `virtual_fraction` – `float`, shape `(batch,)` – @f$f@f$ of the virtual
  *   trick.
  *
@@ -85,6 +86,8 @@ namespace madspace {
  *   from the evaluated virtual.
  * - `virtual` – `float`, shape `(batch, o)` – the virtual where it is
  *   evaluated, zero elsewhere.
+ * - `virtual_features` – `float`, shape `(batch, f)` – the features of the
+ *   approximation of the virtual.
  * - `born` – `float`, shape `(batch, b)` – the Born where it is evaluated,
  *   zero elsewhere.
  * - `evaluated` – `float`, shape `(batch,)` – one where the virtual is
@@ -443,7 +446,7 @@ private:
  * @ref CSBornChannelIntegrand (the n-body stream) or a
  * @ref CSRealChannelIntegrand (the real stream) at random numbers through an
  * optional @ref VegasMapping or @ref Flow. For the n-body stream the points
- * with the virtual are drawn per point from the fraction and ratios of the
+ * with the virtual are drawn per point from the fraction and coefficients of the
  * virtual trick that its @ref NLOIterationState adapts. The channels of the
  * real stream need no state besides the sums of the results.
  *
@@ -466,9 +469,10 @@ private:
  *   mapping, as all weights here.
  * - n-body stream: `lo_weight`, `virtual_residual` – those of
  *   @ref CSBornChannelIntegrand, `virtual` – `float`, shape `(batch, o)`,
- *   `born` – `float`, shape `(batch, b)` and `evaluated` – `float`, shape
- *   `(batch,)` – those of @ref CSBornChannelIntegrand, the first two with the
- *   weight of the Born (see @ref weighted_virtual).
+ *   `virtual_features` – `float`, shape `(batch, f)`, `born` – `float`, shape
+ *   `(batch, b)` and `evaluated` – `float`, shape `(batch,)` – those of
+ *   @ref CSBornChannelIntegrand, `virtual`, `virtual_features` and `born` with
+ *   the weight of the Born (see @ref weighted_virtual).
  * - real stream: `real_weight` – `float`, shape `(batch,)` and
  *   `dipole_weights` – `float`, shape `(batch, m)` – those of
  *   @ref CSRealChannelIntegrand.
@@ -530,7 +534,7 @@ public:
         bool madnis_training = false
     );
     /// Define the globals of the virtual trick on @p context (the fraction of
-    /// the first iteration and zero ratios, for the n-body stream) and those
+    /// the first iteration and zero coefficients, for the n-body stream) and those
     /// of a VEGAS grid, uniform. The globals of a @ref Flow are left to it.
     void initialize_globals(ContextPtr context) const;
     /// The adaptive mapping.
@@ -541,8 +545,8 @@ public:
     std::size_t random_dim() const { return _random_dim; }
     /// Global of the fraction of the virtual.
     const std::string& fraction_name() const { return _fraction_name; }
-    /// Global of the ratios of the virtual.
-    const std::string& ratio_name() const { return _ratio_name; }
+    /// Global of the coefficients of the approximation of the virtual.
+    const std::string& coefficients_name() const { return _coefficients_name; }
 
     std::size_t particle_count() const override { return _particle_count; }
     const NamedVector<Type>& event_types() const override { return return_types(); }
@@ -585,10 +589,10 @@ private:
     ChannelIntegrand _integrand;
     AdaptiveMapping _adaptive_map;
     std::optional<CSObservableHistograms> _histograms;
-    std::string _fraction_name, _ratio_name;
+    std::string _fraction_name, _coefficients_name;
     double _virtual_fraction, _min_virtual_fraction;
     bool _madnis_training, _nbody;
-    std::size_t _random_dim, _particle_count, _nlo_orders;
+    std::size_t _random_dim, _particle_count, _nlo_orders, _virtual_features;
     NamedVector<Type> _channel_types;
 
     friend class CSIntegrandPart;

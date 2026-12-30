@@ -4930,6 +4930,32 @@ cs_final_decay_dipole:
       desc: "k_t of the kernel, unused by a quark emitter"
   desc: "Catani-Seymour dipole of a final-state emitter j with the decaying particle a as the spectator, q -> q g, g -> g g or g -> q q~: the kernel of @ref cs_final_final_dipole with the recoil system K = p_a - p_i - p_j of mass sqrt(K^2) as the spectator, plus the soft terms of the decaying particle, so that each soft limit is the eikonal of the emitter of the soft parton and a with both mass terms (the decaying particle emits no collinear parton, the dipoles of arXiv:1507.04676 combine its terms with those of j as well): 2 m_j^2 / (p_a.p_i p_i.p_j) - m_a^2 / (p_a.p_i)^2 for q -> q g, -m_a^2 / (p_a.p_i)^2 - m_a^2 / (p_a.p_j)^2 for the two soft gluons of g -> g g, none for g -> q q~. It vanishes for y >= alpha y_+ (with alpha of the final-final family), over the invariant p_i.p_j. See @ref CSDipoles."
 
+virtual_approximation:
+  inputs:
+    - name: momenta
+      type: [float, n, 4]
+      desc: "momenta of the Born, in any frame"
+    - name: born
+      type: [float, b]
+      desc: "the Born per Born order"
+    - name: color_correlated
+      type: [float, b, n, n]
+      desc: "color-correlated Borns <T_k . T_l> B of the particles k, l of the Born per Born order, zero for a Born without color"
+    - name: ren_scale
+      type: [float]
+      desc: "renormalization scale of the virtual"
+    - name: coefficients
+      type: [float, o, f]
+      desc: "the coefficients of the features per NLO order, f = 4 + n (n - 1)"
+  outputs:
+    - name: approximation
+      type: [float, o]
+      desc: "the approximation of the finite part of the virtual per NLO order, the sum of the coefficients times the features"
+    - name: features
+      type: [float, f]
+      desc: "the features: the Born B summed over its orders, the sums of B_kl L_kl, of B_kl L_kl^2 and of B_kl (1 / beta_kl - 1) over the pairs k < l of particles with B_kl = <T_k . T_l> B, L_kl = log(|2 p_k.p_l| / mu_R^2) and their relative velocity beta_kl = sqrt(1 - m_k^2 m_l^2 / (p_k.p_l)^2), then B L_kl and B L_kl^2 of each pair (0, 1), (0, 2), ..."
+  desc: "The approximation of the virtual of the virtual trick of NLO integrands by the logarithms of the invariants of the Born, as VirtTrickSurrogate = 2 of MadFKS, and the Coulomb singularity of massive pairs. See @ref virtual_trick."
+
 cs_insertion:
   inputs:
     - name: momenta

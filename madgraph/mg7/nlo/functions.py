@@ -26,7 +26,7 @@ torch. The inputs it does not get take its defaults (defaults):
   of dimension channel.dimension) and, for FKS, the FKS configuration of
   each point (fks_index, below channel.choices). By default the weight of
   the choice of the configuration is one (configuration_weight) and every
-  point takes the virtual (virtual_mask 1, virtual_ratio 0 and
+  point takes the virtual (virtual_mask 1, virtual_coefficients 0 and
   virtual_fraction 1, no virtual trick), so that the outputs are the
   weights of the points themselves: cross_section (the NLO weight), its LO
   part (lo_weight), the weights of the event, its counter-events and the
@@ -210,7 +210,7 @@ class NLOFunctions:
         for name, value in (
             ("configuration_weight", 1.0),
             ("virtual_mask", 1.0),
-            ("virtual_ratio", 0.0),
+            ("virtual_coefficients", 0.0),
             ("virtual_fraction", 1.0),
         ):
             if name in types.keys():

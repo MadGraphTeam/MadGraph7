@@ -5334,7 +5334,7 @@ PYBIND11_MODULE(_madspace_py, m) {
             py::arg("event_types"),
             py::arg("probability_name"),
             py::arg("fraction_name"),
-            py::arg("ratio_name"),
+            py::arg("coefficients_name"),
             py::arg("configuration_count"),
             py::arg("virtual_fraction"),
             py::arg("min_virtual_fraction"),
@@ -5403,9 +5403,14 @@ PYBIND11_MODULE(_madspace_py, m) {
             pydoc::doc("NLOIterationState::virtual_ratios")
         )
         .def(
-            "ratio_sums_name",
-            &NLOIterationState::ratio_sums_name,
-            pydoc::doc("NLOIterationState::ratio_sums_name")
+            "virtual_coefficients",
+            &NLOIterationState::virtual_coefficients,
+            pydoc::doc("NLOIterationState::virtual_coefficients")
+        )
+        .def(
+            "coefficient_sums_name",
+            &NLOIterationState::coefficient_sums_name,
+            pydoc::doc("NLOIterationState::coefficient_sums_name")
         )
         .def(
             "configuration_probabilities",
@@ -5481,9 +5486,9 @@ PYBIND11_MODULE(_madspace_py, m) {
             pydoc::doc("FKSIntegrand::fraction_name")
         )
         .def(
-            "ratio_name",
-            &FKSIntegrand::ratio_name,
-            pydoc::doc("FKSIntegrand::ratio_name")
+            "coefficients_name",
+            &FKSIntegrand::coefficients_name,
+            pydoc::doc("FKSIntegrand::coefficients_name")
         );
 
     py::classh<CSObservableHistograms, FunctionGenerator> cs_observable_histograms(
@@ -5626,9 +5631,9 @@ PYBIND11_MODULE(_madspace_py, m) {
             pydoc::doc("CSIntegrand::fraction_name")
         )
         .def(
-            "ratio_name",
-            &CSIntegrand::ratio_name,
-            pydoc::doc("CSIntegrand::ratio_name")
+            "coefficients_name",
+            &CSIntegrand::coefficients_name,
+            pydoc::doc("CSIntegrand::coefficients_name")
         );
 
     py::classh<MCatNLOIntegrand, FunctionGenerator, GeneratorIntegrand>(
@@ -5686,9 +5691,9 @@ PYBIND11_MODULE(_madspace_py, m) {
             pydoc::doc("MCatNLOIntegrand::fraction_name")
         )
         .def(
-            "ratio_name",
-            &MCatNLOIntegrand::ratio_name,
-            pydoc::doc("MCatNLOIntegrand::ratio_name")
+            "coefficients_name",
+            &MCatNLOIntegrand::coefficients_name,
+            pydoc::doc("MCatNLOIntegrand::coefficients_name")
         );
 
     py::classh<EnergyScale, FunctionGenerator> scale(

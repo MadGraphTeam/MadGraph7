@@ -19,6 +19,7 @@ import os
 
 import numpy as np
 import pytest
+from fks_testing import virtual_coefficients
 from test_fks_generator import (
     BATCH,
     POINTS,
@@ -75,7 +76,6 @@ def test_training_outputs(name):
             discrete=discrete,
             madnis_training=True,
         )
-        orders = channel_integrand.nlo_order_count()
         channel_runtime = ms.FunctionRuntime(channel_integrand.function(), context)
         for generator, uniform in [(plain, True), (trained, False)]:
             values = ms.FunctionRuntime(generator.function(), context)(BATCH)
@@ -104,7 +104,7 @@ def test_training_outputs(name):
                 fks_index,
                 1.0 / choice,
                 np.zeros(POINTS),
-                np.zeros((POINTS, orders)),
+                virtual_coefficients(channel_integrand, POINTS),
                 np.ones(POINTS),
             )
             expected = outputs_by_name(channel_integrand, expected)
@@ -151,7 +151,7 @@ def test_training_refusals():
 
 def test_state_continues():
     """A new state of a channel starts from the globals an earlier state left,
-    with the points of its ratios, and a state with a DiscreteFlow keeps the
+    with the points of its fit of the virtual, and a state with a DiscreteFlow keeps the
     probabilities of the configurations."""
     with fks_setup("pp_ttx") as run:
         context = run.context
@@ -167,7 +167,7 @@ def test_state_continues():
                 generator.return_types(),
                 generator.probability_name(),
                 generator.fraction_name(),
-                generator.ratio_name(),
+                generator.coefficients_name(),
                 count,
                 0.5,
                 0.005,
@@ -197,6 +197,9 @@ def test_state_continues():
             second.configuration_probabilities(), probabilities
         )
         np.testing.assert_array_equal(second.virtual_ratios(), ratios)
+        np.testing.assert_array_equal(
+            second.virtual_coefficients(), first.virtual_coefficients()
+        )
         assert second.virtual_fraction() == first.virtual_fraction()
         third = state()
         third.read_globals(context)

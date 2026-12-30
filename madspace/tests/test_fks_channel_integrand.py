@@ -25,7 +25,7 @@ import tempfile
 
 import numpy as np
 import pytest
-from fks_testing import fks_output, replace_user_scale
+from fks_testing import fks_output, replace_user_scale, virtual_coefficients
 from madgraph.mg7.nlo.core import Runtime
 from nlo_reference import FKSReferenceRun, VirtualTrick
 from test_fks_cross_section import reference
@@ -134,7 +134,7 @@ def compare_with_reference(run):
                 fks_index,
                 configuration_weight,
                 mask.astype(float),
-                np.tile(trick.ratios, (POINTS, 1)),
+                virtual_coefficients(function, POINTS, trick.ratios),
                 np.full(POINTS, FRACTION),
             )
             for kinematics in (
@@ -238,9 +238,8 @@ def test_degenerate_born(name):
         below = bad_borns = 0
         for integrand in run.integrands:
             for channel in range(integrand.channel_count):
-                runtime = Runtime(
-                    integrand.channel_integrand(channel, run.context), run.context
-                )
+                function = integrand.channel_integrand(channel, run.context)
+                runtime = Runtime(function, run.context)
                 x = rng.random((POINTS, integrand.dimension))
                 x[:, 0] = np.geomspace(1e-15, 1e-6, POINTS)
                 fks_index = rng.integers(0, integrand.configuration_count, POINTS)
@@ -250,7 +249,7 @@ def test_degenerate_born(name):
                     fks_index,
                     np.full(POINTS, float(integrand.configuration_count)),
                     np.ones(POINTS),
-                    np.zeros((POINTS, integrand.nlo_count)),
+                    virtual_coefficients(function, POINTS),
                     np.ones(POINTS),
                 )
                 for key, value in ours.items():

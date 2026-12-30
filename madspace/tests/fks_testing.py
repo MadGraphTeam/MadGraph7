@@ -423,17 +423,50 @@ def replace_user_scale(monkeypatch, scale):
     )
 
 
+def virtual_coefficients(function, count, ratios=0.0):
+    """The coefficients of the approximation of the virtual at count points of
+    the channel integrand function: the ratios per NLO order for the Born, zero
+    for the other features."""
+    shape = function.arg_types()["virtual_coefficients"].shape
+    coefficients = np.zeros((count, *shape))
+    coefficients[:, :, 0] = ratios
+    return coefficients
+
+
+def assert_virtual_trick(state, trick, context, generator):
+    """The virtual trick of an NLOIterationState and its globals in the context
+    are those of the reference (VirtualTrick of nlo_reference), the coefficients
+    by the approximation at the points of the reference, since some of them
+    nearly compensate each other."""
+    np.testing.assert_allclose(state.virtual_ratios(), trick.ratios, rtol=1e-12)
+    ours = np.array(state.virtual_coefficients()).reshape(trick.coefficients.shape)
+    features = np.concatenate([f for _, f in trick.points])
+    theirs = features @ trick.coefficients.T
+    np.testing.assert_allclose(
+        features @ ours.T, theirs, rtol=0, atol=1e-7 * np.abs(theirs).max()
+    )
+    assert state.virtual_fraction() == pytest.approx(trick.fraction, rel=1e-6)
+    fraction = np.from_dlpack(context.get_global(generator.fraction_name()))
+    assert fraction.reshape(-1)[0] == state.virtual_fraction()
+    written = np.from_dlpack(context.get_global(generator.coefficients_name()))
+    np.testing.assert_array_equal(written.reshape(ours.shape), ours)
+
+
 def assert_weighted_virtual(out, expected):
-    """The virtual and the Born that the virtual trick averages are those of
-    the channel integrand times the LO weight over the sum of the Born orders,
-    zero without a Born, so that the Born orders sum up to the LO weight."""
+    """The virtual, the features of its approximation and the Born that the
+    virtual trick takes are those of the channel integrand times the LO weight
+    over the sum of the Born orders, zero without a Born, so that the Born
+    orders sum up to the LO weight, the first of the features."""
     born = expected["born"].sum(1)
     weight = np.divide(
         expected["lo_weight"], born, out=np.zeros_like(born), where=born != 0
     )
     assert (weight != 0).any()
-    for key in ("virtual", "born"):
+    for key in ("virtual", "virtual_features", "born"):
         np.testing.assert_allclose(
             out[key], expected[key] * weight[:, None], rtol=1e-13, atol=0
         )
     np.testing.assert_allclose(out["born"].sum(1), expected["lo_weight"], rtol=1e-12)
+    np.testing.assert_allclose(
+        out["virtual_features"][:, 0], expected["lo_weight"], rtol=1e-12
+    )

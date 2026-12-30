@@ -114,8 +114,9 @@ namespace madspace {
  *   event of the point.
  * - `virtual_mask` – `float`, shape `(batch,)` – nonzero for the points that
  *   take the virtual.
- * - `virtual_ratio` – `float`, shape `(batch, o)` – @f$r_o@f$ of the virtual
- *   trick.
+ * - `virtual_coefficients` – `float`, shape `(batch, o, f)` – the coefficients
+ *   @f$c_{oa}@f$ of the approximation of the virtual (see @ref virtual_trick),
+ *   `f` = @ref virtual_feature_count of the Born.
  * - `virtual_fraction` – `float`, shape `(batch,)` – its fraction.
  *
  * **Returns**
@@ -179,6 +180,8 @@ namespace madspace {
  *   from the evaluated virtual (see @ref FKSChannelIntegrand).
  * - `virtual` – `float`, shape `(batch, o)` – the virtual where it is
  *   evaluated, zero elsewhere.
+ * - `virtual_features` – `float`, shape `(batch, f)` – the features of the
+ *   approximation of the virtual.
  * - `born` – `float`, shape `(batch, b)` – the Born of the n-body part where
  *   it is evaluated.
  * - `evaluated` – `float`, shape `(batch,)` – one where the virtual is
@@ -370,7 +373,7 @@ private:
  * at random numbers through an optional @ref VegasMapping or @ref Flow, with
  * the color flow of the Born and the hard shower scale drawn from two more
  * random numbers and the points with the virtual drawn per point from the
- * fraction and ratios of the virtual trick that its @ref NLOIterationState
+ * fraction and coefficients of the virtual trick that its @ref NLOIterationState
  * adapts.
  *
  * The weight that the adaptation and the error of the channel take is the sum
@@ -393,7 +396,7 @@ private:
  * `subprocess_index` as `event_color`, `event_flavor` and `event_type` of
  * @ref MCatNLOChannelIntegrand), and the shower scale for SCALUP, with
  * MC@NLO-Delta also the starting scales of the lines of its particles. The
- * virtual trick keeps the fraction and ratios of the integration before.
+ * virtual trick keeps the fraction and coefficients of the integration before.
  *
  * With @p madnis_training, the integrand gives the quantities of the
  * @ref MadnisLoss instead, without the virtual (the virtual trick then takes
@@ -419,10 +422,11 @@ private:
  *   the events, the cross section.
  * - `virtual_residual` – `float`, shape `(batch,)` – without events: that of
  *   @ref MCatNLOChannelIntegrand.
- * - `virtual` – `float`, shape `(batch, o)`, `born` – `float`, shape
- *   `(batch, b)` and `evaluated` – `float`, shape `(batch,)` – without
- *   events: those of @ref MCatNLOChannelIntegrand, for the virtual trick, the
- *   first two with the weight of the Born (see @ref weighted_virtual).
+ * - `virtual` – `float`, shape `(batch, o)`, `virtual_features` – `float`,
+ *   shape `(batch, f)`, `born` – `float`, shape `(batch, b)` and `evaluated` –
+ *   `float`, shape `(batch,)` – without events: those of
+ *   @ref MCatNLOChannelIntegrand, for the virtual trick, the first three with
+ *   the weight of the Born (see @ref weighted_virtual).
  * - `momenta` – `float`, shape `(batch, n + 1, 4)`, `x1`, `fact_scale1`,
  *   `x2`, `fact_scale2`, `ren_scale`, `alpha_qcd`, `shower_scale` – `float`,
  *   shape `(batch,)`, `color_index`, `helicity_index` (0), `diagram_index`
@@ -500,7 +504,7 @@ public:
         const std::optional<MCatNLOMassShell>& mass_shell = std::nullopt
     );
     /// Define the globals of the virtual trick on @p context (the fraction of
-    /// the first iteration and zero ratios) and those of a VEGAS grid,
+    /// the first iteration and zero coefficients) and those of a VEGAS grid,
     /// uniform. With events, globals that exist keep their values, those of
     /// an integration before. The globals of a @ref Flow are left to it.
     void initialize_globals(ContextPtr context) const;
@@ -510,8 +514,8 @@ public:
     std::size_t random_dim() const { return _random_dim; }
     /// Global of the fraction of the virtual.
     const std::string& fraction_name() const { return _fraction_name; }
-    /// Global of the ratios of the virtual.
-    const std::string& ratio_name() const { return _ratio_name; }
+    /// Global of the coefficients of the approximation of the virtual.
+    const std::string& coefficients_name() const { return _coefficients_name; }
     /// Whether the integrand gives events.
     bool events() const { return _events; }
 
@@ -556,13 +560,13 @@ private:
 
     MCatNLOChannelIntegrand _integrand;
     AdaptiveMapping _adaptive_map;
-    std::string _fraction_name, _ratio_name;
+    std::string _fraction_name, _coefficients_name;
     double _virtual_fraction, _min_virtual_fraction;
     bool _events;
     std::size_t _subprocess_offset;
     bool _madnis_training;
     std::optional<MCatNLOMassShell> _mass_shell;
-    std::size_t _random_dim, _particle_count, _nlo_orders;
+    std::size_t _random_dim, _particle_count, _nlo_orders, _virtual_features;
     NamedVector<Type> _channel_types;
 
     friend class MCatNLOIntegrandPart;

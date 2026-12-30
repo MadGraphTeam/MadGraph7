@@ -52,7 +52,7 @@ NamedVector<Type> born_arg_types(const PhaseSpaceMapping& mapping, bool convolve
     return {
         {"random", batch_float_array(static_cast<int>(dimension))},
         {"virtual_mask", batch_float},
-        {"virtual_ratio", batch_float_array(0)},
+        {"virtual_coefficients", batch_float},
         {"virtual_fraction", batch_float},
     };
 }
@@ -87,8 +87,12 @@ CSBornChannelIntegrand::CSBornChannelIntegrand(
         "CSBornChannelIntegrand",
         [&] {
             auto types = born_arg_types(mapping, !convolution.empty());
-            types.at("virtual_ratio") =
-                batch_float_array(static_cast<int>(nlo_powers.size()));
+            types.at("virtual_coefficients") = Type(
+                DataType::dt_float64,
+                batch_size,
+                {static_cast<int>(nlo_powers.size()),
+                 static_cast<int>(virtual_feature_count(born.particle_count()))}
+            );
             return types;
         }(),
         [&] {
@@ -100,6 +104,8 @@ CSBornChannelIntegrand::CSBornChannelIntegrand(
                 {"lo_weight", batch_float},
                 {"virtual_residual", batch_float},
                 {"virtual", batch_float_array(o)},
+                {"virtual_features",
+                 batch_float_array(static_cast<int>(virtual_feature_count(n)))},
                 {"born", batch_float_array(b)},
                 {"evaluated", batch_float},
                 {"momenta", batch_four_vec_array(n)},
@@ -375,13 +381,11 @@ NamedVector<Value> CSBornChannelIntegrand::build_function_impl(
         }
         virtual_value = scatter(evaluated_points, fb.stack(finite), {o});
     }
+    auto [approximation, virtual_features] = fb.virtual_approximation(
+        momenta, born, color, ren_scale, args.at("virtual_coefficients")
+    );
     auto [used, approximations] = virtual_trick(
-        fb,
-        virtual_value,
-        born,
-        args.at("virtual_ratio"),
-        args.at("virtual_fraction"),
-        evaluated
+        fb, virtual_value, approximation, args.at("virtual_fraction"), evaluated
     );
 
     // the insertion operators, I per Born order
@@ -563,6 +567,7 @@ NamedVector<Value> CSBornChannelIntegrand::build_function_impl(
         {"lo_weight", fb.mul(norm, lo)},
         {"virtual_residual", fb.sub(with_virtual, without)},
         {"virtual", virtual_value},
+        {"virtual_features", virtual_features},
         {"born", born},
         {"evaluated", evaluated},
         {"momenta", momenta},
@@ -1149,7 +1154,12 @@ NamedVector<Type> cs_event_types(
     out.push_back("weight", batch_float);
     if (std::holds_alternative<CSBornChannelIntegrand>(integrand)) {
         for (std::string name :
-             {"lo_weight", "virtual_residual", "virtual", "born", "evaluated"}) {
+             {"lo_weight",
+              "virtual_residual",
+              "virtual",
+              "virtual_features",
+              "born",
+              "evaluated"}) {
             out.push_back(name, types.at(name));
         }
     } else {
@@ -1261,14 +1271,15 @@ CSIntegrand::CSIntegrand(
     _adaptive_map(adaptive_map),
     _histograms(histograms),
     _fraction_name(prefixed_name(prefix, "virtual_fraction")),
-    _ratio_name(prefixed_name(prefix, "virtual_ratio")),
+    _coefficients_name(prefixed_name(prefix, "virtual_coefficients")),
     _virtual_fraction(virtual_fraction),
     _min_virtual_fraction(min_virtual_fraction),
     _madnis_training(madnis_training),
     _nbody(std::holds_alternative<CSBornChannelIntegrand>(integrand)),
     _random_dim(0),
     _particle_count(0),
-    _nlo_orders(0) {
+    _nlo_orders(0),
+    _virtual_features(0) {
     auto& generator = std::visit(
         [](const auto& item) -> const FunctionGenerator& { return item; }, integrand
     );
@@ -1276,6 +1287,7 @@ CSIntegrand::CSIntegrand(
     _particle_count = generator.return_types().at("momenta").shape.at(0);
     if (auto born = std::get_if<CSBornChannelIntegrand>(&integrand)) {
         _nlo_orders = born->nlo_order_count();
+        _virtual_features = virtual_feature_count(_particle_count);
     }
     _channel_types = cs_channel_types(_random_dim);
     std::size_t map_dim = std::visit(
@@ -1330,8 +1342,10 @@ void CSIntegrand::initialize_globals(ContextPtr context) const {
     if (!_nbody) {
         return;
     }
-    if (!context->global_exists(_ratio_name)) {
-        context->define_global(_ratio_name, DataType::dt_float64, {_nlo_orders});
+    if (!context->global_exists(_coefficients_name)) {
+        context->define_global(
+            _coefficients_name, DataType::dt_float64, {_nlo_orders, _virtual_features}
+        );
     }
     if (!context->global_exists(_fraction_name)) {
         context->define_global(_fraction_name, DataType::dt_float64, {});
@@ -1340,7 +1354,7 @@ void CSIntegrand::initialize_globals(ContextPtr context) const {
         cs_event_types(_integrand, false),
         "",
         _fraction_name,
-        _ratio_name,
+        _coefficients_name,
         1,
         _virtual_fraction,
         _min_virtual_fraction,
@@ -1425,7 +1439,7 @@ std::shared_ptr<IterationState> CSIntegrand::iteration_state() const {
         return_types(),
         "",
         _nbody ? _fraction_name : "",
-        _nbody ? _ratio_name : "",
+        _nbody ? _coefficients_name : "",
         1,
         _virtual_fraction,
         _min_virtual_fraction,
@@ -1471,19 +1485,16 @@ NamedVector<Value> CSIntegrand::build_common_part(
     NamedVector<Value> out;
     if (auto born = std::get_if<CSBornChannelIntegrand>(&_integrand)) {
         auto fraction = fb.global(_fraction_name, DataType::dt_float64, {});
-        auto ratios = fb.global(
-            _ratio_name, DataType::dt_float64, {static_cast<int>(_nlo_orders)}
-        );
         // the training takes no virtual
         Value virtual_mask = _madnis_training
             ? fb.full({0., batch})
             : fb.cut_one(args.at("virtual_random"), 0., fraction);
         Value virtual_fraction = fb.mul(fb.full({1., batch}), fraction);
-        Value virtual_ratio =
-            fb.mul(fb.full({1., batch, static_cast<me_int_t>(_nlo_orders)}), ratios);
-        out = born->build_function(
-            fb, {x, virtual_mask, virtual_ratio, virtual_fraction}
+        Value coefficients = virtual_coefficients(
+            fb, batch, _coefficients_name, _nlo_orders, _virtual_features
         );
+        out =
+            born->build_function(fb, {x, virtual_mask, coefficients, virtual_fraction});
     } else {
         out = std::get<CSRealChannelIntegrand>(_integrand).build_function(fb, {x});
     }
@@ -1510,11 +1521,11 @@ NamedVector<Value> CSIntegrand::build_common_part(
     if (_nbody) {
         result.push_back("lo_weight", weighted(out.at("lo_weight")));
         result.push_back("virtual_residual", weighted(out.at("virtual_residual")));
-        auto [virtual_value, born] = weighted_virtual(
-            fb, out.at("virtual"), out.at("born"), weighted(out.at("lo_weight"))
-        );
-        result.push_back("virtual", virtual_value);
-        result.push_back("born", born);
+        auto fit = weighted_virtual(fb, out, weighted(out.at("lo_weight")));
+        auto names = fit.keys();
+        for (auto [value, name] : zip(fit, names)) {
+            result.push_back(name, value);
+        }
         result.push_back("evaluated", out.at("evaluated"));
     } else {
         result.push_back("real_weight", weighted(out.at("real_weight")));

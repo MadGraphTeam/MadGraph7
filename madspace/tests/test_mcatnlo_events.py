@@ -31,7 +31,7 @@ import tempfile
 
 import numpy as np
 import pytest
-from fks_testing import FKS_OUTPUTS, fks_output
+from fks_testing import FKS_OUTPUTS, fks_output, virtual_coefficients
 from mcatnlo_testing import FILES, OUTPUTS, process_name
 
 import madspace as ms
@@ -75,7 +75,7 @@ def picks(integrand, context, point, count=4000):
         np.full(count, 0.25),
         pick,
         np.ones(count),
-        np.zeros((count, integrand.nlo_count)),
+        virtual_coefficients(generator, count),
         np.ones(count),
     )
     return pick, dict(zip(generator.return_types().keys(), map(np.asarray, out)))

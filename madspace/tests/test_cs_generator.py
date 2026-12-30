@@ -35,7 +35,12 @@ import tempfile
 
 import numpy as np
 import pytest
-from fks_testing import assert_weighted_virtual, fks_output
+from fks_testing import (
+    assert_virtual_trick,
+    assert_weighted_virtual,
+    fks_output,
+    virtual_coefficients,
+)
 from madgraph.mg7.nlo.cs import CSBornIntegrand, CSRun
 from nlo_reference import CSReferenceRun, VirtualTrick
 from test_cs_cross_section import reference
@@ -115,17 +120,16 @@ def channels_of(run):
 
 def expected_outputs(channel_integrand, context, random, born, mask=None):
     """The channel integrand at the random numbers, for a Born with the
-    virtual where mask is not zero (none by default), no ratios and the
-    fraction FRACTION."""
+    virtual where mask is not zero (none by default), no approximation of it
+    and the fraction FRACTION."""
     runtime = ms.FunctionRuntime(channel_integrand.function(), context)
     if not born:
         return outputs_by_name(channel_integrand, runtime(random))
     count = len(random)
-    orders = channel_integrand.nlo_order_count()
     values = runtime(
         random,
         np.zeros(count) if mask is None else mask,
-        np.zeros((count, orders)),
+        virtual_coefficients(channel_integrand, count),
         np.full(count, FRACTION),
     )
     return outputs_by_name(channel_integrand, values)
@@ -196,7 +200,7 @@ def test_adaptation():
                 generator.return_types(),
                 "",
                 generator.fraction_name() if generator.nbody() else "",
-                generator.ratio_name() if generator.nbody() else "",
+                generator.coefficients_name() if generator.nbody() else "",
                 1,
                 FRACTION,
                 0.005,
@@ -219,23 +223,14 @@ def test_adaptation():
                     assert state.virtual_fraction() == FRACTION
                     assert list(state.virtual_ratios()) == []
                     continue
-                trick.add(out["virtual"], out["born"], out["evaluated"] != 0)
+                trick.add(
+                    out["virtual"], out["virtual_features"], out["evaluated"] != 0
+                )
                 trick.adapt(
                     out["virtual_residual"].std() / math.sqrt(POINTS),
                     out["weight"].std() / math.sqrt(POINTS),
                 )
-                np.testing.assert_allclose(
-                    state.virtual_ratios(), trick.ratios, rtol=1e-12
-                )
-                assert state.virtual_fraction() == pytest.approx(
-                    trick.fraction, rel=1e-12
-                )
-                fraction = np.from_dlpack(context.get_global(generator.fraction_name()))
-                assert fraction.reshape(-1)[0] == state.virtual_fraction()
-                ratios = np.from_dlpack(context.get_global(generator.ratio_name()))
-                np.testing.assert_array_equal(
-                    ratios.reshape(-1), state.virtual_ratios()
-                )
+                assert_virtual_trick(state, trick, context, generator)
             assert state.value_count() == (3 if generator.nbody() else 1)
             # the sums of both iterations, the variance of each about its mean
             sums = sum(v.sum(1) for v in iterations)
