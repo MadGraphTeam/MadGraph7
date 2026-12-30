@@ -1472,18 +1472,45 @@ class GroupedLoopInducedFlavorTest(unittest.TestCase):
                               '%(virtual_broken_sym_function)s',
                               stream.read())
 
-    def test_madevent_output_refuses_several_rows(self):
-        """The madevent wrapper evaluates the first row for every flavour:
-        the output of a matrix element with several rows is refused."""
-        import madgraph.loop.loop_exporters as loop_exporters
-        from madgraph import InvalidCmd
-        for exporter_class in (loop_exporters.LoopInducedExporterMEGroup,
-                               loop_exporters.LoopInducedExporterMENoGroup):
-            exporter = exporter_class.__new__(exporter_class)
-            with self.assertRaisesRegex(InvalidCmd,
-                                        'set nlo_flavor_grouping False'):
-                exporter.write_matrix_element_v4(None, self.matrix_element,
-                                                 None)
+    def test_couplings_inside_the_loop_separate_rows(self):
+        """Rows are identical if the couplings around each loop are too. The
+        vertex loop of q q~ > z holds the Z q q coupling, and nothing else in
+        its diagram depends on it: u and d are not one flavour class."""
+        import madgraph.interface.master_interface as MGCmd
+        interface = MGCmd.MasterCmd()
+        interface.no_notification()
+        for line in ['set apply_flavor_grouping True --no_save',
+                     'set nlo_flavor_grouping True --no_save',
+                     'import model loop_sm-no_b_mass',
+                     'define q = u d s c',
+                     'define qx = u~ d~ s~ c~',
+                     'generate q qx > z [sqrvirt=QCD]']:
+            interface.exec_cmd(line, errorhandling=False)
+        [matrix_element] = loop_helas_objects.LoopHelasProcess(
+            interface._curr_amps, optimized_output=True
+        ).get_matrix_elements()
+        model = matrix_element.get('processes')[0].get('model')
+        loops = [amplitude for diagram in matrix_element.get('diagrams')
+                 for amplitude in diagram.get('amplitudes')
+                 if isinstance(amplitude,
+                               loop_helas_objects.LoopHelasAmplitude)]
+        self.assertTrue(loops)
+        couplings = {}
+        for flavor, pdgs in zip(*matrix_element.get_external_flavors(
+                                                          return_pdgs=True)):
+            matrix_element.get_coupling_for_flv(flavor, model)
+            couplings[abs(pdgs[0])] = [loop.get_coupling_for_flavor(model)
+                                       for loop in loops]
+        self.assertEqual(couplings[2], couplings[4])
+        self.assertEqual(couplings[1], couplings[3])
+        self.assertNotEqual(couplings[1], couplings[2])
+        # one flavour of the L-cut quark closes the loop, with its 3 vertices
+        self.assertEqual([len(couplings[1][0]), len(couplings[1][0][0])],
+                         [1, 3])
+        classes = matrix_element.get_external_flavors_with_iden(
+                                                          return_pdgs=True)[1]
+        self.assertEqual(sorted(sorted(abs(pdgs[0]) for pdgs in rows)
+                                for rows in classes), [[1, 3], [2, 4]])
 
 
 class GroupedLoopMultiprocessFlavorTest(unittest.TestCase):

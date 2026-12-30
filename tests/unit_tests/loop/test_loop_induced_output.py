@@ -57,6 +57,7 @@ from __future__ import absolute_import
 
 import copy
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -73,8 +74,10 @@ import madgraph.loop.loop_diagram_generation as loop_diagram_generation
 import madgraph.loop.loop_exporters as loop_exporters
 import madgraph.loop.loop_helas_objects as loop_helas_objects
 import madgraph.models.import_ufo as import_ufo
+import madgraph.various.misc as misc
 
 from madgraph import InvalidCmd, MadGraph5Error, MG5DIR
+from madgraph.interface.madevent_interface import MadLoopInitializer
 
 pjoin = os.path.join
 
@@ -292,6 +295,97 @@ class TestLoopInducedExternalFlavors(unittest.TestCase):
         self.assertEqual(interface._curr_model['name'], 'loop_sm')
         self.assertFalse(interface._curr_model.merged_particles)
         self.assertTrue(interface.options['apply_flavor_grouping'])
+
+
+#===============================================================================
+# TestGroupedLoopInducedMadevent
+#===============================================================================
+class TestGroupedLoopInducedMadevent(unittest.TestCase):
+    """The madevent output of a loop-induced process with several flavours.
+
+    q q~ > h g a has a top loop, and the photon is radiated by the quarks: the
+    four rows of the matrix element are two flavours of the output, each
+    evaluated by MadLoop with its first row
+    (dev/notes/nlo_flavour_grouping_validation.md, [noborn=]).
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        os.chdir(MG5DIR)
+        cls.tmpdir = tempfile.mkdtemp(prefix='loop_induced_madevent')
+        cls.dirs = {}
+        for grouped in (True, False):
+            interface = MGCmd.MasterCmd()
+            interface.no_notification()
+            out_dir = pjoin(cls.tmpdir, 'grouped' if grouped else 'nogroup')
+            for line in ['set nlo_flavor_grouping True --no_save',
+                         'set group_subprocesses %s --no_save' % grouped,
+                         'import model loop_sm',
+                         'define q = u d s c',
+                         'define qx = u~ d~ s~ c~',
+                         'generate q qx > h g a [noborn=QCD]',
+                         'output madevent %s -f -nojpeg' % out_dir]:
+                interface.exec_cmd(line, errorhandling=False, printcmd=False,
+                                   precmd=True)
+            cls.dirs[grouped] = pjoin(out_dir, 'SubProcesses')
+
+    @classmethod
+    def tearDownClass(cls):
+        os.chdir(MG5DIR)
+        shutil.rmtree(cls.tmpdir, ignore_errors=True)
+
+    def read(self, grouped, pattern):
+        """The one file that matches, without its line continuations."""
+        [path] = misc.glob(pattern, self.dirs[grouped])
+        with open(path) as fsock:
+            return re.sub(r'\n     \$\s*', '', fsock.read())
+
+    def test_wrapper_evaluates_the_row_of_the_flavour(self):
+        """SMATRIX gives MadLoop the first row of the flavour IFLAV."""
+        for grouped, matrix in ((True, 'P0*/matrix1.f'),
+                                (False, 'P0*/matrix.f')):
+            text = self.read(grouped, matrix)
+            self.assertIn('DATA ML_FLAV/1,2/', text)
+            calls = re.findall(r'CALL \w+(SLOOPMATRIX\w*)\((.*?),ANS_ML', text)
+            self.assertEqual(calls, [
+                ('SLOOPMATRIX_THRES_FLAVOR', 'P,ML_FLAV(IFLAV)'),
+                ('SLOOPMATRIXHEL_THRES_FLAVOR', 'P,I,ML_FLAV(IFLAV)'),
+                ('SLOOPMATRIXHEL_THRES_FLAVOR', 'P,I,ML_FLAV(IFLAV)')])
+            # auto_dsig reads the flavours there: d and u of the light quarks
+            self.assertEqual(
+                re.findall(r'DATA \(FLAVOR\(I,  \d\),I=  1, NEXTERNAL\) '
+                           r'/(\d), (\d), ', text), [('1', '1'), ('2', '2')])
+
+    def test_good_helicities_per_flavour(self):
+        """The wrapper and the code that saves its good helicities declare the
+        common block alike."""
+        for grouped, matrix, dsig in (
+                (True, 'P0*/matrix1.f', 'P0*/auto_dsig.f'),
+                (False, 'P0*/matrix.f', 'P0*/auto_dsig.f')):
+            dims = [set(dim.replace(' ', '') for dim in re.findall(
+                        r'(?:LOGICAL GOODHEL|INTEGER NTRY)\(.*?\)',
+                        self.read(grouped, name))) for name in (matrix, dsig)]
+            self.assertEqual(dims[0], dims[1])
+            self.assertTrue(all('MAXFLAVPERPROC' in dim for dim in dims[0]))
+
+    def test_filters_of_every_flavour_are_initialised(self):
+        """MadLoop keeps filters for the rows of the wrapper only, and
+        initMadLoop asks for all of them."""
+        text = self.read(True, 'PV0*/loop_matrix.f')
+        self.assertIn('PARAMETER (FILTER_FLAV_IDX=-1)', text)
+        self.assertIn('DATA FILTER_SLOT/1,2,0,0/', text)
+        self.assertRegex(self.read(True, 'PV0*/check_sa.f'),
+            r'CALL \w+SLOOPMATRIX_THRES_FLAVOR\(P,2,MATELEM\(0,0\)')
+        [virtual] = misc.glob('PV0*', self.dirs[True])
+        card = {'UseLoopFilter': False, 'HelicityFilterLevel': 2}
+        files = MadLoopInitializer.filter_files
+        self.assertEqual(files(virtual, card),
+                         ['HelFilter_1.dat', 'HelFilter_2.dat'])
+        card['HelicityFilterLevel'] = 0
+        self.assertEqual(files(virtual, card), [])
+        # an output with one flavour has the usual files
+        card['UseLoopFilter'] = True
+        self.assertEqual(files(self.tmpdir, card), ['LoopFilter.dat'])
 
 
 #===============================================================================
