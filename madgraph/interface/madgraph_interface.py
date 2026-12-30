@@ -8850,15 +8850,8 @@ This implies that with decay chains:
                 "compute." % (myprocdef.nice_string(prefix=False).split('[')[0].strip(),
                     myprocdef.get('interference_process').nice_string(prefix=False)))
 
-        # Loop processes compare by the ids of their legs only: with merged
-        # flavours, e+ e- and mu+ mu- differ by the flavours of the legs. The
-        # flavour rows of such processes are joined in one matrix element.
-        restriction = \
-            helas_objects.HelasMatrixElement.get_process_flavor_restriction
         for amp in amplitudes:
-            if not any(amp == other and restriction(amp.get('process')) ==
-                       restriction(other.get('process'))
-                       for other in self._curr_amps):
+            if not self.is_duplicate_loop_process(amp):
                 self._curr_amps.append(amp)
                 if amp['has_born']:
                     raise Exception
@@ -8881,6 +8874,18 @@ This implies that with decay chains:
                           amp in self._curr_amps])
         logger.info("Total: %i processes with %i diagrams" % \
               (len(self._curr_amps), ndiags))
+
+    def is_duplicate_loop_process(self, amp):
+        """Whether a loop process was generated before. Loop processes compare
+        by the ids of their legs only: with merged flavours, e+ e- and mu+ mu-
+        differ by the flavours of the legs. The flavour rows of such processes
+        are joined in one matrix element."""
+
+        restriction = \
+            helas_objects.HelasMatrixElement.get_process_flavor_restriction
+        return any(amp == other and restriction(amp.get('process')) ==
+                   restriction(other.get('process'))
+                   for other in self._curr_amps)
 
     @staticmethod
     def split_process_line(procline):

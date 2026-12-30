@@ -1082,14 +1082,8 @@ own and set the path to its library in the MadGraph7 option '%(p)s'.""" % {'p': 
                                             loop_filter = loop_filter,
                                             diagram_filter = diagram_filter)
         
-        restriction = \
-            helas_objects.HelasMatrixElement.get_process_flavor_restriction
         for amp in myproc.get('amplitudes'):
-            # Processes compare by the ids of their legs only: with merged
-            # flavours, e+ e- and mu+ mu- differ by the flavours of the legs.
-            if not any(amp == other and restriction(amp.get('process')) ==
-                       restriction(other.get('process'))
-                       for other in self._curr_amps):
+            if not self.is_duplicate_loop_process(amp):
                 self._curr_amps.append(amp)
             else:
                 warning = "Warning: Already in processes:\n%s" % \
