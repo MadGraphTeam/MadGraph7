@@ -208,7 +208,7 @@ C     own FLIP table (CSYM_DONE is local to each SMATRIX<i>).
 C           Fast phase: skip the higher-index C-parity partner
 C           (computed once at the lower index, counted twice below).
             IF (DEDUP.AND.I.GT.FLIP(I)) CYCLE
-            T=MATRIX%(proc_id)s(%(me_matrix_args)s)
+            T=MATRIX%(proc_id)s(%(me_matrix_args)s%(me_icross_arg)s)
             %(beam_polarization)s
 			IF (ISUM_HEL.NE.0.and.DS_get_dim_status('Helicity').eq.0.and.ALLOW_HELICITY_GRID_ENTRIES) then
 			  call DS_add_entry('Helicity',I,T)
@@ -310,7 +310,7 @@ C     so the two coincide.
 C           The helicity configuration was chosen already by genps and put in a common block defined in genps.inc.
             I = HEL_PICKED
 
-            T=MATRIX%(proc_id)s(%(me_matrix_args)s)
+            T=MATRIX%(proc_id)s(%(me_matrix_args)s%(me_icross_arg)s)
 
             %(beam_polarization)s
 c           Always one helicity at a time
@@ -389,7 +389,7 @@ C     Returns the flavor array for a given flavor index IFLAV
       END
 
 
-REAL*8 FUNCTION MATRIX%(proc_id)s(P,NHEL,%(me_matrix_ic_param)sIFLAV, IHEL,AMP2, JAMP2, IVEC)
+REAL*8 FUNCTION MATRIX%(proc_id)s(P,NHEL,%(me_matrix_ic_param)sIFLAV, IHEL,AMP2, JAMP2, IVEC%(me_icross_param)s)
 C  
 %(info_lines)s
 C
@@ -431,7 +431,7 @@ C ARGUMENTS
 C  
     REAL*8 P(0:3,NEXTERNAL)
     INTEGER IFLAV
-%(me_matrix_ic_decl)s
+%(me_matrix_ic_decl)s%(me_icross_decl)s
     INTEGER NHEL(NEXTERNAL), FLAVOR(NEXTERNAL)
     INTEGER IHEL
     INTEGER IVEC
