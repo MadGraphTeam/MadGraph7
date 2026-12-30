@@ -61,6 +61,7 @@ import re
 import shutil
 import sys
 import tempfile
+from unittest import mock
 
 root_path = os.path.split(os.path.dirname(os.path.realpath(__file__)))[0]
 sys.path.append(os.path.join(root_path, os.path.pardir, os.path.pardir))
@@ -99,7 +100,8 @@ VIRTUAL_PROCESS = 'u u~ > d d~ [virt=QCD]'
 
 
 
-def get_interface(process=LOOP_INDUCED_PROCESS, model='loop_sm', grouped=False):
+def get_interface(process=LOOP_INDUCED_PROCESS, model='loop_sm', grouped=False,
+                  define=None):
     """A fresh MasterCmd with 'process' generated, ready to be output.
 
     Not cached: 'output' populates _curr_matrix_elements, and a second output
@@ -112,6 +114,8 @@ def get_interface(process=LOOP_INDUCED_PROCESS, model='loop_sm', grouped=False):
     if model:
         interface.exec_cmd('import model %s' % model, printcmd=False,
                            precmd=True)
+    if define:
+        interface.exec_cmd('define %s' % define, printcmd=False, precmd=True)
     interface.exec_cmd('generate %s' % process, printcmd=False, precmd=True)
     return interface
 
@@ -246,17 +250,18 @@ class TestLoopInducedExternalFlavors(unittest.TestCase):
         self.assertEqual(cmd.options['nlo_flavor_grouping'], 'auto')
 
     def test_nlo_flavor_grouping_auto(self):
-        """'auto' keeps the merged flavours for the FKS processes only: not for
-        [virt=] and [noborn=], nor for a [QCD] process without Born. True keeps
-        them for all."""
+        """'auto' keeps the merged flavours for the FKS processes and the
+        loop-induced ones, not for [virt=] and [LIxtree=]. True keeps them for
+        all."""
         cmd = MGCmd.MasterCmd()
         cmd.no_notification()
         for process, kept_by_auto in (
                 ('p p > z [real=QCD]', True),
                 ('p p > z [QCD]', True),
                 ('u u~ > z [virt=QCD]', False),
-                ('g g > h [noborn=QCD]', False),
-                ('g g > h QED=1 QCD=2 [QCD]', False)):
+                ('u u~ > z g [LIxtree=QCD] u u~ > z g', False),
+                ('g g > h [noborn=QCD]', True),
+                ('g g > h QED=1 QCD=2 [QCD]', True)):
             for value, kept in (('auto', kept_by_auto), ('True', True)):
                 with self.subTest(process=process, value=value):
                     cmd.exec_cmd('set nlo_flavor_grouping %s --no_save' % value)
@@ -579,6 +584,52 @@ class TestLoopInducedOutput(unittest.TestCase):
         interface.exec_cmd('generate %s' % LOOP_INDUCED_PROCESS,
                            printcmd=False, precmd=True)
         self.assertEqual(interface._curr_model.get('name'), 'loop_sm')
+
+    def test_standalone_output_of_merged_flavours(self):
+        """The main functions of a standalone library evaluate one flavour:
+        'auto' writes the physical ones, and True warns."""
+
+        process = 'g u > h u [noborn=QCD]'
+        interface = get_interface(process, grouped='auto')
+        self.assertTrue(interface._curr_model.merged_particles)
+        interface.exec_cmd('add process g c > h c [noborn=QCD]')
+        # it changes the output, not the processes
+        interface.exec_cmd('set max_npoint_for_channel 4 --no_save')
+        out_dir = pjoin(self.tmpdir, 'auto')
+        interface.exec_cmd('output standalone_fortran %s -f' % out_dir,
+                           printcmd=False, precmd=True, errorhandling=False)
+        self.assertFalse(interface._curr_model.merged_particles)
+        [matrix_element] = \
+                interface._curr_matrix_elements.get_matrix_elements()
+        self.assertEqual([[leg.get('id') for leg in process.get('legs')]
+                          for process in matrix_element.get('processes')],
+                         [[21, 2, 25, 2], [21, 4, 25, 4]])
+        self.assertTrue(misc.glob('P*_gu_hu', pjoin(out_dir, 'SubProcesses')))
+        self.assertEqual(interface._done_export,
+                         (os.path.realpath(out_dir), 'standalone_fortran'))
+        self.assertEqual(interface.options['max_npoint_for_channel'], 4)
+
+        interface = get_interface('g q > h q [noborn=QCD]', grouped=True,
+                                  define='q = u d')
+        out_dir = pjoin(self.tmpdir, 'true')
+        with self.assertLogs('madgraph.loop_exporter', 'WARNING') as logs:
+            interface.exec_cmd('output standalone_fortran %s -f' % out_dir,
+                               printcmd=False, precmd=True, errorhandling=False)
+        self.assertIn('evaluate the first one only', '\n'.join(logs.output))
+        self.assertTrue(interface._curr_model.merged_particles)
+
+    def test_check_uses_the_loop_interface(self):
+        """'check' of a loop-induced process prepares the model as for [virt=]:
+        merged, it evaluated flavours without any diagram (u d~ > h g)."""
+
+        interface = get_interface()
+        with mock.patch.object(loop_interface.LoopInterface,
+                               'do_check') as check:
+            interface.exec_cmd('check full u u~ > h g [noborn=QCD]',
+                               printcmd=False)
+        check.assert_called_once()
+        # for the output of the process generated before
+        self.assertEqual(interface.current_interface, 'MadGraph')
 
     #===========================================================================
     # ... the formats with no MadLoop backend refuse it

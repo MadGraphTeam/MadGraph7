@@ -311,9 +311,10 @@ class CommonLoopInterface(mg_interface.MadGraphCmd):
 
 
     # The loop_type that 'nlo_flavor_grouping auto' groups: those of the aMC@NLO
-    # interface. Other codes link the [virt=] libraries, and a loop-induced
-    # process ([noborn=]) of 'output madevent' has one row of flavours.
-    _auto_grouped_loop_types = ('all', 'real', 'LOonly', 'real_init')
+    # interface, and [noborn=], which only 'output madevent' writes with merged
+    # flavours (MadGraphCmd.do_output). Not [virt=]: other codes link its
+    # libraries. Nor [LIxtree=]: no rate with several flavours was ever checked.
+    _auto_grouped_loop_types = ('all', 'real', 'LOonly', 'real_init', 'noborn')
 
     def nlo_flavor_grouping_kept(self, loop_type='virtual'):
         """Whether NLO, [virt=] and [noborn=] processes keep the merged
@@ -334,14 +335,6 @@ class CommonLoopInterface(mg_interface.MadGraphCmd):
         physical = '[LOonly=]' if loop_type == 'LOonly' else \
                    '--ewsudakov' if getattr(self, 'ewsudakov', False) else None
         if physical:
-            previous = getattr(self, '_fks_multi_proc', None)
-            merged = self._curr_model.merged_particles if self._curr_model else {}
-            if previous and any(abs(leg.get('id')) in merged
-                                for born in previous.get('born_processes')
-                                for leg in born.born_amp['process']['legs']):
-                raise FlavorGroupingError(
-                    '%s needs physical flavours, and the processes generated so '
-                    'far have merged ones' % physical)
             logger.info('Flavor grouping is not supported for %s: using '
                         'physical flavours.' % physical)
             return False
@@ -363,6 +356,9 @@ class CommonLoopInterface(mg_interface.MadGraphCmd):
             return self._validate_loop_model(loop_type, coupling_type, stop)
 
         if self._curr_model and self._curr_model.merged_particles:
+            if self.has_merged_processes(loop_type):
+                raise FlavorGroupingError('A process that needs physical '
+                    'flavours can not join processes with merged ones')
             self.reload_model_with_physical_flavors()
         with misc.TMP_variable(self.options, 'apply_flavor_grouping', False):
             return self._validate_loop_model(loop_type, coupling_type, stop)
@@ -379,12 +375,24 @@ class CommonLoopInterface(mg_interface.MadGraphCmd):
         model = self._curr_model.get('modelpath+restriction')
         import_flags = [flag for flag in self.history.get('full_model_line').split()
                         if flag in ('-modelname', '--modelname', '--noprefix')]
+        multiparticles = self.get_physical_labels(self._multiparticles)
+        # do_import clears both the current process and its generate line.
+        generate_info = self._generate_info
+        with misc.TMP_variable(self.options, 'apply_flavor_grouping', False):
+            mg_interface.MadGraphCmd.do_import(
+                self, ' '.join(['model', model] + import_flags))
+        self._generate_info = generate_info
+        self._multiparticles.update(multiparticles)
+
+    def get_physical_labels(self, labels):
+        """Multiparticle labels with the members of the merged particles of the
+        current model instead of the merged particles."""
+
         merged = self._curr_model.merged_particles
 
         def physical_members(values):
-            # Aliases such as "all" can contain the old model's merged
-            # IDs. Preserve signed members and alternative groups when
-            # reloading the physical model used by NLO and MadLoop.
+            # Aliases such as "all" can contain merged IDs. Preserve signed
+            # members and alternative groups.
             result = []
             for value in values:
                 if isinstance(value, list):
@@ -399,16 +407,75 @@ class CommonLoopInterface(mg_interface.MadGraphCmd):
                         result.append(member)
             return result
 
-        multiparticles = {
-            name: physical_members(values)
-            for name, values in self._multiparticles.items()}
-        # do_import clears both the current process and its generate line.
-        generate_info = self._generate_info
-        with misc.TMP_variable(self.options, 'apply_flavor_grouping', False):
-            mg_interface.MadGraphCmd.do_import(
-                self, ' '.join(['model', model] + import_flags))
-        self._generate_info = generate_info
-        self._multiparticles.update(multiparticles)
+        return {name: physical_members(values)
+                for name, values in labels.items()}
+
+    def has_merged_processes(self, loop_type):
+        """Whether processes that one of this loop_type joins have merged
+        flavours. ('virtual' is also the type of the check command, which joins
+        none.)"""
+
+        if loop_type in ('noborn', 'LIxtree'):
+            amplitudes = self._curr_amps
+        elif loop_type != 'virtual' and getattr(self, '_fks_multi_proc', None):
+            amplitudes = [born.born_amp for born in
+                          self._fks_multi_proc.get('born_processes')]
+        else:
+            return False
+        merged = self._curr_model.merged_particles
+        return any(abs(leg.get('id')) in merged for amplitude in amplitudes
+                   for leg in amplitude.get('process').get('legs'))
+
+    def get_generation_settings(self):
+        """What the processes of a line depend on, besides the line: the model,
+        the multiparticle labels and the options."""
+
+        options = dict((key, self.options[key]) for key in
+                       self.options_madgraph if key != 'stdout_level')
+        model = (self._curr_model['name'] if self._curr_model else None,
+                 options.pop('gauge'), options.pop('complex_mass_scheme'))
+        return model, copy.deepcopy(self._multiparticles), options
+
+    def generate_or_ungroup(self, line, generate, previous):
+        """generate(line), a process with loop or real corrections. With
+        'nlo_flavor_grouping auto', a request that needs physical flavours gets
+        them, and so do the previous lines of the process definition, given as
+        (line, get_generation_settings)."""
+
+        try:
+            generate(line)
+        except FlavorGroupingError as error:
+            if self.options['nlo_flavor_grouping'] != 'auto':
+                raise
+            self.generate_with_physical_flavors(error.reason, generate,
+                previous + ((line, self.get_generation_settings()),))
+
+    def generate_with_physical_flavors(self, reason, generate, lines):
+        """Reload the model with physical flavours, and generate the lines
+        again with them, each with its own labels and options."""
+
+        current = self.get_generation_settings()[0]
+        if not lines or any(model != current for _, (model, _, _) in lines):
+            raise self.InvalidCmd('%s. The previous processes have merged '
+                'flavours and can not be generated again: their lines are not '
+                'known, or the model changed since then. Use "set '
+                'nlo_flavor_grouping False" before the first process.' % reason)
+        logger.info('No flavor grouping: %s. The model keeps its physical '
+                    "flavours until the next 'import model'." % reason,
+                    '$MG:BOLD')
+        lines = [(line, self.get_physical_labels(labels), options)
+                 for line, (_, labels, options) in lines]
+        self.reload_model_with_physical_flavors()
+        self._fks_multi_proc = fks_base.FKSMultiProcess()
+        self._fks_process_lines = ()
+        if len(lines) > 1:
+            logger.info('Generating all the process lines again with physical '
+                        'flavours.')
+        for line, labels, options in lines:
+            with misc.TMP_variable(self, '_multiparticles', labels), \
+                 misc.TMP_variable(self.options, list(options),
+                                   list(options.values())):
+                generate(line)
 
     def _validate_loop_model(self, loop_type, coupling_type, stop):
         """Upgrade sm to loop_sm and select a supported gauge if needed."""

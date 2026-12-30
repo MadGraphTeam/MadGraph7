@@ -20523,6 +20523,10 @@ c         segments from -DABS(tiny*Ga) to Ga
 # now names the MadMatrix (C++) output -- is a prefix of it, as it is of
 # standalone_msP / _msF / _rw. None of those has a loop backend.
 LOOP_INDUCED_FORMATS = ['madevent', 'plugin', 'standalone_fortran']
+# Those that evaluate every flavour of a process with merged flavours. The main
+# functions of a MadLoop standalone library (SLOOPMATRIX, get_me) have no
+# flavour argument: they give the first one.
+LOOP_INDUCED_GROUPED_FORMATS = ['madevent']
 
 def interference_alpha_s_power(matrix_elements):
     """The power of alpha_s of the events of an interference process

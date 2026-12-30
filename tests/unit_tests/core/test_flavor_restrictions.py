@@ -535,15 +535,89 @@ class TestNLOFlavorGroupingFallback(unittest.TestCase):
         self.assertEqual(len(self.get_borns()), 2)
 
     def test_changed_settings(self):
-        """The previous lines would not be the same processes"""
+        """The previous lines keep their labels and options, not their model"""
         self.run_cmd('define qq = u d')
         self.run_cmd('generate qq u~ > z [real=QCD]')
-        borns = self.get_borns()
         self.run_cmd('define qq = u c')
-        self.assertRaisesRegex(madgraph.InvalidCmd, 'options changed since then',
+        self.run_cmd('set ignore_six_quark_processes qq --no_save')
+        self.run_cmd('add process ' + self.refused)
+        self.assertFalse(self.is_grouped())
+        self.assertEqual(self.get_borns(), [(2, -2, 23), (21, 2, 23, 2)])
+        self.assertEqual([options['ignore_six_quark_processes'] for
+            _, (_, _, options) in self.cmd._fks_process_lines], [False, [2, 4]])
+        self.assertEqual(self.cmd._multiparticles['qq'], [2, 4])
+
+        self.run_cmd('import model loop_sm-no_b_mass')
+        self.run_cmd('generate u u~ > z [real=QCD]')
+        self.cmd.options['complex_mass_scheme'] = True
+        self.assertRaisesRegex(madgraph.InvalidCmd, 'model changed since',
                                self.run_cmd, 'add process ' + self.refused)
         self.assertTrue(self.is_grouped())
-        self.assertEqual(self.get_borns(), borns)
+
+
+class TestLoopInducedGroupingFallback(unittest.TestCase):
+    """With 'set nlo_flavor_grouping auto', loop-induced processes have merged
+    flavours, and physical ones where the grouping or the output needs them"""
+
+    setUp = TestNLOFlavorGroupingFallback.setUp
+    run_cmd = TestNLOFlavorGroupingFallback.run_cmd
+
+    def get_processes(self):
+        """The PDG codes of the processes, the merged ones only if grouped"""
+        merged = self.cmd._curr_model.get('merged_particles')
+        processes = [tuple(leg.get('id') for leg in
+                           amplitude.get('process').get('legs'))
+                     for amplitude in self.cmd._curr_amps]
+        self.assertEqual(bool(merged), any(
+            abs(pdg) in (merged or (81, 82, 83)) for pdgs in processes
+            for pdg in pdgs))
+        return processes
+
+    def test_unsupported_line(self):
+        """A line that the grouping does not support, alone or added"""
+        self.run_cmd('generate g u > h u / b [noborn=QCD]')
+        self.assertEqual(self.get_processes(), [(21, 2, 25, 2)])
+        self.run_cmd('import model loop_sm-no_b_mass')
+        self.run_cmd('generate g u > h u [noborn=QCD]')
+        self.assertEqual(self.get_processes(), [(21, 81, 25, 81)])
+        self.run_cmd('add process g c > h c / b [noborn=QCD]')
+        self.assertEqual(self.get_processes(), [(21, 2, 25, 2), (21, 4, 25, 4)])
+        self.assertEqual(self.cmd._generate_info,
+                         'g u > h u [noborn=QCD]')
+
+    def test_interference(self):
+        """[LIxtree=] has physical flavours, and joins no merged process"""
+        self.run_cmd('generate g u > h u [noborn=QCD]')
+        self.run_cmd('add process u u~ > z g [LIxtree=QCD] u u~ > z g')
+        self.assertEqual(self.get_processes(), [(21, 2, 25, 2), (2, -2, 23, 21)])
+
+    def test_grouping_switched_off(self):
+        """The previous processes are not lost in the reload of the model"""
+        self.run_cmd('generate g u > h u [noborn=QCD]')
+        self.run_cmd('set nlo_flavor_grouping False --no_save')
+        self.assertRaisesRegex(madgraph.FlavorGroupingError, 'can not join',
+                               self.run_cmd, 'add process g g > h [noborn=QCD]')
+        self.assertEqual(self.get_processes(), [(21, 81, 25, 81)])
+
+    def test_mixed_lines(self):
+        """No tree-level or NLO process with a loop-induced one, whatever comes
+        first: the processes of the first line are kept"""
+        loop, tree = 'g u > h u [noborn=QCD]', 'u u~ > e+ e-'
+        for first, second in ((loop, tree), (tree, loop),
+                              (loop, 'u u~ > z [real=QCD]')):
+            self.run_cmd('generate ' + first)
+            processes = self.get_processes()
+            self.assertEqual(len(processes), 1)
+            self.assertRaisesRegex(madgraph.InvalidCmd, 'Can not', self.run_cmd,
+                                   'add process ' + second)
+            self.assertEqual(self.get_processes(), processes)
+        self.run_cmd('generate u u~ > z [real=QCD]')
+        self.assertRaisesRegex(madgraph.InvalidCmd, 'Can not mix', self.run_cmd,
+                               'add process ' + loop)
+        self.assertEqual(self.cmd.current_interface, 'aMC@NLO')
+        # a new definition
+        self.run_cmd('generate ' + loop)
+        self.assertEqual(self.get_processes(), [(21, 81, 25, 81)])
 
 
 class TestFlavorRestrictionChecks(FlavorRestrictionCase):

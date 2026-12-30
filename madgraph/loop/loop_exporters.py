@@ -321,6 +321,7 @@ class LoopProcessExporterFortranSA(LoopExporterFortran,
         self.has_loop_induced = False
         self.has_ordinary_virtual = False # a virtual with a Born
         self.density_prefixes = set() # processes for which GET_DENSITY is written
+        self.several_flavors = [] # the processes with several flavour rows
         
     def copy_template(self, model):
         """Additional actions needed to setup the Template.
@@ -334,7 +335,14 @@ class LoopProcessExporterFortranSA(LoopExporterFortran,
         
         super(LoopProcessExporterFortranSA,self).finalize(matrix_element,
                                              cmdhistory, MG5options, outputflag)
-        
+
+        if self.several_flavors:
+            logger.warning('Matrix elements with several flavours: %s. '
+                'SLOOPMATRIX, SLOOPMATRIX_THRES, SLOOPMATRIXHEL, get_me, launch '
+                'and check evaluate the first one only. The others need the '
+                '_FLAVOR functions. Use "set nlo_flavor_grouping False" before '
+                '"generate" for one matrix element for each flavour.' %
+                ', '.join(misc.make_unique(self.several_flavors)))
 
         MLCard = banner_mod.MadLoopParam(pjoin(self.dir_path, 'Cards', 'MadLoopParams.dat'))
         # This card holds one setting for all subprocesses: they all read it,
@@ -2070,6 +2078,8 @@ C               ENDIF""")%replace_dict
             flav_table_flat = [1] * nexternal
         replace_dict['nvirtual_flavors'] = n_flavors
         process = matrix_element.get('processes')[0]
+        if n_flavors > 1:
+            self.several_flavors.append(process.nice_string(prefix=False))
         sym_data = self.virtual_broken_sym_data(matrix_element, n_flavors)
         replace_dict['virtual_broken_sym_function'] = ''
         if sym_data:

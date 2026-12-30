@@ -719,52 +719,11 @@ invariant and are dominated by the resonant self-energy: the NLO cross
 section can be wrong by O(100%%). Use 'set complex_mass_scheme True' before
 generating the process (see arXiv:1804.10017).""" % (corr, ', '.join(resonances)))
 
-    def get_generation_settings(self):
-        """What the processes of a line depend on, besides the line"""
-
-        return (self._curr_model['name'] if self._curr_model else None,
-                copy.deepcopy(self._multiparticles),
-                dict((key, self.options[key]) for key in self.options_madgraph
-                     if key != 'stdout_level'))
-
     def do_add(self, line, *args, **opt):
-        """Generate the FKS processes of a line. With 'nlo_flavor_grouping
-        auto', a request that needs physical flavours gets them."""
+        """Generate the FKS processes of a line."""
 
-        settings = self.get_generation_settings()
-        try:
-            return self.add_fks_process(line)
-        except FlavorGroupingError as error:
-            if self.options['nlo_flavor_grouping'] != 'auto':
-                raise
-            self.add_with_physical_flavors(line, error.reason, settings)
-
-    def add_with_physical_flavors(self, line, reason, settings):
-        """Reload the model with physical flavours, and generate again with
-        them the previous lines of the process definition, then this one."""
-
-        previous = self._fks_process_lines
-        model, labels, options = settings
-        for _, (old_model, old_labels, old_options) in previous:
-            # (a label defined since then is not in the old line)
-            if old_model != model or old_options != options or \
-                                    not old_labels.items() <= labels.items():
-                raise self.InvalidCmd('%s. The lines before it have merged '
-                    'flavours and can not be generated again, because the '
-                    'model, labels or options changed since then: use "set '
-                    'nlo_flavor_grouping False" before the first process.'
-                    % reason)
-        logger.info('No flavor grouping: %s. The model keeps its physical '
-                    "flavours until the next 'import model'." % reason)
-        self.reload_model_with_physical_flavors()
-        self._fks_multi_proc = fks_base.FKSMultiProcess()
-        self._fks_process_lines = ()
-        if previous:
-            logger.info('Generating the previous process lines again with '
-                        'physical flavours.')
-        for old_line, _ in previous:
-            self.add_fks_process(old_line)
-        self.add_fks_process(line)
+        self.generate_or_ungroup(line, self.add_fks_process,
+                                 self._fks_process_lines)
 
     def add_fks_process(self, line):
 
