@@ -16483,14 +16483,14 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         with open(script, 'w') as fsock:
             fsock.write('set automatic_html_opening False --no_save\n')
             fsock.write('set nb_core %s --no_save\n' % nb_core)
+            # a decay into given flavours: grouping has no subprocess to merge
+            fsock.write('set nlo_flavor_grouping False --no_save\n')
             if aloha.complex_mass:
                 fsock.write('set complex_mass_scheme True\n')
             # the gauge of the session, which a model such as loop_qcd_qed_sm needs
             gauge = self.options.get('gauge')
             if gauge and gauge not in ('unitary', 'default'):
                 fsock.write('set gauge %s\n' % gauge)
-            # a decay into given flavours: grouping has no subprocess to merge
-            fsock.write('set nlo_flavor_grouping False --no_save\n')
             fsock.write('import model %s\n' % model_ref)
             fsock.write('generate %s\n' % process)
             fsock.write('output mcatnlo_fortran %s -f\n' % proc_dir)
