@@ -36,7 +36,7 @@ j`, 20000 events in 370 channels.
 This is done in python, once, because the split jobs of a channel share
 `<ratio>` and the decision below is for the whole sample. `event_weights.dat`
 holds the original weights, so the step can be repeated, or undone, on the same
-files (`launch -r`).
+files.
 
 ## Narrow peaks: `mc_overweight_limit`
 
@@ -46,7 +46,18 @@ estimated bias. The criterion is the share of the absolute weight that is above
 the bound, compared with the hidden run_card parameter `mc_overweight_limit`
 (default 0.07; 0 always gives equal weights, 1 always the true ones).
 
-CRITERION_TABLE
+| process | events per run | runs | share above the bounds, mean [largest] |
+|---|---|---|---|
+| `p p > e+ e-`, no lepton cuts | 20000 | 96 | 0.05 % [0.07 %] |
+| `e+ e- > j j` | 10000 | 240 | 0.5 % [4.3 %] |
+| `p p > e+ e-`, lepton cuts | 20000 | 96 | 1.0 % [1.8 %] |
+| `p p > l+ l- l+ l-` | 10000 | 24 | 1.9 % [3.3 %] |
+| `p p > e+ e- j j`, reals only | 20000 | 12 | 4.1 % [4.6 %] |
+| `e+ e- > b b~ mu- mu+ g`, reals only (Higgs peak) | 2000, 8079 | 1, 1 | 9.0 %, 11.6 % |
+
+For the last one the equal weights are wrong by `-12 %` and `-8 %`, but the true
+ones do no better (`+8 %` and `+18 %`): the sample is worth 40 % and 9 % of its
+events. The choice of 7 % rests on that single process.
 
 The effective number of events is not a usable criterion: the ratios have a long
 tail, so one event of a normal sample can bring it down (0.06 in one of 112 runs of
