@@ -2840,6 +2840,11 @@ This will take effect only in a NEW terminal
                                   'standalone or \'standalone_fortran\' for the '
                                   'Fortran one')
 
+        # an NLO format (amcatnlo_interface.check_output), not a directory name
+        if args and args[0] == 'mcatnlo_fortran':
+            raise self.InvalidCmd('output mcatnlo_fortran is only for NLO '
+                                  'processes, e.g. "generate p p > t t~ [QCD]"')
+
         if args and args[0] in self._export_formats:
             self._export_format = args.pop(0)
         elif args:

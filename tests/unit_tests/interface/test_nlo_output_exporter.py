@@ -129,6 +129,16 @@ class TestNLOOutputFormats(NLOOutputTestCase):
             with self.subTest(line=line):
                 self.assertRaisesRegex(InvalidCmd, message, self.madmatrix, line)
 
+    def test_not_an_nlo_process(self):
+        """'output mcatnlo_fortran DIR' of an LO process or of a virtual one
+        (MadLoop) wrote into a directory called mcatnlo_fortran"""
+        for process in ('u u~ > e+ e-', 'u u~ > e+ e- [virt=QCD]'):
+            with self.subTest(process=process):
+                self.assertRaisesRegex(
+                    InvalidCmd, 'only for NLO processes', self.run_cmd,
+                    self.interface(process),
+                    'output mcatnlo_fortran %s' % self.path('OUT'))
+
     def test_completion(self):
         def complete(line):
             return self.cmd.complete_output('', line, len(line), len(line))
