@@ -852,16 +852,26 @@ class OneProcessExporterCPP(object):
             # Also combine amplitudes
             self.amplitudes = helas_objects.HelasAmplitudeList()
             amp_number = 0
+            # The amplitudes already in the list, by what most of them differ
+            # in: a scan of the whole list for every amplitude is quadratic
+            # (24 minutes of the generation of g g > g g g g g g).
+            known = {}
+            def key(amp):
+                return (amp.get('number'), tuple(sorted(
+                    mother.get('number') for mother in amp.get('mothers'))))
             for me in self.matrix_elements:
                 for iamp, amp in enumerate(me.get_all_amplitudes()):
-                    try:
-                        old_amp = \
-                               self.amplitudes[self.amplitudes.index(amp)]
-                        amp.set('number', old_amp.get('number'))
-                    except ValueError:
+                    for old_amp in known.get(key(amp), ()):
+                        if old_amp == amp:
+                            amp.set('number', old_amp.get('number'))
+                            break
+                    else:
                         amp_number += 1
                         amp.set('number', amp_number)
                         self.amplitudes.append(amp)
+                        # under its new number, which is what a later
+                        # amplitude is compared with
+                        known.setdefault(key(amp), []).append(amp)
             diagram = helas_objects.HelasDiagram({'amplitudes': self.amplitudes})
             self.amplitudes = helas_objects.HelasMatrixElement({\
                 'diagrams': helas_objects.HelasDiagramList([diagram])})

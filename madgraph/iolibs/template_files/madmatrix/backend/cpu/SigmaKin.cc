@@ -69,6 +69,9 @@ namespace madmatrix
   // a CPPProcess-generated constant (see process_class.inc/set_color_flow_lines_cpp).
   constexpr int ncolor_flow = CPPProcess::ncolor_flow;
 
+  // the hand-written three-gluon vertices, a fragment of this namespace
+#include "GluonKernels.h"
+
   // The helicity and flavor tables of the process (ProcessData.h), which are the
   // same for every CPPProcess
   static constexpr const short ( &cHel )[ncomb][npar] = tHel;
@@ -689,6 +692,9 @@ namespace madmatrix
 #define MADMATRIX_HEL_RECYCLING 1
 #include "HelRecycling.inc" // nHrRows, cHrRow[ncomb], hrNwf (and the declarations of the chunks, if any: see HelRecyclingChunks.h)
 #include "HelRecyclingTables.h" // the tabulated P1N groups (a fragment of this namespace)
+#ifndef MADMATRIX_HR_NX
+#define MADMATRIX_HR_NX 0 // gluon currents that carry a tensor: only with --gluon_tensor
+#endif
 
   // The warn-once flags of hr_unbaked_row and hr_declined, one per subprocess
   // library. They must have internal linkage: a static local of an inline
@@ -741,7 +747,7 @@ namespace madmatrix
 #ifndef MADMATRIX_HR_MAX_TABLE_MB
 #define MADMATRIX_HR_MAX_TABLE_MB 10
 #endif
-  constexpr size_t hrWfBytes = (size_t)hrNwf * ( np4 * sizeof( fptype_momenta_sv ) + nw6 * sizeof( cxtype_amp_sv ) );
+  constexpr size_t hrWfBytes = (size_t)hrNwf * ( np4 * sizeof( fptype_momenta_sv ) + nw6 * sizeof( cxtype_amp_sv ) ) + (size_t)MADMATRIX_HR_NX * 6 * sizeof( cxtype_amp_sv );
 #ifdef MADMATRIX_HR_ROWS
   constexpr size_t hrPageTableBytes = hrWfBytes + (size_t)nHrRows * hrNamp * sizeof( cxtype_amp_sv );
 #else
@@ -812,7 +818,7 @@ namespace madmatrix
                        cxtype_amp_sv* jampAll_sv,        // output: jamps of every row (fold, expanded)
                        fptype_amp_sv* numAll_sv,         // output: |amp|^2 by diagram of every row (fold, expanded)
                        fptype_momenta_sv* pvec_sv,       // scratch: momenta of the wavefunction slots, [hrNwf][np4]
-                       cxtype_amp_sv* w_sv,              // scratch: the wavefunction slots, [hrNwf][nw6]
+                       cxtype_amp_sv* w_sv,              // scratch: the wavefunction slots, [hrNwf][nw6], then the gluon tensors, [MADMATRIX_HR_NX][6]
                        bool storeChannelWeights,
                        const int ievt00 )                // input: first event number in current C++ event page
   {
@@ -840,6 +846,7 @@ namespace madmatrix
     ALOHAOBJ* aloha_obj = aloha_objs.data();
     for( int iwf = 0; iwf < hrNwf; iwf++ )
       aloha_obj[iwf] = ALOHAOBJ{ pvec_sv + (size_t)iwf * np4, w_sv + (size_t)iwf * nw6 };
+    [[maybe_unused]] cxtype_amp_sv( *x_sv )[6] = reinterpret_cast<cxtype_amp_sv( * )[6]>( w_sv + (size_t)hrNwf * nw6 ); // (see GluonKernels.h)
     cxtype_amp_sv amp_sv[1]; // every amplitude goes through this one scratch, then into the tables
     [[maybe_unused]] fptype_amp* amp_fp = reinterpret_cast<fptype_amp*>( amp_sv );
     // the vertex with one leg left off, shared by every row that differs only in
@@ -1017,7 +1024,7 @@ namespace madmatrix
     constexpr size_t zeroedBytes = 0; // the fold and expanded modes clear their tables every page
 #endif
     constexpr size_t pvecBytes = hr_round( (size_t)hrNwf * np4 * sizeof( fptype_momenta_sv ) );
-    constexpr size_t wBytes = hr_round( (size_t)hrNwf * nw6 * sizeof( cxtype_amp_sv ) );
+    constexpr size_t wBytes = hr_round( ( (size_t)hrNwf * nw6 + (size_t)MADMATRIX_HR_NX * 6 ) * sizeof( cxtype_amp_sv ) );
     char* scratch = static_cast<char*>( hr_thread_scratch( tableBytes + pvecBytes + wBytes + extraBytes, zeroedBytes, &hrOwnerTag ) );
 #ifdef MADMATRIX_HR_ROWS
     tables.ampAll_sv = reinterpret_cast<cxtype_amp_sv*>( scratch );

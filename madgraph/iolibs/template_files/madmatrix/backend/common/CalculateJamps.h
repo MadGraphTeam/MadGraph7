@@ -12,6 +12,12 @@
 //   library, a process of its own compiled into the same library.
 //==========================================================================
 
+  // EvaluateDiagrams.inc of a process with many diagrams comes in pieces
+  // (OneProcessExporterMadMatrix.cut_diagram_calls): each is a function of its
+  // own, because one function that size does not compile in a reasonable time.
+#define MG_DIAGRAMS_OPEN [&]() __attribute__( ( noinline ) ) {
+#define MG_DIAGRAMS_CLOSE }();
+
   // Evaluate QCD partial amplitudes jamps for this given helicity from Feynman diagrams.
   // Also compute running sums over helicities adding jamp2, numerator, denominator
   // (NB: this function no longer handles matrix elements as the color sum has now been
@@ -135,3 +141,6 @@
 
     mgDebug( 1, __FUNCTION__ );
   }
+
+#undef MG_DIAGRAMS_OPEN
+#undef MG_DIAGRAMS_CLOSE

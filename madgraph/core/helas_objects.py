@@ -7422,6 +7422,12 @@ class HelasMatrixElement(base_objects.PhysicsObject):
 
         return spin_factor * color_factor * self['identical_particle_factor']
 
+    # Indices of the diagrams whose amplitudes were taken out while a C++
+    # exporter writes this matrix element, because its other amplitudes make
+    # them (madmatrix/gluon_vertices.py, GluonTensor): the color basis still
+    # lists them, and they have no coupling orders.
+    removed_diagrams = frozenset()
+
     def generate_color_amplitudes(self, color_basis, diagrams):
         """ Return a list of (coefficient, amplitude number) lists,
         corresponding to the JAMPs for the HelasDiagrams and color basis passed
@@ -7448,6 +7454,8 @@ class HelasMatrixElement(base_objects.PhysicsObject):
 
             col_amp = []
             for diag_tuple in color_basis[col_basis_elem]:
+                if diag_tuple[0] in self.removed_diagrams:
+                    continue
                 res_amps = [amp for amp in diagrams[diag_tuple[0]].get('amplitudes') if tuple(amp.get('color_indices')) == diag_tuple[1]]
                 if not res_amps:
                     raise self.PhysicsObjectError("""No amplitude found for color structure
@@ -7916,7 +7924,8 @@ class HelasMatrixElement(base_objects.PhysicsObject):
         self.sort_split_orders(split_orders)
             
         amp_orders = self.get_split_orders_mapping_for_diagram_list(\
-                                              self.get('diagrams'),split_orders)
+                          [diagram for i, diagram in enumerate(self.get('diagrams'))
+                           if i not in self.removed_diagrams], split_orders)
             
         # Now we construct the interference splitting order matrix for 
         # convenience

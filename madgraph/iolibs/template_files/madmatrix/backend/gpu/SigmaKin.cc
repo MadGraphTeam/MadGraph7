@@ -45,6 +45,9 @@ namespace madmatrix
   // a CPPProcess-generated constant (see process_class.inc/set_color_flow_lines_cpp).
   constexpr int ncolor_flow = CPPProcess::ncolor_flow;
 
+  // the hand-written three-gluon vertices, a fragment of this namespace
+#include "GluonKernels.h"
+
   // Squared split orders (nampso > 1): the jamps carry an amplitude-order index,
   // njampso = ncolor * nampso of them per helicity (EvaluateDiagrams.inc offsets each
   // amplitude onto the vector of its order), and color_sum_kernel pairs them, as
@@ -380,6 +383,11 @@ namespace madmatrix
 // built for cuda/hip is the plain matrix element (madmatrix.mk says so).
 #define MG_HR_PROBE_AMP( NAMP )
 
+  // The pieces EvaluateDiagrams.inc of a process with many diagrams comes in
+  // (OneProcessExporterMadMatrix.cut_diagram_calls): blocks of the one kernel.
+#define MG_DIAGRAMS_OPEN {
+#define MG_DIAGRAMS_CLOSE }
+
   // Evaluate QCD partial amplitudes jamps for this given helicity from Feynman diagrams.
   // Also compute running sums over helicities adding jamp2, numerator, denominator
   // (NB: this function no longer handles matrix elements as the color sum has now been
@@ -570,6 +578,8 @@ namespace madmatrix
 
 #undef NUM_ATOMIC_ADD
 #undef MG_HR_PROBE_AMP
+#undef MG_DIAGRAMS_OPEN
+#undef MG_DIAGRAMS_CLOSE
 
   //--------------------------------------------------------------------------
 

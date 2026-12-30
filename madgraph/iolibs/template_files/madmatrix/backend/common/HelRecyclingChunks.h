@@ -40,6 +40,8 @@ namespace madmatrix
   constexpr int nParity = 1;
 #endif
 
+  // the hand-written gluon vertices (a fragment of this namespace)
+#include "GluonKernels.h"
   // the tabulated P1N groups (a fragment of this namespace, after nParity)
 #include "HelRecyclingTables.h"
 }
