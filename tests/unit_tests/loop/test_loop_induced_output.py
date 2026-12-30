@@ -622,14 +622,18 @@ class TestLoopInducedOutput(unittest.TestCase):
         """'check' of a loop-induced process prepares the model as for [virt=]:
         merged, it evaluated flavours without any diagram (u d~ > h g)."""
 
-        interface = get_interface()
+        interface = get_interface('g u > h u [noborn=QCD]', grouped='auto')
         with mock.patch.object(loop_interface.LoopInterface,
                                'do_check') as check:
             interface.exec_cmd('check full u u~ > h g [noborn=QCD]',
                                printcmd=False)
         check.assert_called_once()
-        # for the output of the process generated before
+        # the process generated before can still be written
         self.assertEqual(interface.current_interface, 'MadGraph')
+        self.assertFalse(interface._curr_model.merged_particles)
+        self.assertEqual([leg.get('id') for leg in
+                          interface._curr_amps[0].get('process').get('legs')],
+                         [21, 2, 25, 2])
 
     #===========================================================================
     # ... the formats with no MadLoop backend refuse it

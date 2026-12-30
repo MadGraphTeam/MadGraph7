@@ -288,6 +288,7 @@ class Switcher(object):
         proc_line = " ".join(argss[1:])
         (type,nlo_mode,orders)=self.extract_process_type(proc_line)
         if type=='NLO':
+            self.ungroup_loop_induced('check evaluates physical flavours')
             if not nlo_mode in self._valid_nlo_modes: raise self.InvalidCMD(\
                 'The NLO mode %s is not valid. Please chose one among: %s' \
                 % (nlo_mode, ' '.join(self._valid_nlo_modes)))

@@ -14419,24 +14419,19 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         # anything cached was built in the other order
         self._curr_matrix_elements = helas_objects.HelasMultiProcess()
 
-    def ungroup_loop_induced_output(self):
-        """Go back to physical flavours for a loop-induced output that gives
-        one flavour of each matrix element, unless the user asked for merged
-        ones ('nlo_flavor_grouping True': LoopProcessExporterFortranSA.finalize
-        warns)."""
+    def ungroup_loop_induced(self, reason):
+        """Generate the loop-induced processes again with physical flavours,
+        for a command that evaluates one flavour of each matrix element, unless
+        the user asked for merged ones (nlo_flavor_grouping True)."""
 
-        if self._export_format in export_v4.LOOP_INDUCED_FORMATS and \
-           self._export_format not in export_v4.LOOP_INDUCED_GROUPED_FORMATS and \
-           self._curr_amps and isinstance(self._curr_amps[0],
+        if self._curr_amps and isinstance(self._curr_amps[0],
                                     loop_diagram_generation.LoopAmplitude) and \
            self.options['nlo_flavor_grouping'] is not True and \
            self.has_merged_processes('noborn'):
-            # the reload of the model cleans the process state, this output
+            # the reload of the model cleans the process state, the output
             # command included (clean_process)
             export_format, export_dir = self._export_format, self._export_dir
-            self.generate_with_physical_flavors(
-                "only 'output %s' evaluates every flavour of a loop-induced "
-                "process" % ' / '.join(export_v4.LOOP_INDUCED_GROUPED_FORMATS),
+            self.generate_with_physical_flavors(reason,
                 self.generate_loop_induced, self._loop_induced_lines)
             self._export_format, self._export_dir = export_format, export_dir
 
@@ -14458,7 +14453,11 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         # Check Argument validity
         self._export_plugin = None
         self.check_output(args)
-        self.ungroup_loop_induced_output()
+        if self._export_format in export_v4.LOOP_INDUCED_FORMATS and \
+           self._export_format not in export_v4.LOOP_INDUCED_GROUPED_FORMATS:
+            self.ungroup_loop_induced("only 'output %s' evaluates every "
+                'flavour of a loop-induced process' %
+                ' / '.join(export_v4.LOOP_INDUCED_GROUPED_FORMATS))
 
         if self._export_format not in self._onia_formats + ['aloha'] and \
                 self.has_onium_amplitude():

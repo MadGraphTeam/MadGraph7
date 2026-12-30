@@ -342,7 +342,7 @@ class LoopProcessExporterFortranSA(LoopExporterFortran,
                 'and check evaluate the first one only. The others need the '
                 '_FLAVOR functions. Use "set nlo_flavor_grouping False" before '
                 '"generate" for one matrix element for each flavour.' %
-                ', '.join(misc.make_unique(self.several_flavors)))
+                ', '.join(self.several_flavors))
 
         MLCard = banner_mod.MadLoopParam(pjoin(self.dir_path, 'Cards', 'MadLoopParams.dat'))
         # This card holds one setting for all subprocesses: they all read it,
@@ -1421,8 +1421,12 @@ PARAMETER(MAX_SPIN_EXTERNAL_PARTICLE=%(max_spin_external_particle)d)
         # loop_interface.ML5export omits it, madgraph_interface.export passes it.
         assert second_exporter is None
         self.unique_id +=1
-        return self.generate_loop_subprocess(matrix_element,fortran_model,
+        calls = self.generate_loop_subprocess(matrix_element,fortran_model,
                                                             unique_id=self.unique_id)
+        if len(matrix_element.get('allowed_flavors') or []) > 1:
+            self.several_flavors.append(
+                matrix_element.get('processes')[0].nice_string(prefix=False))
+        return calls
 
     def write_check_sa(self, writer, matrix_element):
         """Writes out the steering code check_sa. In the optimized output mode,
@@ -2078,8 +2082,6 @@ C               ENDIF""")%replace_dict
             flav_table_flat = [1] * nexternal
         replace_dict['nvirtual_flavors'] = n_flavors
         process = matrix_element.get('processes')[0]
-        if n_flavors > 1:
-            self.several_flavors.append(process.nice_string(prefix=False))
         sym_data = self.virtual_broken_sym_data(matrix_element, n_flavors)
         replace_dict['virtual_broken_sym_function'] = ''
         if sym_data:
