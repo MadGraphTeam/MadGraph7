@@ -78,7 +78,7 @@ for( int l = 0; l < neppV; l++ )
   page_flv_uniform = page_flv_uniform && lane_flv[l] == iflavor;
   page_flv_bits[lane_flv[l] / 64] |= 1ULL << ( lane_flv[l] % 64 );
 }
-[[maybe_unused]] auto flv_external = [&]( ALOHAOBJ& obj, const int leg )
+[[maybe_unused]] auto flv_external = [&]( auto& obj, const int leg )
 {
   if( page_flv_uniform ) return;
   int lanes[neppV];
@@ -92,4 +92,7 @@ page_flv_bits[iflavor / 64] |= 1ULL << ( iflavor % 64 );
 for( int l = 1; l < neppV; l++ )
   if( reinterpret_cast<const unsigned int*>( &iflavor_sv )[l] % (unsigned int)nmaxflavor != iflavor ) mixed_flavor_page_error();
 #endif
+#endif
+#ifdef MADMATRIX_NLO_PAIR_FP64
+[[maybe_unused]] jij64::Externals<npar> pair_externals;
 #endif

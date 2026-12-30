@@ -68,7 +68,7 @@ endif
 
 .PHONY: mc_born_madmatrix_force
 mc_born_madmatrix_build.inc: mc_born_madmatrix_force
-	@printf '%s\n' "  character(len=*), parameter :: mmb_default_backend = '$(NLO_BORN_RUNTIME_BACKEND)'" "  character(len=*), parameter :: mmb_fptype = '$(NLO_REAL_FPTYPE)'" "  character(len=*), parameter :: mmb_libtag = '$(NLO_REAL_LIBTAG)'" "  integer(c_int), parameter :: mmb_rtld_local = $(MMB_RTLD_LOCAL)" > $@.new
+	@printf '%s\n' "  character(len=*), parameter :: mmb_default_backend = '$(NLO_BORN_RUNTIME_BACKEND)'" "  character(len=*), parameter :: mmb_fptype = '$(if $(filter v,$(NLO_REAL_FPTYPE)),d,$(NLO_REAL_FPTYPE))'" "  character(len=*), parameter :: mmb_libtag = '$(NLO_REAL_LIBTAG)'" "  integer(c_int), parameter :: mmb_rtld_local = $(MMB_RTLD_LOCAL)" > $@.new
 	@if cmp -s $@.new $@; then rm -f $@.new; else \
 	  rm -f mc_born_madmatrix.o $(TARGET); mv $@.new $@; fi
 

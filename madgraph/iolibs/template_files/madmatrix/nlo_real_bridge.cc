@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <exception>
 #include <fstream>
 #include <new>
@@ -62,13 +63,25 @@ namespace
     bool physical_g = false;
   };
 
+  // FPTYPE=v builds send the events past the xi gate (the emitted parton takes almost all the partonic energy, the
+  // FP32 amplitudes cancel) to the FP64 library of MG7_NLO_REAL_HARD_FPTYPE. Near-collinear pairs need no routing:
+  // the libraries evaluate their currents in FP64 (NLORealPairFP64.h).
+  struct Partition
+  {
+    std::vector<size_t> order, hard_events; // order: regular, then hard events
+    std::vector<unsigned int> flavours;
+    std::vector<double> inputs[5], outputs[2];
+  };
+
   struct BridgeContext
   {
     mg7_trace_input_fn trace_input = nullptr;
     mg7_trace_output_fn trace_output = nullptr;
-    std::vector<RealLibrary> reals;
+    std::vector<RealLibrary> reals, hard_reals;
     std::vector<unsigned int> flavours;
     std::vector<double> units;
+    double xi_gate = 0.;
+    Partition partition;
     std::string error;
   };
 
@@ -87,13 +100,13 @@ namespace
   }
 
   std::string library_path( const char* directory, const char* process,
-                            const char* backend )
+                            const char* backend, const char* fptype )
   {
     std::string path = directory;
     if( !path.empty() && path.back() != '/' ) path += '/';
     return path + "libmadmatrix" + MG7_NLO_REAL_LIBTAG + "_" +
       MG7_NLO_LIBRARY_MODEL + "_" + process + "_" + backend + "_" +
-      MG7_NLO_REAL_FPTYPE + ".so";
+      fptype + ".so";
   }
 
   std::string relative_to_bridge( const char* relative )
@@ -111,13 +124,14 @@ namespace
   void close_context( BridgeContext* context )
   {
     if( !context ) return;
-    for( auto& real : context->reals )
-    {
-      if( real.handle && real.free_handle ) real.free_handle( real.handle );
-      real.handle = nullptr;
-      if( real.library ) dlclose( real.library );
-      real.library = nullptr;
-    }
+    for( auto* reals : { &context->reals, &context->hard_reals } )
+      for( auto& real : *reals )
+      {
+        if( real.handle && real.free_handle ) real.free_handle( real.handle );
+        real.handle = nullptr;
+        if( real.library ) dlclose( real.library );
+        real.library = nullptr;
+      }
   }
 
   int fail( BridgeContext* context, const std::string& message )
@@ -135,6 +149,159 @@ namespace
       result.push_back( name );
     return result;
   }
+
+  void load_library( RealLibrary& real, const MG7NLORealConfig& config,
+                     const std::string& path, const std::string& param_card )
+  {
+    real.library = dlopen( path.c_str(), RTLD_NOW | RTLD_LOCAL );
+    if( !real.library )
+      throw std::runtime_error( "cannot load " + path + ": " + dlerror() );
+    real.get_meta = resolve<GetMeta>( real.library, "umami_get_meta" );
+    Initialize initialize = resolve<Initialize>(
+      real.library, "umami_initialize" );
+    real.evaluate = resolve<Evaluate>( real.library,
+                                       "umami_matrix_element" );
+    real.free_handle = resolve<Free>( real.library, "umami_free" );
+    const GetParameter get_parameter = resolve<GetParameter>(
+      real.library, "umami_get_parameter" );
+
+    int major = 0;
+    int minor = 0;
+    const char* fingerprint = nullptr;
+    if( real.get_meta( UMAMI_META_ABI_MAJOR_VERSION, &major ) != UMAMI_SUCCESS ||
+        real.get_meta( UMAMI_META_ABI_MINOR_VERSION, &minor ) != UMAMI_SUCCESS ||
+        real.get_meta( UMAMI_META_PROCESS_FINGERPRINT, &fingerprint ) != UMAMI_SUCCESS ||
+        real.get_meta( UMAMI_META_SQUARED_ORDER_COUNT,
+                       &real.squared_order_count ) != UMAMI_SUCCESS ||
+        real.get_meta( UMAMI_META_PARTICLE_COUNT,
+                       &real.particle_count ) != UMAMI_SUCCESS )
+      throw std::runtime_error( "incomplete UMAMI metadata in " + path );
+    if( major != UMAMI_MAJOR_VERSION || minor < 5 )
+      throw std::runtime_error( "incompatible UMAMI ABI in " + path );
+    if( !fingerprint || std::string( fingerprint ) != config.fingerprint )
+      throw std::runtime_error( "process fingerprint mismatch in " + path );
+    if( real.squared_order_count != config.squared_order_count ||
+        real.particle_count != MG7_NLO_PARTICLE_COUNT )
+      throw std::runtime_error( "process dimension mismatch in " + path );
+    const char* names = nullptr;
+    if( real.get_meta( UMAMI_META_COUPLING_NAMES, &names ) != UMAMI_SUCCESS ||
+        !names || std::string( names ) != MG7_NLO_COUPLINGS )
+      throw std::runtime_error( "coupling order names mismatch in " + path );
+    std::vector<int> powers( real.squared_order_count * MG7_NLO_COUPLING_COUNT );
+    if( powers.empty() ||
+        real.get_meta( UMAMI_META_SQUARED_ORDER_POWERS, powers.data() ) != UMAMI_SUCCESS )
+      throw std::runtime_error( "missing squared-order powers in " + path );
+    real.qcd_power.assign( real.squared_order_count, 0 );
+    real.qed_power.assign( real.squared_order_count, 0 );
+    std::istringstream columns( names );
+    for( int column = 0; column < MG7_NLO_COUPLING_COUNT; ++column )
+    {
+      std::string name;
+      std::getline( columns, name, ',' );
+      auto first = powers.begin() + column * real.squared_order_count;
+      if( name == "QCD" ) real.qcd_power.assign( first, first + real.squared_order_count );
+      if( name == "QED" ) real.qed_power.assign( first, first + real.squared_order_count );
+    }
+    real.flavour_count = config.flavour_count;
+    real.running_blocks = split_names( config.running_blocks );
+    real.physical_g = config.physical_g != 0 || !real.running_blocks.empty();
+    if( !real.running_blocks.empty() )
+      real.set_parameter = resolve<SetParameter>( real.library,
+                                                  "umami_set_parameter" );
+    // Without it, a request for diagram weights stops the run.
+    if( real.get_meta( UMAMI_META_DIAGRAM_COUNT, &real.diagram_count ) != UMAMI_SUCCESS ||
+        real.diagram_count < 0 )
+      real.diagram_count = 0;
+    if( initialize( &real.handle, param_card.c_str() ) != UMAMI_SUCCESS ||
+        !real.handle )
+      throw std::runtime_error( "UMAMI initialization failed for " + path );
+    for( int order = 0; order < real.squared_order_count; ++order )
+      real.has_qed = real.has_qed || real.qed_power[order] != 0;
+    if( get_parameter( real.handle, "umami:ew_reference",
+                       &real.ew_reference, nullptr ) != UMAMI_SUCCESS )
+      real.ew_reference = 0.;
+  }
+
+  // Past the xi gate: 2 p_a.P/P^2 of a massless final-state QCD parton, P = p_1 + p_2.
+  // Not leptons: in q q~ > l+ l- g they sit at ~1 whenever the gluon is soft.
+  bool hard( const BridgeContext& context, unsigned parton_legs, const double* momenta, size_t count, size_t event, int particles )
+  {
+    const auto at = [&]( int mu, int leg ) { return momenta[count * ( mu * particles + leg ) + event]; };
+    double total[4];
+    for( int mu = 0; mu < 4; ++mu ) total[mu] = at( mu, 0 ) + at( mu, 1 );
+    const double shat = total[0] * total[0] - total[1] * total[1] - total[2] * total[2] - total[3] * total[3];
+    for( int leg = 2; leg < particles; ++leg )
+    {
+      if( !( parton_legs >> leg & 1u ) ) continue;
+      const double p[4] = { at( 0, leg ), at( 1, leg ), at( 2, leg ), at( 3, leg ) };
+      // Massless: |p^2| below 1e-6 E^2 (a top at 14 TeV has m^2/E^2 > 1e-4).
+      if( std::abs( p[0] * p[0] - p[1] * p[1] - p[2] * p[2] - p[3] * p[3] ) >= 1e-6 * p[0] * p[0] ) continue;
+      if( 2. * ( p[0] * total[0] - p[1] * total[1] - p[2] * total[2] - p[3] * total[3] ) > context.xi_gate * shat ) return true;
+    }
+    return false;
+  }
+
+  // The library call of a batch. With FP64 companions (hard_reals) the hard events go to theirs, the rest to the
+  // FPTYPE library: each group is a contiguous batch of its own.
+  UmamiStatus evaluate_batch( BridgeContext& context, int real_me_id, size_t count,
+                              size_t input_count, const UmamiInputKey* input_keys, const void* const* inputs,
+                              size_t output_count, const UmamiOutputKey* output_keys, void* const* outputs )
+  {
+    const RealLibrary& real = context.reals[real_me_id - 1];
+    Partition& part = context.partition;
+    part.order.clear();
+    part.hard_events.clear();
+    if( !context.hard_reals.empty() )
+      for( size_t event = 0; event < count; ++event )
+        ( hard( context, MG7_NLO_REAL_CONFIGS[real_me_id - 1].parton_legs, static_cast<const double*>( inputs[0] ),
+                count, event, real.particle_count ) ? part.hard_events : part.order ).push_back( event );
+    if( part.hard_events.empty() )
+      return real.evaluate( real.handle, count, count, 0, input_count, input_keys, inputs, output_count, output_keys, outputs );
+    const size_t regular = part.order.size();
+    part.order.insert( part.order.end(), part.hard_events.begin(), part.hard_events.end() );
+    const size_t first[2] = { 0, regular };
+    const size_t size[2] = { regular, count - regular };
+    for( int group = 0; group < 2; ++group )
+    {
+      const size_t n = size[group];
+      if( n == 0 ) continue;
+      const size_t* events = part.order.data() + first[group];
+      const RealLibrary& library = group == 0 ? real : context.hard_reals[real_me_id - 1];
+      const void* group_inputs[5];
+      for( size_t k = 0; k < input_count; ++k )
+      {
+        if( input_keys[k] == UMAMI_IN_FLAVOR_INDEX )
+        {
+          part.flavours.resize( n );
+          for( size_t e = 0; e < n; ++e ) part.flavours[e] = static_cast<const unsigned int*>( inputs[k] )[events[e]];
+          group_inputs[k] = part.flavours.data();
+          continue;
+        }
+        const size_t components = input_keys[k] == UMAMI_IN_MOMENTA ? 4 * real.particle_count : 1;
+        std::vector<double>& packed = part.inputs[k];
+        packed.resize( components * n );
+        for( size_t c = 0; c < components; ++c )
+          for( size_t e = 0; e < n; ++e ) packed[n * c + e] = static_cast<const double*>( inputs[k] )[count * c + events[e]];
+        group_inputs[k] = packed.data();
+      }
+      void* group_outputs[2];
+      const auto components_of = [&]( size_t k ) -> size_t {
+        return output_keys[k] == UMAMI_OUT_DIAGRAM_AMP2 ? real.diagram_count : real.squared_order_count;
+      };
+      for( size_t k = 0; k < output_count; ++k )
+      {
+        part.outputs[k].resize( components_of( k ) * n );
+        group_outputs[k] = part.outputs[k].data();
+      }
+      const UmamiStatus status = library.evaluate( library.handle, n, n, 0, input_count, input_keys, group_inputs,
+                                                   output_count, output_keys, group_outputs );
+      if( status != UMAMI_SUCCESS ) return status;
+      for( size_t k = 0; k < output_count; ++k )
+        for( size_t c = 0; c < components_of( k ); ++c )
+          for( size_t e = 0; e < n; ++e ) static_cast<double*>( outputs[k] )[count * c + events[e]] = part.outputs[k][n * c + e];
+    }
+    return UMAMI_SUCCESS;
+  }
 }
 
 extern "C"
@@ -149,6 +316,12 @@ extern "C"
     {
       context = new BridgeContext();
       context->reals.resize( MG7_NLO_REAL_COUNT );
+      if( *MG7_NLO_REAL_HARD_FPTYPE )
+      {
+        context->hard_reals.resize( MG7_NLO_REAL_COUNT );
+        const char* gate = std::getenv( "MG7_NLO_REAL_XI_GATE" );
+        context->xi_gate = gate ? std::atof( gate ) : 0.99;
+      }
       const std::string selected = std::string( backend ) == "auto"
                                      ? "scalar" : backend;
       // The card that the Fortran compiles, written by treatcards next to
@@ -166,79 +339,12 @@ extern "C"
       for( int index = 0; index < MG7_NLO_REAL_COUNT; ++index )
       {
         const MG7NLORealConfig& config = MG7_NLO_REAL_CONFIGS[index];
-        RealLibrary& real = context->reals[index];
-        {
-          const std::string path = library_path(
-            selected_library_dir.c_str(), config.library_process_id,
-            selected.c_str() );
-          real.library = dlopen( path.c_str(), RTLD_NOW | RTLD_LOCAL );
-          if( !real.library )
-            throw std::runtime_error( "cannot load " + path + ": " + dlerror() );
-          real.get_meta = resolve<GetMeta>( real.library, "umami_get_meta" );
-          Initialize initialize = resolve<Initialize>(
-            real.library, "umami_initialize" );
-          real.evaluate = resolve<Evaluate>( real.library,
-                                             "umami_matrix_element" );
-          real.free_handle = resolve<Free>( real.library, "umami_free" );
-          const GetParameter get_parameter = resolve<GetParameter>(
-            real.library, "umami_get_parameter" );
-
-          int major = 0;
-          int minor = 0;
-          const char* fingerprint = nullptr;
-          if( real.get_meta( UMAMI_META_ABI_MAJOR_VERSION, &major ) != UMAMI_SUCCESS ||
-              real.get_meta( UMAMI_META_ABI_MINOR_VERSION, &minor ) != UMAMI_SUCCESS ||
-              real.get_meta( UMAMI_META_PROCESS_FINGERPRINT, &fingerprint ) != UMAMI_SUCCESS ||
-              real.get_meta( UMAMI_META_SQUARED_ORDER_COUNT,
-                             &real.squared_order_count ) != UMAMI_SUCCESS ||
-              real.get_meta( UMAMI_META_PARTICLE_COUNT,
-                             &real.particle_count ) != UMAMI_SUCCESS )
-            throw std::runtime_error( "incomplete UMAMI metadata in " + path );
-          if( major != UMAMI_MAJOR_VERSION || minor < 5 )
-            throw std::runtime_error( "incompatible UMAMI ABI in " + path );
-          if( !fingerprint || std::string( fingerprint ) != config.fingerprint )
-            throw std::runtime_error( "process fingerprint mismatch in " + path );
-          if( real.squared_order_count != config.squared_order_count ||
-              real.particle_count != MG7_NLO_PARTICLE_COUNT )
-            throw std::runtime_error( "process dimension mismatch in " + path );
-          const char* names = nullptr;
-          if( real.get_meta( UMAMI_META_COUPLING_NAMES, &names ) != UMAMI_SUCCESS ||
-              !names || std::string( names ) != MG7_NLO_COUPLINGS )
-            throw std::runtime_error( "coupling order names mismatch in " + path );
-          std::vector<int> powers( real.squared_order_count * MG7_NLO_COUPLING_COUNT );
-          if( powers.empty() ||
-              real.get_meta( UMAMI_META_SQUARED_ORDER_POWERS, powers.data() ) != UMAMI_SUCCESS )
-            throw std::runtime_error( "missing squared-order powers in " + path );
-          real.qcd_power.assign( real.squared_order_count, 0 );
-          real.qed_power.assign( real.squared_order_count, 0 );
-          std::istringstream columns( names );
-          for( int column = 0; column < MG7_NLO_COUPLING_COUNT; ++column )
-          {
-            std::string name;
-            std::getline( columns, name, ',' );
-            auto first = powers.begin() + column * real.squared_order_count;
-            if( name == "QCD" ) real.qcd_power.assign( first, first + real.squared_order_count );
-            if( name == "QED" ) real.qed_power.assign( first, first + real.squared_order_count );
-          }
-          real.flavour_count = config.flavour_count;
-          real.running_blocks = split_names( config.running_blocks );
-          real.physical_g = config.physical_g != 0 || !real.running_blocks.empty();
-          if( !real.running_blocks.empty() )
-            real.set_parameter = resolve<SetParameter>( real.library,
-                                                        "umami_set_parameter" );
-          // Without it, a request for diagram weights stops the run.
-          if( real.get_meta( UMAMI_META_DIAGRAM_COUNT, &real.diagram_count ) != UMAMI_SUCCESS ||
-              real.diagram_count < 0 )
-            real.diagram_count = 0;
-          if( initialize( &real.handle, selected_param_card.c_str() ) != UMAMI_SUCCESS ||
-              !real.handle )
-            throw std::runtime_error( "UMAMI initialization failed for " + path );
-          for( int order = 0; order < real.squared_order_count; ++order )
-            real.has_qed = real.has_qed || real.qed_power[order] != 0;
-          if( get_parameter( real.handle, "umami:ew_reference",
-                             &real.ew_reference, nullptr ) != UMAMI_SUCCESS )
-            real.ew_reference = 0.;
-        }
+        const auto load = [&]( RealLibrary& real, const char* fptype ) {
+          load_library( real, config, library_path( selected_library_dir.c_str(), config.library_process_id,
+                                                    selected.c_str(), fptype ), selected_param_card );
+        };
+        load( context->reals[index], MG7_NLO_REAL_FPTYPE );
+        if( *MG7_NLO_REAL_HARD_FPTYPE ) load( context->hard_reals[index], MG7_NLO_REAL_HARD_FPTYPE );
       }
       *opaque = context;
       return 0;
@@ -281,9 +387,11 @@ extern "C"
         RealLibrary& real = context->reals[index];
         if( real.running_blocks.empty() ) continue;
         const auto set = [&]( const std::string& name, double value ) {
-          if( real.set_parameter( real.handle, name.c_str(), value, 0. ) != UMAMI_SUCCESS )
-            throw std::runtime_error( "real ME " + std::to_string( index + 1 ) +
-                                      " refused " + name + " = " + std::to_string( value ) );
+          for( auto* reals : { &context->reals, &context->hard_reals } )
+            if( index < reals->size() &&
+                ( *reals )[index].set_parameter( ( *reals )[index].handle, name.c_str(), value, 0. ) != UMAMI_SUCCESS )
+              throw std::runtime_error( "real ME " + std::to_string( index + 1 ) +
+                                        " refused " + name + " = " + std::to_string( value ) );
         };
         set( "umami:running_flavours", flavours );
         for( const std::string& block : real.running_blocks )
@@ -418,8 +526,8 @@ extern "C"
       void* outputs[] = { squared_orders, diagram_weights };
       if( context->trace_input && g_ew )
         context->trace_input( event_count, real.particle_count, real_me_id, momenta, g_strong, *g_ew, flavour );
-      UmamiStatus status = real.evaluate(
-        real.handle, event_count, event_count, 0, pass_ew ? input_count + 1 : input_count,
+      UmamiStatus status = evaluate_batch(
+        *context, real_me_id, event_count, pass_ew ? input_count + 1 : input_count,
         input_keys, inputs, diagram_weights ? 2 : 1, output_keys, outputs );
       if( status == UMAMI_ERROR_UNSUPPORTED_OUTPUT && diagram_weights && pass_ew )
       {
@@ -427,8 +535,8 @@ extern "C"
         pass_ew = false;
         unit_g = false;
         inputs[1] = g_strong;
-        status = real.evaluate( real.handle, event_count, event_count, 0, input_count,
-                                input_keys, inputs, 2, output_keys, outputs );
+        status = evaluate_batch( *context, real_me_id, event_count, input_count,
+                                 input_keys, inputs, 2, output_keys, outputs );
       }
       if( status == UMAMI_ERROR_UNSUPPORTED_OUTPUT && diagram_weights )
       {

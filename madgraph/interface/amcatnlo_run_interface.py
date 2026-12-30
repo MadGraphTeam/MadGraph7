@@ -173,6 +173,14 @@ def check_pythia8_fxfx_plugin(pythia8_path, reference_header):
                            'See http://cern.ch/amcatnlo/FxFx_merging.htm')
 
 
+def real_me_page_width(backend, fptype):
+    """Events per SIMD page of a MadMatrix CPU real-emission library: vector width over amplitude precision."""
+    bits = {'simd_128': 128, 'simd_256': 256, 'avx512y': 256, 'simd_512': 512}.get(backend)
+    if not bits:
+        return 1
+    return bits // (32 if fptype in ('f', 'v') else 64)
+
+
 def nlo_library_dirs(subprocesses, p_dir, backend):
     """The MadMatrix NLO libraries (real emission, and the Born libraries
     of an mg7 output) that the P* directory p_dir builds for this run-card
@@ -2570,8 +2578,25 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
             raise aMCatNLOError('nlo_gen_vector_size must be non-negative')
         if not requested:
             # auto is always a CPU backend
-            requested = integration if self.run_card['nlo_real_backend'] in ('cuda', 'hip') else 8
+            if self.run_card['nlo_real_backend'] in ('cuda', 'hip'):
+                requested = integration
+            else:
+                requested = 8
+                fptype = self.compiled_nlo_real_fptype()
+                if fptype in ('f', 'v'):
+                    # A batch below one SIMD page costs the whole page (16 events on simd_512).
+                    requested = max(requested, real_me_page_width(self.nlo_real_backend(), fptype))
         return integration, min(integration, requested)
+
+    def compiled_nlo_real_fptype(self):
+        """FPTYPE of the compiled real-emission libraries (nlo_real_build_identity.h), else the one a build would take."""
+        me_dir = getattr(self, 'me_dir', None) or ''
+        for identity in sorted(glob.glob(pjoin(me_dir, 'SubProcesses', 'P*', 'nlo_real_build_identity.h'))):
+            with open(identity) as stream:
+                found = re.search(r'#define MG7_NLO_REAL_FPTYPE "(\w+)"', stream.read())
+            if found:
+                return found.group(1)
+        return os.environ.get('NLO_REAL_FPTYPE', 'd')
 
     def bind_native_mint_checkpoint(self, jobs, verify=False):
         """Only completed integration grids are restartable. No live events are serialized."""

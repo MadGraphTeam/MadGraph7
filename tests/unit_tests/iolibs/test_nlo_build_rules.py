@@ -186,6 +186,22 @@ class TestLibraries(BuildRules):
                     ['library PMM_B1_B %s m' % born] +
                     ['library %s %s d' % (name, born) for name in ('PMM_B1_V', 'PMM_B2_V', 'PMM_V')]))
 
+    def test_mixed_precision_reals(self):
+        """FPTYPE=v: each real also in FP64, for the events past the xi gate
+        (not on a GPU), and the Borns in FP64"""
+        self.write_output(self.TWO)
+        log = self.make('-f', 'build.mk', 'libraries', 'NLO_REAL_FPTYPE=v')
+        self.assertEqual([line for line in log if line.startswith('commonlib')],
+                         ['commonlib PMM_B1_R1 avx2 v own', 'commonlib PMM_B1_R1 avx2 d own',
+                          'commonlib PMM_B1_B avx2 d own', 'commonlib PMM_B1_V avx2 d own'])
+        reals = ('PMM_B1_R1', 'PMM_B1_R2', 'PMM_B2_R1')
+        self.assertEqual(sorted(line for line in log if line.startswith('library')), sorted(
+            ['library %s avx2 %s' % (name, fptype) for name in reals for fptype in 'vd'] +
+            ['library %s avx2 d' % name for name in ('PMM_B1_B', 'PMM_B1_V', 'PMM_B2_V', 'PMM_V')]))
+        log = self.make('-f', 'build.mk', 'libraries', 'NLO_REAL_FPTYPE=v',
+                        'NLO_REAL_RUNTIME_BACKEND=cuda', 'NLO_BORN_RUNTIME_BACKEND=avx2')
+        self.assertFalse([line for line in log if 'cuda d' in line])
+
     def test_derivatives_of_a_later_directory(self):
         """Only a Born with EW Sudakov amplitudes needs the common library with
         derivatives (DUAL=1). It was missing when another process came first."""

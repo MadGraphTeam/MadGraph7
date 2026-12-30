@@ -2,9 +2,12 @@
 
 The subprocess-local `madevent_mintMC` executable owns each process's sampling, physical FKS histories and event output. A proof of real batching must observe multiple independent MINT draw IDs and different momenta in the same real provider call. SIMD padding and a group of calls with one physical point each do not satisfy that requirement.
 
-Generated NLO real dispatchers select `NLO_REAL_STRICT=1` when building MadMatrix.
+Generated NLO real dispatchers select `NLO_REAL_STRICT=1` when building MadMatrix
+in FP64 (`FPTYPE=d`, and the FP64 companions of an `FPTYPE=v` build).
 For GNU-compatible CPU compilers this uses `-O3 -fno-fast-math` for scalar and
-SIMD code, including the shared model library. Ordinary LO output keeps its
+SIMD code, including the shared model library. `FPTYPE=v` keeps fast-math: its
+FP32 amplitudes are not checked against the 1e-12 oracle, and its ill-conditioned
+FKS points run in FP64 (pair currents and the xi gate). Ordinary LO output keeps its
 existing fast-math default; GPU device flags are unchanged. The strict profile
 has a separate build tag, so existing fast-math objects must be cleaned before
 rebuilding that output. Use the generated `nlo_real.mk` dispatcher: building an

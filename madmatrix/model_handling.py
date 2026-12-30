@@ -26,6 +26,7 @@ from madgraph.iolibs import export_cpp, export_mg7
 from madgraph.iolibs import file_writers as writers
 from madgraph.iolibs import jamp_optimiser
 from madgraph.iolibs import ufo_expression_parsers
+from . import nlo_pair_fp64
 
 import aloha
 from aloha import aloha_writers
@@ -4650,6 +4651,9 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
     # build (-DMG_HR_PROBE) compiles to anything.
     hr_orig = False
     hr_probe = False
+    # Set by the NLO-real exporter: FKS pair currents get an FP64 branch (madmatrix/nlo_pair_fp64.py), and the
+    # routines they call are collected in pair_fp64_routines.
+    pair_fp64 = False
     # Class structure information
     #  - object
     #  - dict(object) [built-in]
@@ -4668,6 +4672,7 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
         self.wanted_ordered_dep_couplings = []
         self.wanted_ordered_indep_couplings = []
         self.wanted_ordered_flv_couplings = []
+        self.pair_fp64_routines = set()
 
         # the following is based on the fact that model = args[0]
         # builds a map FLV_Coupling name : value to be used when writing
@@ -4697,13 +4702,38 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
         """
         width = wavefunction.get('width')
         if width not in getattr(self, 'zero_width_parameters', set()):
-            return super().get_wavefunction_call(wavefunction)
-        particle = wavefunction.get('particle')
-        particle.set('width', 'ZERO')
-        try:
-            return super().get_wavefunction_call(wavefunction)
-        finally:
-            particle.set('width', width)
+            call = super().get_wavefunction_call(wavefunction)
+        else:
+            particle = wavefunction.get('particle')
+            particle.set('width', 'ZERO')
+            try:
+                call = super().get_wavefunction_call(wavefunction)
+            finally:
+                particle.set('width', width)
+        # Not the calls that the helicity recycler reads back.
+        return self.pair_fp64_call(wavefunction, call) if self.pair_fp64 and not self.hr_orig else call
+
+    def pair_fp64_call(self, wavefunction, call):
+        """The call with an FP64 branch near the collinear limit (nlo_pair_fp64.gated_call) when the wavefunction
+        is a current of two massless external partons, not both incoming, with a massless output."""
+        mothers = wavefunction.get('mothers')
+        if aloha.complex_mass or len(mothers) != 2 or any(mother.get('mothers') for mother in mothers):
+            return call
+        if any(str(wf.get('mass')).upper() != 'ZERO' for wf in [wavefunction] + list(mothers)):
+            return call
+        legs = [mother.get('number_external') - 1 for mother in mothers]
+        if all(leg < 2 for leg in legs):
+            return call
+        routine = call.strip().split('<')[0]
+        if not nlo_pair_fp64.CURRENT.match(routine):
+            return call
+        gated = nlo_pair_fp64.gated_call(call, [self.get_wavefunction_call(mother) for mother in mothers], legs,
+                                         fd_project=wavefunction.get('spin') == 3)
+        if gated is None:
+            logger.warning('FKS pair current kept in the FPTYPE precision, unexpected call form: %s', call.strip())
+            return call
+        self.pair_fp64_routines.add(routine)
+        return gated
 
 
     @contextlib.contextmanager

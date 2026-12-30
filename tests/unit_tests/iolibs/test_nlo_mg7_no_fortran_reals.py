@@ -497,7 +497,7 @@ class TestPhysicalG(unittest.TestCase):
             if os.path.exists(real):
                 reals += [r['physical_g'] for r in
                           json.loads(read(real))['real_matrix_elements']]
-                configs += re.findall(r'\{"PMM_B\d+_R\d+", "\w+", \d+, \d+, "[^"]*", (\d)\},',
+                configs += re.findall(r'\{"PMM_B\d+_R\d+", "\w+", \d+, \d+, "[^"]*", (\d), 0x\w+\},',
                                       read(pjoin(pdir, 'nlo_real_bridge_config.h')))
         return borns, reals, configs
 
