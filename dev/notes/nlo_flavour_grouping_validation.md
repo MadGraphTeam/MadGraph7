@@ -1448,10 +1448,20 @@ With mixed orders, a real emission can have a second underlying Born at another 
 
 **Found on the way, not fixed.** The event generation of `q q~ > z g [LIxtree=QCD]` stops, grouped and not: the integration channel G3 has a self-energy diagram as its topology and gives momenta that do not add up ("energy is not conserved (flag:CT692)"). There is no rate for this process.
 
-**Not covered.** No run in a cluster or as a gridpack, no BSM model, no `[noborn=QED]`, and no process with leptons run (only the rows of `g g > l+ l- g` are tested).
+**Review (2026-12-30).**
+
+- *More rates of `q q~ > h g a`:* 1.207(4)e-4 grouped and 1.206(3)e-4 ungrouped with 20,000 events. A second and a third `launch` in the same output keep the filter files, and `initMadLoop -r` writes both again. A gridpack gives 300 events, with an average weight of 1.17e-4 (ungrouped 1.19e-4) and the same flavour shares. "Cross-section: 0" in its summary is there without grouping too.
+- *Electroweak loops:* `q q~ > h g QED=3 QCD=1 [sqrvirt=QED]` with q = u d s c b has the classes {d, s}, {u, c} and {b}. Every row is equal to the ungrouped value to every digit at three points (b is 20 times larger: the top quark in its W loops). With the CKM matrix the four rows of u and c are four classes, equal to the ungrouped values.
+- *NLO outputs do not change.* `q q~ > l+ l- [QED]`, `q q~ > z g [QCD QED]` and `q q~ > w+ [QED]` (CKM), with `--me_exporter=fortran` and `mg7`: `SubProcesses` is byte-identical with and without `LoopHelasAmplitude.get_coupling_for_flavor`. In `loop_qcd_qed_sm` the R2 vertices already separated these rows. With the CKM matrix, only rows without a Born separate now.
+- *`check timing` and `profile`* of a grouped process stopped with a traceback: there are no filters to initialise, and the program was not compiled. Fixed.
+
+**Open: models beyond the SM.** A class compares only the first coupling of each vertex (`HelasWavefunction.get_coupling_for_flavor`), at NLO and here. In a copy of `loop_sm` where u and d differ only in the second structure of the Z vertices, `q q~ > h z g [noborn=QCD]` has one class: u gets the matrix element of d. In the models of the release, every vertex that differs in a later structure is accompanied by others that separate the flavours. The branch `fix/flavour-class-all-couplings` (for main) compares all the couplings.
+
+**Not covered.** No run in a cluster, and no process with leptons run (only the rows of `g g > l+ l- g` are tested).
 
 **Can `[noborn=]` be grouped by default?**
 
 - *`output madevent`:* yes, from these checks.
 - *Standalone MadLoop outputs:* no. `SLOOPMATRIX`, `SLOOPMATRIX_THRES`, `SLOOPMATRIXHEL` and the Python `get_me` have no flavour argument and give the first row, without a message. Only the `_FLAVOR` entry points reach the others, and the caller has to find the row of its PDG codes from the group positions of `GET_VIRTUAL_FLAVOR`. External codes that link such an output would get the matrix element of the wrong flavour. `check` and `launch` also print the first row only.
+- A default also needs the return to physical flavours: `p p > h j / u [noborn=QCD]` raises `FlavorGroupingError`, which only `aMCatNLOInterface` catches (`add_with_physical_flavors`).
 - The grouping is chosen at `generate`, before the output format is known. A default for madevent only needs the standalone outputs to refuse several rows, or to return to physical flavours.
