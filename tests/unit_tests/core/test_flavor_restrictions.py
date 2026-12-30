@@ -19,6 +19,7 @@ and the restriction then depends on the flavors of the external legs."""
 
 from __future__ import absolute_import
 
+import json
 import logging
 import os
 import re
@@ -701,3 +702,137 @@ class TestFlavorRestrictionOutput(FlavorRestrictionCase):
         for routine in ('SMATRIXHEL', 'GET_DENSITY', 'GET_ALL_INTER'):
             called = re.findall(r'CALL (M\d+_)%s\(' % routine, text)
             self.assertEqual(sorted(set(called)), ['M0_', 'M1_'], routine)
+
+
+class TestBeamOrderOutput(FlavorRestrictionCase):
+    """Two beams with the same quarks: the flavors keep one of `u d` and `d u`
+    if a mirror process gives the other one, and both otherwise"""
+
+    model = 'sm'
+    definitions = ('define q = u d', 'define qa = u d', 'define qb = u d s')
+    cmds = {}
+
+    def setUp(self):
+        super(TestBeamOrderOutput, self).setUp()
+        self.path = tempfile.mkdtemp(prefix='test_beam_order_')
+        self.addCleanup(shutil.rmtree, self.path)
+
+    def output(self, lines, name, output='madevent', grouping=True,
+               group_subprocesses='Auto'):
+        cmd = self.get_cmd(grouping)
+        self.addCleanup(cmd.exec_cmd, 'set group_subprocesses Auto --no_save',
+                        precmd=False, printcmd=False)
+        path = pjoin(self.path, name)
+        self.generate(['set group_subprocesses %s --no_save' %
+                       group_subprocesses] + lines, grouping)
+        self.write(cmd, output, path)
+        return path
+
+    def write(self, cmd, output, path):
+        # the source files only: no compilation, no web pages
+        with mock.patch.object(type(cmd), 'finalize'):
+            cmd.exec_cmd('output %s %s -nojpeg' % (output, path),
+                         precmd=False, printcmd=False, errorhandling=False)
+
+    def madevent_processes(self, path):
+        """The processes a madevent output integrates, sorted: (beams in their
+        order, final state without order), the mirror processes included"""
+        res = []
+        sub = pjoin(path, 'SubProcesses')
+        for directory in misc.glob('P*', sub):
+            with open(pjoin(directory, 'leshouche.inc')) as fsock:
+                text = fsock.read()
+            rows = {}
+            for iproc, ids in re.findall(
+                    r'\(IDUP\(I,\s*\d+,\s*(\d+)\),I=1,\s*\d+\)/([^/]*)/', text):
+                rows.setdefault(int(iproc), []).append(
+                                         [int(i) for i in ids.split(',')])
+            mirror = {}
+            mirror_path = pjoin(directory, 'mirrorprocs.inc')
+            if os.path.exists(mirror_path):
+                with open(mirror_path) as fsock:
+                    text = re.sub(r'\n     \S', '', fsock.read())
+                nb_rows = dict((int(iproc), [int(i) for i in nb.split(',')])
+                    for iproc, nb in re.findall(
+                        r'N_INDIV_FLAV\(K,\s*(\d+)\),K=1,\s*\d+\)/([^/]*)/', text))
+                for iproc, flags in re.findall(
+                        r'MIRRORPROCS\(\s*(\d+),I\),I=1,\s*\d+\)/([^/]*)/', text):
+                    # one flag for the rows of each class of flavors
+                    mirror[int(iproc)] = sum(
+                        [[flag.strip().upper() == '.TRUE.'] * nb for flag, nb in
+                         zip(flags.split(','), nb_rows[int(iproc)])], [])
+            for iproc, ids_list in rows.items():
+                flags = mirror.get(iproc, [False] * len(ids_list))
+                self.assertEqual(len(flags), len(ids_list))
+                for ids, flag in zip(ids_list, flags):
+                    res.append((tuple(ids[:2]), tuple(sorted(ids[2:]))))
+                    if flag:
+                        res.append((tuple(ids[1::-1]), tuple(sorted(ids[2:]))))
+        return sorted(res)
+
+    def assertBeamOrders(self, line, beams):
+        """The output has these beams, each once, with and without subprocess
+        groups, as without flavor grouping"""
+        reference = self.madevent_processes(self.output([line], 'reference',
+                                 grouping=False, group_subprocesses=False))
+        self.assertEqual([row[0] for row in reference], sorted(beams))
+        for group in ('Auto', 'False'):
+            found = self.madevent_processes(self.output([line], 'P' + group,
+                                                  group_subprocesses=group))
+            self.assertEqual(found, reference,
+                             'group_subprocesses %s: %s' % (group, line))
+
+    def test_same_beams(self):
+        """q q > q q: the order u d was lost without subprocess groups"""
+        self.assertBeamOrders('generate q q > q q QCD=0',
+                              [(1, 1), (1, 2), (2, 1), (2, 2)])
+
+    def test_overlapping_beams(self):
+        """qa qb > qa qb: u d and d u, but u s without s u"""
+        self.assertBeamOrders('generate qa qb > qa qb QCD=0',
+                        [(1, 1), (1, 2), (1, 3), (2, 1), (2, 2), (2, 3)])
+
+    def test_fixed_beam(self):
+        """u q > u q does not have d u"""
+        self.assertBeamOrders('generate u q > u q QCD=0', [(2, 1), (2, 2)])
+
+    def test_decay_chain(self):
+        """The flavors of a decay chain are enumerated in another way"""
+        self.assertBeamOrders('generate q q > z q q QCD=0, z > e+ e-',
+                              [(1, 1), (1, 2), (2, 1), (2, 2)])
+
+    def test_other_outputs(self):
+        """An output with one order of the beams (a function of the momenta, or
+        mg7 which has its own mirror flag) and one with both can follow each
+        other, whatever comes first"""
+        line = 'generate q q > q q QCD=0'
+        cmd = self.get_cmd(True)
+
+        def table(name):
+            path = pjoin(self.path, name)
+            self.write(cmd, 'standalone_fortran', path)
+            with open(misc.glob('SubProcesses/P*/matrix.f', path)[0]) as fsock:
+                return re.search(r'DATA FLAV_TABLE\s*/([^/]*)/',
+                                 fsock.read()).group(1)
+
+        beams = [(1, 1), (1, 2), (2, 1), (2, 2)]
+        path = self.output([line], 'first', group_subprocesses=False)
+        self.assertEqual([row[0] for row in self.madevent_processes(path)], beams)
+        after = table('after')
+        path = pjoin(self.path, 'second')
+        self.write(cmd, 'madevent', path)
+        self.assertEqual([row[0] for row in self.madevent_processes(path)], beams)
+        self.generate([line])
+        self.assertEqual(table('alone'), after)
+        self.assertFalse(helas_objects.HelasMatrixElement.keep_beam_orders)
+
+        path = pjoin(self.path, 'mg7')
+        # subprocesses.json is written at the end
+        cmd.exec_cmd('output mg7 %s' % path, precmd=False, printcmd=False,
+                     errorhandling=False)
+        with open(pjoin(path, 'SubProcesses', 'subprocesses.json')) as fsock:
+            flavors = [flavor for sub in json.load(fsock)
+                       for flavor in sub['flavors']]
+        self.assertEqual(sorted((tuple(option[:2]), flavor['mirror'])
+                         for flavor in flavors for option in flavor['options']),
+                         [((1, 1), False), ((1, 2), True), ((2, 2), False)])

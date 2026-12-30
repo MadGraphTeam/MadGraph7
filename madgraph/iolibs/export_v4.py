@@ -188,6 +188,10 @@ class VirtualExporter(object):
     # False to avoid grouping (only identical matrix element are merged)
     # 'madevent' group the massless quark and massless lepton
     # 'madweight' group the gluon with the massless quark
+    needs_both_beam_orders = False
+    # True if this output integrates over the beams without mirror processes:
+    # with the same multiparticle in both beams, `u d` and `d u` are then two
+    # flavors (HelasMatrixElement.keep_beam_orders).
     sa_symmetry = False
     # If no grouped_mode=False, uu~ and u~u will be called independently. 
     #Putting sa_symmetry generates only one of the two matrix-element.
@@ -11937,6 +11941,8 @@ class ProcessExporterFortranME(ProcessExporterFortran):
     MadEvent format."""
 
     matrix_file = "matrix_madevent_v4.inc"
+    # no mirrorprocs.inc here, unlike the subprocess group output
+    needs_both_beam_orders = True
     jamp_orbit = True
     # The color sum runs on the DDM basis for a fully adjoint process; the color
     # flow written into the events still needs the trace one, rebuilt from the
@@ -15460,6 +15466,7 @@ class ProcessExporterFortranMEGroup(ProcessExporterFortranME):
     goodhel_dims = 'MAXFLAVPERPROC, MAXSPROC'
     ntry_dims = '2, MAXFLAVPERPROC, MAXSPROC'
     grouped_mode = 'madevent'
+    needs_both_beam_orders = False  # see write_mirrorprocs
     # The group SMATRIX decodes an extended FLAV_IDX (M0) and the router lets
     # crossed subprocesses share a base's matrix element, so this exporter can
     # honour --use_crossing (the _check_crossing_support gate lets it through).
