@@ -34,10 +34,16 @@ root_path = os.path.dirname(root_path)
 pjoin = os.path.join
 
 class TestAMCatNLOEW(unittest.TestCase):
-    """ a suite of extra tests for the ew stuff """
+    """ a suite of extra tests for the ew stuff: numbers of physical processes """
     
+    @staticmethod
+    def new_interface():
+        interface = mgcmd.MasterCmd()
+        interface.options['nlo_flavor_grouping'] = False
+        return interface
+
     def setUp(self):
-        self.interface = mgcmd.MasterCmd()
+        self.interface = self.new_interface()
 
     def test_generate_fks_ew(self):
         """check that the generate command works as expected.
@@ -1073,8 +1079,8 @@ class TestAMCatNLOEW(unittest.TestCase):
     def test_combine_equal_processes_qcd_qed(self):
         """check that two processes with the same matrix-elements are equal
         and check that the add_process function works as expected"""
-        newinterface = mgcmd.MasterCmd()
-        newinterface2 = mgcmd.MasterCmd()
+        newinterface = self.new_interface()
+        newinterface2 = self.new_interface()
         # generate the processes
         self.interface.do_generate('u u~ > t t~ QED^2=0 QCD^2=4 [real=QCD QED]')
         newinterface.do_generate('c c~ > t t~ QED^2=0 QCD^2=4 [real=QCD QED]')
@@ -1130,9 +1136,6 @@ class TestAMCatNLOEW(unittest.TestCase):
         In particular b-initiate processes have same trees but different loops (w/top)"""
         # generate the processes
 
-        # These compare physical flavours, and grouped QED virtuals with
-        # light-quark loops are refused.
-        self.interface.do_set('apply_flavor_grouping False')
         self.interface.do_import('model loop_qcd_qed_sm-no_widths')
 
         self.interface.do_generate('u u~ > g g QED^2=0 QCD^2=4 [QCD QED]')
@@ -1210,9 +1213,6 @@ class TestAMCatNLOEW(unittest.TestCase):
         In particular b-initiate processes have same trees but different loops (w/top)"""
         # generate the processes
 
-        # These compare physical flavours, and grouped QED virtuals with
-        # light-quark loops are refused.
-        self.interface.do_set('apply_flavor_grouping False')
         self.interface.do_import('model loop_qcd_qed_sm-no_widths')
 
         self.interface.do_generate('u u~ > e+ e- QED^2=4 QCD^2=0 [QED]')
@@ -1257,8 +1257,8 @@ class TestAMCatNLOEW(unittest.TestCase):
     def test_combine_equal_processes_qcd(self):
         """check that two processes with the same matrix-elements are equal
         and check that the add_process function works as expected"""
-        newinterface = mgcmd.MasterCmd()
-        newinterface2 = mgcmd.MasterCmd()
+        newinterface = self.new_interface()
+        newinterface2 = self.new_interface()
         # generate the processes
         self.interface.do_generate('u u~ > t t~ QED^2=0 QCD^2=4 [real=QCD]')
         newinterface.do_generate('d d~ > t t~ QED^2=0 QCD^2=4 [real=QCD]')

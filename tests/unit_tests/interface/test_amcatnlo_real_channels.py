@@ -22,6 +22,7 @@ class TestRealChannelJobs(unittest.TestCase):
         self.command.me_dir = self.directory.name
         self.command.run_card = banner.RunCardNLO()
         self.command.run_card['real_channels_x0'] = 0.1
+        self.command.proc_characteristics = banner.ProcCharacteristic()
         self.subprocess = os.path.join(self.directory.name, 'SubProcesses', 'P0_test')
         os.makedirs(self.subprocess)
 

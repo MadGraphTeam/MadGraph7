@@ -587,6 +587,8 @@ class TestFKSProcess(unittest.TestCase):
         splitting (b b~ > t t~: the t-channel W)"""
         import madgraph.interface.master_interface as MGCmd
         interface = MGCmd.MasterCmd()
+        # the links are looked up with the physical codes of the borns
+        interface.options['nlo_flavor_grouping'] = False
         def run(line):
             interface.exec_cmd(line, errorhandling=False, printcmd=False,
                                precmd=True, postcmd=True)

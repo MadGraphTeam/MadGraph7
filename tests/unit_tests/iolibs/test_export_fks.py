@@ -347,7 +347,7 @@ class TestGroupedFKSMetadata(unittest.TestCase):
                      'import model loop_sm-no_b_mass',
                      'define qb = d~ s~',
                      'generate qb qb > e+ e- qb qb [QCD]',
-                     'output %s' % os.path.join(path, 'QB')]:
+                     'output mcatnlo_fortran %s' % os.path.join(path, 'QB')]:
             interface.exec_cmd(line, errorhandling=False, printcmd=False,
                                precmd=True, postcmd=True)
         virtual_dirs = glob.glob(os.path.join(path, 'QB', 'SubProcesses',
@@ -1038,7 +1038,8 @@ class IOExportFKSTest(IOTests.IOTestManager):
                 run_cmd('add process %s' % p)
 
         files.rm(self.IOpath)
-        run_cmd('output %s -f' % self.IOpath)
+        # the references are those of the generated Fortran
+        run_cmd('output mcatnlo_fortran %s -f' % self.IOpath)
 
 
     @IOTests.createIOTest()
@@ -1223,7 +1224,12 @@ class TestFKSOutput(unittest.TestCase):
         the two output directories, in this order (they have the same name,
         in different directories: {dir} in the commands), written in
         output_format with the output_options. modes restricts the outputs
-        to some of the modes."""
+        to some of the modes.
+        The C++ libraries of the default output (mg7) list the couplings and
+        parameters met so far: all those of the output in the low_mem mode,
+        those of the libraries written before in the serial mode. The extra
+        ones are not used, but the files differ: the tests whose matrix
+        elements have different couplings use mcatnlo_fortran."""
         import multiprocessing
         path = tempfile.mkdtemp('', 'TMPLowMemTest', None)
         self.addCleanup(shutil.rmtree, path, True)
@@ -1338,25 +1344,27 @@ class TestFKSOutput(unittest.TestCase):
         """
         outputs = self.output_both_modes(
                 ['set loop_optimized_tensor_ops True --no_save',
-                 'generate p p > e+ ve QED^2=4 QCD^2=0 [QCD]'], 'W')
+                 'generate p p > e+ ve QED^2=4 QCD^2=0 [QCD]'], 'W',
+                output_format='mcatnlo_fortran')
         for output in outputs:
             self.assert_dp_terminal_proof(output)
         self.assert_same_output(*outputs)
 
     def test_w_nlo_gen_qcd_mg7(self):
-        """An --me_exporter=mg7 output has no MadLoop loop directory (G7,
+        """The default output (mg7) has no MadLoop loop directory (G7,
         dev/notes/nlo_madmatrix_virtual_phase3d.md): its virtual is the
         MadMatrix library of PMM_<n>_V, so the DP terminal proof, which reads
-        the loop directories, has nothing to check there."""
-        output, = self.output_both_modes(
+        the loop directories, has nothing to check there. Both generation
+        modes write the same files."""
+        new, output = self.output_both_modes(
                 ['set loop_optimized_tensor_ops True --no_save',
-                 'generate p p > e+ ve QED^2=4 QCD^2=0 [QCD]'], 'W',
-                output_options='--me_exporter=mg7', modes=('serial',))
+                 'generate p p > e+ ve QED^2=4 QCD^2=0 [QCD]'], 'W')
         self.assertTrue(glob.glob(os.path.join(output, 'SubProcesses', 'PMM_*')))
         self.assertTrue(glob.glob(os.path.join(output, 'SubProcesses', 'PMM_*_V')))
         self.assertTrue(glob.glob(os.path.join(output, 'SubProcesses', 'P*',
                                                'nlo_real_offload.mk')))
         self.assertEqual(glob.glob(os.path.join(output, 'SubProcesses', 'P*', 'V*')), [])
+        self.assert_same_output(new, output)
 
     def test_w_nlo_standalone_fks_mg7_has_no_virtual(self):
         """output standalone_fortran --fks --me_exporter=mg7: its checks
@@ -1409,8 +1417,10 @@ class TestFKSOutput(unittest.TestCase):
         with mock.patch.object(base_objects.Process, 'shell_string',
                                shell_string_with_uid):
             new, old = self.output_both_modes(
-                    ['define p3 = d s b d~ s~ b~ a',
-                     'generate p3 p3 > e+ e- QED^2=4 QCD^2=0 [QED]'], 'Z')
+                    ['set nlo_flavor_grouping False --no_save',
+                     'define p3 = d s b d~ s~ b~ a',
+                     'generate p3 p3 > e+ e- QED^2=4 QCD^2=0 [QED]'], 'Z',
+                    output_format='mcatnlo_fortran')
         with open(os.path.join(old, 'SubProcesses', 'subproc.mg')) as stream:
             names = [line.strip() for line in stream]
         self.assertEqual([name.rsplit('_', 1)[1] for name in names],
@@ -1431,7 +1441,8 @@ class TestFKSOutput(unittest.TestCase):
             outputs = self.output_both_modes(
                     ['set loop_optimized_tensor_ops False --no_save',
                      'define p3 = d s b d~ s~ b~',
-                     'generate p3 p3 > e+ e- QED^2=4 QCD^2=0 [QCD]'], 'Z')
+                     'generate p3 p3 > e+ e- QED^2=4 QCD^2=0 [QCD]'], 'Z',
+                    output_format='mcatnlo_fortran')
         self.assert_same_output(*outputs)
         polynomials = glob.glob(os.path.join(outputs[0], 'SubProcesses', 'P*', 'V*',
                                              'polynomial.f'))
@@ -1492,7 +1503,8 @@ class TestFKSOutput(unittest.TestCase):
         new, old = self.output_both_modes(
                 ['import model loop_qcd_qed_sm',
                  'define p = g a',
-                 'generate p p > t t~ [QCD QED]'], 'TT')
+                 'generate p p > t t~ [QCD QED]'], 'TT',
+                output_format='mcatnlo_fortran')
         with open(os.path.join(old, 'SubProcesses', 'subproc.mg')) as stream:
             self.assertEqual([line.strip() for line in stream],
                              ['P0_gg_ttx', 'P0_ga_ttx', 'P0_ag_ttx'])
@@ -1513,21 +1525,24 @@ class TestFKSOutput(unittest.TestCase):
     def test_add_process_other_orders_nlo_gen(self):
         """check that the new (memory and cpu efficient) and old generation
         mode at NLO give the same results when two process definitions have
-        a real process with other orders (g u > t t~ u, QCD^2=6 QED^2=2 for
+        a real process with other orders (g q > t t~ q, QCD^2=6 QED^2=2 for
         g g > t t~ and QCD^2=4 QED^2=4 for g a > t t~): each born has the real
         matrix element of its own definition
         """
         new, old = self.output_both_modes(
                 ['import model loop_qcd_qed_sm',
                  'generate g g > t t~ [real=QCD QED]',
-                 'add process g a > t t~ [real=QCD QED]'], 'TT')
+                 'add process g a > t t~ [real=QCD QED]'], 'TT',
+                output_format='mcatnlo_fortran')
         reals = ''
         for path in glob.glob(os.path.join(old, 'SubProcesses', 'P0_ga_ttx',
                                            'matrix_*.f')):
             with open(path) as stream:
                 reals += stream.read()
-        self.assertIn('g u > t t~ u [ real = QCD QED ] QCD^2=4 QED^2=4', reals)
-        self.assertNotIn('g u > t t~ u [ real = QCD QED ] QCD^2=6', reals)
+        # join the comment lines
+        reals = ' '.join(reals.replace('\nC', ' ').split())
+        self.assertIn('g _quark > t t~ _quark [ real = QCD QED ] QCD^2=4 QED^2=4', reals)
+        self.assertNotIn('g _quark > t t~ _quark [ real = QCD QED ] QCD^2=6', reals)
         self.assert_same_output(new, old)
 
     def test_reals_of_each_definition_nlo_gen(self):
@@ -1540,8 +1555,9 @@ class TestFKSOutput(unittest.TestCase):
                 ['generate g g > t t~ [QCD]',
                  'add process u u~ > t t~ [real=QCD]'], 'TT')
         reals = ''
-        for path in glob.glob(os.path.join(old, 'SubProcesses', 'P0_uux_ttx',
-                                           'matrix_*.f')):
+        # those of the second born, P0_uux_ttx
+        for path in glob.glob(os.path.join(old, 'SubProcesses', 'PMM_B2_R*',
+                                           'CPPProcess.h')):
             with open(path) as stream:
                 reals += stream.read()
         self.assertIn('[ real = QCD', reals)
@@ -1559,9 +1575,9 @@ class TestFKSOutput(unittest.TestCase):
                  'generate u u~ > e+ e- [QCD]',
                  'add process d d~ > e+ e- [QCD] --loop_filter="not 2 in loop_pdgs"'],
                 'Z')
-        for directory in ['P0_uux_emep', 'P0_ddx_emep']:
-            self.assertTrue(glob.glob(os.path.join(old, 'SubProcesses',
-                                                   directory, 'V*')), directory)
+        for virtual in ['PMM_B1_V', 'PMM_B2_V']:
+            self.assertTrue(os.path.isdir(os.path.join(old, 'SubProcesses',
+                                                       virtual)), virtual)
         self.assert_same_output(new, old)
 
     def test_output_after_add_process_nlo_gen(self):
@@ -1586,7 +1602,8 @@ class TestFKSOutput(unittest.TestCase):
         new, old = self.output_both_modes(
                 ['import model loop_qcd_qed_sm_Gmu_forSudakov',
                  'generate u u~ > z z [LOonly=QCD]',
-                 'add process c c~ > z z [LOonly=QCD] --ewsudakov'], 'ZZ')
+                 'add process c c~ > z z [LOonly=QCD] --ewsudakov'], 'ZZ',
+                output_format='mcatnlo_fortran')
         with open(os.path.join(old, 'SubProcesses', 'subproc.mg')) as stream:
             self.assertEqual([line.strip() for line in stream],
                              ['P0_uux_zz', 'P0_ccx_zz'])
@@ -1749,10 +1766,12 @@ class TestFKSOutput(unittest.TestCase):
     def test_low_mem_output_twice(self):
         """a second output of the same generation in the
         low_mem_multicore_nlo_generation mode generates the matrix elements
-        again: the files of the first one are removed with it. Only the worker
-        processes load these files (the matrix elements), also for the records
-        from which the exporter assigns the Born providers, before the
-        directories are written: the parent process never holds them"""
+        again: the files of the first one are removed with it. For the
+        generated Fortran, only the worker processes load these files (the
+        matrix elements), also for the records from which the exporter assigns
+        the Born providers, before the directories are written: the parent
+        process never holds them (for mg7 it numbers the couplings of each
+        one, prime_nlo_tree_dependencies)"""
         from unittest import mock
         path = tempfile.mkdtemp('', 'TMPWTest', None)
         self.addCleanup(shutil.rmtree, path, True)
@@ -1772,16 +1791,19 @@ class TestFKSOutput(unittest.TestCase):
         run_cmd('set low_mem_multicore_nlo_generation True')
         run_cmd('generate p p > e+ ve QED^2=4 QCD^2=0 [QCD]')
         subprocs = []
-        for name in ['W1', 'W2']:
-            with mock.patch.object(fks_helas, 'load_tmpfile', load_in_worker):
-                run_cmd('output %s' % os.path.join(path, name))
+        for name, output_format, load in [
+                ('W1', '', load_tmpfile),
+                ('W2', 'mcatnlo_fortran', load_in_worker),
+                ('W3', '', load_tmpfile)]:
+            with mock.patch.object(fks_helas, 'load_tmpfile', load):
+                run_cmd('output %s %s' % (output_format, os.path.join(path, name)))
             self.assertNotIn('tmpdir', interface._curr_matrix_elements)
             with open(os.path.join(path, name, 'SubProcesses', 'subproc.mg')) as stream:
                 subprocs.append(stream.read())
             self.assertTrue(glob.glob(os.path.join(path, name, 'SubProcesses',
                                                    'P*', 'born_support.json')))
         self.assertTrue(subprocs[0])
-        self.assertEqual(subprocs[0], subprocs[1])
+        self.assertEqual(subprocs, 3 * subprocs[:1])
 
     @test_manager.bypass_for_py3
     def test_w_nlo_gen_gosam(self):

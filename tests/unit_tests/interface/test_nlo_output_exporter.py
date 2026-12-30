@@ -25,6 +25,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+import madgraph.core.base_objects as base_objects
 import madgraph.core.helas_objects as helas_objects
 import madgraph.interface.master_interface as master_interface
 from madgraph import InvalidCmd, MadMatrixRefusal
@@ -42,6 +43,8 @@ class NLOOutputTestCase(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmpdir, True)
 
     def interface(self, process, low_mem=False):
+        # the names FLV_<nb> of the couplings of merged flavours, as in a new session
+        base_objects.FLV_Coupling.nb = 0
         interface = master_interface.MasterCmd()
         interface.no_notification()
         self.addCleanup(self.run_cmd, interface,
