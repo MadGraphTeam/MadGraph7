@@ -1872,12 +1872,12 @@ class CheckValidForCmd(cmd.CheckCmd):
         if not self._curr_model and args[0] not in ('modellist', 'model_list'):
             raise self.InvalidCmd("No model currently active, please import a model!")
 
-        # check that either _curr_amps or _fks_multi_proc exists.
-        # _fks_multi_proc is only created when an NLO process is generated, so
-        # it is read with getattr: without it 'display processes' before any
-        # process died with an AttributeError instead of saying so.
+        # check that there is an LO or an NLO process. _fks_multi_proc does not
+        # exist before the first 'generate', and is empty after one at LO.
+        fks_processes = getattr(self, '_fks_multi_proc', None)
         if args[0] in ['processes', 'diagrams', 'diagrams_text'] and \
-                not self._curr_amps and not getattr(self, '_fks_multi_proc', None):
+                not self._curr_amps and not (fks_processes and
+                                    fks_processes.get('born_processes')):
             # [amplicol] processes are kept without diagrams
             if self._curr_amplicol_defs and args[0] != 'processes':
                 raise self.InvalidCmd("Only [amplicol] processes are defined: "

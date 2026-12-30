@@ -1221,6 +1221,13 @@ class CheckDisplayWithoutProcessTest(unittest.TestCase):
             else:
                 self.fail('check_display(%r) accepted an empty session' % what)
 
+    def test_it_raises_after_a_generate_that_failed(self):
+        self.assertRaises(Exception, self.cmd.do_generate, 'e+ e- > zzz')
+        self.assertFalse(self.cmd._curr_amps)
+        for what in ['processes', 'diagrams', 'diagrams_text']:
+            self.assertRaisesRegex(self.cmd.InvalidCmd, 'No process generated',
+                                   self.cmd.check_display, [what])
+
     def test_it_accepts_a_generated_process(self):
         self.cmd.do_generate('e+ e- > mu+ mu-')
         self.cmd.check_display(['processes'])   # must not raise

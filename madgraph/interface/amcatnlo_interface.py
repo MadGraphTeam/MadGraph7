@@ -278,7 +278,9 @@ class CheckFKS(mg_interface.CheckValidForCmd):
 
         forbidden_formats = ['madevent', 'standalone_fortran', 'mg7']
 
-        if not hasattr(self, '_fks_multi_proc') or not self._fks_multi_proc:
+        # (empty after a 'generate' that failed)
+        if not hasattr(self, '_fks_multi_proc') or \
+                           not self._fks_multi_proc.get('born_processes'):
             text = 'No processes generated. Please generate a process first.'
             raise self.InvalidCmd(text)
 
