@@ -2948,8 +2948,8 @@ C     slot, which the model sets for the active events only
             return False
         self._write_hr_probe_sources()
         if str((self.opt.get('output_options') or {}).get('hel_recycling')).lower() in ('true', '1', 'yes'):
-            logger.info('--hel_recycling=True: at NLO the run card turns recycling on '
-                        '(hel_recycling_real and hel_recycling_born, False by default).')
+            logger.info('--hel_recycling=True: at NLO the run card decides on recycling '
+                        '(hel_recycling_real and hel_recycling_born, True by default).')
         return True
 
     def finalize_nlo_virtuals(self, model):

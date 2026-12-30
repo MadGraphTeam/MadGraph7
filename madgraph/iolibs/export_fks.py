@@ -1073,15 +1073,12 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
                                             history,
                                             processes)
         if 'nlo_real_vector_size' in self.opt:
-            requested_vector_size = banner_mod.ConfigFile.format_variable(
-                self.opt['nlo_real_vector_size'], int, 'vector_size')
-            run_card.set(
-                'vector_size', max(1, requested_vector_size), user=True)
-        if self.opt.get('nlo_real_offload'):
-            # Show the real-ME backend of the MadMatrix reals in the run
-            # card: auto is the best CPU backend of the machine.
-            run_card.set('nlo_real_backend', 'auto', user=True)
-        
+            # str: --vector_size without a value is True, and is refused like
+            # any other text
+            run_card.set('vector_size', banner_mod.ConfigFile.format_variable(
+                str(self.opt['nlo_real_vector_size']), int, 'vector_size'),
+                user=True)
+
         run_card.write(pjoin(self.dir_path, 'Cards', 'run_card_default.dat'))
         run_card.write(pjoin(self.dir_path, 'Cards', 'run_card.dat'))
 

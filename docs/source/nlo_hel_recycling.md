@@ -1,16 +1,16 @@
 # Helicity recycling at NLO
 
-An NLO output made with `--me_exporter=mg7` can use helicity recycling, as the
+An NLO output made with `--me_exporter=mg7` uses helicity recycling, as the
 leading-order outputs do: a wavefunction that several helicities share is
 computed once, and the amplitudes that vanish are skipped. The results do not
-change. Two hidden run-card parameters turn it on:
+change. Two hidden run-card parameters, `True` by default, turn it off:
 
 ```text
-  True = hel_recycling_real   ! real emission
-  True = hel_recycling_born   ! Born and the other counterterms
+  False = hel_recycling_real   ! real emission
+  False = hel_recycling_born   ! Born and the other counterterms
 ```
 
-Add the lines to `Cards/run_card.dat`, or type `set hel_recycling_real True`
+Add the lines to `Cards/run_card.dat`, or type `set hel_recycling_real False`
 when editing the cards. `update hel_recycling` adds the section of both
 parameters to the card. They are independent and can change between two launches
 of the same output.

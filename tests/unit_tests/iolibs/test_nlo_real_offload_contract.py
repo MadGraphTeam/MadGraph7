@@ -34,7 +34,10 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from madgraph import MG5DIR
+from madgraph.core import base_objects
+from madgraph.fks import fks_common
 from madgraph.interface import amcatnlo_run_interface
+from madgraph.iolibs import export_fks
 from madgraph.various import banner
 from madmatrix import output as madmatrix_output
 
@@ -885,6 +888,90 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
             run_card.set('nlo_real_backend', 'no_such_backend',
                          raiseerror=True)
 
+    def written_run_card(self, me_exporter, default='', **opt):
+        """The text and the content of the run card of an NLO output, with
+        default as input/default_run_card_nlo.dat."""
+        with tempfile.TemporaryDirectory() as root:
+            os.mkdir(os.path.join(root, 'Cards'))
+            default_card = os.path.join(root, 'default_run_card_nlo.dat')
+            with open(default_card, 'w') as stream:
+                stream.write(default)
+            characteristic = banner.ProcCharacteristic()
+            characteristic['me_exporter'] = me_exporter
+            process = base_objects.Process({
+                'model': base_objects.Model(),
+                'legs': fks_common.FKSLegList(
+                    [fks_common.FKSLeg({'id': pdg, 'state': pdg in (6, -6)})
+                     for pdg in (21, 21, 6, -6)])})
+            exporter = Mock(opt=opt, dir_path=root,
+                            proc_characteristic=characteristic)
+            with patch.object(banner.RunCardNLO, 'default_run_card', default_card):
+                export_fks.ProcessExporterFortranFKS.create_run_card(
+                    exporter, [process], [])
+            path = os.path.join(root, 'Cards', 'run_card.dat')
+            with open(path) as stream:
+                text = stream.read()
+            with open(os.path.join(root, 'Cards', 'run_card_default.dat')) as stream:
+                self.assertEqual(stream.read(), text)
+            return text, banner.RunCardNLO(path)
+
+    def test_run_card_of_the_outputs(self):
+        """vector_size and nlo_real_backend are shown for a MadMatrix output
+        only, and helicity recycling, on by default, for none."""
+        keys = ('vector_size', 'nlo_real_backend')
+        for me_exporter, shown in (('mg7', 1), ('fortran', 0)):
+            text, card = self.written_run_card(me_exporter)
+            for key in keys:
+                self.assertEqual(len(re.findall(r'= %s\b' % key, text)), shown, key)
+            self.assertNotIn('hidden', text)
+            self.assertNotIn('hel_recycling', text)
+            self.assertTrue(card['hel_recycling_real'] and card['hel_recycling_born'])
+            self.assertFalse(card.user_set.intersection(
+                ('hel_recycling_real', 'hel_recycling_born')))
+            self.assertEqual([card[key] for key in keys], [0, 'auto'])
+        # the user's default card, then --vector_size of the output command
+        default = ' scalar = nlo_real_backend\n 4 = vector_size\n'
+        text, card = self.written_run_card('mg7', default)
+        self.assertEqual([card[key] for key in keys], [4, 'scalar'])
+        self.assertEqual(text.count('= nlo_real_backend'), 1)
+        for me_exporter in ('mg7', 'fortran'):
+            _, card = self.written_run_card(me_exporter, default,
+                                            nlo_real_vector_size='32')
+            self.assertEqual(card['vector_size'], 32)
+        for value in ('many', 'auto', True):
+            with self.assertRaisesRegex(banner.InvalidCmd, 'integer'):
+                self.written_run_card('mg7', nlo_real_vector_size=value)
+
+    def test_automatic_vector_size(self):
+        """vector_size = 0, also from a card without the entry: 16 with the
+        MadMatrix matrix elements, 1 with the Fortran ones. A value of the user
+        is taken as it is."""
+        command = amcatnlo_run_interface.aMCatNLOCmd.__new__(
+            amcatnlo_run_interface.aMCatNLOCmd)
+        old_card = banner.RunCardNLO(
+            os.path.join(MG5DIR, 'tests', 'input_files', 'run_card_nlo.dat'))
+        self.assertNotIn('vector_size', old_card.user_set)
+        for card in (banner.RunCardNLO(), old_card):
+            command.run_card = card
+            command.proc_characteristics = {'me_exporter': 'mg7'}
+            self.assertEqual(command.native_mint_widths(), (16, 8))
+            card['nlo_real_backend'] = 'cuda'
+            self.assertEqual(command.native_mint_widths(), (16, 16))
+            card['nlo_real_backend'] = 'auto'
+            card['nlo_gen_vector_size'] = 32
+            self.assertEqual(command.native_mint_widths(), (16, 16))
+            command.proc_characteristics = {'me_exporter': 'fortran'}
+            self.assertEqual(command.native_mint_widths(), (1, 1))
+            for me_exporter in ('mg7', 'fortran'):
+                command.proc_characteristics = {'me_exporter': me_exporter}
+                for size in (1, 20):
+                    card['vector_size'] = size
+                    self.assertEqual(command.native_mint_widths(), (size, size))
+            card['vector_size'] = -1
+            with self.assertRaisesRegex(
+                    amcatnlo_run_interface.aMCatNLOError, 'vector_size'):
+                command.native_mint_widths()
+
     def test_nlo_real_backend_has_no_runtime_override(self):
         """The generated wrapper takes the backend only from the compiled
         run-card value, never from the environment of the job."""
@@ -1029,7 +1116,11 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
             command.run_card['vector_size'] = 1
             command.write_input_file(job, fixed_order=True)
             self.assertNotIn('VECTOR_SIZE ', keys())
-            command.run_card['vector_size'] = 16
+            command.run_card['vector_size'] = 7
+            command.write_input_file(job, fixed_order=True)
+            self.assertEqual(int(keys()['VECTOR_SIZE ']), 7)
+            command.run_card['vector_size'] = 0
+            command.proc_characteristics = {'me_exporter': 'mg7'}
             command.write_input_file(job, fixed_order=True)
             self.assertEqual(int(keys()['VECTOR_SIZE ']), 16)
 
@@ -1052,6 +1143,7 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
             command.stop_for_runweb = True
             command.force_run = False
             command.run_card = banner.RunCardNLO()
+            command.proc_characteristics = {'me_exporter': 'fortran'}
             job = dict(p_dir='P0', dirname=str(grid), channel='1.0', vecsize=1)
             command.bind_native_mint_checkpoint([job], verify=True)
             self.assertNotIn('native_mc_checkpoint', job)
@@ -1063,6 +1155,10 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
             with self.assertRaisesRegex(error, 'lack a compatible'):
                 command.bind_native_mint_checkpoint([job], verify=True)
             command.bind_native_mint_checkpoint([job])
+            command.run_card['vector_size'] = 0
+            with self.assertRaisesRegex(error, 'set vector_size = 3'):
+                command.bind_native_mint_checkpoint([job], verify=True)
+            command.run_card['vector_size'] = 3
             seed.write_text('r=43')
             command.run_card['nevents'] = 200
             command.bind_native_mint_checkpoint([job], verify=True)
@@ -1141,7 +1237,7 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
             command.banner = Mock()
             command.update_status = Mock()
             command.get_characteristics = Mock()
-            command.proc_characteristics = {'has_loops': False, 'has_fsr': False}
+            command.proc_characteristics = {'me_exporter': 'fortran', 'has_loops': False, 'has_fsr': False}
             command.do_treatcards = Mock(side_effect=AssertionError('nothing may be compiled'))
             command.get_lhapdf_pdfsetsdir = Mock(return_value='pdfsets')
             command.copy_lhapdf_set = Mock()
@@ -1171,6 +1267,18 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
             with self.assertRaisesRegex(amcatnlo_run_interface.aMCatNLOError, 'checkpoint differs'):
                 command.bind_native_mint_checkpoint([job], verify=True)
 
+            # the automatic vector_size is not for a GPU
+            (pdir / 'mc_native_cohort.f90').write_text('')
+            command.check_real_backend = Mock()
+            command.proc_characteristics['me_exporter'] = 'mg7'
+            for backend, size, lines in (('auto', 0, 0), ('cuda', 0, 1), ('cuda', 4096, 0)):
+                command.run_card = banner.RunCardNLO()
+                command.run_card['nlo_real_backend'] = backend
+                command.run_card['vector_size'] = size
+                with patch.object(amcatnlo_run_interface.logger, 'warning') as warning:
+                    command.compile('aMC@NLO', {'nocompile': False, 'only_generation': True})
+                self.assertEqual(warning.call_count, lines)
+
     def test_native_checkpoint_detects_changed_user_fortran(self):
         """The program is not compiled again by 'launch -o': changed cuts must
         be refused and not ignored."""
@@ -1193,6 +1301,7 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
             command.force_run = False
             command.run_card = banner.RunCardNLO()
             command.run_card['custom_fcts'] = [str(custom)]
+            command.proc_characteristics = {'me_exporter': 'fortran'}
             job = dict(p_dir='P0', dirname=str(grid), channel='1.0', vecsize=1)
             command.bind_native_mint_checkpoint([job])
             for path in sources:
@@ -1245,6 +1354,7 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
             command = amcatnlo_run_interface.aMCatNLOCmd.__new__(
                 amcatnlo_run_interface.aMCatNLOCmd)
             command.run_card = banner.RunCardNLO()
+            command.proc_characteristics = {'me_exporter': 'mg7'}
             command.stop_for_runweb = True
             command.force_run = False
             command.cross_sect_dict = {
