@@ -17,12 +17,13 @@ workflow in Fortran. It adds one MadMatrix shared library per distinct real matr
 element, an exception-safe dynamic bridge, a versioned row/flavour/squared-order
 manifest, and retained Fortran real routines. Generated MINT jobs use the requested
 `vector_size`; inactive lanes are compacted before one batch call per physical FKS
-row and restored to their original lanes afterwards.
+row and restored to their original lanes afterwards. Without the option the run card
+has `vector_size = 0`, which is resolved at launch: 16 for these outputs, 1 for a
+Fortran one. For a GPU set a much larger value.
 
 The real-emission backend is the run-card setting `nlo_real_backend`, which
-defaults to `fortran` (the retained Fortran real matrix elements; no MadMatrix
-library is needed at run time). Other values are `scalar`, `simd_128`,
-`simd_256`, `avx512y`, `simd_512`, `cuda`, and `hip`. When the run is
+defaults to `auto` (the best CPU backend of the machine). Other values are
+`scalar`, `simd_128`, `simd_256`, `avx512y`, `simd_512`, `cuda`, and `hip`. When the run is
 compiled, the run interface builds the MadMatrix libraries for that backend
 and compiles it into the generated wrapper. The choice is therefore recorded
 in the run banner and does not depend on the environment of (cluster) jobs.
@@ -41,13 +42,13 @@ limit test. A manual build can set `NLO_REAL_RUNTIME_BACKEND` (and
 optionally `NLO_REAL_BACKEND` for the libraries built) on the `make` command
 line.
 
-Two hidden run-card entries turn on helicity recycling (each wavefunction is
-computed once for all the helicities that share it, and the amplitudes that
-vanish are skipped), for the CPU backends:
+Two hidden run-card entries, `True` by default, turn off helicity recycling
+(each wavefunction is computed once for all the helicities that share it, and
+the amplitudes that vanish are skipped), which the CPU backends use:
 
 ```text
-  True = hel_recycling_real   ! real emission
-  True = hel_recycling_born   ! Born, colour links, spin correlations, other counterterms
+  False = hel_recycling_real   ! real emission
+  False = hel_recycling_born   ! Born, colour links, spin correlations, other counterterms
 ```
 
 `update hel_recycling`, in the question that edits the cards, shows them. The
