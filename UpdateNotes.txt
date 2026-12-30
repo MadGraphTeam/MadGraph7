@@ -29,6 +29,9 @@
        p.pid==23), and gave wrong momenta if the selected particles were at rest already.
        A single selected particle is now exactly at rest after the boost: with helicity
        reweighting, the weights depended on the rounding of its momentum.
+   OM: flavour grouping: output madevent and standalone_fortran stopped with "No diagram left after
+       trimming for flavor" when one group of subprocesses has no allowed flavour (g g l- vl~ in
+       u u~ > j j l- vl~), or one of several definitions with decays. It is now left out.
    OM: an 'add process' refused as a duplicate no longer leaves its first subprocesses in the
        process list (they were written by the next output).
    OM: LO flavour grouping (the default), madevent output: some resonances written in the event

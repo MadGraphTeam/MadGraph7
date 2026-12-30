@@ -535,6 +535,61 @@ class TestFlavorRestrictionReweight(unittest.TestCase):
                                self.calculate, 5)
 
 
+class TestProcessWithoutFlavor(FlavorRestrictionCase):
+    """A group of subprocesses, or a definition with decays, that has no
+    allowed flavor is left out of the output, which stops only if nothing is
+    left"""
+
+    definitions = FlavorRestrictionCase.definitions + (
+                   'define qx2 = u~ d~ s~ c~',)
+    cmds = {}
+
+    def output(self, lines, output_format='standalone_fortran'):
+        """The P directories. standalone_fortran has the same groups as
+        madevent, and is much faster without its compilation"""
+        tmpdir = tempfile.mkdtemp(prefix='test_mg7')
+        self.addCleanup(shutil.rmtree, tmpdir)
+        self.addCleanup(os.chdir, os.getcwd())
+        self.generate(lines)
+        path = pjoin(tmpdir, 'out')
+        with mock.patch.object(export_v4.ProcessExporterFortranSA, 'make'):
+            self.get_cmd(True).exec_cmd(
+                'output %s %s -f -nojpeg' % (output_format, path),
+                precmd=False, printcmd=False, errorhandling=False)
+        return sorted(d for d in os.listdir(pjoin(path, 'SubProcesses'))
+                      if re.match(r'P\d', d))
+
+    def test_group(self):
+        """u u~ > g g l- vl~ does not exist"""
+        self.assertEqual(self.output(['generate u u~ > j j l- vl~ @1']),
+                         ['P1_uux_QQxLNx'])
+
+    def test_production_of_decay_chain(self):
+        """g d > z b j has no flavor, g d > z b j j has: with decays for both,
+        or for the first one only"""
+        first, second = 'g d > z bb j', 'g d > z bb j j QED=1'
+        self.assertEqual(self.output(['generate %s, z > l+ l- @1' % first,
+                                      'add process %s, z > l+ l- @2' % second]),
+                         ['P2_gd_zbQQx_z_LxL'])
+        self.assertEqual(self.output(['generate %s @1' % second,
+                                      'add process %s, z > l+ l- @2' % first]),
+                         ['P1_gd_zbQQx'])
+
+    def test_nothing_left(self):
+        """The error is for the user (not a bug) and says what is wrong"""
+        for line in ('generate g d > bb j', 'generate g d > z bb j, z > l+ l-'):
+            for output_format in ('standalone_fortran', 'mg7'):
+                self.assertRaisesRegex(madgraph.InvalidCmd,
+                    'No subprocess left', self.output, [line], output_format)
+
+    def test_decay_without_flavor(self):
+        """z > b j has no flavor: refused, without it z > e+ e- alone would be
+        written and nobody would know"""
+        self.assertRaisesRegex(madgraph.InvalidCmd,
+            'The decay z > .* has no allowed flavor', self.output,
+            ['generate e+ e- > z a, z > b qx2, z > e+ e-'])
+
+
 class TestFlavorRestrictionOutput(FlavorRestrictionCase):
     """Several matrix elements with the same merged particles in one output"""
 
