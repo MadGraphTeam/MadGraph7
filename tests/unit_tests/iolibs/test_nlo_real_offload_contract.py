@@ -916,13 +916,17 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
 
     def test_run_card_of_the_outputs(self):
         """vector_size and nlo_real_backend are shown for a MadMatrix output
-        only."""
+        only, and helicity recycling, on by default, for none."""
         keys = ('vector_size', 'nlo_real_backend')
         for me_exporter, shown in (('mg7', 1), ('fortran', 0)):
             text, card = self.written_run_card(me_exporter)
             for key in keys:
                 self.assertEqual(len(re.findall(r'= %s\b' % key, text)), shown, key)
             self.assertNotIn('hidden', text)
+            self.assertNotIn('hel_recycling', text)
+            self.assertTrue(card['hel_recycling_real'] and card['hel_recycling_born'])
+            self.assertFalse(card.user_set.intersection(
+                ('hel_recycling_real', 'hel_recycling_born')))
             self.assertEqual([card[key] for key in keys], [0, 'auto'])
         # the user's default card, then --vector_size of the output command
         default = ' scalar = nlo_real_backend\n 4 = vector_size\n'

@@ -6435,13 +6435,13 @@ class RunCardNLO(RunCard):
                     'an output made with --me_exporter=mg7, auto or fortran '
                     'for one made with --me_exporter=fortran')
         self.add_param(
-            'hel_recycling_real', False, include=False, hidden=True,
+            'hel_recycling_real', True, include=False, hidden=True,
             comment='real-emission matrix elements of an output made with '
                     '--me_exporter=mg7: compute once the wavefunctions that '
                     'several helicities share, and skip the amplitudes that '
                     'vanish. The results do not change. CPU backends only')
         self.add_param(
-            'hel_recycling_born', False, include=False, hidden=True,
+            'hel_recycling_born', True, include=False, hidden=True,
             comment='as hel_recycling_real, for the Born matrix elements (with '
                     'their colour links and spin correlations) and the other '
                     'counterterms')
