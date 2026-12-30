@@ -3268,7 +3268,7 @@ contains
     integer :: vn
     accepted_overweight=1d0
     if (f(1).gt.upper_bound) then
-       if (upper_bound.gt.0d0) accepted_overweight=f(1)/upper_bound
+       if (upper_bound.gt.0d0) accepted_overweight=max(1d0,f(1)/upper_bound)
        if (vn.eq.2) then
           gen_counters(7)=gen_counters(7)+1
        elseif (vn.eq.1) then
