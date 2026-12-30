@@ -8812,10 +8812,6 @@ This implies that with decay chains:
         if not self._generate_info:
             self._generate_info = line
                 
-        # Reset Helas matrix elements
-        #self._curr_matrix_elements = helas_objects.HelasLoopInducedMultiProcess()
-
-
         self.refuse_mixed_loop_induced(loop_induced=True)
         # Check that we have the same number of initial states as
         # existing processes
@@ -8871,6 +8867,8 @@ This implies that with decay chains:
                 raise self.InvalidCmd("Duplicate process %s found. Please check your processes." % \
                                             amp.nice_string_processes())
 
+        # those of the previous output lack this process
+        self._curr_matrix_elements = helas_objects.HelasMultiProcess()
         # Reset _done_export, since we have new process
         self._done_export = False
         self._curr_proc_defs.append(myprocdef)
@@ -15666,7 +15664,12 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         # expanded into explicit subprocesses -- not the generation's. The next
         # output would inherit that choice: after a standalone_fortran one, a
         # madevent output rebuilt from them misses every crossed subprocess.
-        if not self._has_recorded_crossings(self._curr_amps):
+        # Nor for loop-induced processes: the rebuilt amplitudes have no loop
+        # tags (see LoopInterface.ML5export), and only the first process of each
+        # matrix element.
+        if not self._has_recorded_crossings(self._curr_amps) and not (
+                self._curr_amps and isinstance(self._curr_amps[0],
+                                    loop_diagram_generation.LoopAmplitude)):
             matrix_elements = self._curr_matrix_elements.get_matrix_elements()
             self._curr_amps = diagram_generation.AmplitudeList(\
                    [me.get('base_amplitude') for me in \

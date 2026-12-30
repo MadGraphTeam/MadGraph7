@@ -586,6 +586,22 @@ class TestLoopInducedOutput(unittest.TestCase):
                                printcmd=False, precmd=True)
             self.assertEqual(interface._curr_model.get('name'), 'loop_sm')
 
+    def test_process_added_after_an_output(self):
+        """The next output has the added process, and still every process of
+        the matrix elements of the first one (g c > h c, with g u > h u)."""
+
+        interface = get_interface('g q > h q [noborn=QCD]', define='q = u c')
+        for line in ('output standalone_fortran %s -f' % pjoin(self.tmpdir, '1'),
+                     'add process g g > h [noborn=QCD]',
+                     'output standalone_fortran %s -f' % pjoin(self.tmpdir, '2')):
+            interface.exec_cmd(line, printcmd=False, precmd=True,
+                               errorhandling=False)
+        self.assertEqual(sorted(
+            [leg.get('id') for leg in process.get('legs')] for matrix_element in
+            interface._curr_matrix_elements.get_matrix_elements()
+            for process in matrix_element.get('processes')),
+            [[21, 2, 25, 2], [21, 4, 25, 4], [21, 21, 25]])
+
     def test_standalone_output_of_merged_flavours(self):
         """The main functions of a standalone library evaluate one flavour:
         'auto' writes the physical ones, and True warns."""
