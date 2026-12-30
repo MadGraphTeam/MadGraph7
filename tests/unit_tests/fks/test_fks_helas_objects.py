@@ -1545,6 +1545,44 @@ class testFKSHelasObjects(unittest.TestCase):
         alone = self.physical_content(labels + lines[1:], True)
         self.assertEqual(self.physical_content(labels + lines[::-1], True), alone)
 
+    def test_grouped_common_flavours_with_other_constraints(self):
+        """A Born in two lines that write its orders or excluded particles
+        differently was counted twice (K57), and a virtual asked for by the
+        second line only was left out (K58): both are refused."""
+        labels = ['import model loop_sm-no_b_mass', 'define q = u d s c b',
+                  'define qx = u~ d~ s~ c~ b~']
+        refused = [
+            (['u u~ > e+ e- [real=QCD]', 'q qx > e+ e- QED=2 [real=QCD]'],
+             'coupling orders or excluded particles'),
+            (['q qx > e+ e- [real=QCD]', 'b b~ > e+ e- / h [real=QCD]'],
+             'coupling orders or excluded particles'),
+            (['e+ e- > q qx [real=QCD]', 'e+ e- > u u~ [QCD]'], 'corrections')]
+        accepted = [
+            # equal constraints
+            ['u u~ > e+ e- QED=2 [real=QCD]', 'q qx > e+ e- QED=2 [real=QCD]'],
+            # no common flavour
+            ['u u~ > e+ e- [real=QCD]', 'd d~ > e+ e- QED=2 [real=QCD]'],
+            # other diagrams
+            ['e+ e- > u u~ / z [real=QCD]', 'e+ e- > q qx / a [real=QCD]'],
+            # all flavours agree: combined at the output
+            ['q qx > e+ e- [real=QCD]', 'q qx > e+ e- QED=2 [real=QCD]']]
+
+        def run(lines):
+            interface = MGCmd.MasterCmd()
+            interface.options['nlo_flavor_grouping'] = True
+            interface.no_notification()
+            for line in ['set apply_flavor_grouping True --no_save',
+                         'set low_mem_multicore_nlo_generation False --no_save'
+                         ] + labels + ['add process ' + line for line in lines]:
+                interface.exec_cmd(line, errorhandling=False)
+
+        for lines, reason in refused:
+            with self.subTest(lines=lines):
+                self.assertRaisesRegex(InvalidCmd, 'with other ' + reason, run, lines)
+        for lines in accepted:
+            with self.subTest(lines=lines):
+                run(lines)
+
     def test_grouped_links_number_the_diagrams_of_the_rows(self):
         """The Born and real configurations are linked with the numbers of the
         diagrams that the physical rows keep (K27).

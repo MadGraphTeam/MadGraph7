@@ -1295,6 +1295,13 @@ There is no rate for K33. `e+ e- > q qx b b~ [real=QCD]` was tried, but it is no
 
 A line whose Borns are all in a line before it (`p p > z p`, then `u u~ > z g`) adds nothing; the ungrouped output stops there.
 
+**Two older defects, found by the review of 2026-12-30 and refused now.** They were in the grouped mode before K31.
+
+- **K57:** two lines with a common Born that write its orders or excluded particles differently (`u u~ > e+ e- [QCD]`, then `q qx > e+ e- QED=2 [QCD]`, or with `/ h`). The common flavours were in two directories and counted twice, without a message. The ungrouped output has them once. Such Borns are now compared by their diagrams.
+- **K58:** a line with `[QCD]` whose Borns are all in a line before it with `[real=QCD]` was left out, and its virtual with it.
+
+The review compared more than 200 other requests, chosen and random, with the ungrouped mode at the level of the matrix-element objects, and found no difference due to K31 or K41.
+
 **Rates**, fixed scales 91.188 GeV, NN23NLO, mean of three seeds in pb. Criterion fixed before the runs: 3 σ and 1 %.
 
 | Process | Mode | grouped | ungrouped | difference |
@@ -1397,6 +1404,7 @@ With mixed orders, a real emission can have a second underlying Born at another 
 
 - **Values.** At fixed points, the counterterms (each order, and the spin-correlated part) are the same grouped and ungrouped, to every digit, and the same with mg7 and Fortran to 5e-16. The ungrouped Fortran values are those of before the fix. The mg7 averages contain the identical-particle factor of the Born (K42).
 - **Other outputs.** Without a reordered counterterm the generated code is byte-identical: tt̄ with mixed orders, `g q > q g`, `q qx > a jj` and `q qx > a g` (Fortran). `HelAmps_*.h` can have its lines in another order, which depends on Python's hash seed.
+- **Decays with mixed orders change, without grouping too.** `z > u u~ g g QCD^2=4 QED^2=4 [real=QCD QED]` and `h > t t~ g g` with these orders had each g/γ → f f̄ sector twice, once for each order of the photon and the gluon in the counterterm. Now they have it once (13 sectors before, 9 now), as `e+ e- > u u~ g g` always had. No rate was computed.
 - **Reordered requests.** `qx q > jj jj`, `q g > g q g`, `u g > g g u` (ungrouped) and `qx q > g a`, with the same orders, generate and compile with both exporters. They pass the same number of limits as in the table. mg7 and Fortran agree to 6e-16, and `q g > g q g` grouped gives the values of `u g > g g u` ungrouped to every digit.
 - **Rate of `g q > q g g QCD^2=6 QED^2=2 [real=QCD QED]`.** 13 TeV, fixed scales, `ptj` = 30, fixed order, seed 42. Without a virtual and without all its Borns this is not a physical rate: a user cut keeps jets with the flavours of the Born only. The absolute value of the integrand is about 12 times larger than the integral, so the errors of short runs are 4 to 5 %.
 

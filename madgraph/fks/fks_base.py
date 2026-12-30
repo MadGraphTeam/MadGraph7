@@ -420,7 +420,7 @@ class FKSMultiProcess(diagram_generation.MultiProcess): #test written
             born.exclude_flavor_rows(known)
         # The name of a directory only tells the merged groups of the legs:
         # number the borns of other flavours. (Borns that have common ones, but
-        # other orders, clash at the output as in the ungrouped mode.)
+        # other diagrams, clash at the output as in the ungrouped mode.)
         # main=False: the full name, a long one is cut and gets the uid
         names = [other.born_amp['process'].shell_string(main=False)
                  for other in self['born_processes']
@@ -455,37 +455,83 @@ class FKSMultiProcess(diagram_generation.MultiProcess): #test written
                 if constraints(other.born_amp) == wanted]
 
 
+    @staticmethod
+    def is_same_born(born, other):
+        """Whether two borns have the same diagrams and squared orders in
+        common, whatever their constraints are: '/ h' or QED=2 can change
+        nothing."""
+
+        def squared_orders(amplitude):
+            process = amplitude['process']
+            orders = [diagram.get('orders') for diagram in amplitude['diagrams']]
+            found = set()
+            for one, two in itertools.combinations_with_replacement(orders, 2):
+                total = dict((order, one.get(order, 0) + two.get(order, 0))
+                             for order in set(one) | set(two))
+                for order, value in process['squared_orders'].items():
+                    power = total.get(order, 0)
+                    type = process.get_squared_order_type(order)
+                    if power != value if type == '==' else \
+                            power <= value if type == '>' else power > value:
+                        break
+                else:
+                    found.add(tuple(sorted(item for item in total.items() if item[1])))
+            return found
+
+        tags = [helas_objects.IdentifyMETag.create_tag(one.born_amp)
+                for one in (born, other)]
+        return tags[0] == tags[1] and \
+            bool(squared_orders(born.born_amp) & squared_orders(other.born_amp))
+
+
     def check_common_flavors(self, other):
         """InvalidCmd if a physical born of the FKSMultiProcess other is also
-        one of self, for a grouped model, with other real emissions.
+        one of self, for a grouped model, with other real emissions, another
+        NLO mode or the same constraints written differently.
 
         The S-functions share out a real among the borns of its process
         definition. In 'u u~ > z g' and then 'p p > z j', the born u u~ > z g
         of the first line has the whole of u u~ > z u u~, of which the borns
         g u > z u of the second one have a part again. The ungrouped mode does
         not combine such borns either, and stops at the output. It does not
-        matter if other has nothing new, since nothing of it is kept."""
+        matter if other has nothing new, since nothing of it is kept.
+
+        Borns that are not similar are kept both. That counts the common
+        flavours twice if they are the same matrix element, unless all their
+        flavours agree: they are combined at the output then."""
+        def refuse(born, difference):
+            raise InvalidCmd('Some of the physical flavours of%s are those of a process ' \
+                'before it, with other %s: generate them with one process line ' \
+                'and multiparticle labels.' % (born.born_amp['process'].nice_string(
+                    print_weighted=False).replace('Process:', ''), difference))
+
         common = []
         new_flavors = False
         for born in other['born_processes']:
             if born.flavor_rows is None:
                 return
             known = set()
-            for owner in self.get_similar_borns(born):
+            similar = [id(owner) for owner in self.get_similar_borns(born)]
+            for owner in self['born_processes']:
                 rows = born.flavor_rows & (owner.flavor_rows or set())
+                if not rows:
+                    continue
+                if id(owner) not in similar:
+                    if rows != born.flavor_rows | owner.flavor_rows and \
+                                              self.is_same_born(born, owner):
+                        refuse(born, 'coupling orders or excluded particles')
+                    continue
+                if born.born_amp['process']['NLO_mode'] != \
+                        owner.born_amp['process']['NLO_mode']:
+                    refuse(born, 'corrections')
                 known |= rows
                 common.extend((owner, born, row) for row in rows)
             new_flavors = new_flavors or bool(born.flavor_rows - known)
         if not new_flavors:
             return
         for owner, born, row in common:
-            process = born.born_amp['process']
-            if process['NLO_mode'] != owner.born_amp['process']['NLO_mode'] or \
-                    owner.get_physical_reals(row) != born.get_physical_reals(row):
-                raise InvalidCmd('Some of the physical flavours of%s are those of a process ' \
-                    'before it, with other real emissions: generate them with one process line ' \
-                    'and multiparticle labels.' % \
-                    process.nice_string(print_weighted=False).replace('Process:', ''))
+            if owner.get_physical_reals(row) != born.get_physical_reals(row):
+                refuse(born, 'real emissions')
 
 
     def add(self, other):
