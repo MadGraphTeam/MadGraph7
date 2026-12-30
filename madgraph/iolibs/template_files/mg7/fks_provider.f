@@ -817,21 +817,22 @@ c probability, good=0 and probability=1 where there is none.
 c The independent helicities hel(1:hel(0)) of the virtual and how many
 c each stands for, from the filter that MadLoop writes at its first
 c points, as BinothLHA reads it (integers, or T and F of the loop output
-c that is not optimized). None if there is no such file.
+c that is not optimized). None if there is no such file. Its name has a
+c number where MadLoop has one filter per flavor, which is found from the
+c files, as fks_info.inc of older outputs does not tell it.
       subroutine provider_helicity_filter(hel,multiplicity)
       implicit none
       include 'nexternal.inc'
       include 'born_nhel.inc'
-      include 'fks_info.inc'
       integer hel(0:max_bhel),multiplicity(max_bhel),i,ios
       integer value(max_bhel)
       character*1 flags(max_bhel)
-      character*64 name
       hel(0)=0
-      name='./MadLoop5_resources/HelFilter.dat'
-      if (HELFILTER_PER_VIRTUAL_FLAVOR)
-     $     name='./MadLoop5_resources/HelFilter_1.dat'
-      open (unit=67,file=name,status='old',action='read',iostat=ios)
+      open (unit=67,file='./MadLoop5_resources/HelFilter.dat',
+     $     status='old',action='read',iostat=ios)
+      if (ios.ne.0) open (unit=67,
+     $     file='./MadLoop5_resources/HelFilter_1.dat',
+     $     status='old',action='read',iostat=ios)
       if (ios.ne.0) return
       read (67,*,iostat=ios) value
       if (ios.ne.0) then
