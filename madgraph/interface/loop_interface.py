@@ -356,7 +356,7 @@ class CommonLoopInterface(mg_interface.MadGraphCmd):
             return self._validate_loop_model(loop_type, coupling_type, stop)
 
         if self._curr_model and self._curr_model.merged_particles:
-            if self.has_merged_processes(loop_type):
+            if self.get_joined_amplitudes(loop_type):
                 raise FlavorGroupingError('A process that needs physical '
                     'flavours can not join processes with merged ones')
             self.reload_model_with_physical_flavors()
@@ -410,21 +410,16 @@ class CommonLoopInterface(mg_interface.MadGraphCmd):
         return {name: physical_members(values)
                 for name, values in labels.items()}
 
-    def has_merged_processes(self, loop_type):
-        """Whether processes that one of this loop_type joins have merged
-        flavours. ('virtual' is also the type of the check command, which joins
+    def get_joined_amplitudes(self, loop_type):
+        """The amplitudes generated so far that a process of this loop_type
+        joins. ('virtual' is also the type of the check command, which joins
         none.)"""
 
         if loop_type in ('noborn', 'LIxtree'):
-            amplitudes = self._curr_amps
-        elif loop_type != 'virtual' and getattr(self, '_fks_multi_proc', None):
-            amplitudes = [born.born_amp for born in
-                          self._fks_multi_proc.get('born_processes')]
-        else:
-            return False
-        merged = self._curr_model.merged_particles
-        return any(abs(leg.get('id')) in merged for amplitude in amplitudes
-                   for leg in amplitude.get('process').get('legs'))
+            return self._curr_amps
+        if loop_type != 'virtual' and getattr(self, '_fks_multi_proc', None):
+            return self._fks_multi_proc.get('born_processes')
+        return []
 
     def get_generation_settings(self):
         """What the processes of a line depend on, besides the line: the model,

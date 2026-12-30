@@ -622,18 +622,23 @@ class TestLoopInducedOutput(unittest.TestCase):
         """'check' of a loop-induced process prepares the model as for [virt=]:
         merged, it evaluated flavours without any diagram (u d~ > h g)."""
 
-        interface = get_interface('g u > h u [noborn=QCD]', grouped='auto')
-        with mock.patch.object(loop_interface.LoopInterface,
-                               'do_check') as check:
-            interface.exec_cmd('check full u u~ > h g [noborn=QCD]',
-                               printcmd=False)
-        check.assert_called_once()
-        # the process generated before can still be written
-        self.assertEqual(interface.current_interface, 'MadGraph')
-        self.assertFalse(interface._curr_model.merged_particles)
-        self.assertEqual([leg.get('id') for leg in
-                          interface._curr_amps[0].get('process').get('legs')],
-                         [21, 2, 25, 2])
+        for process, pdgs in (('g u > h u', [21, 2, 25, 2]),
+                              ('g g > h', [21, 21, 25])):
+            interface = get_interface('%s [noborn=QCD]' % process,
+                                      grouped='auto')
+            interface._done_export = ('PROC', 'madevent')
+            with mock.patch.object(loop_interface.mg_interface.MadGraphCmd,
+                                   'do_check') as check:
+                interface.exec_cmd('check full u u~ > h g [noborn=QCD]',
+                                   printcmd=False)
+            check.assert_called_once()
+            # the process generated before can still be written, and its last
+            # output launched
+            self.assertEqual(interface.current_interface, 'MadGraph')
+            self.assertFalse(interface._curr_model.merged_particles)
+            self.assertEqual([leg.get('id') for leg in
+                    interface._curr_amps[0].get('process').get('legs')], pdgs)
+            self.assertEqual(interface._done_export, ('PROC', 'madevent'))
 
     def test_check_of_merged_flavours_warns(self):
         """With nlo_flavor_grouping True, 'check' says that it evaluates one

@@ -14427,13 +14427,13 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         if self._curr_amps and isinstance(self._curr_amps[0],
                                     loop_diagram_generation.LoopAmplitude) and \
            self.options['nlo_flavor_grouping'] is not True and \
-           self.has_merged_processes('noborn'):
-            # the reload of the model cleans the process state, the output
-            # command included (clean_process)
-            export_format, export_dir = self._export_format, self._export_dir
+           self._curr_model.merged_particles:
+            # the reload of the model cleans the process state, the current and
+            # the last output included (clean_process)
+            output = self._export_format, self._export_dir, self._done_export
             self.generate_with_physical_flavors(reason,
                 self.generate_loop_induced, self._loop_induced_lines)
-            self._export_format, self._export_dir = export_format, export_dir
+            self._export_format, self._export_dir, self._done_export = output
 
     def do_output(self, line):
         """Main commands: Initialize a new Template or reinitialize one"""

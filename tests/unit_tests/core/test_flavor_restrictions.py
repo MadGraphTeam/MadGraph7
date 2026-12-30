@@ -590,6 +590,12 @@ class TestLoopInducedGroupingFallback(unittest.TestCase):
         self.run_cmd('generate g u > h u [noborn=QCD]')
         self.run_cmd('add process u u~ > z g [LIxtree=QCD] u u~ > z g')
         self.assertEqual(self.get_processes(), [(21, 2, 25, 2), (2, -2, 23, 21)])
+        # the model is merged, not the legs of the first process
+        self.run_cmd('import model loop_sm-no_b_mass')
+        self.run_cmd('generate g g > h [noborn=QCD]')
+        self.assertTrue(self.cmd._curr_model.merged_particles)
+        self.run_cmd('add process u u~ > z g [LIxtree=QCD] u u~ > z g')
+        self.assertEqual(self.get_processes(), [(21, 21, 25), (2, -2, 23, 21)])
 
     def test_grouping_switched_off(self):
         """The previous processes are not lost in the reload of the model"""

@@ -317,6 +317,7 @@ class Switcher(object):
     def do_generate(self, line, *args, **opts):
 
         argss = cmd.Cmd.split_arg(line)
+        self._fks_multi_proc = fks_base.FKSMultiProcess()
         self._fks_process_lines = ()
         # Make sure to switch to the right interface.
         if len(argss)>=1:            
@@ -327,7 +328,6 @@ class Switcher(object):
                     'The NLO mode %s is not valid. Please chose one among: %s' \
                     % (nlo_mode, ' '.join(self._valid_nlo_modes)))
                 elif nlo_mode in ['all', 'real', 'LOonly']:
-                    self._fks_multi_proc = fks_base.FKSMultiProcess()
                     self.change_principal_cmd('aMC@NLO')
                 elif nlo_mode == 'virt' or nlo_mode == 'sqrvirt':
                     self.change_principal_cmd('MadLoop')
