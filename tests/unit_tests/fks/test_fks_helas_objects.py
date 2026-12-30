@@ -1086,16 +1086,15 @@ class testFKSHelasObjects(unittest.TestCase):
         merged, legs = generate(grouped)
         self.assertTrue(merged)
         self.assertTrue(all(abs(pdg) in merged for pdg in legs[0]))
-        for process, option in [
-                ('%s %s > e+ e- [real=QCD] --ewsudakov', '--ewsudakov'),
-                ('%s %s > e+ e- [LOonly=QCD]', r'\[LOonly=\]')]:
+        for process in ['%s %s > e+ e- [real=QCD] --ewsudakov',
+                        '%s %s > e+ e- [LOonly=QCD]']:
             with self.subTest(process=process):
                 merged, legs = generate(process % ('u', 'u~'))
                 self.assertFalse(merged)
                 self.assertEqual(legs, [[2, -2, 11, -11]])
                 self.assertRaisesRegex(
-                    InvalidCmd, option + ' needs physical flavours, and the '
-                    'processes generated so far have merged ones',
+                    InvalidCmd, 'A process that needs physical flavours can '
+                    'not join processes with merged ones',
                     generate, grouped, process % ('d', 'd~'))
                 # a new import gives the model its merged particles back, but
                 # the process before it has physical flavours
