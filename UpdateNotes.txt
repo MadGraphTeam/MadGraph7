@@ -83,6 +83,10 @@
        grouping: a quark of a decay could be exchanged with a jet, which gave a wrong matrix
        element without message. MadSpin was affected if the production has a decay (p p > w+ z j j,
        z > q q~, w+ decayed by MadSpin). An existing ms_dir has to be made again.
+   OM: MadSpin: 'set density_debug True' (check of the density matrices against the matrix element
+       of the production with its decays, needs 'set unweighting joint') works again: it stopped
+       with "No module named 'all_matrix2py'". A warning says when the check is ignored by the
+       sequential unweighting.
        
 - 1.0.0 (16/12/26)
    MG7: First release of MG7

@@ -5754,12 +5754,19 @@ class decay_all_events_onshell(decay_all_events):
                 return self.all_me
             clean()
             logger.info(commandline_production)
+            # density_debug: the matrix element with the decays has the width of
+            # every internal line, so keep those that zerowidth_external drops
+            # in the production (the internal w of p p > w+ z j)
+            zerowidth_external = mgcmd.options['zerowidth_external']
+            if self.options['density_debug']:
+                mgcmd.options['zerowidth_external'] = False
             mgcmd.exec_cmd(commandline_production, precmd=True)
             # same t-channel widths as madevent (zerowidth_tchannel)
             self.output_density_me(pjoin(path_me, ms_me_subdir), backend, 'p',
                                    '--zerowidth_tchannel=True --zerowidth_decay=%s'
                                    % zero_width,
                                    generation=commandline_production)
+            mgcmd.options['zerowidth_external'] = zerowidth_external
 
             # store information about the production matrix elements
             fill_all_me(self, "production")
