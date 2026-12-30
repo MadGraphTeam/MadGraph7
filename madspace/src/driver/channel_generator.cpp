@@ -180,7 +180,8 @@ ChannelEventGenerator::ChannelEventGenerator(
     init_runtimes();
     init_field_indices();
     _provided_indices = integrand.provided_indices();
-    if (const auto& grid_name = integrand.vegas_grid_name(); grid_name) {
+    if (const auto& grid_name = integrand.vegas_grid_name();
+        grid_name && config.vegas_adaptive) {
         _vegas_optimizer =
             VegasGridOptimizer(contexts, grid_name.value(), config.vegas_damping);
         VegasHistogram hist(

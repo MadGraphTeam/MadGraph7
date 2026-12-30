@@ -66,6 +66,10 @@ struct GeneratorConfig {
     /// Whether the VEGAS grids adapt to the absolute weights instead of their
     /// squares; see @ref VegasHistogram.
     bool vegas_absolute_weights = false;
+    /// Whether the optimization batches adapt the VEGAS grids. Without, the
+    /// channels keep the grids they come with, as for events on the grids of an
+    /// integration before.
+    bool vegas_adaptive = true;
     /// Whether the survey adapts the probabilities of the discrete samplers
     /// (@ref DiscreteSampler, the flavour and permutation choices) with the
     /// VEGAS grids; see @ref DiscreteOptimizer. Off by default until it is

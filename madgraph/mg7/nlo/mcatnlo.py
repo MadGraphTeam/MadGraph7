@@ -73,7 +73,6 @@ import math
 import os
 
 from madgraph.mg7.nlo.core import (
-    VEGAS_ALPHA,
     NLORun,
     born_cuts,
     born_topology,
@@ -804,8 +803,9 @@ class MCatNLORun(NLORun):
         """Unweighted MC@NLO events after the integration, as the event step of
         MG5aMC: the MCatNLOIntegrand of every channel with events
         (MCatNLOSubprocessIntegrand.event_integrand) on the grids or the flows
-        and the virtual trick of the integration, through the survey and the
-        generation of the EventGenerator, which unweights them on the
+        and the virtual trick of the integration, which stay as they are,
+        through a survey of one batch per channel for the first maximum weights
+        and the generation of the EventGenerator, which unweights them on the
         absolute value of their weights and keeps their signs, combined into
         events.lhe of the run with an LHECompleter of the S and H events of
         every subprocess (lhe_subprocesses). The events average to the cross
@@ -821,8 +821,10 @@ class MCatNLORun(NLORun):
         os.makedirs(directory, exist_ok=True)
         config = ms.GeneratorConfig()
         config.cpu_batch_size = self.batch
-        config.vegas_damping = VEGAS_ALPHA
-        config.vegas_absolute_weights = True
+        config.vegas_adaptive = False
+        config.start_batch_size = self.batch
+        config.survey_min_iters = 1
+        config.survey_max_iters = 1
         config.target_count = self.event_count
         # AQEDUP, the alpha of the model as MadFKS writes it
         config.alpha_qed = self.integrands[0].alpha

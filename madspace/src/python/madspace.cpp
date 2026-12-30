@@ -6326,6 +6326,11 @@ PYBIND11_MODULE(_madspace_py, m) {
             pydoc::doc("GeneratorConfig::vegas_absolute_weights")
         )
         .def_readwrite(
+            "vegas_adaptive",
+            &GeneratorConfig::vegas_adaptive,
+            pydoc::doc("GeneratorConfig::vegas_adaptive")
+        )
+        .def_readwrite(
             "max_overweight_truncation",
             &GeneratorConfig::max_overweight_truncation,
             pydoc::doc("GeneratorConfig::max_overweight_truncation")
