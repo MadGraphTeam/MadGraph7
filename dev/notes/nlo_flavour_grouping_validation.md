@@ -1358,9 +1358,9 @@ Fixed because of the review:
 - the symmetry factor of a virtual with one flavour row that holds two flavours (it was 2 to 4 times too small);
 - leg combinations without any allowed flavour are left out;
 - `p p > mu+ mu-` after `p p > e+ e-` is no longer dropped as a duplicate;
-- grouped loop-induced madevent outputs with several rows are refused.
+- grouped loop-induced madevent outputs with several rows were refused (they work since 2026-12-30, last section).
 
-Not fixed: `create_loop_induced` has the same duplicate test without the flavours (`g g > mu+ mu- g` after `g g > e+ e- g [noborn=QCD]`).
+`create_loop_induced` had the same duplicate test without the flavours (`g g > mu+ mu- g` after `g g > e+ e- g [noborn=QCD]`). Fixed with the last section.
 
 **Tests.** The full unit-test run of the merged tree (332 modules, tree `4cf541352a`, on a Mac) has no failure that this branch did not have before. The reference files of the FKS IOTests drift as before, and one of them more: `test_pptt_fks_loonly` was recorded with grouped flavours, and since K24 an `[LOonly=]` output has physical ones, so its directories have other names.
 
@@ -1418,3 +1418,40 @@ With mixed orders, a real emission can have a second underlying Born at another 
 - **`test_MC` cannot check these sectors.** The MC@NLO matching with an extra counterterm is not implemented (`get_mbar` and `fill_icolor_H` stop), for any process. The sectors of `q qx > a g` before the first of them pass 136 limits and fail 4 (collinear, a photon of the initial state that splits into quarks, no counterterm). The code of this output is the same as before the fix.
 
 **Found on the way, not fixed.** After the limits passed, `compile FO` of `q qx > jj jj` stops in `gensym` with "too many photons", in the directory with the Born `a a`: the default photon cuts do not allow it. It is the same without grouping.
+
+## `[noborn=]` in the madevent output with several flavour rows (2026-12-30)
+
+`output madevent` of a grouped loop-induced process stopped when a matrix element had several flavour rows: the wrapper `SMATRIX` always evaluated row 1 of MadLoop. It now evaluates the row of the event.
+
+**How it works.** As at LO, `IFLAV` counts the classes of rows with the same matrix element. `auto_dsig` has one PDF sum for each class, and `leshouche.inc` has the physical flavours. The wrapper gives MadLoop the first row of the class (`ML_FLAV(IFLAV)`, `SLOOPMATRIX(HEL)_THRES_FLAVOR`). MadLoop keeps helicity filters for these rows only. `filter_flavors.txt` in the loop directory lists them, so that `initMadLoop` creates and looks for `HelFilter_<row>.dat`. The good helicities of the wrapper are kept per `IFLAV`.
+
+**Also changed:**
+
+- *Couplings inside a loop.* Two rows were in one class if they had the same couplings outside the loops. A coupling to the external quark line inside a loop was not compared (the Z in the vertex loop of `q q~ > z`). `LoopHelasAmplitude.get_coupling_for_flavor` compares them. The classes of the NLO rows with electroweak virtuals (`fks_helas_objects.py`) use it too.
+- *`add process` with other flavours of the same legs* (`g g > mu+ mu- g` after `g g > e+ e- g`) is no longer a duplicate. The two are rows of one matrix element.
+- *Flavour couplings that depend on α_s.* Only the interference with tree diagrams (`[LIxtree=QCD]`) has them, in its R2 terms. The output stopped.
+- *`launch` of a standalone output with several rows* stopped ("MadLoop could not initialize the process"): it waited for a filter file that MadLoop does not write there.
+
+**Checks** (`loop_sm`, 13 TeV, default cuts and scales, 10,000 events for each output unless noted; q = u d s c or u d s). Matrix elements are compared at the same points, and event shares for each initial and final state.
+
+| Process | Rows, classes | Grouped [pb] | Ungrouped [pb] | χ² of the flavour shares |
+|---|---|---|---|---|
+| `p p > h j` | 4, 1 | 9.538 ± 0.034 | 9.538 ± 0.034 (same seed) | 7.2 for 12 |
+| `q q~ > h g a` | 4, 2 | 1.203(3)e-4 | 1.204(3)e-4 | 0.7 for 4 |
+| the same, `nhel=0`, 2000 events | 4, 2 | 1.198(7)e-4 | 1.204(10)e-4 | 2.8 for 4 |
+| the same, `group_subprocesses False`, 2000 events | 4, 2 | 1.210(9)e-4 | 1.204(3)e-4 (with groups) | 1.3 for 4 |
+| `j2 j2 > h j2 j2 QED=1`, j2 = u d s and antiquarks | up to 15, 3 | 0.04190(7) | 0.04188(6) | 32.4 for 27 |
+
+- **Matrix elements.** Every row that was compared is equal to the ungrouped value to every digit, at two or more points: both classes of `q q~ > h g a` (they differ by a factor of 4), and `u u > h u u`, `u d > h u d`, `u u~ > h u u~`, `u u~ > h d d~`. For `q q~ > z g [LIxtree=QCD]`, d and u agree to 1e-14.
+- **Ungrouped output.** The MadLoop directories of `p p > h j` are byte-identical to those of the code before the change. The wrapper has other array dimensions. With the same seed, the 10,000 events are identical.
+- **Standalone output.** `launch` of the grouped `q q > h q q` works and prints the first row: the value of `u u > h u u`, to 12 digits.
+
+**Found on the way, not fixed.** The event generation of `q q~ > z g [LIxtree=QCD]` stops, grouped and not: the integration channel G3 has a self-energy diagram as its topology and gives momenta that do not add up ("energy is not conserved (flag:CT692)"). There is no rate for this process.
+
+**Not covered.** No run in a cluster or as a gridpack, no BSM model, no `[noborn=QED]`, and no process with leptons run (only the rows of `g g > l+ l- g` are tested).
+
+**Can `[noborn=]` be grouped by default?**
+
+- *`output madevent`:* yes, from these checks.
+- *Standalone MadLoop outputs:* no. `SLOOPMATRIX`, `SLOOPMATRIX_THRES`, `SLOOPMATRIXHEL` and the Python `get_me` have no flavour argument and give the first row, without a message. Only the `_FLAVOR` entry points reach the others, and the caller has to find the row of its PDG codes from the group positions of `GET_VIRTUAL_FLAVOR`. External codes that link such an output would get the matrix element of the wrong flavour. `check` and `launch` also print the first row only.
+- The grouping is chosen at `generate`, before the output format is known. A default for madevent only needs the standalone outputs to refuse several rows, or to return to physical flavours.

@@ -709,7 +709,7 @@ State on 2026-12-30, from a check of the code at `34224056f6` (nothing of the sw
 Before the switch:
 
 1. Phase 4b: the replays of tt̄jj and bb̄μμg, and the verdict on `p p > e+ e- j j` at fixed order.
-2. Stops that the new defaults would add: K31 and K41 (each in its own session since 2026-12-29), K36, `/ b` or `$$ b` on part of a merged group (`check_nlo_flavor_restrictions`), and `[noborn=]` with several flavour rows at `output madevent` (keep physical flavours there).
+2. Stops that the new defaults would add: K31 and K41 (each in its own session since 2026-12-29), K36, `/ b` or `$$ b` on part of a merged group (`check_nlo_flavor_restrictions`), and `[noborn=]` in standalone outputs, whose old entry points give the first flavour row only (`output madevent` works since 2026-12-30).
 3. Spin 3/2 and 2 in the MadMatrix trees: nothing refuses them and the wavefunctions have 4 components. Read in the code, not run; it concerns LO mg7 too. Refuse them in the common exporter.
 4. Measure at fixed order the mg7 output, grouped at `vector_size` 16, against ungrouped main for four leptons, e⁺e⁻jj, W+j and DY: with the Fortran exporter grouping took 5.6, 4.0 and 2.2 to 2.7 times more CPU for some of them (Phase 4a). And MC@NLO with a few values of `nevt_job`.
 5. Tests that need the Fortran output (IOTests, polarised legs, files of the Fortran reals) name it, while the defaults are still off.
