@@ -1072,8 +1072,12 @@ class HelpToCmd(cmd.HelpCmd):
         logger.info("-- Output any generated process(es) to file.",'$MG:BOLD')
         logger.info("   Default mode is mg7. Default path is \'.\' or auto.")
         logger.info("   mode:",'$MG:BOLD')
-        logger.info("   - For MadLoop and aMC@NLO runs, there is only one mode and")
-        logger.info("     it is set by default.")
+        logger.info("   - For a MadLoop run, there is only one mode and it is set by default.")
+        logger.info("   - For an NLO process, no mode is needed: the matrix elements are those of")
+        logger.info("     mg7 (MadMatrix, C++), or generated Fortran, with a warning, for a process")
+        logger.info("     that MadMatrix cannot evaluate. 'mcatnlo_fortran' always writes generated")
+        logger.info("     Fortran. Both keep the flavours grouped or not as 'generate' made them:")
+        logger.info("     'set nlo_flavor_grouping False' before 'generate' gives physical flavours.")
         logger.info("   - For an NLO process, 'standalone_fortran --fks' writes the FKS Born")
         logger.info("     building blocks (Born, spin-correlated and color/charge-linked Borns)")
         logger.info("     with a light 'check_fks' driver; adding '--limits' also keeps the")
@@ -1100,6 +1104,7 @@ class HelpToCmd(cmd.HelpCmd):
         logger.info("      -noclean: no cleaning performed in \"path\".")
         logger.info("      -nojpeg: no jpeg diagrams will be generated.")
         logger.info("      --noeps=True: no jpeg and eps diagrams will be generated.")
+        logger.info("      --me_exporter=mg7|fortran: [NLO process] mg7 stops when MadMatrix cannot evaluate the process, instead of writing generated Fortran, and also applies to 'standalone_fortran --fks', which is in Fortran by default; fortran is the same as the mode mcatnlo_fortran.")
         logger.info("      --jamp_optim=[True|False]: [madevent(default:True)|standalone_fortran(default:False)] allows a more efficient code computing the color-factor.")
         logger.info("      --jamp_orbit=[True|False]: [madevent|standalone_fortran|mg7] look for the shared color-factor sub-expressions by whole orbits of the color basis symmetry.")
         logger.info("      --t_strategy: [madevent] allows to change ordering strategy for t-channel.")
@@ -1124,6 +1129,7 @@ class HelpToCmd(cmd.HelpCmd):
         logger.info("   Examples:",'$MG:color:GREEN')
         logger.info("       output",'$MG:color:GREEN')
         logger.info("       output standalone_fortran MYRUN -f",'$MG:color:GREEN')
+        logger.info("       output mcatnlo_fortran MYRUN",'$MG:color:GREEN')
 
     def help_check(self):
         logger.info("syntax: check [" + "|".join(self._check_opts) + "] [param_card] process_definition [--energy=] [--split_orders=] [--reduction=]",'$MG:color:BLUE')
@@ -16459,7 +16465,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                 fsock.write('set gauge %s\n' % gauge)
             fsock.write('import model %s\n' % model_ref)
             fsock.write('generate %s\n' % process)
-            fsock.write('output %s -f\n' % proc_dir)
+            fsock.write('output mcatnlo_fortran %s -f\n' % proc_dir)
         run([sys.executable, pjoin(MG5DIR, 'bin', 'madgraph'), script], 'generate.log')
 
         # the parameters of the user, in the card the loop model wrote

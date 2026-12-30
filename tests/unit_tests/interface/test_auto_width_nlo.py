@@ -760,7 +760,7 @@ class RunMCatNLOTest(unittest.TestCase):
         self.assertEqual(cwd, self.workdir)
         self.assertIn('import model /models/sm\n', text)
         self.assertIn('generate t > w+ b QCD=0 QED=1 [QCD]\n', text)
-        self.assertIn('output %s -f\n' % pjoin(self.workdir, 'PROC_NLO'), text)
+        self.assertIn('output mcatnlo_fortran %s -f\n' % pjoin(self.workdir, 'PROC_NLO'), text)
         self.assertIn('set nb_core 4 --no_save\n', text)
         self.assertNotIn('complex_mass_scheme', text)
 

@@ -2425,7 +2425,7 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                     raise aMCatNLOError(
                         'nlo_real_backend = %s: the MadMatrix Born libraries of '
                         '%s run on a CPU backend. Choose one (auto by default), '
-                        'or make the output with --me_exporter=fortran.'
+                        'or make the output with "output mcatnlo_fortran".'
                         % (requested, p_dir))
                 continue
             if p_dir not in manifests:
@@ -2439,7 +2439,7 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                     'nlo_real_backend = fortran: an output made with '
                     '--me_exporter=mg7 has no Fortran real matrix elements. '
                     'Choose a MadMatrix backend (auto by default), or make '
-                    'the output with --me_exporter=fortran.')
+                    'the output with "output mcatnlo_fortran".')
             backend = self.nlo_real_backend()
             refusal = gpu_refusal(manifests[p_dir], backend, p_dir)
             if refusal:
