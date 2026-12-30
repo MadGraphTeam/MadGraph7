@@ -314,10 +314,10 @@ c determine how many events for the virtual and how many for the no-virt
      $        ,ncall_novi
 
          open(unit=lunlhe,file='events.lhe',status='unknown')
-c The events get equal weights here. This file keeps the weight above the
-c upper bound, that madgraph/various/mcatnlo_weights.py puts in the events
-c once those of all the channels are known: one line per event with the
-c stream (vn), |f|/bound (at least 1) and the absolute weight in events.lhe
+c The events get equal weights here. This file keeps the part above the
+c upper bound, which madgraph/various/mcatnlo_weights.py includes once
+c all the channels are done: one line per event with the stream (vn),
+c |f|/bound (at least 1) and the absolute weight in events.lhe
          open(newunit=lunwgt,file='event_weights.dat',status='replace')
 
 c fill the information for the write_header_init common block
