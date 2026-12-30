@@ -356,7 +356,10 @@ class CommonLoopInterface(mg_interface.MadGraphCmd):
             return self._validate_loop_model(loop_type, coupling_type, stop)
 
         if self._curr_model and self._curr_model.merged_particles:
-            if self.get_joined_amplitudes(loop_type):
+            # (NLO processes survive an 'import model': they can be physical
+            # although the current model is merged)
+            if any(amp.get('process').get('model').merged_particles
+                   for amp in self.get_joined_amplitudes(loop_type)):
                 raise FlavorGroupingError('A process that needs physical '
                     'flavours can not join processes with merged ones')
             self.reload_model_with_physical_flavors()
@@ -419,7 +422,8 @@ class CommonLoopInterface(mg_interface.MadGraphCmd):
         if loop_type in ('noborn', 'LIxtree'):
             return self._curr_amps
         if loop_type != 'virtual' and getattr(self, '_fks_multi_proc', None):
-            return self._fks_multi_proc.get('born_processes')
+            return [born.born_amp for born in
+                    self._fks_multi_proc.get('born_processes')]
         return []
 
     def get_generation_settings(self):
