@@ -34,7 +34,7 @@ import re
 
 
 import madgraph
-from madgraph import MG4DIR, MG5DIR, MadGraph5Error
+from madgraph import MG4DIR, MG5DIR, MadGraph5Error, MadMatrixRefusal
 import madgraph.interface.extended_cmd as cmd
 import madgraph.interface.madgraph_interface as mg_interface
 import madgraph.interface.madevent_interface as me_interface
@@ -231,6 +231,29 @@ class CheckFKS(mg_interface.CheckValidForCmd):
                 raise self.InvalidCmd('"--limits" is only available for the FKS '
                     'standalone output: "output standalone_fortran --fks --limits".')
 
+        # who evaluates the matrix elements: 'mg7' (MadMatrix), 'fortran', or
+        # None when the user leaves the choice to do_output
+        me_exporters = [arg.split('=', 1)[1] for arg in args
+                        if arg.startswith('--me_exporter=')]
+        if len(me_exporters) > 1:
+            raise self.InvalidCmd('Only one --me_exporter option is allowed')
+        self._me_exporter = me_exporters[0] if me_exporters else None
+        if self._me_exporter not in (None, 'mg7', 'fortran'):
+            raise self.InvalidCmd(
+                'NLO output takes --me_exporter=mg7 (MadMatrix matrix '
+                'elements, the default) or --me_exporter=fortran (generated '
+                'Fortran, as "output mcatnlo_fortran")')
+        if args and args[0] == 'mcatnlo_fortran':
+            args.pop(0)
+            if self._fks_standalone:
+                raise self.InvalidCmd('The FKS Born building-block output is '
+                    '"output standalone_fortran --fks".')
+            if self._me_exporter == 'mg7':
+                raise self.InvalidCmd('"output mcatnlo_fortran" has generated '
+                    'Fortran matrix elements: it does not take '
+                    '--me_exporter=mg7.')
+            self._me_exporter = 'fortran'
+
         if args and args[0] == 'ewsudakovsa':
             self._export_format = 'ewsudsa'
             args.pop(0)
@@ -253,8 +276,7 @@ class CheckFKS(mg_interface.CheckValidForCmd):
         if args and args[0] == 'standalone':
             args[0] = 'standalone_fortran'
 
-        forbidden_formats = ['madevent', 'standalone_fortran']
-        
+        forbidden_formats = ['madevent', 'standalone_fortran', 'mg7']
 
         if not hasattr(self, '_fks_multi_proc') or not self._fks_multi_proc:
             text = 'No processes generated. Please generate a process first.'
@@ -267,7 +289,8 @@ class CheckFKS(mg_interface.CheckValidForCmd):
         if args and args[0][0] != '-':
             if args[0] in forbidden_formats:
                 text = 'You generated a NLO process, which cannot be exported in %s mode.\n' % args[0]
-                text+= 'Please use the command "output DIR_NAME".\n'
+                text+= 'Please use the command "output DIR_NAME" (mg7 matrix elements) or\n'
+                text+= '"output mcatnlo_fortran DIR_NAME" (generated Fortran matrix elements).\n'
                 if args[0] == 'standalone_fortran':
                     text+= 'For the FKS Born building blocks, use "output standalone_fortran --fks".\n'
                 raise self.InvalidCmd(text)
@@ -384,13 +407,16 @@ class CompleteFKS(mg_interface.CompleteForCmd):
                         pjoin(*[a for a in args if a.endswith(os.path.sep)]),
                         only_dirs = True) if name not in forbidden_names]
 
-            # what check_output reads: [standalone_fortran] [DIR] [options],
-            # with --fks and --limits (of standalone_fortran only) anywhere
+            # what check_output reads: [mcatnlo_fortran|standalone_fortran]
+            # [DIR] [options], with --fks and --limits (of standalone_fortran
+            # only) anywhere
             words = [a for a in args[1:] if a not in ['--fks', '--limits']]
             content = []
             if len(args) == 1:
-                content.append('standalone_fortran')
-            if words[:1] == ['standalone_fortran']:
+                content += ['mcatnlo_fortran', 'standalone_fortran']
+            if words[:1] == ['mcatnlo_fortran']:
+                words.pop(0)
+            elif words[:1] == ['standalone_fortran']:
                 words.pop(0)
                 if '--fks' not in args:
                     content.append('--fks')
@@ -1025,28 +1051,57 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
         """Main commands: Initialize a new Template or reinitialize one"""
         
         args = self.split_arg(line)
-        me_exporters = [arg.split('=', 1)[1] for arg in args
-                        if arg.startswith('--me_exporter=')]
-        if len(me_exporters) > 1:
-            raise self.InvalidCmd('Only one --me_exporter option is allowed')
-        me_exporter = me_exporters[0] if me_exporters else None
-        if me_exporter not in (None, 'mg7', 'fortran'):
-            raise self.InvalidCmd(
-                'NLO output takes --me_exporter=mg7 (MadMatrix matrix '
-                'elements) or --me_exporter=fortran (generated Fortran)')
-        # --me_exporter=fortran is the generated-Fortran output, today's
-        # default (dev/notes/nlo_mg7_fortran_free_phase3e.md).
-        madmatrix_reals = me_exporter == 'mg7'
-        if madmatrix_reals and self.options['OLP'] != 'MadLoop':
-            raise self.InvalidCmd(
-                'The virtuals of an OLP (%s) need the generated Fortran '
-                'matrix elements: use --me_exporter=fortran'
-                % self.options['OLP'])
         # Check Argument validity
         self.check_output(args)
-        
+
+        # check if a dir with the same name already exists
+        if '-f' not in args and '-noclean' not in args and \
+                os.path.isdir(self._export_dir):
+            # Don't ask if user already specified force or noclean
+            logger.info('INFO: directory %s already exists.' % self._export_dir)
+            logger.info('If you continue this directory will be deleted and replaced.')
+            answer = self.ask('Do you want to continue?', 'y', ['y','n'], 
+                                                timeout=self.options['timeout'])
+            if answer != 'y':
+                raise self.InvalidCmd('Stopped by user request')
+
+        # MadMatrix evaluates an NLO output. The other formats, which the
+        # reweighting and the tests of the FKS counterterms use, are in Fortran
+        # unless the user asks for MadMatrix.
+        madmatrix = self._me_exporter == 'mg7' or \
+                (self._me_exporter is None and self._export_format == 'NLO')
+        try:
+            try:
+                self.write_output(args, madmatrix)
+            except MadMatrixRefusal as error:
+                if self._me_exporter:
+                    raise self.InvalidCmd('%s Without --me_exporter=mg7, the '
+                        'output has generated Fortran matrix elements.' % error)
+                logger.warning('MadMatrix (mg7) cannot evaluate this process: the '
+                    'output has generated Fortran matrix elements, as "output '
+                    'mcatnlo_fortran" writes. The reason: %s' % error)
+                self.write_output(args, madmatrix=False)
+        finally:
+            # the low_mem_multicore_nlo_generation mode: the temporary files
+            # of the matrix elements, which an output reads (a next output
+            # generates them again)
+            if isinstance(self._curr_matrix_elements, fks_helas.FKSHelasMultiProcess) \
+               and self._fks_multi_proc['ncores_for_proc_gen']:
+                self._curr_matrix_elements.remove_tmpdir()
+
+        # Remember that we have done export
+        self._done_export = (self._export_dir, self._export_format)
+
+        # Reset _export_dir, so we don't overwrite by mistake later
+        self._export_dir = None
+
+    def write_output(self, args, madmatrix):
+        """Write the output directory (args: the options of the output
+        command), with the matrix elements of MadMatrix or in Fortran. Raises
+        MadMatrixRefusal for what MadMatrix cannot evaluate: before the
+        directory is replaced if check_nlo_processes can tell."""
+
         noclean = '-noclean' in args
-        force = '-f' in args 
         nojpeg = '-nojpeg' in args
 
         # For NLO, the group_subprocesses is automatically set to false
@@ -1064,7 +1119,7 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
             if 'vector_size' in output_options:
                 self._curr_exporter.opt['nlo_real_vector_size'] = \
                     output_options['vector_size']
-            if madmatrix_reals:
+            if madmatrix:
                 self._curr_exporter.opt['nlo_real_offload'] = True
                 # no MadLoop, so no quadruple-precision model or HELAS (G7)
                 self._curr_exporter.opt['mp'] = False
@@ -1072,17 +1127,6 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
             self._curr_exporter.pass_information_from_cmd(self)
 
         self._me_curr_exporter = None
-
-        # check if a dir with the same name already exists
-        if not force and not noclean and os.path.isdir(self._export_dir)\
-               and self._export_format in ['NLO', 'ewsudsa', 'NLO_SA']:
-            # Don't ask if user already specified force or noclean
-            logger.info('INFO: directory %s already exists.' % self._export_dir)
-            logger.info('If you continue this directory will be deleted and replaced.')
-            answer = self.ask('Do you want to continue?', 'y', ['y','n'], 
-                                                timeout=self.options['timeout'])
-            if answer != 'y':
-                raise self.InvalidCmd('Stopped by user request')
 
         # The FKS exporters keep the trace color basis (ddm_color_basis): this
         # also turns off a DDM basis left on by an earlier 'check'. (Before
@@ -1094,6 +1138,14 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
         # generates the real and virtual amplitudes now)
         if self._export_format in ['NLO', 'ewsudsa', 'NLO_SA']:
             self.generate_fks_matrix_elements(group=group_processes)
+        if madmatrix:
+            from madmatrix import output as madmatrix_output
+            exporter_class = madmatrix_output.MadMatrixExporterFactory.\
+                get_exporter_class('nlo_real')
+            if self._export_format == 'NLO':
+                exporter_class.check_nlo_processes(
+                        self.options, self.loaded_matrix_elements())
+        cwd = os.getcwd()
         try:
             # if one gets here either used -f or answered yes to the question about
             # removing the dir
@@ -1107,11 +1159,8 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
             # process without real emission ([LOonly]) has no real library,
             # manifest or bridge, but its NLO output has Born libraries
             # (generate_real_processes)
-            if madmatrix_reals and (self._export_format == 'NLO' or any(
+            if madmatrix and (self._export_format == 'NLO' or any(
                     born.real_amps for born in self._fks_multi_proc['born_processes'])):
-                from madmatrix import output as madmatrix_output
-                exporter_class = madmatrix_output.MadMatrixExporterFactory.\
-                    get_exporter_class('nlo_real')
                 exporter_options = dict(self.options)
                 exporter_options['output_options'] = output_options
                 if self._fks_multi_proc['ewsudakov']:
@@ -1133,39 +1182,33 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
 
             # Perform export and finalize right away
             self.export(nojpeg, group_processes=group_processes)
-        finally:
-            # the low_mem_multicore_nlo_generation mode: the temporary files
-            # of the matrix elements, which an output reads (a next output
-            # generates them again)
-            if isinstance(self._curr_matrix_elements, fks_helas.FKSHelasMultiProcess) \
-               and self._fks_multi_proc['ncores_for_proc_gen']:
-                self._curr_matrix_elements.remove_tmpdir()
 
-        # Pass potential new information generated during the export.
-        self._curr_exporter.pass_information_from_cmd(self)
+            # Pass potential new information generated during the export.
+            self._curr_exporter.pass_information_from_cmd(self)
 
-        # Automatically run finalize
-        # The NLO-real exporter has already converted its deliberately
-        # tree-only dependency set. The generic dual-export finalizer would
-        # feed it the full FKS/MadLoop dependency set a second time, including
-        # UV and loop ALOHA content, and overwrite that isolated model pass.
-        nlo_real_exporter = self._me_curr_exporter
-        self._me_curr_exporter = None
-        try:
-            self.finalize(nojpeg)
-        finally:
-            self._me_curr_exporter = nlo_real_exporter
-            
-        # Generate the virtuals if from OLP
-        if self.options['OLP']!='MadLoop':
-            self._curr_exporter.generate_virtuals_from_OLP(
-              self.born_processes_for_olp,self._export_dir,self.options['OLP'])
-                
-        # Remember that we have done export
-        self._done_export = (self._export_dir, self._export_format)
+            # Automatically run finalize
+            # The NLO-real exporter has already converted its deliberately
+            # tree-only dependency set. The generic dual-export finalizer would
+            # feed it the full FKS/MadLoop dependency set a second time, including
+            # UV and loop ALOHA content, and overwrite that isolated model pass.
+            nlo_real_exporter = self._me_curr_exporter
+            self._me_curr_exporter = None
+            try:
+                self.finalize(nojpeg)
+            finally:
+                self._me_curr_exporter = nlo_real_exporter
 
-        # Reset _export_dir, so we don't overwrite by mistake later
-        self._export_dir = None
+            # Generate the virtuals if from OLP
+            if self.options['OLP']!='MadLoop':
+                self._curr_exporter.generate_virtuals_from_OLP(
+                  self.born_processes_for_olp,self._export_dir,self.options['OLP'])
+        except MadMatrixRefusal:
+            # the exporters work in the output directory
+            os.chdir(cwd)
+            # MadMatrix may have changed the matrix elements: the next output
+            # generates them again
+            self._curr_matrix_elements.remove_tmpdir()
+            raise
 
     def generate_fks_matrix_elements(self, group=False):
         """Generate the matrix elements of the processes (a
@@ -1191,6 +1234,16 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
                                 self._fks_multi_proc, 
                                 loop_optimized= self.options['loop_optimized_output'],
                                 me_record=me_record)
+
+    def loaded_matrix_elements(self):
+        """The matrix elements (FKSHelasProcess) of generate_fks_matrix_elements,
+        one at a time in the low_mem_multicore_nlo_generation mode, which keeps
+        them in files"""
+
+        for ime, me in enumerate(self._curr_matrix_elements.get('matrix_elements')):
+            if self._fks_multi_proc['ncores_for_proc_gen']:
+                me = fks_helas.load_matrix_element(me, ime + 1)
+            yield me
 
     # Export a matrix element  
     def export(self, nojpeg=False, group_processes=False):
@@ -1317,8 +1370,7 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
 
         logger.info('Writing directories...')
         if self._me_curr_exporter:
-            for ime, mefile in enumerate(matrix_elements):
-                me = fks_helas.load_matrix_element(mefile, ime + 1)
+            for me in self.loaded_matrix_elements():
                 self._me_curr_exporter.prime_nlo_tree_dependencies(
                     me, self._me_curr_helas_model,
                     born_registry=getattr(self._curr_exporter,

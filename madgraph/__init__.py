@@ -20,6 +20,11 @@ class MadGraph5Error(Exception):
 class InvalidCmd(MadGraph5Error):
     """a class for the invalid syntax call"""
 
+class MadMatrixRefusal(InvalidCmd):
+    """MadMatrix cannot evaluate a process, for the reason in the message: the
+    NLO output then takes the generated Fortran matrix elements, unless the
+    user asked for MadMatrix (amcatnlo_interface.do_output)"""
+
 class aMCatNLOError(MadGraph5Error):
     """A MC@NLO error"""
 

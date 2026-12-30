@@ -365,8 +365,8 @@ contains
     character(len=*), intent(in) :: reason
     lib%status = -1
     write(*,'(3a,i0,5a)') 'MG7 NLO Born: the MadMatrix library ', label(lib), ' (slot ', pid, &
-         ')', ' cannot serve the run: ', reason, '. An output with ', &
-         '--me_exporter=fortran evaluates the Born in Fortran.'
+         ')', ' cannot serve the run: ', reason, '. An "output ', &
+         'mcatnlo_fortran" evaluates the Born in Fortran.'
     error stop 1
   end subroutine disable
 
