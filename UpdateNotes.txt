@@ -5,6 +5,10 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   OM: 'set ignore_six_quark_processes <label>' did nothing with flavor grouping (the default),
+       since the label holds u d s c and the legs the merged particle. The same processes are
+       now removed with and without grouping. A label with only some of the flavors of a group
+       is refused when the generated process has both flavors to keep and to ignore.
    OM: pyamplicol: a MadGraph release no longer ships a pre-compiled pyamplicol for Intel Macs
        (macOS x86_64): `install pyamplicol` builds it from source there, as for madspace.
        Apple silicon and Linux x86_64 keep their wheels.

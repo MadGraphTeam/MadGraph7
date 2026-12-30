@@ -12691,6 +12691,8 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         logger.info("   of the quarks given in multi_part_label.")
         logger.info(" > These processes give negligible contribution to the")
         logger.info("   cross section but have subprocesses/channels.")
+        logger.info(" > With flavor grouping, the label has to hold all the flavors")
+        logger.info("   of a group (e.g. u d s c), or none of them.")
 
     def set2_ignore_six_quark_processes(self, args, log=True):
         """Set the list of quarks to ignore processes with six quarks in the

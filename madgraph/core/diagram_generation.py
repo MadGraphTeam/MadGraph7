@@ -2637,6 +2637,56 @@ class MultiProcess(base_objects.PhysicsObject):
         
         return self['process_definitions'][0]['model']
 
+    @staticmethod
+    def is_ignored_six_quark_process(legs, ignored, model):
+        """Whether at least six legs are quarks of the list ignored (absolute
+        pdg codes, option ignore_six_quark_processes).
+
+        A leg of a merged particle (flavor grouping) stands for several
+        flavors: all the members of the group, or those of its 'flavor'
+        restriction. It counts if all of them are in the list, or if the merged
+        code itself is. If only some of them are, and the answer depends on it,
+        the process holds both flavor combinations to keep and to ignore. This
+        can not be written as a restriction of each leg, so it is refused."""
+
+        merged = model.get('merged_particles')
+        nb_ignored = 0
+        partial = []
+        for leg in legs:
+            pdg = abs(leg.get('id'))
+            if pdg in ignored:
+                nb_ignored += 1
+            elif pdg in merged:
+                flavors = set(abs(f) for f in leg.get('flavor') or merged[pdg])
+                if flavors.issubset(ignored):
+                    nb_ignored += 1
+                elif flavors.intersection(ignored):
+                    partial.append(pdg)
+
+        if nb_ignored >= 6:
+            return True
+        if nb_ignored + len(partial) < 6:
+            return False
+
+        def names(pdgs):
+            return ' '.join(model.get_particle(i).get_name() for i in pdgs)
+        groups = [merged[pdg] for pdg in sorted(set(partial))]
+        raise InvalidCmd(
+            "ignore_six_quark_processes is set for only some of the flavors "
+            "grouped in one particle (%s out of %s): the process %s has flavor "
+            "combinations to keep and others to ignore. Either use a "
+            "multiparticle label with all the flavors of the group, or run 'set "
+            "apply_flavor_grouping False' and import the model again before "
+            "generating the process." % (
+                ', '.join(names([i for i in group if abs(i) in ignored])
+                          for group in groups),
+                ', '.join(names(group) for group in groups),
+                ' '.join(('> ' if i and leg.get('state') and
+                          not legs[i-1].get('state') else '') +
+                         (model.get_merged_particle_label(leg.get('id')) or
+                          model.get_particle(leg.get('id')).get_name())
+                         for i, leg in enumerate(legs))))
+
     @classmethod
     def generate_multi_amplitudes(cls,process_definition,
                                   collect_mirror_procs = False,
@@ -2839,8 +2889,8 @@ class MultiProcess(base_objects.PhysicsObject):
 
                 # Check for six-quark processes
                 if ignore_six_quark_processes and \
-                       len([i for i in sorted_legs if abs(i) in \
-                            ignore_six_quark_processes]) >= 6:
+                       cls.is_ignored_six_quark_process(legs,
+                                          ignore_six_quark_processes, model):
                     continue
                     
                 # Check if crossed process has already failed,
