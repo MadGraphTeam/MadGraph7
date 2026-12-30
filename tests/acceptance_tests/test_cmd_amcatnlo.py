@@ -80,8 +80,10 @@ class MECmdShell(IOTests.IOTestManager):
             shutil.rmtree(self.tmpdir)
     
     
-    def generate(self, process, model, multiparticles=[], options=''):
-        """Create a process, options being those of the output command"""
+    def generate(self, process, model, multiparticles=[], options='',
+                 output_format='', settings=[]):
+        """Create a process, options being those of the output command
+        (output_format: '' is the default, mg7), after the settings"""
 
         def run_cmd(cmd):
             interface.exec_cmd(cmd, errorhandling=False, printcmd=False, 
@@ -96,6 +98,8 @@ class MECmdShell(IOTests.IOTestManager):
         interface = MGCmd.MasterCmd()
         interface.no_notification()
         
+        for setting in settings:
+            run_cmd('set %s --no_save' % setting)
         run_cmd('import model %s' % model)
         for multi in multiparticles:
             run_cmd('define %s' % multi)
@@ -112,7 +116,7 @@ class MECmdShell(IOTests.IOTestManager):
         #    stdout=devnull
         #    stderr=devnull
 
-        interface.onecmd('output %s -f %s' % (self.path, options))
+        interface.onecmd('output %s %s -f %s' % (output_format, self.path, options))
         proc_card = open('%s/Cards/proc_card_mg5.dat' % self.path).read()
         self.assertTrue('generate' in proc_card or 'add process' in proc_card)
         run_cmd('set automatic_html_opening False --no_save')
@@ -269,9 +273,11 @@ class MECmdShell(IOTests.IOTestManager):
 
 
     def test_split_evt_gen(self):
-        """test that the event generation splitting works"""
+        """test that the event generation splitting works, with generated
+        Fortran matrix elements (mg7: test_generate_events_nlo_hw6_split)"""
         cmd = os.getcwd()
-        self.generate(['p p > e+ ve QED^2=4 QCD^2=0 [QCD] '], 'sm')
+        self.generate(['p p > e+ ve QED^2=4 QCD^2=0 [QCD] '], 'sm',
+                      output_format='mcatnlo_fortran')
         card = open('%s/Cards/run_card_default.dat' % self.path).read()
         self.assertIn(' -1 = nevt_job', card)
         card = card.replace(' -1 = nevt_job', '500 = nevt_job')
@@ -678,11 +684,15 @@ class MECmdShell(IOTests.IOTestManager):
         self.assertEqual(run_card['mue_over_ref'], 1.)
 
         # generated code: the running routines must not include the vector.inc
-        # of the madevent output, the multiple precision routine follows the
-        # extra scale of the double precision one, and muR is passed to the model
-        couplings = open(pjoin(self.path, 'Source', 'MODEL', 'couplings.f')).read()
-        self.assertNotIn('vector.inc', couplings)
-        self.assertIn('C_RUNNING_1', couplings)
+        # of the madevent output, the multiple precision routine (only with the
+        # Fortran virtuals) follows the extra scale of the double precision one,
+        # and muR is passed to the model
+        fortran = pjoin(self.tmpdir, 'FORTRAN')
+        mg_cmd.run_cmd('output mcatnlo_fortran %s' % fortran)
+        for path in (self.path, fortran):
+            couplings = open(pjoin(path, 'Source', 'MODEL', 'couplings.f')).read()
+            self.assertNotIn('vector.inc', couplings)
+            self.assertIn('C_RUNNING_1', couplings)
         self.assertIn('GOTHER_MP', couplings)
         self.assertIn('CALL MP_C_RUNNING_1(GOTHER_EFF)', couplings)
         setscales = open(pjoin(self.path, 'SubProcesses', 'setscales.f')).read()
@@ -849,8 +859,18 @@ class MECmdShell(IOTests.IOTestManager):
         Reference: MG5 v3.8.0 with its default run card for this process,
         changed only as below (pdlabel nn23nlo, iseed 42, no reweighting)
         with req_acc_FO 0.001: 2093.77 +/- 1.91 pb.
+
+        For the default output (mg7) and for the generated Fortran.
         """
-        self.generate('p p > e+ e- [QCD]', 'loop_sm')
+        for output_format, me_exporter in (('', 'mg7'),
+                                           ('mcatnlo_fortran', 'fortran')):
+            with self.subTest(me_exporter=me_exporter):
+                self.check_xsect_nlo_dy_vs_mg5(output_format, me_exporter)
+
+    def check_xsect_nlo_dy_vs_mg5(self, output_format, me_exporter):
+        self.generate('p p > e+ e- [QCD]', 'loop_sm', output_format=output_format)
+        self.assertEqual(self.cmd_line.proc_characteristics['me_exporter'],
+                         me_exporter)
 
         card_path = pjoin(self.path, 'Cards', 'run_card.dat')
         run_card = banner.RunCardNLO(card_path)
@@ -886,7 +906,8 @@ class MECmdShell(IOTests.IOTestManager):
         failed (dev/notes/nlo_limit_test_helicity_choice.md).
         """
         self.generate('b~ g > b~ g [real=QCD]', 'loop_sm-no_b_mass',
-                      options='--me_exporter=mg7')
+                      options='--me_exporter=mg7',
+                      settings=['nlo_flavor_grouping False'])
         card_path = pjoin(self.path, 'Cards', 'run_card.dat')
         run_card = banner.RunCardNLO(card_path)
         run_card.set('pdlabel', 'nn23nlo', user=True)
@@ -937,9 +958,10 @@ class MECmdShell(IOTests.IOTestManager):
         interface.no_notification()
         for command in ('set automatic_html_opening False --no_save',
                         'set output_dependencies internal --no_save',
+                        'set nlo_flavor_grouping False --no_save',
                         'import model sm',
                         'generate u d~ > w+ g [real=QCD]',
-                        'output %s -f -nojpeg' % self.path):
+                        'output mcatnlo_fortran %s -f -nojpeg' % self.path):
             interface.exec_cmd(command, errorhandling=False, printcmd=False,
                                precmd=True, postcmd=True)
         proc_dir = pjoin(self.path, 'SubProcesses', 'P0_udx_wpg')
