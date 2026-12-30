@@ -300,9 +300,10 @@ class MECmdShell(IOTests.IOTestManager):
         lhe = lhe_parser.EventFile('%s/Events/run_01/events.lhe.gz' % self.path)
         for event in lhe:
             weights.append(event.wgt)
-            # the scale and PDF weights follow the weight of the event
+            # The scale and PDF weights follow the weight of the event. They are
+            # recomputed from rounded numbers: 0.1% for one event in 10000.
             variations = event.parse_reweight()
-            self.assertAlmostEqual(variations['1001']/event.wgt, 1., delta=1e-3)
+            self.assertAlmostEqual(variations['1001']/event.wgt, 1., delta=1e-2)
         self.assertEqual(len(weights), 10000)
         self.assertGreater(len(set('%.4e' % abs(weight) for weight in weights)), 1)
         # The absolute sum does not change (XMAXUP), and the sum of the weights
