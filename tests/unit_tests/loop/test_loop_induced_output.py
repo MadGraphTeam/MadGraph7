@@ -388,6 +388,29 @@ class TestGroupedLoopInducedMadevent(unittest.TestCase):
         self.assertEqual(files(self.tmpdir, card), ['LoopFilter.dat'])
 
 
+    def test_processes_with_other_flavours_are_joined(self):
+        """e+ e- and mu+ mu- have the same legs, not the same flavours: they
+        are two rows of one matrix element, each once if they overlap."""
+        for first, second in (('e+ e-', 'mu+ mu-'), ('l+ l-', 'e+ e-')):
+            interface = MGCmd.MasterCmd()
+            interface.no_notification()
+            for line in ['set nlo_flavor_grouping True --no_save',
+                         'import model loop_sm',
+                         'generate g g > %s g [noborn=QCD]' % first,
+                         'add process g g > %s g [noborn=QCD]' % second]:
+                interface.exec_cmd(line, errorhandling=False, printcmd=False)
+            self.assertRaises(InvalidCmd, interface.do_add,
+                'process g g > %s g [noborn=QCD]' % second)
+            [matrix_element] = loop_helas_objects.LoopHelasProcess(
+                interface._curr_amps, optimized_output=True
+            ).get_matrix_elements()
+            self.assertEqual(
+                [[pdgs[2:4] for pdgs in rows] for rows in
+                 matrix_element.get_external_flavors_with_iden(
+                                                          return_pdgs=True)[1]],
+                [[[-11, 11], [-13, 13]]])
+
+
 #===============================================================================
 # TestLoopInducedOutput
 #===============================================================================

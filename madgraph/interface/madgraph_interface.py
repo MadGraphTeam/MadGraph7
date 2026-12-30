@@ -8838,8 +8838,15 @@ This implies that with decay chains:
                 "compute." % (myprocdef.nice_string(prefix=False).split('[')[0].strip(),
                     myprocdef.get('interference_process').nice_string(prefix=False)))
 
+        # Loop processes compare by the ids of their legs only: with merged
+        # flavours, e+ e- and mu+ mu- differ by the flavours of the legs. The
+        # flavour rows of such processes are joined in one matrix element.
+        restriction = \
+            helas_objects.HelasMatrixElement.get_process_flavor_restriction
         for amp in amplitudes:
-            if amp not in self._curr_amps:
+            if not any(amp == other and restriction(amp.get('process')) ==
+                       restriction(other.get('process'))
+                       for other in self._curr_amps):
                 self._curr_amps.append(amp)
                 if amp['has_born']:
                     raise Exception
