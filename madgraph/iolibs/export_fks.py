@@ -60,7 +60,7 @@ import aloha.create_aloha as create_aloha
 
 import madgraph.models.write_param_card as write_param_card
 import madgraph.models.check_param_card as check_param_card
-from madgraph import MadGraph5Error, MG5DIR, InvalidCmd
+from madgraph import MadGraph5Error, MG5DIR, InvalidCmd, MadMatrixRefusal
 from madgraph.iolibs.files import cp, ln, mv
 pjoin = os.path.join
 
@@ -165,9 +165,9 @@ def check_real_channel_numbering(pdir, manifest, reals):
     number of amplitudes)."""
     libraries = manifest['real_matrix_elements']
     if len(libraries) != len(reals):
-        raise InvalidCmd('%s has %d real matrix elements and %d MadMatrix '
-                         'real libraries: use --me_exporter=fortran.'
-                         % (pdir, len(reals), len(libraries)))
+        raise MadMatrixRefusal('%s has %d real matrix elements and %d MadMatrix '
+                               'real libraries.'
+                               % (pdir, len(reals), len(libraries)))
     for library, real in zip(libraries, reals):
         problems = []
         numbers = list(real['numbers'])
@@ -187,9 +187,9 @@ def check_real_channel_numbering(pdir, manifest, reals):
             problems.append('channel diagrams %s have more than one amplitude'
                             % several)
         if problems:
-            raise InvalidCmd(
+            raise MadMatrixRefusal(
                 'The diagram weights of the MadMatrix real %s of %s (%s) '
-                'cannot serve its multi-channel: %s. Use --me_exporter=fortran.'
+                'cannot serve its multi-channel: %s.'
                 % (library['library_process_id'], pdir, real['process'],
                    '; '.join(problems)))
 
@@ -1073,15 +1073,12 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
                                             history,
                                             processes)
         if 'nlo_real_vector_size' in self.opt:
-            requested_vector_size = banner_mod.ConfigFile.format_variable(
-                self.opt['nlo_real_vector_size'], int, 'vector_size')
-            run_card.set(
-                'vector_size', max(1, requested_vector_size), user=True)
-        if self.opt.get('nlo_real_offload'):
-            # Show the real-ME backend of the MadMatrix reals in the run
-            # card: auto is the best CPU backend of the machine.
-            run_card.set('nlo_real_backend', 'auto', user=True)
-        
+            # str: --vector_size without a value is True, and is refused like
+            # any other text
+            run_card.set('vector_size', banner_mod.ConfigFile.format_variable(
+                str(self.opt['nlo_real_vector_size']), int, 'vector_size'),
+                user=True)
+
         run_card.write(pjoin(self.dir_path, 'Cards', 'run_card_default.dat'))
         run_card.write(pjoin(self.dir_path, 'Cards', 'run_card.dat'))
 

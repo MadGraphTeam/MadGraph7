@@ -608,7 +608,7 @@ contains
   subroutine fail(reason)
     character(len=*), intent(in) :: reason
     write(*,'(3a)') 'MG7 NLO virtual: the MadMatrix library cannot serve the run: ', reason, &
-         '. An output with --me_exporter=fortran has MadLoop''s virtual.'
+         '. An "output mcatnlo_fortran" has MadLoop''s virtual.'
     error stop 1
   end subroutine fail
 

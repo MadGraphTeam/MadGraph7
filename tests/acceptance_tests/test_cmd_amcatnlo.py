@@ -848,8 +848,7 @@ class MECmdShell(IOTests.IOTestManager):
 
         Reference: MG5 v3.8.0 with its default run card for this process,
         changed only as below (pdlabel nn23nlo, iseed 42, no reweighting)
-        with req_acc_FO 0.001: 2093.77 +/- 1.91 pb.  The process is generated
-        with physical flavours: nlo_flavor_grouping is off by default.
+        with req_acc_FO 0.001: 2093.77 +/- 1.91 pb.
         """
         self.generate('p p > e+ e- [QCD]', 'loop_sm')
 
@@ -875,6 +874,34 @@ class MECmdShell(IOTests.IOTestManager):
                         5 * math.sqrt(error**2 + reference_error**2),
                         '%s +/- %s pb differs from MG5 v3.8.0 %s +/- %s pb' %
                         (xsec, error, reference, reference_error))
+
+    def test_limit_test_keeps_the_helicities_mg7(self):
+        """The soft and collinear test of an mg7 output does not fail on a
+        right matrix element.
+
+        A MadMatrix library chooses its helicities on the first events it is
+        called with. With this seed, the first steps of the test towards the
+        soft limit lack two helicities of b~ g > b~ g g. The library dropped
+        them, and 49 of the 100 collinear points of FKS configuration 4
+        failed (dev/notes/nlo_limit_test_helicity_choice.md).
+        """
+        self.generate('b~ g > b~ g [real=QCD]', 'loop_sm-no_b_mass',
+                      options='--me_exporter=mg7')
+        card_path = pjoin(self.path, 'Cards', 'run_card.dat')
+        run_card = banner.RunCardNLO(card_path)
+        run_card.set('pdlabel', 'nn23nlo', user=True)
+        run_card.write(card_path)
+        with open(pjoin(self.path, 'SubProcesses', 'randinit'), 'w') as stream:
+            stream.write('r=18\n')
+
+        # stops if a limit fails
+        self.do('compile FO -f')
+
+        with open(pjoin(self.path, 'SubProcesses', 'P0_bxg_bxg', 'test_ME.log')) as stream:
+            log = stream.read()
+        self.assertRegex(log, r'with seed +18\b')
+        self.assertRegex(log, r'Collineartest +4 PASSED')
+        self.assertNotIn('FAILED', log)
 
     def test_calculate_xsect_lo(self):
         """test the param_card created is correct"""

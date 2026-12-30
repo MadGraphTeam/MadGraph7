@@ -724,7 +724,7 @@ class FKSSALauncher(ExtLauncher):
                 'nlo_real_backend = fortran: an output made with '
                 '--me_exporter=mg7 has no Fortran real matrix elements. Choose '
                 'a MadMatrix backend (auto by default), or make the output '
-                'with --me_exporter=fortran.')
+                'with "output mcatnlo_fortran".')
         subprocesses = pjoin(me_dir, 'SubProcesses')
         p_dirs = [os.path.basename(path)
                   for path in misc.glob('P*', subprocesses)]

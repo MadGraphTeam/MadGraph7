@@ -26,7 +26,7 @@ from . import nlo_ewsudakov
 # AV - create a plugin-specific logger
 import logging
 logger = logging.getLogger('madgraph.%s.output'%PLUGIN_NAME)
-from madgraph import MG5DIR, InvalidCmd
+from madgraph import MG5DIR, MadMatrixRefusal
 #------------------------------------------------------------------------------------
 
 from os.path import join as pjoin
@@ -376,8 +376,25 @@ class ProcessExporterMadMatrix(export_cpp.ProcessExporterMG7):
             '' if not dropped else ', dropping %s' % ', '.join(dropped),
             so['nampso'])
 
+    @staticmethod
+    def check_spins(matrix_element):
+        """Refuse a matrix element with particles of spin 3/2 or 2, external or
+        not: they have 16 components, a wavefunction of MadMatrix nwave
+        (model_handling), of which their routines would write past the end."""
+        names = sorted(set(wf.get('particle').get_name()
+                           for wf in matrix_element.get_all_wavefunctions()
+                           if wf.get('spin') > 3))
+        if names:
+            raise MadMatrixRefusal(
+                '%s has particles of spin 3/2 or 2 (%s), which only the generated '
+                'Fortran matrix elements evaluate (output madevent, '
+                'standalone_fortran or, at NLO, mcatnlo_fortran).'
+                % (matrix_element.get('processes')[0].nice_string(
+                    print_weighted=False, prefix=False), ', '.join(names)))
+
     # AV - add debug printouts (in addition to the default one from OM's tutorial)
     def generate_subprocess_directory(self, matrix_element, cpp_helas_call_writer, proc_number=None):
+        self.check_spins(matrix_element)
         self.check_split_orders(matrix_element)
         # Propagate the --mask toggle to the helas call writer that emits the
         # guarded wavefunction/amplitude calls, and the output command line as
@@ -584,6 +601,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
                                         cpp_helas_call_writer, **options):
         """Create an NLO-real process writer with the production settings
         (options: those of an NLO Born library, see generate_born_process)."""
+        self.check_spins(matrix_element)
         self.check_split_orders(matrix_element)
         cpp_helas_call_writer.use_flavor_mask = self.use_flavor_mask
         cpp_helas_call_writer.physical_flavor_indices = True
@@ -716,10 +734,9 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             matrix_element = entry['matrix_element']
             name = '%s/EWSudakov/%s' % (directory, entry['name'])
             if self.real_running_blocks(matrix_element, name, kind='EW Sudakov amplitude'):
-                raise InvalidCmd(
+                raise MadMatrixRefusal(
                     'The EW Sudakov amplitudes of an NLO Born with parameters that '
-                    'running.py evolves are not available in MadMatrix: use '
-                    '--me_exporter=fortran.')
+                    'running.py evolves are not available in MadMatrix.')
             self._append_unique(self._wanted_lorentz,
                                 matrix_element.get_used_lorentz())
             self._generate_real_directory(matrix_element, cpp_helas_call_writer,
@@ -877,15 +894,14 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         scale = ProcessExporterMadMatrixStandalone.event_scale_dependence(
             matrix_element)
         if scale:
-            raise InvalidCmd(
+            raise MadMatrixRefusal(
                 'NLO %s %s depends on the scales of the event through %s, '
-                'which the MadMatrix matrix elements do not follow: use '
-                '--me_exporter=fortran.' % (kind, directory, ', '.join(scale)))
+                'which the MadMatrix matrix elements do not follow.'
+                % (kind, directory, ', '.join(scale)))
         try:
             return model_handling.process_running_blocks(matrix_element)
-        except InvalidCmd as error:
-            raise InvalidCmd('NLO %s %s: %s Use --me_exporter=fortran.'
-                             % (kind, directory, error))
+        except MadMatrixRefusal as error:
+            raise MadMatrixRefusal('NLO %s %s: %s' % (kind, directory, error))
 
     def physical_g(self, matrix_element, running):
         """Is the MadMatrix NLO library of matrix_element (a real, a Born or
@@ -942,6 +958,37 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         raise RuntimeError('NLO real row %d (PDGs %s) is no process of its '
                            'FKS sector' % (row_number, pdgs))
 
+    @classmethod
+    def check_nlo_processes(cls, options, fks_matrix_elements):
+        """Refuse what MadMatrix cannot evaluate, as far as the options of the
+        interface and the generated FKSHelasProcesses tell it: before the
+        output writes anything. The rest is refused while it is written."""
+        if options['OLP'] != 'MadLoop':
+            raise MadMatrixRefusal('The virtuals of an OLP (%s) need the generated '
+                                   'Fortran matrix elements.' % options['OLP'])
+        for me in fks_matrix_elements:
+            born, virtual = me.born_me, me.virt_matrix_element
+            name = 'P%s' % born.get('processes')[0].shell_string()
+            if virtual and not options['loop_optimized_output']:
+                raise MadMatrixRefusal('MadMatrix evaluates the virtual of %s only '
+                                       'with loop_optimized_output True.' % name)
+            reason = cls.nlo_born_fortran_reason(me)
+            if reason:
+                raise MadMatrixRefusal('The NLO Born of %s cannot be evaluated by '
+                                       'MadMatrix (%s).' % (name, reason))
+            trees = [('Born', born)] + \
+                    [('extra counterterm', extra) for extra in me.extra_cnt_me_list] + \
+                    [('real', real.matrix_element) for real in me.real_processes]
+            for matrix_element in [tree for _, tree in trees] + ([virtual] if virtual else []):
+                cls.check_spins(matrix_element)
+            running = [cls.real_running_blocks(
+                           tree, tree.get('processes')[0].shell_string(), kind)
+                       for kind, tree in trees]
+            if me.ewsudakov and any(running):
+                raise MadMatrixRefusal(
+                    'The EW Sudakov amplitudes of an NLO process with parameters '
+                    'that running.py evolves are not available in MadMatrix.')
+
     @staticmethod
     def nlo_born_fortran_reason(fks_matrix_element):
         """Why the Born provider of fks_matrix_element keeps the Fortran Born,
@@ -996,7 +1043,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         that is the provider's source (born_support.prepare: P directories
         with equal Born providers share one), from the Born matrix element of
         born.f (dev/notes/nlo_madmatrix_born_phase3c.md). A Born that the
-        library cannot serve is refused (InvalidCmd): an mg7 output has no
+        library cannot serve is refused: an mg7 output has no
         Fortran Born. Returns the manifest, None if the P directory writes
         none."""
         library = self.nlo_born_library(fks_matrix_element, born_registry)
@@ -1021,9 +1068,9 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         if library['reason']:
             # An mg7 output has no Fortran Born to fall back to
             # (dev/notes/nlo_mg7_fortran_free_phase3e.md, "The Born part")
-            raise InvalidCmd(
-                'The NLO Born of %s cannot be evaluated by MadMatrix (%s): '
-                'use --me_exporter=fortran.' % (process_id, library['reason']))
+            raise MadMatrixRefusal(
+                'The NLO Born of %s cannot be evaluated by MadMatrix (%s).'
+                % (process_id, library['reason']))
         else:
             data = library['data']
             directory = 'PMM_B%d_B' % (born_number + 1)
@@ -1032,11 +1079,6 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             running = self.real_running_blocks(born, directory, kind='Born')
             self._append_unique(self._wanted_lorentz, born.get_used_lorentz())
             sudakov = library['sudakov']
-            if sudakov and running:
-                raise InvalidCmd(
-                    'The EW Sudakov amplitudes of an NLO Born with parameters '
-                    'that running.py evolves are not available in MadMatrix: '
-                    'use --me_exporter=fortran.')
             process_exporter = self._generate_real_directory(
                 born, cpp_helas_call_writer, directory,
                 nlo_born_data=data['header'],
@@ -1113,15 +1155,15 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         manifest's extra_counterterms: the Born of another process (a photon
         for a gluon) that some FKS sectors subtract, with its spin-correlated
         form at their leg ij (extra_cnt, born_support.madmatrix_extra).
-        Refused (InvalidCmd) as the Born is."""
+        Refused as the Born is."""
         extra = fks_matrix_element.extra_cnt_me_list[number - 1]
         directory = 'PMM_B%d_C%d' % (born_number + 1, number)
         try:
             data = nlo_born.counterterm_data(extra)
         except nlo_born.NloBornDataError as error:
-            raise InvalidCmd(
+            raise MadMatrixRefusal(
                 'The extra counterterm %d of the NLO Born of %s cannot be '
-                'evaluated by MadMatrix (%s): use --me_exporter=fortran.'
+                'evaluated by MadMatrix (%s).'
                 % (number, process_id, error))
         running = self.real_running_blocks(extra, directory,
                                            kind='extra counterterm')
@@ -1185,9 +1227,8 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         src/LoopHelAmps_<model>.h, its tree routines among those of the
         output's tree model (finalize_nlo_model). The output has no
         MadLoop virtual (G7, dev/notes/nlo_madmatrix_virtual_phase3d.md): a
-        virtual that the C++ cannot evaluate stops it, pointing to
-        --me_exporter=fortran. Returns the manifest, None without a
-        virtual."""
+        virtual that the C++ cannot evaluate is refused. Returns the
+        manifest, None without a virtual."""
         loop_me = fks_matrix_element.virt_matrix_element
         if not loop_me:
             return None
@@ -1199,20 +1240,13 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         struct = 'LoopNumerator_%s' % directory
         complex_mass = bool(self.opt.get('complex_mass_scheme'))
         try:
-            if quad_libraries is None:
-                raise loop_numerator.LoopNumeratorError(
-                    'the loop exporter gives no quadruple-precision libraries '
-                    '(loop_optimized_output is off)')
             text, writer = loop_numerator.write_loop_numerator(
                 loop_me, struct, complex_mass)
             # the parameters that running.py evolves, which the couplings of
             # the virtual follow to the extra scale of each event as the
             # Born's and the reals' do (MadLoop's, through C_RUNNING)
-            try:
-                running = model_handling.running_blocks(
-                    model, set(writer.coupling_names))
-            except InvalidCmd as error:
-                raise loop_couplings.LoopCouplingsError(str(error))
+            running = model_handling.running_blocks(
+                model, set(writer.coupling_names))
             couplings_text, _, extra_scale = loop_couplings.write_loop_couplings(
                 model, directory, writer.coupling_names,
                 writer.parameter_names, self.nlo_zero_widths(process), running)
@@ -1222,11 +1256,9 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
                 pjoin(self.dir_path, 'SubProcesses', 'makefile_loop'), libdir)
             libraries = nlo_virtual.loop_libraries(words, self.dir_path,
                                                    quad_libraries, fc)
-        except (loop_numerator.LoopNumeratorError,
-                loop_couplings.LoopCouplingsError,
-                nlo_virtual.NloVirtualError) as error:
-            raise InvalidCmd('MadMatrix cannot evaluate the virtual of %s (%s): '
-                             'use --me_exporter=fortran' % (process_id, error))
+        except MadMatrixRefusal as error:
+            raise MadMatrixRefusal('MadMatrix cannot evaluate the virtual of %s (%s).'
+                                   % (process_id, error))
         dirpath = pjoin(self.dir_path, 'SubProcesses', directory)
         if os.path.exists(dirpath):
             raise RuntimeError('duplicate MadMatrix NLO directory %s' % dirpath)
@@ -1397,9 +1429,9 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         if missing:
             problems.append('channel diagrams %s are no channel of the library' % missing)
         if problems:
-            raise InvalidCmd(
+            raise MadMatrixRefusal(
                 'The diagram weights of the MadMatrix Born of %s cannot serve '
-                'its multi-channel: %s. Use --me_exporter=fortran.'
+                'its multi-channel: %s.'
                 % (process_id, '; '.join(problems)))
         return channels
 
@@ -2916,8 +2948,8 @@ C     slot, which the model sets for the active events only
             return False
         self._write_hr_probe_sources()
         if str((self.opt.get('output_options') or {}).get('hel_recycling')).lower() in ('true', '1', 'yes'):
-            logger.info('--hel_recycling=True: at NLO the run card turns recycling on '
-                        '(hel_recycling_real and hel_recycling_born, False by default).')
+            logger.info('--hel_recycling=True: at NLO the run card decides on recycling '
+                        '(hel_recycling_real and hel_recycling_born, True by default).')
         return True
 
     def finalize_nlo_virtuals(self, model):
@@ -2957,8 +2989,8 @@ C     slot, which the model sets for the active events only
             missing = sorted(set(manifest['loop_routines']) - set(shapes))
             missing += nlo_virtual.undefined_routines(tree_text, manifest['tree_routines'])
             if missing:
-                raise RuntimeError('the C++ virtual of %s calls routines without a C++ form: %s'
-                                   % (manifest['process_id'], ', '.join(missing)))
+                raise MadMatrixRefusal('The C++ virtual of %s calls routines without a C++ form: %s.'
+                                       % (manifest['process_id'], ', '.join(missing)))
 
 
 MADMATRIX_EXPORTER_REGISTRY = {

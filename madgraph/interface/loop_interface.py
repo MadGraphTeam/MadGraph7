@@ -26,7 +26,7 @@ import re
 import sys
 
 import madgraph
-from madgraph import MG4DIR, MG5DIR, MadGraph5Error
+from madgraph import MG4DIR, MG5DIR, MadGraph5Error, FlavorGroupingError
 import madgraph.interface.madgraph_interface as mg_interface
 import madgraph.interface.extended_cmd as cmd
 import madgraph.interface.launch_ext_program as launch_ext
@@ -310,11 +310,19 @@ class CommonLoopInterface(mg_interface.MadGraphCmd):
 
 
 
+    # The loop_type that 'nlo_flavor_grouping auto' groups: those of the aMC@NLO
+    # interface. Other codes link the [virt=] libraries, and a loop-induced
+    # process ([noborn=]) of 'output madevent' has one row of flavours.
+    _auto_grouped_loop_types = ('all', 'real', 'LOonly', 'real_init')
+
     def nlo_flavor_grouping_kept(self, loop_type='virtual'):
         """Whether NLO, [virt=] and [noborn=] processes keep the merged
-        flavours of the current model (set nlo_flavor_grouping True)."""
-        if not (self.options.get('nlo_flavor_grouping', False) and
-                self.options.get('apply_flavor_grouping', True)):
+        flavours of the current model (set nlo_flavor_grouping)."""
+        grouping = self.options.get('nlo_flavor_grouping', 'auto')
+        if not (grouping and self.options.get('apply_flavor_grouping', True)):
+            return False
+        if grouping == 'auto' and \
+                loop_type not in self._auto_grouped_loop_types:
             return False
         if self._curr_model and not self._curr_model.merged_particles:
             return False
@@ -331,10 +339,9 @@ class CommonLoopInterface(mg_interface.MadGraphCmd):
             if previous and any(abs(leg.get('id')) in merged
                                 for born in previous.get('born_processes')
                                 for leg in born.born_amp['process']['legs']):
-                raise self.InvalidCmd(
+                raise FlavorGroupingError(
                     '%s needs physical flavours, and the processes generated so '
-                    'far have merged ones: use "set nlo_flavor_grouping False" '
-                    'before the first process.' % physical)
+                    'far have merged ones' % physical)
             logger.info('Flavor grouping is not supported for %s: using '
                         'physical flavours.' % physical)
             return False
@@ -355,46 +362,53 @@ class CommonLoopInterface(mg_interface.MadGraphCmd):
         if self.nlo_flavor_grouping_kept(loop_type):
             return self._validate_loop_model(loop_type, coupling_type, stop)
 
+        if self._curr_model and self._curr_model.merged_particles:
+            self.reload_model_with_physical_flavors()
         with misc.TMP_variable(self.options, 'apply_flavor_grouping', False):
-            if self._curr_model and self._curr_model.merged_particles:
-                if self.model_edited_since_import():
-                    raise self.InvalidCmd('NLO generation requires physical flavours. '
-                        'Use "set apply_flavor_grouping False" before importing and '
-                        'modifying this model.')
-                logger.info('Reloading the model with physical flavours for NLO.')
-                model = self._curr_model.get('modelpath+restriction')
-                import_flags = [flag for flag in self.history.get('full_model_line').split()
-                                if flag in ('-modelname', '--modelname', '--noprefix')]
-                merged = self._curr_model.merged_particles
-
-                def physical_members(values):
-                    # Aliases such as "all" can contain the old model's merged
-                    # IDs. Preserve signed members and alternative groups when
-                    # reloading the physical model used by NLO and MadLoop.
-                    result = []
-                    for value in values:
-                        if isinstance(value, list):
-                            expanded = [physical_members(value)]
-                        elif abs(value) in merged:
-                            sign = 1 if value > 0 else -1
-                            expanded = [sign * pid for pid in merged[abs(value)]]
-                        else:
-                            expanded = [value]
-                        for member in expanded:
-                            if member not in result:
-                                result.append(member)
-                    return result
-
-                multiparticles = {
-                    name: physical_members(values)
-                    for name, values in self._multiparticles.items()}
-                # do_import clears both the current process and its generate line.
-                generate_info = self._generate_info
-                mg_interface.MadGraphCmd.do_import(
-                    self, ' '.join(['model', model] + import_flags))
-                self._generate_info = generate_info
-                self._multiparticles.update(multiparticles)
             return self._validate_loop_model(loop_type, coupling_type, stop)
+
+    def reload_model_with_physical_flavors(self):
+        """Import the current model again without its merged flavours. The
+        multiparticle labels are kept, the generated processes are lost."""
+
+        if self.model_edited_since_import():
+            raise self.InvalidCmd('NLO generation requires physical flavours. '
+                'Use "set apply_flavor_grouping False" before importing and '
+                'modifying this model.')
+        logger.info('Reloading the model with physical flavours for NLO.')
+        model = self._curr_model.get('modelpath+restriction')
+        import_flags = [flag for flag in self.history.get('full_model_line').split()
+                        if flag in ('-modelname', '--modelname', '--noprefix')]
+        merged = self._curr_model.merged_particles
+
+        def physical_members(values):
+            # Aliases such as "all" can contain the old model's merged
+            # IDs. Preserve signed members and alternative groups when
+            # reloading the physical model used by NLO and MadLoop.
+            result = []
+            for value in values:
+                if isinstance(value, list):
+                    expanded = [physical_members(value)]
+                elif abs(value) in merged:
+                    sign = 1 if value > 0 else -1
+                    expanded = [sign * pid for pid in merged[abs(value)]]
+                else:
+                    expanded = [value]
+                for member in expanded:
+                    if member not in result:
+                        result.append(member)
+            return result
+
+        multiparticles = {
+            name: physical_members(values)
+            for name, values in self._multiparticles.items()}
+        # do_import clears both the current process and its generate line.
+        generate_info = self._generate_info
+        with misc.TMP_variable(self.options, 'apply_flavor_grouping', False):
+            mg_interface.MadGraphCmd.do_import(
+                self, ' '.join(['model', model] + import_flags))
+        self._generate_info = generate_info
+        self._multiparticles.update(multiparticles)
 
     def _validate_loop_model(self, loop_type, coupling_type, stop):
         """Upgrade sm to loop_sm and select a supported gauge if needed."""

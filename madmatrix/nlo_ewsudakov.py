@@ -21,6 +21,7 @@ from __future__ import absolute_import
 
 import fractions
 
+from madgraph import MadMatrixRefusal
 from madgraph.iolibs.export_ewsud_density import (
     colour_matrix, sudakov_gmu_scheme, sudakov_lo_orders)
 
@@ -37,7 +38,7 @@ SHIFTED_PARAMETERS = (('mdl_MZ', 2), ('mdl_MW', 3), ('mdl_MT', 4), ('mdl_ymt', 4
                       ('mdl_MH', 5), ('mdl_ntadpole', 6))
 
 
-class NloEwSudakovError(Exception):
+class NloEwSudakovError(MadMatrixRefusal):
     """The EW Sudakov amplitudes cannot be evaluated by MadMatrix."""
 
 

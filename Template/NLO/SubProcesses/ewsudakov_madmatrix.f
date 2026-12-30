@@ -122,7 +122,7 @@ c and leg, old and new PDG code of the one or two legs that change.
       if (sud_mod.ne.0.and.sud_mod.ne.1) then
          write (*,*) 'ERROR: the EW Sudakov of an output with '/
      $        /'--me_exporter=mg7 has no sud_mod=',sud_mod,
-     $        ': use --me_exporter=fortran'
+     $        ': use "output mcatnlo_fortran"'
          stop 1
       endif
       call sdk_get_invariants(p,iflist,invariants)

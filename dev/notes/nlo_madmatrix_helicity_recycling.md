@@ -1,7 +1,7 @@
 # Helicity recycling in the MadMatrix libraries of NLO outputs
 
-Status (2026-12-27): built and validated on the branch of the draft NLO PR. Off for now: the two run-card
-entries are `False`, and both become `True` in phase 5 of the reactivation plan, with the other defaults (decision 25).
+Status (2026-12-27): built and validated on the branch of the draft NLO PR. On by default: both run-card
+entries became `True` in phase 5 of the reactivation plan, with the other defaults (decision 25).
 
 An NLO output of `--me_exporter=mg7` evaluates its real emission and everything at a Born point with MadMatrix
 libraries (`SubProcesses/PMM_*`). Until now they were all plain code. They can now use the helicity recycling of the
@@ -12,8 +12,8 @@ is not computed. The numbers do not change.
 
 | entry (hidden) | libraries | default |
 |---|---|---|
-| `hel_recycling_real` | real emission, `PMM_B<n>_R<m>` | `False` |
-| `hel_recycling_born` | Borns `PMM_B<n>_B`, with colour links, spin correlations, helicities, flows and diagram weights; other counterterms `PMM_B<n>_C<m>` | `False` |
+| `hel_recycling_real` | real emission, `PMM_B<n>_R<m>` | `True` |
+| `hel_recycling_born` | Borns `PMM_B<n>_B`, with colour links, spin correlations, helicities, flows and diagram weights; other counterterms `PMM_B<n>_C<m>` | `True` |
 
 - The user can add the lines to the card, use `set`, or show the section with `update hel_recycling`.
 - The entries are independent. A change goes through the compile step of the next launch.
@@ -509,9 +509,9 @@ of points. It is rounding, checked in two ways:
 
 ### Defaults
 
-Both entries are `False` for now. The user decided on 2026-12-27 that `hel_recycling_real` and `hel_recycling_born` both
-become `True` in phase 5 of the reactivation plan (decision 25), where all the defaults change together. What the
-measurements say on this choice:
+Both entries are `True`: the user decided on 2026-12-27 that `hel_recycling_real` and `hel_recycling_born` change in
+phase 5 of the reactivation plan (decision 25), together with the other defaults. What the measurements say on this
+choice:
 
 - Reals: 3 to 11 % less CPU in every run with a jet, for 0.6 to 0.7 (grouped `e+ e- j`), 1.3 to 1.8 (`t t~ j`, `w+ j`), 2.6
   (`e+ e- j j`, and `e+ e- j` with AVX2) and 3.6 (`e+ e- j`, `simd_512`) more minutes of compilation.

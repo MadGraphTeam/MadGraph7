@@ -499,11 +499,14 @@ class FKSMultiProcess(diagram_generation.MultiProcess): #test written
         Borns that are not similar are kept both. That counts the common
         flavours twice if they are the same matrix element, unless all their
         flavours agree: they are combined at the output then."""
+        def reason(born, difference):
+            return 'Some of the physical flavours of%s are those of a process ' \
+                'before it, with other %s' % (born.born_amp['process'].nice_string(
+                    print_weighted=False).replace('Process:', ''), difference)
+
         def refuse(born, difference):
-            raise InvalidCmd('Some of the physical flavours of%s are those of a process ' \
-                'before it, with other %s: generate them with one process line ' \
-                'and multiparticle labels.' % (born.born_amp['process'].nice_string(
-                    print_weighted=False).replace('Process:', ''), difference))
+            raise InvalidCmd('%s: generate them with one process line and '
+                'multiparticle labels.' % reason(born, difference))
 
         common = []
         new_flavors = False
@@ -519,7 +522,9 @@ class FKSMultiProcess(diagram_generation.MultiProcess): #test written
                 if id(owner) not in similar:
                     if rows != born.flavor_rows | owner.flavor_rows and \
                                               self.is_same_born(born, owner):
-                        refuse(born, 'coupling orders or excluded particles')
+                        # (the ungrouped mode combines them at the output)
+                        raise madgraph.FlavorGroupingError(
+                            reason(born, 'coupling orders or excluded particles'))
                     continue
                 if born.born_amp['process']['NLO_mode'] != \
                         owner.born_amp['process']['NLO_mode']:

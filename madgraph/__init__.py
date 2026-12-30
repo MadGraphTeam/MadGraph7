@@ -20,6 +20,21 @@ class MadGraph5Error(Exception):
 class InvalidCmd(MadGraph5Error):
     """a class for the invalid syntax call"""
 
+class MadMatrixRefusal(InvalidCmd):
+    """MadMatrix cannot evaluate a process, for the reason in the message: the
+    NLO output then takes the generated Fortran matrix elements, unless the
+    user asked for MadMatrix (amcatnlo_interface.do_output)"""
+
+class FlavorGroupingError(InvalidCmd):
+    """An NLO request that needs physical flavours: the aMC@NLO interface
+    generates it with them when 'nlo_flavor_grouping' is 'auto'."""
+
+    def __init__(self, reason):
+        self.reason = reason
+        super(FlavorGroupingError, self).__init__(
+            "%s. Use 'set nlo_flavor_grouping False' and generate the "
+            "process again." % reason)
+
 class aMCatNLOError(MadGraph5Error):
     """A MC@NLO error"""
 

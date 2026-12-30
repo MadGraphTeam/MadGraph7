@@ -25,7 +25,7 @@ from io import StringIO
 
 import aloha
 from aloha import aloha_writers
-from madgraph import MadGraph5Error
+from madgraph import MadMatrixRefusal
 import madgraph.various.q_polynomial as q_polynomial
 from madmatrix.model_handling import MadMatrixALOHAWriter
 
@@ -219,8 +219,8 @@ class MadMatrixALOHALoopWriter(MadMatrixALOHAWriter):
                              if name.startswith('PSN') or
                              (name.startswith('OM') and name != 'OM%d' % self.outgoing))
         if unsupported:
-            raise MadGraph5Error('Loop routine %s reads %s, which its C++ writer does not define'
-                                 % (self.name, ', '.join(unsupported)))
+            raise MadMatrixRefusal('Loop routine %s reads %s, which its C++ writer does not define'
+                                   % (self.name, ', '.join(unsupported)))
         self.define_argument_list()
         out = StringIO()
         out.write(self.get_header_txt())

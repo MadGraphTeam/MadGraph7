@@ -13,7 +13,7 @@ import time
 import unittest
 from unittest import mock
 
-from madgraph import MadGraph5Error
+from madgraph import MadGraph5Error, MadMatrixRefusal
 from madgraph.core.base_objects import ModelVariable, ParamCardVariable
 from madgraph.iolibs import born_support as support
 from madgraph.interface.common_run_interface import CommonRunCmd
@@ -848,7 +848,7 @@ class TestBornLibrary(unittest.TestCase):
                 command('add process '+additional)
             output = cls.work/name
             with mock.patch.object(support,'finalize',capture):
-                command('output %s -f -nojpeg' % output)
+                command('output mcatnlo_fortran %s -f -nojpeg' % output)
             interface.options['nlo_flavor_grouping'] = False
             # The output dimension counts global squared-order slots. The
             # number of coupling names can be different for mixed amplitudes.
@@ -1527,7 +1527,7 @@ end program
                         'set nb_core 2 --no_save', 'import model sm',
                         'define p = g u u~ d d~',
                         'generate p p > e+ e- QED^2=4 QCD^2=0 [real=QCD]',
-                        'output %s -f -nojpeg' % output):
+                        'output mcatnlo_fortran %s -f -nojpeg' % output):
             interface.exec_cmd(command,errorhandling=False,printcmd=False,
                                precmd=True,postcmd=True)
         registry = Path('Source/BornSupport/registry.json')
@@ -1648,10 +1648,10 @@ class TestMadMatrixNLOBorn(unittest.TestCase):
             source = root/'SubProcesses'/'P2_gg_ttx'
             source.mkdir(parents=True)
             record = dict(self.record(), source='P2_gg_ttx')
-            with self.assertRaisesRegex(MadGraph5Error, 'no MadMatrix library'):
+            with self.assertRaisesRegex(MadMatrixRefusal, 'no MadMatrix library'):
                 support.madmatrix_born_manifests(root, {2: record})
             (source/'nlo_born_manifest.json').write_text(json.dumps(change(ncolor=3)))
-            with self.assertRaisesRegex(MadGraph5Error, 'dimensions.*--me_exporter=fortran'):
+            with self.assertRaisesRegex(MadMatrixRefusal, 'dimensions'):
                 support.madmatrix_born_manifests(root, {2: record})
             (source/'nlo_born_manifest.json').write_text(json.dumps(self.manifest()))
             self.assertEqual(support.madmatrix_born_manifests(root, {2: record}),

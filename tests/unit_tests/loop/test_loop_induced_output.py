@@ -187,9 +187,11 @@ class TestLoopInducedExternalFlavors(unittest.TestCase):
         self.assertEqual([list(p) for p in pdgs], [[21, 21, 23, 23]])
 
     def test_nlo_grouping_is_disabled_for_generation(self):
-        """FKS, MadLoop and automatic loop-model upgrades use physical PDGs."""
+        """With nlo_flavor_grouping False, FKS, MadLoop and automatic loop-model
+        upgrades use physical PDGs."""
         cmd = MGCmd.MasterCmd()
         cmd.no_notification()
+        cmd.exec_cmd('set nlo_flavor_grouping False --no_save')
         cmd.exec_cmd('set apply_flavor_grouping True --no_save')
         cmd.exec_cmd('import model sm')
         self.assertTrue(cmd._curr_model.merged_particles)
@@ -207,8 +209,6 @@ class TestLoopInducedExternalFlavors(unittest.TestCase):
         cmd.exec_cmd('import model loop_sm')
         cmd.exec_cmd('generate u u~ > z [QCD]')
         self.assertFalse(cmd._curr_model.merged_particles)
-        # nlo_flavor_grouping is opt-in.
-        self.assertIs(cmd.options['nlo_flavor_grouping'], False)
         cmd.exec_cmd('import model sm')
         cmd.exec_cmd('generate u u~ > z')
         self.assertTrue(cmd._curr_model.merged_particles)
@@ -218,6 +218,7 @@ class TestLoopInducedExternalFlavors(unittest.TestCase):
         apply_flavor_grouping is False."""
         cmd = MGCmd.MasterCmd()
         cmd.no_notification()
+        self.assertEqual(cmd.options_madgraph['nlo_flavor_grouping'], 'auto')
         self.assertRaises(InvalidCmd, lambda: cmd.exec_cmd(
             'set nlo_flavor_grouping maybe --no_save', errorhandling=False))
         cmd.exec_cmd('set nlo_flavor_grouping True --no_save')
@@ -242,7 +243,44 @@ class TestLoopInducedExternalFlavors(unittest.TestCase):
         self.assertFalse(cmd._curr_model.merged_particles)
 
         cmd.exec_cmd('set nlo_flavor_grouping default --no_save')
-        self.assertIs(cmd.options['nlo_flavor_grouping'], False)
+        self.assertEqual(cmd.options['nlo_flavor_grouping'], 'auto')
+
+    def test_nlo_flavor_grouping_auto(self):
+        """'auto' keeps the merged flavours for the FKS processes only: not for
+        [virt=] and [noborn=], nor for a [QCD] process without Born. True keeps
+        them for all."""
+        cmd = MGCmd.MasterCmd()
+        cmd.no_notification()
+        for process, kept_by_auto in (
+                ('p p > z [real=QCD]', True),
+                ('p p > z [QCD]', True),
+                ('u u~ > z [virt=QCD]', False),
+                ('g g > h [noborn=QCD]', False),
+                ('g g > h QED=1 QCD=2 [QCD]', False)):
+            for value, kept in (('auto', kept_by_auto), ('True', True)):
+                with self.subTest(process=process, value=value):
+                    cmd.exec_cmd('set nlo_flavor_grouping %s --no_save' % value)
+                    cmd.exec_cmd('import model loop_sm')
+                    cmd.exec_cmd('generate %s' % process, errorhandling=False)
+                    self.assertEqual(bool(cmd._curr_model.merged_particles), kept)
+        # the last one switched to the loop-induced mode
+        self.assertEqual(cmd.current_interface, 'MadGraph')
+        self.assertEqual(len(cmd._curr_amps), 1)
+
+    def test_nlo_flavor_grouping_saved(self):
+        """The option is written in a configuration file and read back"""
+        cmd = MGCmd.MasterCmd()
+        cmd.no_notification()
+        with tempfile.TemporaryDirectory() as path:
+            for value in (True, False, 'auto'):
+                config = pjoin(path, 'config_%s.txt' % value)
+                cmd.exec_cmd('set nlo_flavor_grouping %s --no_save' % value)
+                cmd.exec_cmd('save options %s nlo_flavor_grouping' % config,
+                             errorhandling=False)
+                other = MGCmd.MasterCmd()
+                other.options['nlo_flavor_grouping'] = None
+                other.set_configuration(config, final=True)
+                self.assertEqual(other.options['nlo_flavor_grouping'], value)
 
     def test_lo_only_processes_have_physical_flavours(self):
         """An [LOonly=] process has no real emission, which gives the physical

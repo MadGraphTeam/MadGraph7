@@ -21,7 +21,7 @@ PLUGIN_NAME = __name__.rsplit('.',1)[0]
 logger = logging.getLogger('madgraph.%s.model_handling'%PLUGIN_NAME)
 _file_path = os.path.split(os.path.dirname(os.path.realpath(__file__)))[0] + '/'
 
-from madgraph import MadGraph5Error, InvalidCmd
+from madgraph import MadGraph5Error, InvalidCmd, MadMatrixRefusal
 from madgraph.iolibs import export_cpp, export_mg7
 from madgraph.iolibs import file_writers as writers
 from madgraph.iolibs import jamp_optimiser
@@ -177,7 +177,7 @@ def running_blocks(model, couplings):
     of export_v4). A RunningBlock holds the model parameters of a block, the
     param_card block (lower case) whose scale mdl__<block>__scale is Q, and M1
     and M2 as lists of rows: floats, or Python expressions of the parameters of
-    the model for the entries that depend on them. Raises InvalidCmd for a
+    the model for the entries that depend on them. Raises MadMatrixRefusal for a
     block that MadMatrix does not evaluate."""
     used = model.get_rge_parameters_used(couplings)
     if not used:
@@ -195,15 +195,15 @@ def running_blocks(model, couplings):
                     tuple(getattr(ufo[name], 'lhacode', None) or ())) for name in names]
         missing = [name for name, entry in zip(names, entries) if entry not in external]
         if missing:
-            raise InvalidCmd('running.py evolves %s, which the param_card does not '
-                             'set: MadMatrix does not evaluate its running.'
-                             % ', '.join(missing))
+            raise MadMatrixRefusal('running.py evolves %s, which the param_card does not '
+                                   'set: MadMatrix does not evaluate its running.'
+                                   % ', '.join(missing))
         scales = set(entry[0] for entry in entries) - set(['sminputs'])
         if len(scales) != 1:
-            raise InvalidCmd('running.py evolves %s together, from the scales of the '
-                             'param_card blocks %s: MadMatrix evolves a block from '
-                             'the scale of a single block.'
-                             % (', '.join(names), ', '.join(sorted(scales)) or 'SMINPUTS'))
+            raise MadMatrixRefusal('running.py evolves %s together, from the scales of the '
+                                   'param_card blocks %s: MadMatrix evolves a block from '
+                                   'the scale of a single block.'
+                                   % (', '.join(names), ', '.join(sorted(scales)) or 'SMINPUTS'))
         index = dict((name, i) for i, name in enumerate(names))
         m1 = [[0.] * len(names) for _ in names]
         m2 = [[0.] * len(names) for _ in names]
@@ -215,9 +215,9 @@ def running_blocks(model, couplings):
             rest = [name for name in sparams if name not in ('aS', 'G')]
             power = 2 * sparams.count('aS') + sparams.count('G')
             if len(rest) != 2 or power not in (1, 2):
-                raise InvalidCmd('running.py evolves %s with a term of the form %s, '
-                                 'which MadMatrix does not evaluate: it evaluates a '
-                                 'parameter times G, G**2 or aS.' % (', '.join(names), sparams))
+                raise MadMatrixRefusal('running.py evolves %s with a term of the form %s, '
+                                       'which MadMatrix does not evaluate: it evaluates a '
+                                       'parameter times G, G**2 or aS.' % (', '.join(names), sparams))
             # dX/dlog(mu) = value * (the other run_objects) * Y (UFO 2.0,
             # arXiv:2304.09883, eq. 13). The log(mu) derivatives of r1 and r2
             # are g/(16 pi**2) and g**2/(16 pi**2) = aS/(4 pi) at one loop.
@@ -230,9 +230,9 @@ def running_blocks(model, couplings):
             row, column = index[rest[0]], index[rest[1]]
             if matrix[row][column] != 0.:
                 # as the Fortran writer (UFO_model_to_mg4.write_one_running_block)
-                raise InvalidCmd('running.py has two terms evolving %s with %s and the '
-                                 'same power of the strong coupling: MadMatrix evaluates '
-                                 'one.' % (rest[0], rest[1]))
+                raise MadMatrixRefusal('running.py has two terms evolving %s with %s and the '
+                                       'same power of the strong coupling: MadMatrix evaluates '
+                                       'one.' % (rest[0], rest[1]))
             try:
                 matrix[row][column] = eval(value, {'cmath': cmath, 'math': math}) * prefactor
             except NameError:
@@ -251,7 +251,7 @@ def running_term_parameters(model, couplings):
     the others do without its terms."""
     try:
         blocks = running_blocks(model, couplings)
-    except InvalidCmd:
+    except MadMatrixRefusal:
         return []
     return [model_parameter_name(name)
             for block in blocks for row in block.m1 + block.m2
@@ -276,7 +276,7 @@ def event_scales(model):
 
 def process_running_blocks(matrix_element):
     """running_blocks of the couplings of a matrix element (RunningBlocks.h).
-    Raises InvalidCmd for a matrix element that depends on the parameters that
+    Raises MadMatrixRefusal for a matrix element that depends on the parameters that
     running.py evolves in a way MadMatrix does not follow event by event: through
     masses or widths, or along with couplings, masses or widths that depend on
     the event_scales. A matrix element that does not depend on them is not
@@ -300,10 +300,10 @@ def process_running_blocks(matrix_element):
     reasons = (couplings & depending_on(scales, model['couplings'])) | \
         (masses & depending_on(scales | evolved, model['parameters']))
     if reasons:
-        raise InvalidCmd('%s depends on the parameters that running.py evolves, and '
-                         'on the scale through %s, which the MadMatrix matrix elements '
-                         'do not follow event by event.'
-                         % (process.base_string(), ', '.join(sorted(reasons))))
+        raise MadMatrixRefusal('%s depends on the parameters that running.py evolves, and '
+                               'on the scale through %s, which the MadMatrix matrix elements '
+                               'do not follow event by event.'
+                               % (process.base_string(), ', '.join(sorted(reasons))))
     return blocks
 
 
@@ -321,9 +321,9 @@ def running_matrix_entry(model, entry):
         if name not in dependent:
             return match.group(0)
         if dependent[name]:
-            raise InvalidCmd('running.py evolves parameters with the term %s, which '
-                             'depends on the event scale through %s: MadMatrix does '
-                             'not evaluate it.' % (entry, match.group(0)))
+            raise MadMatrixRefusal('running.py evolves parameters with the term %s, which '
+                                   'depends on the event scale through %s: MadMatrix does '
+                                   'not evaluate it.' % (entry, match.group(0)))
         return 'parameters.' + name
     return re.sub(r'(?<![\w.])[A-Za-z_]\w*', member,
                   ufo_expression_parsers.UFOExpressionParserCPP().parse(entry))
@@ -699,9 +699,9 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
             complex_names = [model_parameter_name(name) for name in names
                              if self.model_parameter_types.get(model_parameter_name(name)) == 'complex']
             if complex_names:
-                raise MadGraph5Error('The custom propagator used by routine %s reads the complex '
-                                     'alphaS-independent model parameters %s: only real ones can be '
-                                     'passed to a HelAmps routine' % (self.name, ', '.join(complex_names)))
+                raise MadMatrixRefusal('The custom propagator used by routine %s reads the complex '
+                                       'alphaS-independent model parameters %s: only real ones can be '
+                                       'passed to a HelAmps routine' % (self.name, ', '.join(complex_names)))
             return names
         return []
 
@@ -711,8 +711,8 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
             return '    constexpr fptype_amp PI = M_PI;\n'
         if any(argname == name for _, argname in self.call_arg):
             return ''
-        raise MadGraph5Error('Routine %s reads the model parameter %s, which is not among its arguments'
-                             % (self.name, model_parameter_name(name)))
+        raise MadMatrixRefusal('Routine %s reads the model parameter %s, which is not among its arguments'
+                               % (self.name, model_parameter_name(name)))
 
     # AV - modify aloha_writers.ALOHAWriterForCPP method (improve formatting)
     # This affects 'V1[0] = ' in HelAmps_sm.cc
@@ -4860,7 +4860,7 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
                 r'\bCOUPs\[(?!Parameters_dependentCouplings::idcoup_HP_)|flvCOUPs\[', call)):
             # one access type per vertex routine: CDPF_ACCESS cannot also read the
             # all-events buffer of an ordinary running coupling (on the GPU)
-            raise Exception('a vertex mixing a running flavored coupling with another running coupling is not supported: %s' % call)
+            raise MadMatrixRefusal('a vertex mixing a running flavored coupling with another running coupling is not supported: %s' % call)
         model.madmatrix_wanted_ordered_couplings = self.wanted_ordered_dep_couplings + self.wanted_ordered_indep_couplings + self.wanted_ordered_flv_couplings
         return call
 
@@ -6055,7 +6055,7 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
             for coup in argument.get('coupling'):
                 if isinstance(coup, base_objects.FLV_Coupling):
                     if usesdepcoupl is None: usesdepcoupl = False
-                    elif usesdepcoupl: raise Exception('PANIC! this call seems to use both aS-dependent and aS-independent couplings?')
+                    elif usesdepcoupl: raise MadMatrixRefusal('a vertex mixing aS-dependent and aS-independent couplings is not supported')
                     continue
                 if coup.startswith('-'): 
                     coup = coup[1:]
@@ -6064,10 +6064,10 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
                     if coup in coup_list:
                         if self.get('model').depends_on_scale(key):
                             if usesdepcoupl is None: usesdepcoupl = True
-                            elif not usesdepcoupl: raise Exception('PANIC! this call seems to use both aS-dependent and aS-independent couplings?')
+                            elif not usesdepcoupl: raise MadMatrixRefusal('a vertex mixing aS-dependent and aS-independent couplings is not supported')
                         else:
                             if usesdepcoupl is None: usesdepcoupl = False
-                            elif usesdepcoupl: raise Exception('PANIC! this call seems to use both aS-dependent and aS-independent couplings?')
+                            elif usesdepcoupl: raise MadMatrixRefusal('a vertex mixing aS-dependent and aS-independent couplings is not supported')
             # AV FOR PR #434: CI_ACCESS for independent couplings and CD_ACCESS for dependent couplings
             if usesdepcoupl is None: raise Exception('PANIC! could not determine if this call uses aS-dependent or aS-independent couplings?')
             elif usesdepcoupl: caccess = 'CD_ACCESS'

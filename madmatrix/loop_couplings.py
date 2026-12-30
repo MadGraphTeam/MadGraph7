@@ -22,10 +22,11 @@ import functools
 import math
 import re
 
+from madgraph import MadMatrixRefusal
 from madgraph.iolibs import ufo_expression_parsers
 
 
-class LoopCouplingsError(Exception):
+class LoopCouplingsError(MadMatrixRefusal):
     pass
 
 

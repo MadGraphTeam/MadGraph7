@@ -44,7 +44,7 @@ import madgraph.iolibs.template_files as template_files
 import madgraph.iolibs.ufo_expression_parsers as parsers
 import madgraph.loop.loop_diagram_generation as loop_diagram_generation
 import madgraph.various.banner as banner_mod
-from madgraph import MadGraph5Error, InvalidCmd, MG5DIR
+from madgraph import MadGraph5Error, InvalidCmd, MadMatrixRefusal, MG5DIR
 from madgraph.iolibs.files import cp, ln, mv
 
 import madgraph.iolibs.export_v4 as export_v4
@@ -199,7 +199,7 @@ class UFOModelConverterCPP(object):
                 expression += "%s = slha.get_block_entry(\"%s\", indices, %e);" \
                               % (param.name, param.lhablock.lower(), param.value.real)
             else:
-                raise MadGraph5Error("Only support for SLHA blocks with 1 or 2 indices")
+                raise MadMatrixRefusal("Only support for SLHA blocks with 1 or 2 indices")
             # Track which independent parameters were read directly from the
             # SLHA card (as opposed to internal parameters derived from them):
             # these are the only ones settable by name at runtime (e.g. via
@@ -502,11 +502,11 @@ class UFOModelConverterCPP(object):
                 nb_merged = len([i for i in key if i != 0])
                 if nb_merged in (1, 2):
                     continue
-                raise InvalidCmd(
+                raise MadMatrixRefusal(
                     "merged-flavor C++ output (mg7/standalone) does not yet "
                     "support this process: flavor coupling %s connects %d "
-                    "merged-flavor legs; only one or two are supported. Use "
-                    "'output madevent' or 'output standalone_fortran' for this process."
+                    "merged-flavor legs; only one or two are supported. The "
+                    "Fortran outputs have no such limit."
                     % (coupl.name, nb_merged))
             coupl.assert_table_representable()
 

@@ -2425,7 +2425,7 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                     raise aMCatNLOError(
                         'nlo_real_backend = %s: the MadMatrix Born libraries of '
                         '%s run on a CPU backend. Choose one (auto by default), '
-                        'or make the output with --me_exporter=fortran.'
+                        'or make the output with "output mcatnlo_fortran".'
                         % (requested, p_dir))
                 continue
             if p_dir not in manifests:
@@ -2439,7 +2439,7 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                     'nlo_real_backend = fortran: an output made with '
                     '--me_exporter=mg7 has no Fortran real matrix elements. '
                     'Choose a MadMatrix backend (auto by default), or make '
-                    'the output with --me_exporter=fortran.')
+                    'the output with "output mcatnlo_fortran".')
             backend = self.nlo_real_backend()
             refusal = gpu_refusal(manifests[p_dir], backend, p_dir)
             if refusal:
@@ -2528,12 +2528,18 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                                   'rebuilt by the last compilation' if None in cards else
                                   'compiled with the same param_card'))
 
+    def vector_size(self):
+        """The run-card vector_size, with 0 (automatic) resolved for this output."""
+        if self.run_card['vector_size'] != 0:
+            return self.run_card['vector_size']
+        return 16 if self.proc_characteristics['me_exporter'] == 'mg7' else 1
+
     def native_mint_widths(self, integration=None):
         if integration is None:
-            integration = int(self.run_card['vector_size']) if 'vector_size' in self.run_card else 1
+            integration = self.vector_size()
         requested = int(self.run_card['nlo_gen_vector_size'])
         if integration < 1:
-            raise aMCatNLOError('vector_size must be positive')
+            raise aMCatNLOError('vector_size must be non-negative')
         if requested < 0:
             raise aMCatNLOError('nlo_gen_vector_size must be non-negative')
         if not requested:
@@ -2583,7 +2589,9 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                 raise aMCatNLOError('These grids lack a compatible native batching checkpoint. '
                                     'Start a fresh integration.')
             if job.get('vecsize', 1) != integration:
-                raise aMCatNLOError('Native integration width changed. Start a fresh integration.')
+                raise aMCatNLOError('Native integration width changed. Start a fresh integration, '
+                                    'or set vector_size = %s, which made these grids.'
+                                    % job.get('vecsize', 1))
             directory = pjoin(self.me_dir, 'SubProcesses', job['p_dir'])
             backend = self.run_card['nlo_real_backend']
             if os.path.isfile(pjoin(directory, 'nlo_real_offload.mk')):
@@ -6622,6 +6630,10 @@ RESTART = %(mint_mode)s
                     raise aMCatNLOError('This output predates native multi-point MINT. '
                                         'Regenerate the process or use vector_size=1.')
         self.check_real_backend(p_dirs, exe, options['nocompile'])
+        if self.run_card['vector_size'] == 0 and \
+                self.run_card['nlo_real_backend'] in ('cuda', 'hip'):
+            logger.warning('The automatic vector_size (%d) is far too small for a GPU: '
+                           'set vector_size in the run card.' % self.vector_size())
 
         # if --nocompile option is specified, check here that all exes exists. 
         # If they exists, return
