@@ -10,6 +10,9 @@ standalone_fortran`` is the Fortran equivalent, as in MG5_aMC@NLO::
     generate g g > t t~ g
     output standalone my_ttxg
 
+A process with a particle of spin 3/2 or 2 (gravitino, graviton) is refused, as it is by
+``output mg7``: use ``output standalone_fortran``.
+
 Each subprocess gets a directory ``SubProcesses/P1_*`` holding the generated code
 (``CPPProcess.cc``, ``EvaluateDiagrams.inc``, the colour data), a ``makefile`` and
 ``check_sa.cc``, the driver.

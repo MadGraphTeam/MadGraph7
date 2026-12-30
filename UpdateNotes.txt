@@ -1,10 +1,23 @@
 # Update notes for MadGraph7 (in reverse time order)
 
 - 1.1.0 (XX/XX/XX):
-   OM: NLO flavour grouping (experimental, off by default): "set nlo_flavor_grouping True" keeps
-       the merged flavours for NLO, [virt=] and [noborn=] processes. A model whose grouping NLO
-       does not support is reloaded with physical flavours. A restriction that names only some of
-       the grouped flavours is refused there; one that names a whole group (/ u d s c b) is applied.
+   OM: NLO: new defaults (documentation: "NLO outputs"). The physics is the same, but the same
+       iseed gives other events than before.
+       - The matrix elements of an NLO output are now those of MadMatrix (mg7, C++). A process that
+         it cannot evaluate gets the generated Fortran ones, with a warning that gives the reason.
+         "output mcatnlo_fortran PATH" always writes the Fortran ones, as before.
+       - Quarks and leptons that differ only by their flavour share their matrix elements, as at LO.
+         "set nlo_flavor_grouping False" before "generate" gives one directory per flavour, as
+         before. A process or model that the grouping does not support is generated so, with a
+         message. [virt=] and [noborn=] processes are grouped only with
+         "set nlo_flavor_grouping True".
+       - NLO run_card: vector_size (default 0: 16 with MadMatrix, 1 with Fortran) and
+         nlo_real_backend (default auto: the best of the CPU) are shown for the MadMatrix outputs,
+         which also use helicity recycling (hel_recycling_real, hel_recycling_born). A run_card
+         without these lines still works, and gets these defaults.
+   OM: output mg7 and standalone (LO): a process with a particle of spin 3/2 or 2 is now refused, its
+       matrix element was wrong. Use "output madevent" or "output standalone_fortran". MadSpin
+       generates such decays with madevent.
    OM: MadMatrix: models that take abs, re or im of a complex parameter now compile, such as
        loop_qcd_qed_sm_Gmu in the complex-mass scheme.
    OM: EW Sudakov (--ewsudakov): the terms where a longitudinal W becomes a photon are now zero.

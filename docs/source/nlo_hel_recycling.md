@@ -1,7 +1,7 @@
 # Helicity recycling at NLO
 
-An NLO output made with `--me_exporter=mg7` uses helicity recycling, as the
-leading-order outputs do: a wavefunction that several helicities share is
+The MadMatrix matrix elements of an NLO output ([the default](nlo_output.md)) use
+helicity recycling, as the leading-order outputs do: a wavefunction that several helicities share is
 computed once, and the amplitudes that vanish are skipped. The results do not
 change. Two hidden run-card parameters, `True` by default, turn it off:
 
@@ -28,7 +28,7 @@ of the same output.
 
 The plain code is used, whatever the parameters say, for matrix elements with
 several amplitude orders (such as `[QCD QED]` corrections or interference with
-an effective operator), with parameters that run (`running.py` of the model), or
-with particles of spin 3/2 or 2, and on GPU backends. The launch says how many
+an effective operator) or with parameters that run (`running.py` of the model), and
+on GPU backends. The launch says how many
 matrix elements are concerned. `output --hel_recycling=False` removes the
 recycled code from the output.
