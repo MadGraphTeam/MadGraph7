@@ -635,6 +635,22 @@ class TestLoopInducedOutput(unittest.TestCase):
                           interface._curr_amps[0].get('process').get('legs')],
                          [21, 2, 25, 2])
 
+    def test_check_of_merged_flavours_warns(self):
+        """With nlo_flavor_grouping True, 'check' says that it evaluates one
+        flavour, for a line with several."""
+
+        interface = get_interface(grouped=True)
+        interface.exec_cmd('define q = u d', printcmd=False, precmd=True)
+        interface.exec_cmd('define qx = u~ d~', printcmd=False, precmd=True)
+        for process, warned in (('q qx > h g', True), ('u u~ > h g', False)):
+            with mock.patch.object(loop_interface.mg_interface.MadGraphCmd,
+                                   'do_check'), \
+                 mock.patch.object(loop_interface.logger, 'warning') as warning:
+                interface.exec_cmd('check full %s [noborn=QCD]' % process,
+                                   printcmd=False, errorhandling=False)
+            self.assertEqual(any('only the first flavour' in str(call)
+                                 for call in warning.mock_calls), warned)
+
     #===========================================================================
     # ... the formats with no MadLoop backend refuse it
     #===========================================================================

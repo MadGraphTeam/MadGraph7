@@ -338,8 +338,8 @@ class LoopProcessExporterFortranSA(LoopExporterFortran,
 
         if self.several_flavors:
             logger.warning('Matrix elements with several flavours: %s. '
-                'SLOOPMATRIX, SLOOPMATRIX_THRES, SLOOPMATRIXHEL, get_me, launch '
-                'and check evaluate the first one only. The others need the '
+                'SLOOPMATRIX, SLOOPMATRIX_THRES, SLOOPMATRIXHEL, get_me and '
+                'launch evaluate the first one only. The others need the '
                 '_FLAVOR functions. Use "set nlo_flavor_grouping False" before '
                 '"generate" for one matrix element for each flavour.' %
                 ', '.join(self.several_flavors))

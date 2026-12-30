@@ -1023,6 +1023,13 @@ own and set the path to its library in the MadGraph7 option '%(p)s'.""" % {'p': 
         proc = " ".join(argss[1:i+1])
         myprocdef = self.extract_process(proc)
         myprocdef.check_nlo_flavor_restrictions()
+        merged = self._curr_model.get('merged_particles') or {}
+        if any(abs(pdg) in merged and len(leg.get('flavor') or []) != 1
+               for leg in myprocdef.get('legs') for pdg in leg.get('ids')):
+            logger.warning('check evaluates only the first flavour of a matrix '
+                'element with several ones, and can combine flavours without '
+                'diagrams. Use "set nlo_flavor_grouping False" to check every '
+                'flavour.')
         self.proc_validity(myprocdef,'ML5_check_cms' if argss[0]=='cms' else \
                                                                     'ML5_check')
         
