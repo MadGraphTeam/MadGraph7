@@ -43,7 +43,7 @@ class NLOOutputTestCase(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmpdir, True)
 
     def interface(self, process, low_mem=False):
-        # the names FLV_<nb> of the couplings of merged flavours, as in a new session
+        # the names of the flavour couplings (FLV_<nb>) as in a new session
         base_objects.FLV_Coupling.nb = 0
         interface = master_interface.MasterCmd()
         interface.no_notification()
