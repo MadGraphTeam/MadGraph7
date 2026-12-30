@@ -210,6 +210,7 @@ class ProviderLibraries:
             name: context.load_matrix_element(path, card)
             for name, path in paths.items()
         }
+        self._loop = apis["loop"]
         return dict(
             born=apis["born"],
             reals=[apis[f"real_{r}"] for r in range(self.real_count)],
@@ -221,6 +222,28 @@ class ProviderLibraries:
             color_flows=apis["color_flows"],
             born_mcatnlo=apis["born_mcatnlo"],
             ew_sudakov=apis.get("ew_sudakov"),
+        )
+
+    def loop(self, sample_helicity):
+        """The virtual as the MatrixElement of an NLO integrand, with
+        sample_helicity that of one helicity per point, picked by a random
+        number of its own, for processes where this is faster
+        (provider_pick_helicity of fks_provider.f)."""
+        from madspace import MatrixElement as element
+
+        inputs = [
+            element.momenta_in,
+            element.alpha_s_in,
+            element.g_ew_in,
+            element.scale_in,
+        ]
+        if sample_helicity:
+            inputs.append(element.random_helicity_in)
+        return element(
+            self._loop,
+            inputs,
+            [element.loop_out],
+            sample_random_inputs=sample_helicity,
         )
 
     def _counts(self):

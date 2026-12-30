@@ -415,6 +415,54 @@ def test_close(name):
         close()
 
 
+@pytest.mark.parametrize("name, sampled", [("pp_ttxj", True), ("epem_jjj", False)])
+def test_random_helicity(name, sampled, context):
+    """The virtual with a random number for its helicity averages to the sum over
+    helicities, with the double pole of the sum at each number, a multiple of the
+    Born. Processes with few helicities take the sum at each number."""
+    numbers = 500
+    with fks_setup(name, own_cards=True) as run:
+        integrand = next(i for i in run.integrands if "uux" in i.name)
+        apis = integrand.libraries(context)
+        out, _, _, ren_scale = kinematics(integrand, np.random.default_rng(31))
+        points = np.flatnonzero(np.asarray(out["born_weight"]) != 0)[:3]
+        momenta = np.asarray(out["born_momenta"])[points]
+        scale = np.asarray(ren_scale)[points]
+
+        def virtual(momenta, scale, *random):
+            count = len(momenta)
+            helicity = [ME.random_helicity_in] if random else []
+            (loop,) = call(
+                context,
+                apis["loop"],
+                [ME.momenta_in, ME.alpha_s_in, ME.g_ew_in, ME.scale_in, *helicity],
+                [ME.loop_out],
+                momenta,
+                np.full(count, ALPHA_S),
+                np.full(count, integrand._libraries.e),
+                scale,
+                *random,
+            )
+            return np.asarray(loop)
+
+        total = virtual(momenta, scale)
+        random = np.tile((np.arange(numbers) + 0.5) / numbers, len(points))
+        picked = virtual(
+            np.repeat(momenta, numbers, axis=0), np.repeat(scale, numbers), random
+        ).reshape(len(points), numbers, *total.shape[1:])
+        if not sampled:
+            np.testing.assert_array_equal(picked, np.repeat(total[:, None], numbers, 1))
+            return
+        np.testing.assert_allclose(
+            picked[..., 2], np.repeat(total[:, None, :, 2], numbers, 1), rtol=1e-10
+        )
+        finite = picked[..., 0]
+        # one value per helicity, constant over its interval of the numbers
+        assert 10 <= len(np.unique(finite[0].sum(-1).round(10))) <= 32
+        error = np.abs(finite.mean(1) - total[..., 0])
+        assert (error <= 0.03 * np.abs(finite).max(1)).all()
+
+
 def test_statistics(context):
     """The calls of the libraries are counted per block."""
     with fks_setup("epem_jjj") as run:

@@ -39,6 +39,20 @@ std::pair<Value, Value> madspace::born_frame_light_cone(
     return {fb.mul(x_plus, exp_plus), fb.mul(x_minus, exp_minus)};
 }
 
+std::vector<MatrixElement::MatrixElementInput>
+madspace::loop_inputs(const MatrixElement& loop) {
+    std::vector<MatrixElement::MatrixElementInput> inputs{
+        MatrixElement::momenta_in,
+        MatrixElement::alpha_s_in,
+        MatrixElement::g_ew_in,
+        MatrixElement::scale_in
+    };
+    if (loop.sample_random_inputs()) {
+        inputs.push_back(MatrixElement::random_helicity_in);
+    }
+    return inputs;
+}
+
 ColorMatrix::ColorMatrix(
     const std::vector<int>& color_representations, const std::string& who
 ) {

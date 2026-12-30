@@ -169,7 +169,7 @@ c does not return
          case (4)
             call provider_links(header(2),header(3))
          case (5)
-            call provider_virtual(header(2))
+            call provider_virtual(header(2),header(3))
          case (6)
             call provider_channels
          case (7)
@@ -691,50 +691,180 @@ c amp_split_soft per pair.
 
 c The virtual of MadLoop at count Born kinematics, each with its
 c renormalization scale (the scale of the finite part), summed over
-c helicities as BinothLHA calls it without helicity sampling: per point
-c the return code of MadLoop, then per split-order position the
-c finite part, the single and double poles and the accuracy MadLoop
-c estimates, zero outside the orders of the NLO. Without the pole
-c check of BinothLHA and the conversion of tagged photons.
-      subroutine provider_virtual(count)
+c helicities, or for sampled=1 with a random number per point that picks
+c one of them (provider_pick_helicity): per point the return code of
+c MadLoop, then per split-order position the finite part, the single and
+c double poles and the accuracy MadLoop estimates, zero outside the
+c orders of the NLO. Without the pole check of BinothLHA and the
+c conversion of tagged photons.
+      subroutine provider_virtual(count,sampled)
       use fks_provider_io
       implicit none
       include 'nexternal.inc'
       include 'orders.inc'
-      integer count,k,ret_code
+      integer count,sampled,k,ret_code
       double precision, allocatable :: p(:,:,:),out(:,:,:),scales(:)
+     $     ,random(:)
       integer(c_int32_t), allocatable :: codes(:)
-      allocate(scales(count),p(0:3,nexternal-1,count)
+      allocate(scales(count),p(0:3,nexternal-1,count),random(count)
      $     ,out(4,amp_split_size,count),codes(count))
       call read_reals(count,scales)
       call read_reals(4*(nexternal-1)*count,p)
+      random=-1d0
+      if (sampled.eq.1) then
+         call read_reals(count,random)
+         call provider_configuration(1)
+      endif
       do k=1,count
-         call provider_virtual_point(p(0,1,k),scales(k),ret_code
-     $        ,out(1,1,k))
+         call provider_virtual_point(p(0,1,k),scales(k),random(k)
+     $        ,ret_code,out(1,1,k))
          codes(k)=ret_code
       enddo
       call write_status(0)
       call write_ints(count,codes)
       call write_reals(4*amp_split_size*count,out)
-      deallocate(scales,p,out,codes)
+      deallocate(scales,p,random,out,codes)
+      end
+
+
+c The helicity ihel of the virtual for a random number in [0,1) and the
+c weight of its virtual, which averages over the random numbers to the
+c sum over helicities, as PickHelicityMC of BinothLHA: the probabilities
+c are those of the squared Born amplitudes in the frame of the matrix
+c elements, with the same share for each squared order. For one helicity
+c MadLoop does not average over the two helicities of each beam. The sum
+c (ihel=-1, weight 1) for a negative number, for a decay, for fewer
+c independent helicities than min_helicities or NHelForMCoverHels of
+c FKS_params.dat (none is sampled for -1) and where the Born does not have
+c the equal helicities of MadLoop's filter. With fewer helicities the sum
+c takes hardly longer than one of them, whose virtual spreads more: at
+c the same precision sampling takes 1.2 times as long for the 5 of
+c g g > t t~, 1.7 to 2 times for the 8 of p p > e+ e- j, but 0.35 to 0.5
+c times for the 16 and 32 of p p > t t~ j.
+      subroutine provider_pick_helicity(p,random,ihel,weight)
+      use FKSParams, only: NHelForMCoverHels
+      implicit none
+      include 'nexternal.inc'
+      include 'born_nhel.inc'
+      double precision p(0:3,nexternal-1),random,weight,wgt
+      integer ihel,nsqso,good,min_helicities
+      parameter (min_helicities=10)
+      double precision wgt_hel(max_bhel)
+      common/c_born_hel_split/wgt_hel
+      integer hel(0:max_bhel),multiplicity(max_bhel)
+      logical firsttime
+      data firsttime/.true./
+      save firsttime,hel,multiplicity
+      ihel=-1
+      weight=1d0
+      if (random.lt.0d0 .or. nincoming.ne.2 .or.
+     $     NHelForMCoverHels.lt.0) return
+      if (firsttime) then
+         firsttime=.false.
+         call provider_helicity_filter(hel,multiplicity)
+      endif
+      if (hel(0).lt.max(NHelForMCoverHels,min_helicities)) return
+      call sborn_hel(p,wgt)
+      call get_nsqso_b(nsqso)
+      call provider_pick(wgt_hel,nsqso,hel,multiplicity,random,good
+     $     ,weight)
+      if (good.eq.0) return
+      ihel=hel(good)
+      weight=dble(multiplicity(good))/(4d0*weight)
+      end
+
+
+c The index good in hel of the helicity that random picks and its
+c probability, good=0 and probability=1 where there is none.
+      subroutine provider_pick(wgt_hel,nsqso,hel,multiplicity,random
+     $     ,good,probability)
+      implicit none
+      include 'born_nhel.inc'
+      integer nsqso,hel(0:max_bhel),multiplicity(max_bhel),good,i,j
+      double precision wgt_hel(nsqso,max_bhel),random,probability
+      double precision total(nsqso),all,accum,prob(max_bhel)
+      integer orders
+      good=0
+      probability=1d0
+      orders=0
+      prob=0d0
+      do i=1,nsqso
+         total(i)=0d0
+         do j=1,hel(0)
+            total(i)=total(i)+multiplicity(j)*wgt_hel(i,hel(j))
+         enddo
+         all=sum(wgt_hel(i,:))
+         if (abs(total(i)-all).gt.1d-6*abs(all)) return
+         if (total(i).le.0d0) cycle
+         orders=orders+1
+         do j=1,hel(0)
+            prob(j)=prob(j)+multiplicity(j)*wgt_hel(i,hel(j))/total(i)
+         enddo
+      enddo
+      if (orders.eq.0) return
+      prob=prob/orders
+      accum=0d0
+      do j=1,hel(0)
+         if (prob(j).le.0d0) cycle
+         good=j
+         accum=accum+prob(j)
+         if (random.lt.accum) exit
+      enddo
+      probability=prob(good)
+      end
+
+
+c The independent helicities hel(1:hel(0)) of the virtual and how many
+c each stands for, from the filter that MadLoop writes at its first
+c points, as BinothLHA reads it (integers, or T and F of the loop output
+c that is not optimized). None if there is no such file.
+      subroutine provider_helicity_filter(hel,multiplicity)
+      implicit none
+      include 'nexternal.inc'
+      include 'born_nhel.inc'
+      include 'fks_info.inc'
+      integer hel(0:max_bhel),multiplicity(max_bhel),i,ios
+      integer value(max_bhel)
+      character*1 flags(max_bhel)
+      character*64 name
+      hel(0)=0
+      name='./MadLoop5_resources/HelFilter.dat'
+      if (HELFILTER_PER_VIRTUAL_FLAVOR)
+     $     name='./MadLoop5_resources/HelFilter_1.dat'
+      open (unit=67,file=name,status='old',action='read',iostat=ios)
+      if (ios.ne.0) return
+      read (67,*,iostat=ios) value
+      if (ios.ne.0) then
+         rewind (67)
+         read (67,*,iostat=ios) flags
+         value=0
+         if (ios.eq.0) where (flags.eq.'T') value=1
+      endif
+      close (67)
+      do i=1,max_bhel
+         if (value(i).le.0) cycle
+         hel(0)=hel(0)+1
+         hel(hel(0))=i
+         multiplicity(hel(0))=value(i)
+      enddo
       end
 
 
 c One point of provider_virtual.
-      subroutine provider_virtual_point(p,ren_scale,ret_code,out)
+      subroutine provider_virtual_point(p,ren_scale,random,ret_code,out)
       use FKSParams, only: PrecisionVirtualAtRunTime
       implicit none
       include 'nexternal.inc'
       include 'coupl.inc'
       include 'orders.inc'
-      double precision p(0:3,nexternal-1),ren_scale
+      double precision p(0:3,nexternal-1),ren_scale,random,weight
       double precision out(4,amp_split_size)
       double precision qes2
       common /coupl_es/ qes2
       logical updateloop
       common /to_updateloop/updateloop
       integer i,j,ret_code,amp_orders(nsplitorders),pos
-      integer nsqso,MLResArrayDim,ntagph,qed_pow_b
+      integer nsqso,MLResArrayDim,ntagph,qed_pow_b,ihel
       integer getordpowfromindex_ml5,orders_to_amp_split_pos
       integer get_n_tagged_photons
       double precision get_virtual_a0Gmu_conv,born_wgt
@@ -779,15 +909,16 @@ c the couplings of the loops as well, as BinothLHA updates them
       call update_as_param()
       updateloop=.false.
       call boost_to_me_frame(p,nexternal-1,ids,pf)
-      call sloopmatrix_thres(pf,virt_wgts,PrecisionVirtualAtRunTime
-     $     ,accuracies,ret_code)
+      call provider_pick_helicity(pf,random,ihel,weight)
+      call sloopmatrixhel_thres(pf,ihel,virt_wgts
+     $     ,PrecisionVirtualAtRunTime,accuracies,ret_code)
       do i=1,nsqso
          if (.not.keep_order(i)) cycle
          do j=1,nsplitorders
             amp_orders(j)=getordpowfromindex_ml5(j,i)
          enddo
          pos=orders_to_amp_split_pos(amp_orders)
-         out(1:3,pos)=virt_wgts(1:3,i)
+         out(1:3,pos)=weight*virt_wgts(1:3,i)
          out(4,pos)=accuracies(i)
       enddo
 c the change of scheme of the couplings of tagged photons, per Born order
@@ -820,8 +951,9 @@ c - REAL: the momenta of the real process, amp_split per position,
 c - BORN: the momenta of the Born, the values of provider_born, jamp2 of
 c   the colour flows, then amp_split_soft per position for each of the
 c   npairs pairs of legs of the real process, as provider_links,
-c - VIRTUAL: the momenta of the Born and the renormalization scale, the
-c   return code of MadLoop, then the values of provider_virtual,
+c - VIRTUAL: the momenta of the Born, the renormalization scale and the
+c   random number of the helicity (negative for the sum), the return code
+c   of MadLoop, then the values of provider_virtual,
 c - EXTRA, SCALE and EWSUDAKOV: as provider_extra (for a configuration
 c   with an extra counterterm), provider_scale and provider_ewsudakov,
 c - MASSES (16): no input, the masses of the legs of the real process of
@@ -864,8 +996,8 @@ c   the configuration, or for nfks = 0 of the Born.
             n=n+amp_split_size
          enddo
       case (5)
-         call provider_virtual_point(in,in(4*(nexternal-1)+1),ret_code
-     $        ,out(2))
+         call provider_virtual_point(in,in(4*(nexternal-1)+1)
+     $        ,in(4*(nexternal-1)+2),ret_code,out(2))
          out(1)=dble(ret_code)
       case (7)
          call provider_extra_point(in,out)

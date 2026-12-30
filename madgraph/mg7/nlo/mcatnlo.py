@@ -405,16 +405,16 @@ class MCatNLOSubprocessIntegrand:
             self._apis = self._libraries.add_to(context)
         return self._apis
 
-    def channel_integrand(self, channel, context):
+    def channel_integrand(self, channel, context, sample_helicity=False):
         """The MCatNLOChannelIntegrand of a channel, with the matrix elements
         of the provider as UMAMI libraries in the context. The libraries
         evaluate at the e of the model, so that the blocks are those of the
-        provider."""
+        provider, with sample_helicity the virtual of one helicity per point."""
         return madspace().MCatNLOChannelIntegrand(
-            **self.channel_arguments(channel, context)
+            **self.channel_arguments(channel, context, sample_helicity)
         )
 
-    def channel_arguments(self, channel, context):
+    def channel_arguments(self, channel, context, sample_helicity=False):
         """The arguments of the MCatNLOChannelIntegrand of a channel by name,
         as channel_integrand takes them."""
         ms = madspace()
@@ -447,11 +447,7 @@ class MCatNLOSubprocessIntegrand:
             )
             for api in apis["reals"]
         ]
-        loop = element(
-            apis["loop"],
-            [element.momenta_in, element.alpha_s_in, element.g_ew_in, element.scale_in],
-            [element.loop_out],
-        )
+        loop = self._libraries.loop(sample_helicity)
         return dict(
             kinematics=self.kinematics[channel],
             kernels=self.kernels,
@@ -525,7 +521,7 @@ class MCatNLOSubprocessIntegrand:
                 self.channel_dimension(channel), bins, prefix
             )
         generator = ms.MCatNLOIntegrand(
-            self.channel_integrand(channel, context),
+            self.channel_integrand(channel, context, self.sample_helicity),
             adaptive_map,
             prefix,
             virtual_fraction=fraction,
@@ -551,7 +547,7 @@ class MCatNLOSubprocessIntegrand:
                 self.channel_dimension(channel), bins, prefix
             )
         generator = ms.MCatNLOIntegrand(
-            self.channel_integrand(channel, context),
+            self.channel_integrand(channel, context, self.sample_helicity),
             adaptive_map,
             prefix,
             virtual_fraction=fraction,

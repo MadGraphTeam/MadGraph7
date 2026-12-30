@@ -229,7 +229,9 @@ typedef enum {
     /** the one-loop matrix element per squared coupling order, its finite part
      * and the coefficients of 1/eps and 1/eps^2, not divided by the Born, in the
      * convention of BinothLHA (CDR, normalization (4 pi)^eps / Gamma(1 - eps)) at
-     * the renormalization scale `UMAMI_IN_SCALE`, type: `double`, shape:
+     * the renormalization scale `UMAMI_IN_SCALE`. Summed over helicities, or with
+     * `UMAMI_IN_RANDOM_HELICITY` that of one helicity divided by the probability
+     * with which the random number picks it, type: `double`, shape:
      * `(squared-order count, 3)` */
     UMAMI_OUT_LOOP,
     /* Provisional keys of the Sudakov approximation of the EW corrections

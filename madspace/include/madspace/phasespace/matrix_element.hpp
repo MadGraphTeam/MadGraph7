@@ -52,7 +52,8 @@ namespace madspace {
  *   `(batch, o)` – the matrix element with the polarizations of `spin_legs`
  *   replaced by `spin_vectors`; `loop` – `float`, shape `(batch, o, 3)` – the
  *   finite part and the coefficients of 1/eps and 1/eps^2 of the one-loop
- *   matrix element at the scale `scale`.
+ *   matrix element at the scale `scale`, summed over helicities or with
+ *   `random_helicity` of one of them, divided by its probability.
  * - the blocks of the Sudakov approximation of the EW corrections per
  *   helicity combination `h` of the Born (provisional UMAMI keys, see
  *   umami.h): `ew_sudakov_diagonal` and `ew_sudakov_lo2` – `float`, shape

@@ -764,16 +764,22 @@ class FortranProvider:
             out = self._read(FLOAT, count * len(pairs) * self.size)
         return out.reshape(count, len(pairs), self.size)
 
-    def virtual(self, momenta, ren_scale):
+    def virtual(self, momenta, ren_scale, random_helicity=None):
         """MadLoop at Born kinematics (batch, n, 4) and the renormalization
         scale per point: the finite part, the single and double poles and
         the accuracy per position (each (batch, positions)) and the return
-        code of MadLoop (batch,)."""
+        code of MadLoop (batch,). Summed over helicities, or with a random
+        number per point that of one helicity, picked with the squared Born
+        amplitudes and divided by its probability (provider_pick_helicity of
+        fks_provider.f, the sum for processes with few helicities)."""
         momenta = self._momenta(momenta, self.particle_count - 1)
         scale = np.ascontiguousarray(np.broadcast_to(ren_scale, len(momenta)), float)
         count = len(momenta)
+        random = []
+        if random_helicity is not None:
+            random.append(np.broadcast_to(random_helicity, count).astype(float))
         with self._timed("virtual", count):
-            self._request(VIRTUAL, count, 0, scale, momenta)
+            self._request(VIRTUAL, count, len(random), scale, momenta, *random)
             codes = self._read(INT, count)
             out = self._read(FLOAT, count * self.size * 4)
         out = out.reshape(count, self.size, 4)

@@ -114,8 +114,7 @@ public:
      *                      `squared_orders_out`, `diagram_amp2_out` and
      *                      `color_correlated_out` with at least two colored
      *                      legs.
-     * @param loop          The loop library: inputs `momenta_in`,
-     *                      `alpha_s_in`, `g_ew_in`, `scale_in`, output
+     * @param loop          The loop library: inputs @ref loop_inputs, output
      *                      `loop_out`. Without it the virtual is zero.
      * @param color_representations Per Born leg its color representation,
      *                      as for @ref ColorMatrix.

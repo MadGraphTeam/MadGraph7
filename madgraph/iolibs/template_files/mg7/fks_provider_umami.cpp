@@ -216,7 +216,7 @@ struct Process {
         split_orders(this->tables.integer("split_orders")),
         channels(this->tables.integer("channels")),
         flows(this->tables.integer("color_flows")) {
-        if (4 * real_legs + 1 > FKS_WORKER_MAX_INPUTS) {
+        if (4 * real_legs + 2 > FKS_WORKER_MAX_INPUTS) {
             throw std::runtime_error("too many legs");
         }
     }
@@ -224,7 +224,9 @@ struct Process {
     int legs(int block) const {
         return block == FKS_REAL || block == FKS_SCALE ? real_legs : real_legs - 1;
     }
-    int inputs(int block) const { return 4 * legs(block) + (block == FKS_VIRTUAL); }
+    int inputs(int block) const {
+        return 4 * legs(block) + (block == FKS_VIRTUAL ? 2 : 0);
+    }
 
     // the outputs of FKS_BORN: the Born per position, the parts of the counterterms
     // (parts), amp2 of the channels, the weights of the colour flows, the linked Borns
@@ -404,8 +406,9 @@ private:
         return done;
     }
 
-    // a point of each process well above its threshold, with sqrt(s) at the end as
-    // the renormalization scale of the virtual
+    // a point of each process well above its threshold, with sqrt(s) at the end
+    // as the renormalization scale of the virtual and -1 for the sum of its
+    // helicities
     std::vector<std::vector<double>> fixed_points() {
         const int configurations = _process.tables.integer("configurations");
         std::mt19937_64 random(20261226);
@@ -420,10 +423,10 @@ private:
                 (i < nin ? in : out) += masses[i];
             }
             const double energy = 2.5 * std::max({in, out, 100.});
-            std::vector<double> point(4 * legs + 1);
+            std::vector<double> point(4 * legs + 2, -1.);
             random_point(random, legs, nin, masses, energy, 1, point.data());
             to_partonic_frame(point.data(), legs, nin);
-            point.back() = nin == 1 ? point[0] : point[0] + point[4];
+            point[4 * legs] = nin == 1 ? point[0] : point[0] + point[4];
             points.push_back(point);
         }
         return points;
@@ -648,6 +651,7 @@ make_element(const std::string& directory, const std::string& name) {
     } else if (name == "loop") {
         element->kind = Kind::loop;
         required.push_back(UMAMI_IN_SCALE);
+        optional = {UMAMI_IN_RANDOM_HELICITY};
         counts[UMAMI_META_SQUARED_ORDER_COUNT] = tables.numbers("nlo_positions").size();
         outputs = {UMAMI_OUT_LOOP, UMAMI_OUT_LOOP_STATUS, UMAMI_OUT_LOOP_ACCURACY};
     } else if (base == "extra" && tables.has("extra_" + suffix)) {
@@ -849,8 +853,11 @@ private:
                     double* input = worker.input(row);
                     std::copy_n(&_momenta[4 * legs() * point], 4 * legs(), input);
                     if (request.block == FKS_VIRTUAL) {
+                        const double* helicity = _call.input(UMAMI_IN_RANDOM_HELICITY);
                         input[4 * legs()] =
                             _call.input(UMAMI_IN_SCALE)[_call.offset + point];
+                        input[4 * legs() + 1] =
+                            helicity ? helicity[_call.offset + point] : -1.;
                     }
                 }
                 worker.evaluate(size);

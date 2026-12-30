@@ -149,8 +149,7 @@ public:
      * @param reals           The real libraries, one per real matrix element:
      *                        inputs `momenta_in`, `alpha_s_in`, `g_ew_in`,
      *                        output `squared_orders_out`.
-     * @param loop            The loop library: inputs `momenta_in`,
-     *                        `alpha_s_in`, `g_ew_in`, `scale_in`, output
+     * @param loop            The loop library: inputs @ref loop_inputs, output
      *                        `loop_out`. Without it the virtual is zero.
      * @param real_indices    Per FKS configuration its real matrix element,
      *                        an index of @p reals.

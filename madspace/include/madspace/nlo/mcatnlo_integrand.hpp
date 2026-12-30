@@ -246,8 +246,8 @@ public:
      *                         colored legs.
      * @param reals            The real libraries, as for
      *                         @ref FKSChannelIntegrand.
-     * @param loop             The loop library, without it the virtual is
-     *                         zero.
+     * @param loop             The loop library, as for
+     *                         @ref FKSChannelIntegrand.
      * @param real_indices     Per configuration its real matrix element.
      * @param spin_legs        Per configuration the Born leg of a gluon or
      *                         photon mother, -1 for the others.

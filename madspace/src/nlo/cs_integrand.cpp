@@ -180,15 +180,7 @@ CSBornChannelIntegrand::CSBornChannelIntegrand(
         );
     }
     if (loop) {
-        check_library(
-            *loop,
-            {MatrixElement::momenta_in,
-             MatrixElement::alpha_s_in,
-             MatrixElement::g_ew_in,
-             MatrixElement::scale_in},
-            {MatrixElement::loop_out},
-            "loop"
-        );
+        check_library(*loop, loop_inputs(*loop), {MatrixElement::loop_out}, "loop");
         if (loop->particle_count() != _particles ||
             loop->squared_order_count() != nlo_powers.size()) {
             throw std::invalid_argument(

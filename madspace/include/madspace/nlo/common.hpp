@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "madspace/phasespace/base.hpp"
+#include "madspace/phasespace/matrix_element.hpp"
 #include "madspace/phasespace/phasespace.hpp"
 
 namespace madspace {
@@ -38,6 +39,12 @@ std::pair<Value, Value> born_frame_light_cone(
 /// The strong coupling at which the NLO libraries give their blocks,
 /// @f$\alpha_s = 1 / (4 \pi)@f$, that is @f$g_s = 1@f$.
 inline constexpr double NLO_UNIT_ALPHA_S = 1. / (4. * std::numbers::pi);
+
+/// The inputs an NLO integrand expects of its loop library @p loop: the momenta, the
+/// couplings and the renormalization scale, and the random number of the helicity
+/// where @p loop draws it itself (`sample_random_inputs`), whose virtual is then that
+/// of one helicity divided by its probability.
+std::vector<MatrixElement::MatrixElementInput> loop_inputs(const MatrixElement& loop);
 
 /**
  * The color-correlated Born @f$\langle T_m \cdot T_n \rangle B@f$ of all

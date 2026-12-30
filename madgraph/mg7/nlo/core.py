@@ -33,7 +33,11 @@ channels of one subprocess (a P* directory of the output) and
 - takes_virtual and provider, for the integrands that take the virtual:
   the setup checks that the poles of the virtual of the provider cancel
   those of the subtraction terms (pole_check, as BinothLHA.f of MadFKS, with
-  IRPoleCheckThreshold of FKS_params.dat) and stops where they do not.
+  IRPoleCheckThreshold of FKS_params.dat) and stops where they do not,
+- sample_helicity, set by the setup unless NHelForMCoverHels of
+  FKS_params.dat is -1: the virtual of the generator_integrand is that of one
+  helicity per point, as the MC over helicities of BinothLHA.f, for processes
+  with many of them (provider_pick_helicity of fks_provider.f).
 
 The integration follows the fixed-order run of MadFKS (driver_mintFO.f with
 mint) in EventGenerator.integrate: every iteration adapts the grids, the
@@ -427,9 +431,9 @@ def read_param_card(path):
 
 
 def read_fks_params(path):
-    """VirtualFraction, MinVirtualFraction and IRPoleCheckThreshold of
-    FKS_params.dat."""
-    values = dict(VirtualFraction=1.0, MinVirtualFraction=0.005)
+    """VirtualFraction, MinVirtualFraction, NHelForMCoverHels and
+    IRPoleCheckThreshold of FKS_params.dat."""
+    values = dict(VirtualFraction=1.0, MinVirtualFraction=0.005, NHelForMCoverHels=5)
     values["IRPoleCheckThreshold"] = 1e-5
     if not os.path.isfile(path):
         return values
@@ -1216,6 +1220,7 @@ class NLORun:
         # the integrands that take the virtual
         threshold = self.fks_params["IRPoleCheckThreshold"]
         for integrand in self.integrands:
+            integrand.sample_helicity = self.fks_params["NHelForMCoverHels"] >= 0
             if getattr(integrand, "takes_virtual", False):
                 points = pole_check(
                     integrand.provider,

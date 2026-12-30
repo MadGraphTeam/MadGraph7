@@ -126,6 +126,8 @@ class SubprocessIntegrand:
     choice_key = "configuration_probabilities"
     # the pole check of the setup of the run (pole_check of nlo.core)
     takes_virtual = True
+    # one helicity of the virtual per point (NLORun)
+    sample_helicity = False
 
     def __init__(
         self,
@@ -333,7 +335,7 @@ class SubprocessIntegrand:
             self._apis = self._libraries.add_to(context)
         return self._apis
 
-    def channel_integrand(self, channel, context):
+    def channel_integrand(self, channel, context, sample_helicity=False):
         """The C++ integrand of a channel (FKSChannelIntegrand of madspace)
         at given random numbers, configurations and points with the virtual,
         with the matrix elements of the provider as UMAMI libraries in the
@@ -341,7 +343,7 @@ class SubprocessIntegrand:
         Borns of the extra counterterms, the reference scale of the user and
         the Sudakov approximation of the EW corrections. The libraries
         evaluate at the e of the model, so that the blocks are those of the
-        provider."""
+        provider, with sample_helicity the virtual of one helicity per point."""
         ms = madspace()
         element = ms.MatrixElement
         apis = self.libraries(context)
@@ -371,16 +373,7 @@ class SubprocessIntegrand:
             )
             for api in apis["reals"]
         ]
-        loop = element(
-            apis["loop"],
-            [
-                element.momenta_in,
-                element.alpha_s_in,
-                element.g_ew_in,
-                element.scale_in,
-            ],
-            [element.loop_out],
-        )
+        loop = self._libraries.loop(sample_helicity)
         extras = [
             element(
                 api,
@@ -468,7 +461,7 @@ class SubprocessIntegrand:
         of the integrand before it, for the MadNIS training with
         madnis_training."""
         ms = madspace()
-        integrand = self.channel_integrand(channel, context)
+        integrand = self.channel_integrand(channel, context, self.sample_helicity)
         adaptive_map = flow
         if flow is None:
             adaptive_map = ms.VegasMapping(

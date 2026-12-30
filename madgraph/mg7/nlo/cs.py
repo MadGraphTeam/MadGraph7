@@ -316,6 +316,9 @@ class CSGeneratorIntegrand:
     generator (CSIntegrand of madspace), with channel_integrand and
     channel_dimension of the integrand."""
 
+    # one helicity of the virtual per point (NLORun)
+    sample_helicity = False
+
     def generator_histograms(self, histograms, jets):
         """The CSObservableHistograms of the histograms with the jets of the
         run card, those of histogram_runtime."""
@@ -356,7 +359,7 @@ class CSGeneratorIntegrand:
         if histograms and not madnis_training:
             observables = self.generator_histograms(histograms, jets)
         generator = ms.CSIntegrand(
-            self.channel_integrand(channel, context),
+            self.channel_integrand(channel, context, self.sample_helicity),
             adaptive_map,
             prefix,
             virtual_fraction=fraction,
@@ -595,13 +598,14 @@ class CSBornIntegrand(CSGeneratorIntegrand):
         ]
         return element(apis["born"], inputs, outputs)
 
-    def channel_integrand(self, channel, context):
+    def channel_integrand(self, channel, context, sample_helicity=False):
         """The C++ integrand of a channel (CSBornChannelIntegrand of
         madspace) with the matrix elements of the provider as UMAMI libraries
         in the context (ProviderLibraries of nlo/libraries.py, added once),
         the same integrand as evaluate at the same random numbers and points
         with the virtual. The libraries evaluate at the e of the model, so
-        that the blocks are those of the provider."""
+        that the blocks are those of the provider, with sample_helicity the
+        virtual of one helicity per point."""
         ms = madspace()
         element = ms.MatrixElement
         apis = self.libraries(context)
@@ -613,16 +617,7 @@ class CSBornIntegrand(CSGeneratorIntegrand):
             [element.momenta_in, element.alpha_s_in, element.g_ew_in],
             outputs,
         )
-        loop = element(
-            apis["loop"],
-            [
-                element.momenta_in,
-                element.alpha_s_in,
-                element.g_ew_in,
-                element.scale_in,
-            ],
-            [element.loop_out],
-        )
+        loop = self._libraries.loop(sample_helicity)
         reference_scale = None
         if self.user_scale:
             reference_scale = ms.CustomFunction(
@@ -901,12 +896,13 @@ class CSRealIntegrand(CSGeneratorIntegrand):
     def choice_count(self, index):
         return 1
 
-    def channel_integrand(self, channel, context):
+    def channel_integrand(self, channel, context, sample_helicity=False):
         """The C++ integrand of a channel (CSRealChannelIntegrand of
         madspace) with the matrix elements of the providers as UMAMI libraries
         in the context, the same integrand as evaluate with the combined
         channels at the same random numbers. The libraries evaluate at the e
-        of the model, so that the blocks are those of the providers."""
+        of the model, so that the blocks are those of the providers. It has no
+        virtual with helicities to sample."""
         ms = madspace()
         element = ms.MatrixElement
         source = self.source
