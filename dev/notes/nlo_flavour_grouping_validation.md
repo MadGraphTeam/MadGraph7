@@ -1240,7 +1240,7 @@ With QCD corrections it needs leptons: a swap of light partons is never used, be
 
 **K30, a real that covers a part of the Born rows (fixed, `71e6670b2b`).** `p p > z j QCD^2=2 QED^2=2 [real=QED]` in `loop_qcd_qed_sm` with five massless flavours stopped at output ("does not map one to one onto its Born class"). Two Born rows are now in one class only if they have the same real emissions. The output has the 136 configurations of the ungrouped one.
 
-**K31, Borns with common physical flavours (fixed or refused, `6ea8bae3e8`).** Labels that leave out members of a merged group can give two Borns the same physical flavours, as in `e+ e- > bb j` with `bb = b b~`. Since K25 such an output stopped. A Born without flavours of its own is now left out. If two Borns have only some of their flavours in common (`p p > bb j` with a b quark in the proton), the generation stops and asks for physical flavours. This has to be solved before grouping becomes the default (Phase 5).
+**K31, Borns with common physical flavours (fixed or refused, `6ea8bae3e8`).** Labels that leave out members of a merged group can give two Borns the same physical flavours, as in `e+ e- > bb j` with `bb = b b~`. Since K25 such an output stopped. A Born without flavours of its own is now left out. If two Borns have only some of their flavours in common (`p p > bb j` with a b quark in the proton), the generation stopped until 2026-12-30. Now the later Born leaves the common rows to the earlier one: see "K31: Borns that share a part of their flavours" below.
 
 ## K32 to K38: sectors, pairs and channels against the ungrouped output (2026-12-24)
 
@@ -1282,6 +1282,35 @@ With K39, the grouped fixed-order FxFx rate of `p p > e+ e- j [real=QCD]` is 1.0
 There is no rate for K33. `e+ e- > q qx b b~ [real=QCD]` was tried, but it is not infrared safe: a collinear q qx pair needs the Born `e+ e- > g g b b~`, which is not in the process. Its total grows from step to step, from 0.07 to 0.14 pb, grouped and ungrouped. Use full labels (`e+ e- > j j j j`), or compare the FKS sectors (10 in both).
 
 **A related LO problem on main, v0.4.0, v0.9.9 and v1.0.0.** `get_coupling_for_flavor` reads the first coupling of a vertex only. Two flavours whose couplings differ in a later colour or Lorentz structure count as identical. The SM has no such vertex. With a toy SM whose right-handed Z couplings of u and d are equal, `p p > e+ e- / a` gives 902.3 ± 3.1 pb grouped and 800.3 ± 2.7 ungrouped. Effective theories with four-fermion operators may have it. A session of its own works on it; the NLO configurations use the same function.
+
+## K31: Borns that share a part of their flavours (2026-12-30, fixed)
+
+`p p > bb j` (`bb = b b~`, a b quark in the proton) has two Borns with the row `b b~ > b b~`. The later Born now leaves the common rows to the earlier one.
+
+**How.** The common rows go into `Process.excluded_flavors` of the later Born, of its reals and of its counterterms. `allowed_flavors` leaves them out, and all tables are made from it: the Born, virtual and PDF rows, the classes and the maps of the FKS configurations. A real row is kept only if its Born is a row of the Born matrix element, so the sectors, the symmetry factors and the pairs of the S-functions follow. Diagrams that only an excluded flavour needs are dropped. Two Borns with the same merged legs get other directory names (`_f2`, as at LO), so this no longer stops either.
+
+**Still refused.** Two process lines with a common Born whose reals have other S-functions: `u u~ > z g`, then `p p > z j`. With the first line alone in charge of that Born, some reals would count too often. The ungrouped output of this example stops too ("Cannot create the subprocess directory 'P0_uux_zg'"). One process line with multiparticle labels works. Before this change, a second line whose Borns were all known was accepted in that case.
+
+**Structure.** The physical FKS configurations and the pairs of the S-functions are those of the ungrouped output for all accepted requests: the 34 of the 4a kit (3 of them stopped before) and 18 new ones. `p p > bb j` has 366 of them in 11 directories (19 ungrouped), with the serial and the low-memory generation. The new ones have the overlap in the initial state, in the final state, in all rows, in two or three process lines and with leptons, and also a massive b. The identical-particle factors, the underlying Borns and the Born and virtual rows were compared for 15 requests: equal.
+
+A line whose Borns are all in a line before it (`p p > z p`, then `u u~ > z g`) adds nothing; the ungrouped output stops there.
+
+**Rates**, fixed scales 91.188 GeV, NN23NLO, mean of three seeds in pb. Criterion fixed before the runs: 3 σ and 1 %.
+
+| Process | Mode | grouped | ungrouped | difference |
+|---|---|---|---|---|
+| `e+ e- > qall aa [QCD]`, 500 GeV | fixed order | 2.6474(14) | 2.6486(13) | −0.05 %, 0.7 σ |
+| | MC@NLO | 2.6488(21) | 2.6482(18) | +0.02 %, 0.2 σ |
+| Drell–Yan in two lines with common quarks, 13 TeV | fixed order | 4286.2(4.5) | 4272.2(3.9) | +0.33 %, 2.4 σ |
+| | fixed order, two other seeds, more points | 4271.5(1.8) | 4274.1(1.4) | −0.06 %, 1.1 σ |
+| | MC@NLO | 4278.5(4.9) | 4270.3(5.0) | +0.19 %, 1.2 σ |
+| `p p > bb j`, 13 TeV, ptj 30 | LO | 4.1017(29) × 10⁶ | 4.1013(30) × 10⁶ | +0.01 %, 0.1 σ |
+
+These are the numbers with `mg7`. χ² = 8.6 for 6 comparisons, p = 0.19. With `fortran` the same seeds give the same rates, but for the last digit of one, and for `p p > bb j` 4.0979(30) and 4.1013(30) × 10⁶ (0.8 σ). `p p > bb j` is compared at LO only: at NLO it is not infrared safe (g → b b̄ needs the Born `g u > u g`).
+
+**Outputs without common flavours are unchanged.** Six outputs (W+j with both exporters, tt̄, Drell–Yan in two lines, e⁺e⁻ → jj and W/Z) have the same files before and after with `PYTHONHASHSEED=0`. Only the cards, logs, archives and links with a date, a version or a path differ. Without a fixed seed, some `helas_*.f` have their declarations in another order from run to run, before the change too.
+
+**The soft and collinear test of an mg7 output can fail without a wrong matrix element.** `P0_Qxg_bxg` of `p p > bb j` failed at seed 11 (43 of 100 collinear points of configuration 3), and passes at five other seeds and with `fortran`. The library of `b~ g > b~ g g` chooses its helicities on its first 16 events. In this test these are steps towards the soft limit of two points only. There, the helicities that vanish in the limit are 7e-11 and 5e-10 of the sum or less, and the filter dropped some that are up to 19 % of it elsewhere. The library of the ungrouped output does the same with these 16 events, so it is not due to the grouping. The launch then stops ("Some tests failed"). A run begins with 16 random points; no such loss was seen in the jobs that were checked. Another `iseed` does not help by itself: the test takes the seed of `SubProcesses/randinit`, written by the run before.
 
 ## Merges of 2026-12-24
 
