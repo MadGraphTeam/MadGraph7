@@ -4690,6 +4690,18 @@ class Process(PhysicsObject):
     # MultiProcess.set_flavor_parts
     flavor_part = 1
 
+    # Assignments of flavors to the external legs that the matrix element of
+    # this process leaves to another one (HelasMatrixElement.
+    # set_excluded_flavors)
+    excluded_flavors = frozenset()
+
+    def reset_flavor_share(self):
+        """For a copy of a process with other legs: it shares its flavors with
+        no other process"""
+
+        self.flavor_part = 1
+        self.excluded_flavors = frozenset()
+
     def get_flavor_suffix(self):
         """What tells the directory of this process (with its decays) from the
         one of a process with the same particles and other flavors"""

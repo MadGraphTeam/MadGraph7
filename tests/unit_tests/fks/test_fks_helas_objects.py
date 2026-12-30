@@ -35,6 +35,7 @@ import madgraph.core.helas_objects as helas_objects
 import madgraph.core.color_algebra as color
 import madgraph.core.color_amp as color_amp
 import madgraph.core.diagram_generation as diagram_generation
+import collections
 import copy
 import array
 import pickle
@@ -1349,22 +1350,200 @@ class testFKSHelasObjects(unittest.TestCase):
             with self.subTest(processes=processes):
                 self.assertEqual(len(rows[False]), number)
                 self.assertEqual(rows[True], rows[False])
-        # each of two Borns has some flavours of the other and new ones
-        for processes in (['j j > bb j [real=QCD]'], ['e+ e- > qall aa [real=QCD]'],
-                          ['e+ e- > b b~ [real=QCD]', 'e+ e- > j j [real=QCD]']):
+
+    def physical_content(self, commands, grouped, low_memory=False):
+        """(FKS sectors, S-function pairs, Born rows, virtual rows, directories)
+        of an NLO process, whatever the classes of rows and the directories.
+
+        A sector is a physical real process, its FKS i and j flavours and the
+        identical-particle factors of the real and of the Born."""
+        interface = MGCmd.MasterCmd()
+        interface.options['nlo_flavor_grouping'] = True
+        interface.no_notification()
+        for line in ['set apply_flavor_grouping %s --no_save' % grouped,
+                     'set nb_core 2 --no_save',
+                     'set low_mem_multicore_nlo_generation %s --no_save' % low_memory
+                     ] + commands:
+            interface.exec_cmd(line, errorhandling=False)
+        multi = fks_helas.FKSHelasMultiProcess(interface._fks_multi_proc)
+        elements = multi.get_matrix_elements()
+        if low_memory:
+            elements = [fks_helas.load_tmpfile(path) for path in elements]
+            multi.remove_tmpdir()
+
+        sectors, borns, virtuals = [collections.Counter() for _ in range(3)]
+        pairs = collections.defaultdict(set)
+        directories = []
+        for element in elements:
+            ninitial = element.get_nexternal_ninitial()[1]
+
+            def key(pdgs):
+                return tuple(pdgs[:ninitial]), tuple(sorted(pdgs[ninitial:]))
+
+            def physical_rows(matrix_element):
+                if grouped:
+                    return matrix_element.get_external_flavors(return_pdgs=True)[1]
+                return [[leg['id'] for leg in process.get_legs_with_decays()]
+                        for process in matrix_element['processes']]
+
+            directories.append(element.born_me['processes'][0].shell_string())
+            borns.update(key(row) for row in physical_rows(element.born_me))
+            if element.virt_matrix_element:
+                self.assertEqual(
+                    element.virt_matrix_element['processes'][0].shell_string(),
+                    directories[-1])
+                virtuals.update(key(row) for row in
+                                physical_rows(element.virt_matrix_element))
+            for info in element.get_fks_info_list():
+                i, j = info['fks_info']['i'], info['fks_info']['j']
+                real = element.real_processes[info['n_me'] - 1]
+                processes = fks_common.physical_fks_processes(
+                    real.matrix_element, info)
+                if grouped:
+                    factors = (processes[0].identical_particle_factor(),
+                               fks_common.physical_fks_processes(
+                                   element.born_me, info, 'born')[0]
+                               .identical_particle_factor())
+                else:
+                    factors = (real.matrix_element['identical_particle_factor'],
+                               element.born_me['identical_particle_factor'])
+                for process in processes:
+                    row = [leg['id'] for leg in process.get_legs_with_decays()]
+                    sectors[key(row), row[i - 1], row[j - 1],
+                            j if j <= ninitial else 0, factors] += 1
+
+                    def label(leg):
+                        return row[leg - 1], leg if leg <= ninitial else 0
+                    partners = fks_common.physical_fks_j_from_i(
+                        real, {'flavor_class': {'real_pdgs': row}})
+                    pairs[key(row)].add(tuple(sorted(
+                        tuple(sorted((label(leg), label(partner))))
+                        for leg, legs in partners.items() for partner in legs)))
+        return sectors, dict(pairs), borns, virtuals, directories
+
+    overlap_labels = ['import model loop_sm-no_b_mass',
+                      'define q = u c d s b',
+                      'define qall = q u~ c~ d~ s~ b~',
+                      'define j = g qall',
+                      'define bb = b b~',
+                      'define aa = q b~',
+                      'define a1 = u d u~ d~', 'define b1 = d s d~ s~',
+                      'define p1 = d b', 'define p2 = d~ b~',
+                      'define q1 = u d', 'define q2 = u~ d~',
+                      'define q3 = c s', 'define q4 = c~ s~']
+
+    def test_grouped_borns_with_common_flavours(self):
+        """Two Borns with some physical flavours in common share them out (K31).
+
+        In e+ e- > qall aa the antiquark can come from both labels, and the
+        two Borns have b b~ in common: this was refused. The second one leaves
+        b b~ to the first, and everything follows from its rows: sectors,
+        S-function pairs, symmetry factors, Borns and virtuals are those of
+        the ungrouped process. The common rows can be in the initial state, or
+        come from two process lines, and lines can have other flavours of the
+        same groups, which was refused too: the directories had one name.
+        """
+        for processes, nsectors, nborns, ndirectories in [
+                (['e+ e- > qall aa [real=QCD]'], 10, 5, 2),
+                # common rows in the initial and final states
+                (['p1 p2 > bb j [real=QCD]'], 24, 4, 2),
+                # two lines, with both orders of the beams
+                (['a1 a1 > z [real=QCD]', 'b1 b1 > z [real=QCD]'], 24, 6, 4),
+                # no common rows but one name, also with other orders
+                (['e+ e- > q1 q2 QED=2 [real=QCD]',
+                  'e+ e- > q3 q4 QED=2 QCD=2 [real=QCD]'], 8, 4, 2),
+                # the last Born has rows of the two others
+                (['e+ e- > q1 q2 [real=QCD]', 'e+ e- > q3 q4 [real=QCD]',
+                  'e+ e- > j j [real=QCD]'], 10, 5, 3)]:
+            commands = self.overlap_labels + [
+                'add process ' + process for process in processes]
             with self.subTest(processes=processes):
+                ungrouped = self.physical_content(commands, False)
+                grouped = self.physical_content(commands, True)
+                self.assertEqual(sum(ungrouped[0].values()), nsectors)
+                self.assertEqual(sum(ungrouped[2].values()), nborns)
+                self.assertEqual(grouped[:3], ungrouped[:3])
+                self.assertEqual(max(grouped[2].values()), 1)
+                self.assertEqual(len(grouped[4]), ndirectories)
+                self.assertEqual(len(set(grouped[4])), ndirectories)
+
+    def test_grouped_common_flavours_virtual_and_low_memory(self):
+        """The virtual of a Born that shares its flavours has its rows and its
+        directory name, for one and for two process lines, and the
+        low-memory generation gives the same (K31)."""
+        for processes in (['e+ e- > qall aa [QCD]'],
+                          ['e+ e- > q1 q2 [QCD]', 'e+ e- > bb j [QCD]',
+                           'e+ e- > j j [QCD]']):
+            commands = self.overlap_labels + [
+                'add process ' + process for process in processes]
+            with self.subTest(processes=processes):
+                serial = self.physical_content(commands, True)
+                self.assertEqual(sum(serial[3].values()), 5)
+                self.assertEqual(serial[3], serial[2])
+                self.assertEqual(self.physical_content(commands, True, True),
+                                 serial)
+
+    def test_grouped_excluded_flavours_drop_their_diagrams(self):
+        """A row left to another Born leaves no diagram behind: it would be an
+        integration channel that is always zero (K31)."""
+        interface = MGCmd.MasterCmd()
+        interface.options['nlo_flavor_grouping'] = True
+        interface.no_notification()
+        for line in ['set apply_flavor_grouping True --no_save',
+                     'set low_mem_multicore_nlo_generation False --no_save'
+                     ] + self.overlap_labels + [
+                     'generate u u~ > q1 q2 [real=QCD]']:
+            interface.exec_cmd(line, errorhandling=False)
+        born, = interface._fks_multi_proc['born_processes']
+        # d d~ has the s channel only, u u~ the t channel too
+        self.assertEqual(sorted(row[1][1][0] for row in born.flavor_rows), [1, 2])
+        self.assertEqual(len(born.born_amp['diagrams']), 2)
+        born.exclude_flavor_rows(set(row for row in born.flavor_rows
+                                     if row[1][1][0] == 2))
+        self.assertEqual([row[1][1][0] for row in born.flavor_rows], [1])
+        element, = fks_helas.FKSHelasMultiProcess(
+            interface._fks_multi_proc).get_matrix_elements()
+        self.assertEqual(
+            element.born_me.get_external_flavors(return_pdgs=True)[1],
+            [[2, -2, 1, -1]])
+        self.assertEqual(len(element.born_me.get('diagrams')), 1)
+        self.assertEqual(set(tuple(row['born_pdgs']) for info in
+                             element.get_fks_info_list()
+                             for row in info['flavor_class']['class_rows']),
+                         {(2, -2, 1, -1)})
+        # the reals keep all their rows, whatever those of the Born
+        for real in born.real_amps:
+            self.assertFalse(real.process.excluded_flavors)
+
+    def test_grouped_common_flavours_with_other_reals(self):
+        """Common flavours in two lines with other S-functions are refused (K31).
+
+        The Born u u~ > z g of the first line has all of u u~ > z u u~, of
+        which g u > z u, in the second line only, would have a part again. The
+        ungrouped mode has two directories of one name there, and stops. The
+        order in which nothing of the second line is new is fine.
+        """
+        lines = ['add process u u~ > z g [real=QCD]',
+                 'add process pp pp > z pp [real=QCD]']
+        labels = ['import model loop_sm-no_b_mass', 'define pp = g u u~']
+        for low_memory in (False, True):
+            with self.subTest(low_memory=low_memory):
+                interface = MGCmd.MasterCmd()
+                interface.options['nlo_flavor_grouping'] = True
+                interface.no_notification()
+                for line in ['set apply_flavor_grouping True --no_save',
+                             'set low_mem_multicore_nlo_generation %s --no_save'
+                             % low_memory] + labels + lines[:1]:
+                    interface.exec_cmd(line, errorhandling=False)
                 self.assertRaisesRegex(
-                    InvalidCmd, 'physical flavours of .* are those of a process before it',
-                    self.fks_configurations,
-                    labels + ['add process ' + process for process in processes], True)
-        # other flavours of the same groups: one directory name for both
-        self.assertRaisesRegex(
-            InvalidCmd, 'in the same merged groups',
-            self.fks_configurations,
-            labels + ['define q1 = u d', 'define q2 = u~ d~',
-                      'define q3 = c s', 'define q4 = c~ s~',
-                      'add process e+ e- > q1 q2 [real=QCD]',
-                      'add process e+ e- > q3 q4 [real=QCD]'], True)
+                    InvalidCmd, 'with other real emissions',
+                    interface.exec_cmd, lines[1], errorhandling=False)
+                # the first line is still there, as it was
+                born, = interface._fks_multi_proc['born_processes']
+                self.assertEqual(len(born.flavor_rows), 1)
+                self.assertFalse(born.born_amp['process'].excluded_flavors)
+        alone = self.physical_content(labels + lines[1:], True)
+        self.assertEqual(self.physical_content(labels + lines[::-1], True), alone)
 
     def test_grouped_links_number_the_diagrams_of_the_rows(self):
         """The Born and real configurations are linked with the numbers of the
