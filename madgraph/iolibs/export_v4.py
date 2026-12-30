@@ -238,8 +238,6 @@ class VirtualExporter(object):
         helas_call_writers.HelasCallWriter.customize_argument_for_all_other_helas_object = \
                 self.helas_call_writer_custom
         
-        self.has_second_exporter = None
-        
 
     # helper function for customise helas writer
     @staticmethod
@@ -260,17 +258,10 @@ class VirtualExporter(object):
     #    generate_subprocess_directory(self, matrix_element, helicity_model, me_number) [for ungrouped]
         return 0 # return an integer stating the number of call to helicity routine
 
-    def generate_subprocess_directory_end(self, **opt):
-        """ This is called only if the class is used as a second exporter. (like simd plugin)
-            in that case opt contains all the local variable defined in the upstream class.
-            so if multiple option exists this can lead to variable existing in some setup and not other
-        """
-        return 
-
     def convert_model(self, model, wanted_lorentz=[], wanted_couplings=[], **opts):
         return
     
-    def finalize(self,matrix_element, cmdhistory, MG5options, outputflag, second_exporter=None):
+    def finalize(self,matrix_element, cmdhistory, MG5options, outputflag):
         return
     
     
@@ -1054,7 +1045,7 @@ class ProcessExporterFortran(VirtualExporter,
     #===========================================================================
     # process exporter fortran switch between group and not grouped
     #===========================================================================
-    def export_processes(self, matrix_elements, fortran_model, second_exporter=None, second_helas=None):
+    def export_processes(self, matrix_elements, fortran_model):
         """Make the switch between grouped and not grouped output"""
 
         calls = 0
@@ -1102,9 +1093,7 @@ class ProcessExporterFortran(VirtualExporter,
                 writer, scope = self.export_processes_in_gauge(me_group, fortran_model)
                 with scope:
                     calls = calls + self.generate_subprocess_directory(\
-                                          me_group, writer, group_number,
-                                          second_exporter=second_exporter, second_helas=second_helas
-                                          )
+                                          me_group, writer, group_number)
             if self._crossgroup_dirs:
                 self.write_crossgroup_parallel_makefile(
                     pjoin(self.dir_path, 'SubProcesses'))
@@ -1126,8 +1115,7 @@ class ProcessExporterFortran(VirtualExporter,
                 writer, scope = self.export_processes_in_gauge(me, fortran_model)
                 with scope:
                     calls = calls + self.generate_subprocess_directory(\
-                                                   me, writer, me_number,
-                                                   second_exporter=second_exporter, second_helas=second_helas)    
+                                                   me, writer, me_number)
 
         return calls    
         
@@ -1418,24 +1406,12 @@ C
     #===========================================================================
     # Create jpeg diagrams, html pages,proc_card_mg5.dat and madevent.tar.gz
     #===========================================================================
-    def finalize(self, matrix_elements, history='', mg5options={}, flaglist=[], second_exporter=None):
+    def finalize(self, matrix_elements, history='', mg5options={}, flaglist=[]):
         """Function to finalize v4 directory, for inheritance.""" 
 
         filename = pjoin(self.dir_path,'Source','makefile')
-        if not second_exporter:
-            self.write_source_makefile(writers.FileWriter(filename), self.model)
-        else:
-           replace_dict = self.write_source_makefile(None, model=self.model)
-           second_exporter.write_source_makefile(writers.FileWriter(filename), model=self.model, default=replace_dict)  
-
-        if second_exporter:
-            self.has_second_exporter = second_exporter
-
-        if self.has_second_exporter and hasattr(self.has_second_exporter, 'run_card_class'):
-            with misc.TMP_variable(self, 'run_card_class', self.has_second_exporter.run_card_class):
-                self.create_run_card(matrix_elements, history)
-        else:
-            self.create_run_card(matrix_elements, history)
+        self.write_source_makefile(writers.FileWriter(filename), self.model)
+        self.create_run_card(matrix_elements, history)
         self.create_MA5_cards(matrix_elements, history)
     
     def create_MA5_cards(self,matrix_elements,history):
@@ -7923,7 +7899,7 @@ class ProcessExporterFortranSA(ProcessExporterFortran):
     #===========================================================================
     # Create proc_card_mg5.dat for Standalone directory
     #===========================================================================
-    def finalize(self, matrix_elements, history, mg5options, flaglist, second_exporter=None):
+    def finalize(self, matrix_elements, history, mg5options, flaglist):
         """Finalize Standalone MG4 directory by 
            generation proc_card_mg5.dat
            generate a global makefile
@@ -10738,7 +10714,7 @@ class ProcessExporterFortranMatchBox(ProcessExporterFortranSA):
     def make(self,*args,**opts):
         pass
 
-    def finalize(self, matrix_elements, history, mg5options, flaglist, second_exporter=None):
+    def finalize(self, matrix_elements, history, mg5options, flaglist):
 
         try:
             misc.compile(cwd=pjoin(self.dir_path,'Source','MODEL'))
@@ -11042,7 +11018,7 @@ class ProcessExporterFortranMW(ProcessExporterFortran):
     #===========================================================================
     # Create proc_card_mg5.dat for MadWeight directory
     #===========================================================================
-    def finalize(self, matrix_elements, history, mg5options, flaglist, second_exporter=None):
+    def finalize(self, matrix_elements, history, mg5options, flaglist):
         """Finalize Standalone MG4 directory by generation proc_card_mg5.dat"""
             
         compiler =  {'fortran': mg5options['fortran_compiler'],
@@ -12277,12 +12253,9 @@ class ProcessExporterFortranME(ProcessExporterFortran):
             ln('../' + file , cwd=Ppath)    
 
 
-    def finalize(self, matrix_elements, history, mg5options, flaglist, second_exporter=None):
+    def finalize(self, matrix_elements, history, mg5options, flaglist):
         """Finalize ME v4 directory by creating jpeg diagrams, html
         pages,proc_card_mg5.dat and madevent.tar.gz."""
-
-        if second_exporter:
-            self.has_second_exporter = second_exporter
 
         if 'nojpeg' in flaglist:
             makejpg = False
@@ -12414,9 +12387,6 @@ class ProcessExporterFortranME(ProcessExporterFortran):
         misc.call([pjoin(self.dir_path, 'bin', 'internal', 'gen_cardhtml-pl')],
                         stdout = devnull, cwd=self.dir_path)
 
-
-        if second_exporter:
-            second_exporter.finalize(matrix_elements, history, mg5options, flaglist)
 
 
 
@@ -15289,9 +15259,7 @@ class ProcessExporterFortranMEGroup(ProcessExporterFortranME):
     #===========================================================================
     def generate_subprocess_directory(self, subproc_group,
                                          fortran_model,
-                                         group_number,
-                                         second_exporter=None,
-                                         second_helas=None):
+                                         group_number):
         """Generate the Pn directory for a subprocess group in MadEvent,
         including the necessary matrix_N.f files, configs.inc and various
         other helper files."""
@@ -15563,27 +15531,6 @@ class ProcessExporterFortranMEGroup(ProcessExporterFortranME):
                                 subproc_number=group_number,
                                 **_xgrow_kw(ime))
 
-            if second_exporter:
-                process_exporter_cpp = second_exporter.oneprocessclass(matrix_element,second_helas, prefix=ime)
-                dirpath = '.'
-                with misc.chdir(dirpath):
-                    logger.info('Creating files in directory %s' % dirpath)
-                    process_exporter_cpp.path = dirpath
-                    # Create the process .h and .cc files
-                    process_exporter_cpp.generate_process_files_madevent(proc_id=str(ime+1),
-                                        config_map=subproc_group.get('diagram_maps')[ime], 
-                                        subproc_number=group_number)
-                    for file in second_exporter.to_link_in_P:
-                        ln('../%s' % file)    
-                # second_exporter.write_matrix_element_madevent(ime,
-                #                 matrix_element,
-                #                 second_helas,
-                #                 proc_id=str(ime+1),
-                #                 config_map=subproc_group.get('diagram_maps')[ime],
-                #                 subproc_number=group_number
-                # )
-
-
             filename = 'auto_dsig%d.f' % (ime+1)
             self.write_auto_dsig_file(writers.FortranWriter(filename),
                                  matrix_element,
@@ -15786,11 +15733,6 @@ class ProcessExporterFortranMEGroup(ProcessExporterFortranME):
         ln('nexternal.inc', '../../Source', log=False)
         ln('leshouche.inc', '../../Source', log=False)
         ln('maxamps.inc', '../../Source', log=False)
-
-        if second_exporter:
-            tmp = locals()
-            del tmp['self']
-            process_exporter_cpp.generate_subprocess_directory_end(**tmp) 
 
         # Return to SubProcesses dir)
         os.chdir(pathdir)
@@ -16393,23 +16335,14 @@ class ProcessExporterFortranMEGroup(ProcessExporterFortranME):
         return True
 
 
-    def finalize(self,*args, second_exporter=None, **opts):
+    def finalize(self,*args, **opts):
 
-        if second_exporter:
-            self.has_second_exporter = second_exporter
-        super(ProcessExporterFortranMEGroup, self).finalize(*args, second_exporter=None, **opts)
+        super(ProcessExporterFortranMEGroup, self).finalize(*args, **opts)
         #ensure that the grouping information is on the correct value
         self.proc_characteristic['grouped_matrix'] = True
 
         filename = pjoin(self.dir_path,'Source','makefile')
-        if not second_exporter:
-            self.write_source_makefile(writers.FileWriter(filename), model=self.model)
-        else:
-           replace_dict = self.write_source_makefile(None)
-           second_exporter.write_source_makefile(writers.FileWriter(filename), model=self.model, default=replace_dict)  
-
-        if second_exporter:
-            second_exporter.finalize(*args, **opts)
+        self.write_source_makefile(writers.FileWriter(filename), model=self.model)
 
         
 #===============================================================================

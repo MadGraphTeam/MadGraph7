@@ -68,6 +68,9 @@ namespace madmatrix
   // a CPPProcess-generated constant (see process_class.inc/set_color_flow_lines_cpp).
   constexpr int ncolor_flow = CPPProcess::ncolor_flow;
 
+  // the hand-written three-gluon vertices, a fragment of this namespace
+#include "GluonKernels.h"
+
   // The helicity and flavor tables of the process (ProcessData.h), which are the
   // same for every CPPProcess
   static constexpr const short ( &cHel )[ncomb][npar] = tHel;
@@ -637,6 +640,12 @@ namespace madmatrix
 #define MG_HR_PROBE_AMP( NAMP )
 #endif
 
+  // EvaluateDiagrams.inc of a process with many diagrams comes in pieces
+  // (OneProcessExporterMadMatrix.cut_diagram_calls): each is a function of its
+  // own, because one function that size does not compile in a reasonable time.
+#define MG_DIAGRAMS_OPEN [&]() __attribute__( ( noinline ) ) {
+#define MG_DIAGRAMS_CLOSE }();
+
   // Evaluate QCD partial amplitudes jamps for this given helicity from Feynman diagrams.
   // Also compute running sums over helicities adding jamp2, numerator, denominator
   // (NB: this function no longer handles matrix elements as the color sum has now been
@@ -763,6 +772,8 @@ namespace madmatrix
 
 #undef NUM_ATOMIC_ADD
 #undef MG_HR_PROBE_AMP
+#undef MG_DIAGRAMS_OPEN
+#undef MG_DIAGRAMS_CLOSE
 
   //--------------------------------------------------------------------------
 
@@ -780,6 +791,9 @@ namespace madmatrix
 #define MADMATRIX_HEL_RECYCLING 1
 #include "HelRecycling.inc" // nHrRows, cHrRow[ncomb], hrNwf (and the declarations of the chunks, if any: see HelRecyclingChunks.h)
 #include "HelRecyclingTables.h" // the tabulated P1N groups (a fragment of this namespace)
+#ifndef MADMATRIX_HR_NX
+#define MADMATRIX_HR_NX 0 // gluon currents that carry a tensor: only with --gluon_tensor
+#endif
 
   // The warn-once flags of hr_unbaked_row and hr_declined, one per subprocess
   // library. They must have internal linkage: a static local of an inline
@@ -832,7 +846,7 @@ namespace madmatrix
 #ifndef MADMATRIX_HR_MAX_TABLE_MB
 #define MADMATRIX_HR_MAX_TABLE_MB 10
 #endif
-  constexpr size_t hrWfBytes = (size_t)hrNwf * ( np4 * sizeof( fptype_momenta_sv ) + nw6 * sizeof( cxtype_amp_sv ) );
+  constexpr size_t hrWfBytes = (size_t)hrNwf * ( np4 * sizeof( fptype_momenta_sv ) + nw6 * sizeof( cxtype_amp_sv ) ) + (size_t)MADMATRIX_HR_NX * 6 * sizeof( cxtype_amp_sv );
 #ifdef MADMATRIX_HR_ROWS
   constexpr size_t hrPageTableBytes = hrWfBytes + (size_t)nHrRows * hrNamp * sizeof( cxtype_amp_sv );
 #else
@@ -902,7 +916,7 @@ namespace madmatrix
                        cxtype_amp_sv* jampAll_sv,        // output: jamps of every row (fold, expanded)
                        fptype_amp_sv* numAll_sv,         // output: |amp|^2 by diagram of every row (fold, expanded)
                        fptype_momenta_sv* pvec_sv,       // scratch: momenta of the wavefunction slots, [hrNwf][np4]
-                       cxtype_amp_sv* w_sv,              // scratch: the wavefunction slots, [hrNwf][nw6]
+                       cxtype_amp_sv* w_sv,              // scratch: the wavefunction slots, [hrNwf][nw6], then the gluon tensors, [MADMATRIX_HR_NX][6]
                        bool storeChannelWeights,
                        const int ievt00 )                // input: first event number in current C++ event page
   {
@@ -930,6 +944,7 @@ namespace madmatrix
     ALOHAOBJ* aloha_obj = aloha_objs.data();
     for( int iwf = 0; iwf < hrNwf; iwf++ )
       aloha_obj[iwf] = ALOHAOBJ{ pvec_sv + (size_t)iwf * np4, w_sv + (size_t)iwf * nw6 };
+    [[maybe_unused]] cxtype_amp_sv( *x_sv )[6] = reinterpret_cast<cxtype_amp_sv( * )[6]>( w_sv + (size_t)hrNwf * nw6 ); // (see GluonKernels.h)
     cxtype_amp_sv amp_sv[1]; // every amplitude goes through this one scratch, then into the tables
     [[maybe_unused]] fptype_amp* amp_fp = reinterpret_cast<fptype_amp*>( amp_sv );
     // the vertex with one leg left off, shared by every row that differs only in
@@ -1115,7 +1130,7 @@ namespace madmatrix
     constexpr size_t zeroedBytes = 0; // the fold and expanded modes clear their tables every page
 #endif
     constexpr size_t pvecBytes = hr_round( (size_t)hrNwf * np4 * sizeof( fptype_momenta_sv ) );
-    constexpr size_t wBytes = hr_round( (size_t)hrNwf * nw6 * sizeof( cxtype_amp_sv ) );
+    constexpr size_t wBytes = hr_round( ( (size_t)hrNwf * nw6 + (size_t)MADMATRIX_HR_NX * 6 ) * sizeof( cxtype_amp_sv ) );
 #if defined MADMATRIX_CPP_HAS_BLAS and !defined MADMATRIX_HR_NO_BLAS
     constexpr size_t blasBytes = ColorMatrixData::shouldUseBlas ? hr_round( (size_t)ncomb * nParity * ncolor * sizeof( cxtype_sv ) ) : 0;
 #else

@@ -1106,16 +1106,9 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
         self._curr_exporter.pass_information_from_cmd(self)
 
         # Automatically run finalize
-        # The NLO-real exporter has already converted its deliberately
-        # tree-only dependency set. The generic dual-export finalizer would
-        # feed it the full FKS/MadLoop dependency set a second time, including
-        # UV and loop ALOHA content, and overwrite that isolated model pass.
-        nlo_real_exporter = self._me_curr_exporter
-        self._me_curr_exporter = None
-        try:
-            self.finalize(nojpeg)
-        finally:
-            self._me_curr_exporter = nlo_real_exporter
+        # (The NLO-real exporter has already converted its deliberately
+        # tree-only dependency set: finalize only concerns the main exporter.)
+        self.finalize(nojpeg)
             
         # Generate the virtuals if from OLP
         if self.options['OLP']!='MadLoop':

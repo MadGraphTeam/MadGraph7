@@ -344,6 +344,12 @@ class Dialect:
         that one opening (HelicityRecycler.join_calls).'''
         return None
 
+    def gluon_tag(self, line):
+        '''What the exporter says of a three-gluon vertex that is written with
+        hand-written routines (CppDialect), None for a call written as it is
+        read.'''
+        return None
+
     def amplitude_flavour_mask(self, line):
         '''The grouped flavours an amplitude call contributes to, None for all
         of them (the only case of a language without flavour masks).'''
@@ -944,10 +950,11 @@ class CppDialect(Dialect):
         text = repr(float(value))
         return text if ('.' in text or 'e' in text or 'n' in text) else text + '.'
 
-    def _p1n_table(self, group, peel, indent, w_access, comps, fermion):
+    def _p1n_table(self, group, peel, indent, w_access, comps, fermion,
+                   x_slots=None):
         """The members of a P1N group and their folds as tables, and the call
         that runs them (after the P1N call itself); None when a member cannot be
-        tabulated."""
+        tabulated. x_slots: the tensors of the peeled gluons (_gluon_group)."""
         members, folds, coefs, ntmp, table = [], [], [], 0, set()
         for amp in group:
             match = self._SLOT_INDEX.fullmatch(amp.args[peel])
@@ -973,18 +980,28 @@ class CppDialect(Dialect):
         cvalues = []
         for value in coefs:
             cvalues += [self._double(value.real), self._double(value.imag)]
+        second = 'ampAll_sv' if self.HR_STORE in table else 'jampTmpAll_sv'
+        if x_slots is not None:
+            call = [
+                '%s  static constexpr unsigned int hrX[] = { %s };'
+                % (indent, ', '.join('%du' % slot for slot in x_slots)),
+                '%s  hr_p1n_fold_x<%s>( %s, %s, aloha_obj, x_sv, hrM, hrX, %d, hrF,'
+                ' hrC, %d, jampAll_sv, %s, numAll_sv, iParity, storeChannelWeights );'
+                % (indent, w_access, self.P1N_SCRATCH, self.GLUON_X1N,
+                   len(members), ntmp or 1, second)]
+        else:
+            call = [
+                '%s  hr_p1n_fold<%s, %d, %s%s>( %s, aloha_obj, hrM, %d, hrF, hrC, %d,'
+                ' jampAll_sv, %s, numAll_sv, iParity, storeChannelWeights );'
+                % (indent, w_access, len(comps), 'true' if fermion else 'false',
+                   ', %d' % comps[0] if comps[0] else '',
+                   self.P1N_SCRATCH, len(members), ntmp or 1, second)]
         return ['%s  static constexpr HrMember hrM[] = { %s };'
                 % (indent, ', '.join(members)),
                 '%s  static constexpr unsigned int hrF[] = { %s };'
                 % (indent, ', '.join('0x%xu' % f for f in folds) or '0u'),
                 '%s  static constexpr double hrC[] = { %s };'
-                % (indent, ', '.join(cvalues) or '0.'),
-                '%s  hr_p1n_fold<%s, %d, %s%s>( %s, aloha_obj, hrM, %d, hrF, hrC, %d,'
-                ' jampAll_sv, %s, numAll_sv, iParity, storeChannelWeights );'
-                % (indent, w_access, len(comps), 'true' if fermion else 'false',
-                   ', %d' % comps[0] if comps[0] else '',
-                   self.P1N_SCRATCH, len(members), ntmp or 1,
-                   'ampAll_sv' if self.HR_STORE in table else 'jampTmpAll_sv')]
+                % (indent, ', '.join(cvalues) or '0.')] + call
 
     def render_amplitudes(self, line, new_amps, gauge, amp_splt):
         '''One amplitude, once per helicity row that keeps it: the call into the
@@ -997,7 +1014,10 @@ class CppDialect(Dialect):
         MadMatrixUFOHelasCallWriter.super_get_matrix_element_calls).'''
         plan = plan_amp_split(new_amps, self.is_wavefunction) if amp_splt else None
         out = []
-        if plan is None:
+        gluon = self.gluon_tag(line)
+        if new_amps and gluon is not None:
+            out = self._gluon_amplitudes(line, new_amps, plan, gluon)
+        elif plan is None:
             for amp in new_amps:
                 out.extend(self._whole_amplitude(line, amp))
         else:
@@ -1017,6 +1037,136 @@ class CppDialect(Dialect):
             out = ['%s%s' % (indent, guard)] + \
                   ['  ' + text for text in out] + ['%s}' % indent]
         return '\n'.join(out) + '\n'
+
+    # -- the hand-written three-gluon vertices ----------------------------------
+    # The exporter tags the call of a QCD three-gluon vertex //HRGLUON <coup4>
+    # (gluon_vertices.GluonCalls). It is read as the ALOHA call it is, and its
+    # copies are written with the routines of GluonKernels.h instead: what
+    # depends on the momenta only is computed once for all of them, and with a
+    # coupling in the tag, instead of '-', they also make the four-gluon vertex,
+    # from the antisymmetric tensors of the gluon currents they read.
+    _GLUON_TAG = re.compile(r'\s*//\s*HRGLUON\s+(-|\S.*?)(?=\s*(?://|$))')
+    GLUON_KIN = '_gk'           # the GluonKin of a block
+    GLUON_X1N = '_x1n'          # the tensor part of the P1N_SCRATCH
+
+    def gluon_tag(self, line):
+        match = self._GLUON_TAG.search(line)
+        return match.group(1) if match else None
+
+    @staticmethod
+    def gluon_makes_contact(tag):
+        return tag != '-'
+
+    @staticmethod
+    def block_indent(guard):
+        '''The indentation of a block of gluon copies, in a guard or not.'''
+        return '      ' if guard is None else '        '
+
+    @staticmethod
+    def _gluon_leg(obj, i):
+        '''(wavefunction, 'true' when it has a tensor, the tensor) of leg i.'''
+        name = obj.args[i]
+        slot = next(dep.x_slot for dep in obj.linkdag if dep.name == name)
+        return (name, 'false', 'nullptr') if slot is None else \
+               (name, 'true', 'x_sv[%d]' % slot)
+
+    def _gluon_call(self, line):
+        '''The access classes of a tagged call.'''
+        return [access.strip() for access in
+                re.search(r'<([^>]*)>', line).group(1).split(',')]
+
+    def _gluon_kinematics(self, access, propagator, tag, one, two, coup3, contact):
+        '''The declaration and the call that fill the GluonKin of a block.'''
+        return ['  GluonKin %s;' % self.GLUON_KIN,
+                '  gluon_kin<%s, %s, %s>( %s, %s, %s, %s, %s );'
+                % (access, propagator, 'true' if contact else 'false', one, two,
+                   coup3, tag if contact else 'nullptr', self.GLUON_KIN)]
+
+    def render_gluon_current(self, line, wav):
+        '''One copy of a gluon current: (what the copies of the call share, the
+        copy). The coefficient of the vertex is a sign, and exchanging the two
+        gluons gives it to the current and to its tensor alike.'''
+        access = self._gluon_call(line)
+        one, two = self._gluon_leg(wav, 0), self._gluon_leg(wav, 1)
+        coup3, sign = wav.args[2:4]
+        if sign == '-1.0':
+            one, two = two, one
+        contact = 'true' in (one[1], two[1])
+        kinematics = self._gluon_kinematics(access[1], 'true', wav.gluon, one[0],
+                                            two[0], coup3, contact)
+        out = ('false', 'nullptr') if wav.x_slot is None else \
+              ('true', 'x_sv[%d]' % wav.x_slot)
+        return kinematics, (
+            '        gluon_current<%s, %s, %s, %s>( %s, %s, %s, %s, %s, %s, %s );'
+            % (access[0], one[1], two[1], out[0], self.GLUON_KIN,
+               one[0], one[2], two[0], two[2], wav.name, out[1]))
+
+    def _gluon_amplitudes(self, line, amps, plan, tag):
+        '''The copies of a three-gluon amplitude, whole or as P1N groups (see
+        render_amplitudes), in one block: they share the kinematics of the two
+        legs that are not peeled. A rotation of the legs keeps the sign of the
+        vertex, and an exchange absorbs a negative coefficient.'''
+        access = self._gluon_call(line)
+        peel, groups = plan if plan else (2, [amps])
+        first, second = (peel + 1) % 3, (peel + 2) % 3
+        coup3, sign = amps[0].args[3:5]
+        if sign == '-1.0':
+            first, second = second, first
+        legs = [self._gluon_leg(amps[0], i) for i in (first, second, peel)]
+        contact = 'true' in [leg[1] for leg in legs]
+        flags = ', '.join(leg[1] for leg in legs)
+        out = ['      {'] + ['      ' + text for text in self._gluon_kinematics(
+            access[2], 'false', tag, legs[0][0], legs[1][0], coup3, contact)]
+        for group in groups:
+            if plan and len(group) >= self.GLUON_P1N_MIN_SHARING:
+                out.extend(self._gluon_group(group, (first, second, peel), flags,
+                                             access[0]))
+                continue
+            for amp in group:
+                one, two, three = [self._gluon_leg(amp, i)
+                                   for i in (first, second, peel)]
+                out.append('        gluon_vertex<%s, %s, %s>( %s, %s, %s, %s, %s, '
+                           '%s, %s, %s );'
+                           % (access[0], access[1], flags, self.GLUON_KIN,
+                              one[0], one[2], two[0], two[2], three[0], three[2],
+                              amp.name))
+                out.extend('  ' + text for text in self._amp_fold(amp))
+        return out + ['      }']
+
+    GLUON_P1N_MIN_SHARING = P1N_MIN_SHARING
+
+    def _gluon_group(self, group, order, flags, w_access):
+        '''A P1N group of three gluons (see _p1n_group): when the peeled leg
+        carries a tensor, the six components that go with it are part of the
+        product each member is.'''
+        first, second, peel = order
+        one, two = [self._gluon_leg(group[0], i) for i in (first, second)]
+        slots = None
+        lines = ['        {']
+        if self._gluon_leg(group[0], peel)[1] == 'true':
+            slots = [next(dep.x_slot for dep in amp.linkdag
+                          if dep.name == amp.args[peel]) for amp in group]
+            lines.append('          cxtype_amp_sv %s[6];' % self.GLUON_X1N)
+        lines.append('          gluon_open<%s, %s>( %s, %s, %s, %s, %s, %s, %s );'
+                     % (w_access, flags, self.GLUON_KIN, one[0], one[2], two[0],
+                        two[2], self.P1N_SCRATCH,
+                        'nullptr' if slots is None else self.GLUON_X1N))
+        table = self._p1n_table(group, peel, '        ', w_access, (0, 1, 2, 3),
+                                False, slots) if self.TABLES else None
+        if table is not None:
+            return lines + table + ['        }']
+        lines.append('          const cxtype_amp_sv* _pt = %s::kernelAccessConst( %s.w );'
+                     % (w_access, self.P1N_SCRATCH))
+        for i, amp in enumerate(group):
+            dot = ' + '.join('_pt[%d] * _pw[%d]' % (j, j) for j in range(4))
+            if slots is not None:
+                dot += ''.join(' + %s[%d] * x_sv[%d][%d]'
+                               % (self.GLUON_X1N, j, slots[i], j) for j in range(6))
+            lines.append('          { const cxtype_amp_sv* _pw = %s::kernelAccessConst('
+                         ' %s.w );' % (w_access, amp.args[peel]))
+            lines.append('            amp_sv[0] = %s; }' % dot)
+            lines.extend('    ' + text for text in self._amp_fold(amp))
+        return lines + ['        }']
 
     def render_internal(self, line, wav):
         '''One copy of an internal wavefunction: the call, without the //HRWF
@@ -1214,6 +1364,14 @@ class MathsObject:
         # the grouped flavours this object runs for (HelicityRecycler.copy_masks):
         # an amplitude's own mask, -1 (every bit set) for all of them
         self.flv = -1
+
+    # A three-gluon vertex written with the routines of GluonKernels.h
+    # (CppDialect.gluon_tag): what its tag says, None for any other call; the
+    # slot of the antisymmetric tensor of a current that carries one; and the
+    # call that computes what the copies of one call share (join_calls).
+    gluon = None
+    x_slot = None
+    kinematics = None
 
     def set_name(self, *args):
         # what the name was made of, which is more than the name itself can
@@ -1548,6 +1706,7 @@ class HelicityRecycler():
         self.template_dict['amp2_lines'] = '\n'
         self.template_dict['ncomb'] = '0'
         self.template_dict['nwavefuncs'] = '0'
+        self.template_dict['ngluonx'] = '0'
         # C-parity de-duplication: fortran that copies a dropped C-partner's
         # |M|^2 back from its representative (TS(flip)=TS(rep)). Empty unless
         # gen_ximprove supplies C-symmetric pairs: it keeps the partner's
@@ -1776,8 +1935,13 @@ class HelicityRecycler():
             # can still cut between them
             self.nb_guarded_calls += 1
             guard = (self.nb_guarded_calls, opening) if opening else None
+            gluon = self.dialect.gluon_tag(line)
             for obj in new_objs:
-                obj.line = self.dialect.render_internal(line, obj)
+                # a gluon current is written once it is known who reads it
+                # (render_gluon_calls)
+                obj.line = self.dialect.render_internal(line, obj) \
+                           if gluon is None else line
+                obj.gluon = gluon
                 obj.guard = guard
                 obj.call = self.nb_guarded_calls
                 obj.linkdag = []
@@ -1791,7 +1955,9 @@ class HelicityRecycler():
             nb_diag = str(self.dialect.amplitude_diagram(line, args))
             if nb_diag not in self.bad_amps:
                 new_objs = Amplitude.generate_amps(line, self.dag, self.all_hel, self.bad_amps_perhel)
-                out_line = self.apply_amps(line, new_objs)
+                gluon = self.dialect.gluon_tag(line)
+                out_line = self.apply_amps(line, new_objs) \
+                           if gluon is None else line
                 mask = self.dialect.amplitude_flavour_mask(line)
                 if mask is not None:
                     self.flv_words = max(self.flv_words,
@@ -1799,9 +1965,12 @@ class HelicityRecycler():
                     for obj in new_objs:
                         obj.flv = mask
                 for i,obj in enumerate(new_objs):
+                    obj.gluon = gluon
                     if i == 0: 
                         obj.line = out_line
                         obj.nb_used = 1
+                        if gluon is not None:
+                            obj.copies = new_objs
                     else:
                         obj.line = ''
                         obj.nb_used = 1
@@ -1935,9 +2104,33 @@ class HelicityRecycler():
 
         
         
+        self.render_gluon_calls(self.template_dict['helas_calls'])
         self.copy_masks(self.template_dict['helas_calls'])
         self.template_dict['helas_calls'] = self.join_calls(
             self.template_dict['helas_calls'])
+
+    def render_gluon_calls(self, objs):
+        '''Write the copies of the three-gluon vertices (MathsObject.gluon). A
+        current made by one of them that another one reads carries its
+        antisymmetric tensor when they also make the four-gluon vertex, and
+        gets a slot of its own for it, in the order the currents are made.'''
+        gluons = [obj for obj in objs if obj.gluon is not None and obj.nb_used > 0]
+        read = set()
+        for obj in gluons:
+            if self.dialect.gluon_makes_contact(obj.gluon):
+                read.update(id(dep) for dep in obj.linkdag)
+        nx = 0
+        for obj in gluons:
+            if obj.nature == 'internal' and id(obj) in read:
+                obj.x_slot = nx
+                nx += 1
+        self.template_dict['ngluonx'] = nx
+        for obj in gluons:
+            if obj.nature == 'internal':
+                obj.kinematics, obj.line = self.dialect.render_gluon_current(
+                    obj.line, obj)
+            elif obj.line:
+                obj.line = self.apply_amps(obj.line, obj.copies)
 
     def copy_masks(self, objs):
         '''Guard every wavefunction copy with the grouped flavours that read it.
@@ -1977,21 +2170,34 @@ class HelicityRecycler():
         last: a call none of whose copies survived leaves no empty block.'''
         comment = self.dialect.comment
         out, guard, indent = [], None, ''
+        shared = None       # the call whose copies are being written in a block
         for obj in objs:
             if not (obj.nb_used > 0 and obj.line):
                 continue
+            wanted = obj.call if obj.kinematics else None
+            if shared is not None and (obj.guard != guard or wanted != shared):
+                out.append('%s}' % self.dialect.block_indent(guard))
+                shared = None
             if obj.guard != guard:
                 if guard is not None:
                     out.append('%s}' % indent)
                 guard = obj.guard
                 if guard is not None:
-                    indent = re.match(r'\s*', obj.line).group(0)
+                    indent = re.match(r'\s*', obj.line).group(0) \
+                             if wanted is None else self.dialect.block_indent(None)
                     out.append(indent + guard[1])
+            if wanted is not None and shared is None:
+                # what the copies of this call share is computed once for them
+                shared = wanted
+                out.extend(self.dialect.block_indent(guard) + part
+                           for part in ['{'] + obj.kinematics)
             text = '%s %s' % (obj.line.rstrip(), comment('count %d' % obj.nb_used))
             if guard is not None:
                 # an external under crossing is the call and its NSF blend
                 text = '\n'.join('  ' + part for part in text.split('\n'))
             out.append(text)
+        if shared is not None:
+            out.append('%s}' % self.dialect.block_indent(guard))
         if guard is not None:
             out.append('%s}' % indent)
         return '\n'.join(out)

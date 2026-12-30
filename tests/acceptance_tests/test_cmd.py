@@ -24,6 +24,7 @@ import shlex
 import shutil
 import sys
 import logging
+import platform
 import tempfile
 import glob
 
@@ -3635,6 +3636,46 @@ int main(int argc, char** argv){
         """
         self._hel_recycling_vs_plain('g g > t t~ g', recycled_flag='')
 
+    def test_madmatrix_gluon_tensor_vs_diagrams(self):
+        """--gluon_tensor=True (the four-gluon diagrams removed, the
+        three-gluon routines of GluonKernels.h making them) must not change
+        |M|^2, event by event.
+
+        Each side is compared with an output that has the diagrams: the
+        recycled build with the plain ALOHA one, and the plain build with the
+        recycled one that has the hand-written three-gluon vertices only (the
+        default). g g > g g g has currents with a tensor on one, two and three
+        legs of an amplitude, g g > t t~ g g also in the current of a current,
+        and gluons made by a quark line, which have none.
+
+        The tolerance is that of the momenta: the tensor takes the propagator
+        next to a four-gluon vertex from the other side of the diagram, and
+        momenta that are conserved to 1e-16 only give two values for it, which a
+        collinear pair amplifies (3e-9 at the worst of 10000 points of
+        g g > g g g; 2e-6 for a helicity that is 6e-8 of the sum). On momenta
+        conserved exactly the two agree to the last digit in double-double.
+        """
+        import glob
+        tensor = ' --gluon_tensor=True'
+
+        def compare(process, recycled_flag, plain_flag):
+            plain, recycled = self._hel_recycling_vs_plain(
+                process, recycled_flag, plain_flag, rtol=1e-8, of_sum=1e-11,
+                rtol_mixed=1e-3)
+            calls = ''.join(open(path).read() for path in
+                            glob.glob(pjoin(recycled, 'HelRecycling*.[ic]*')))
+            self.assertIn('gluon_current<', calls)
+            with open(pjoin(plain, 'EvaluateDiagrams.inc')) as fsock:
+                plain_calls = fsock.read()
+            # one side has the diagrams, the other the tensor
+            for text, flag in ((calls, recycled_flag), (plain_calls, plain_flag)):
+                self.assertEqual('x_sv' in text, bool(flag))
+                self.assertEqual('VVVV' in text, not flag)
+
+        for process in ('g g > g g g', 'g g > t t~ g g'):
+            compare(process, tensor, '')
+        compare('g g > g g g', '', tensor)
+
     def test_madmatrix_fd_hel_recycling_vs_plain(self):
         """--hel_recycling in the FD gauge must not change |M|^2 either.
 
@@ -3651,7 +3692,7 @@ int main(int argc, char** argv){
         import glob
         self.do('set gauge FD')
         try:
-            recycled = self._hel_recycling_vs_plain('t t~ > w+ w- z')
+            _, recycled = self._hel_recycling_vs_plain('t t~ > w+ w- z')
         finally:
             self.do('set gauge unitary')
         calls = ''.join(open(path).read() for path in
@@ -4107,12 +4148,18 @@ print(json.dumps(out))
                                  'flavour id %d: rows %r, plain %r' % (fid, rows, plain))
 
     def _hel_recycling_vs_plain(self, process,
-                                recycled_flag=' --hel_recycling=True'):
+                                recycled_flag=' --hel_recycling=True',
+                                plain_flag='', rtol=1e-12, of_sum=0.,
+                                rtol_mixed=None):
         """plain (--hel_recycling=False) and recycled standalone outputs of
         `process`, |M|^2 compared event by event (see
         test_madmatrix_hel_recycling_vs_plain); recycled_flag is what the
-        recycled output passes ('' for the default); returns the recycled
-        subprocess directory"""
+        recycled output passes ('' for the default), plain_flag what the plain
+        one does on top; returns the two subprocess directories. The two agree
+        to `rtol`, or, for one helicity, to `of_sum` of the |M|^2 summed over
+        helicities of the same event. With `rtol_mixed` their builds in the
+        default precision (FPTYPE=v) are compared as well, summed over
+        helicities, to the plain one in double precision"""
         devnull = open(os.devnull, 'w')
         root = self.out_dir + '_hr'
         dirs = {'plain': root + '_plain', 'recycled': root + '_recycled'}
@@ -4121,7 +4168,8 @@ print(json.dumps(out))
                 shutil.rmtree(path)
         self.do('import model sm')
         self.do('generate %s' % process)
-        self.do('output standalone %s -f --hel_recycling=False' % dirs['plain'])
+        self.do('output standalone %s -f --hel_recycling=False%s'
+                % (dirs['plain'], plain_flag))
         self.do('output standalone %s -f%s' % (dirs['recycled'], recycled_flag))
         proc = {}
         for name, path in dirs.items():
@@ -4143,15 +4191,22 @@ print(json.dumps(out))
         with open(hel_file, 'wb') as fsock:
             helicities.tofile(fsock)
 
-        def dump(proc_dir, backend, tag, extra=()):
+        def dump(proc_dir, backend, tag, extra=(), fptype='d'):
             exe = pjoin(proc_dir, 'check_sa.exe')
             if os.path.exists(exe):
                 os.remove(exe)
-            subprocess.call(['make', 'BACKEND=%s' % backend, 'FPTYPE=d', 'USEBUILDDIR=1'],
-                            stdout=devnull, stderr=devnull, cwd=proc_dir)
+            log = pjoin(proc_dir, 'make_%s_%s.log' % (backend, fptype))
+            with open(log, 'w') as fsock:
+                subprocess.call(['make', 'BACKEND=%s' % backend,
+                                 'FPTYPE=%s' % fptype, 'USEBUILDDIR=1'],
+                                stdout=fsock, stderr=subprocess.STDOUT, cwd=proc_dir)
             if not os.path.exists(exe):
-                return None  # backend not available on this host
-            out = pjoin(proc_dir, 'me_%s_%s.bin' % (backend, tag))
+                # only a host without 128-bit vectors has no simd_128
+                self.assertFalse(backend == 'scalar' or platform.machine() in
+                                 ('x86_64', 'arm64', 'aarch64'),
+                                 'the %s build failed, see %s' % (backend, log))
+                return None
+            out = pjoin(proc_dir, 'me_%s_%s_%s.bin' % (backend, fptype, tag))
             subprocess.call(['./check_sa.exe', 'perf'] + list(extra) +
                             ['--dump-me', out, '16', '32', '1'],
                             stdout=devnull, stderr=subprocess.STDOUT, cwd=proc_dir)
@@ -4160,6 +4215,7 @@ print(json.dumps(out))
 
         compared = 0
         for backend in ('scalar', 'simd_128'):
+            total = None
             for tag, extra in (('sum', ()), ('hel', ('--hel-index', hel_file))):
                 plain = dump(proc['plain'], backend, tag, extra)
                 recycled = dump(proc['recycled'], backend, tag, extra)
@@ -4168,13 +4224,23 @@ print(json.dumps(out))
                 self.assertEqual(len(plain), nevt)
                 self.assertEqual(len(recycled), nevt)
                 self.assertTrue(any(plain), 'all-zero |M|^2 (%s, %s)' % (backend, tag))
+                total = total or plain      # the same events at every call
                 for i, (a, b) in enumerate(zip(plain, recycled)):
-                    self.assertLessEqual(abs(a - b), 1e-12 * abs(a),
+                    self.assertLessEqual(abs(a - b),
+                                         max(rtol * abs(a), of_sum * abs(total[i])),
                                          '%s %s event %d: plain %r, recycled %r'
                                          % (backend, tag, i, a, b))
                 compared += 1
-        self.assertGreaterEqual(compared, 2, 'the scalar backend did not build')
-        return proc['recycled']
+            if rtol_mixed and total:
+                for name in ('plain', 'recycled'):
+                    mixed = dump(proc[name], backend, 'sum', fptype='v')
+                    self.assertEqual(len(mixed), nevt)
+                    for i, (a, b) in enumerate(zip(total, mixed)):
+                        self.assertLessEqual(abs(a - b), rtol_mixed * abs(a),
+                                             '%s %s event %d: double %r, mixed %r'
+                                             % (backend, name, i, a, b))
+        self.assertGreaterEqual(compared, 2)
+        return proc['plain'], proc['recycled']
 
     def test_madmatrix_hel_recycling_several_libraries(self):
         """--hel_recycling: several subprocess libraries in one process must

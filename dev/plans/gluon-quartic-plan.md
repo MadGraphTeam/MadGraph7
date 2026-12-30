@@ -19,10 +19,8 @@ which is what the generation and the exporters read.
 `auto` is the exception, and only because `slots` is the `speed` order
 reversed: it generates the `speed` order and
 `MadGraphCmd.apply_quartic_diagram_order` reverses it at `output` time, once
-the backend about to be handed the matrix elements is known. The choice is
-made from the *matrix element* exporter rather than the output format, so
-`output madevent --me_exporter=<gpu backend>` -- one output feeding two
-backends off a single `_curr_matrix_elements` -- follows the gpu.
+the backend about to be handed the matrix elements is known, from the output
+format.
 
 **speed against slots.** The wavefunction store is a stack frame on cpu and is
 per thread on gpu, where at seven gluons it is about 24 kB a thread and caps
@@ -829,13 +827,10 @@ output time reproduces a native `slots` generation exactly, in both backends,
 and a session going standalone_fortran -> standalone -> standalone_fortran reproduces its
 first output for the third.
 
-**The choice comes from the matrix element exporter, not the output format.**
-`output madevent --me_exporter=<gpu backend>` hands one
-`self._curr_matrix_elements` to both exporters in a single `export_processes`
-call, so the fortran driver and the gpu matrix elements *cannot* carry
-different orders. Keying on the format would give that output the cpu order,
-which is the one case the whole thing exists for; keying on the me exporter
-gives it `slots` (measured: `NWAVEFUNCS=54` rather than 78 at six gluons).
+**The choice comes from the output format.** (It used to follow the exporter of
+`output madevent --me_exporter=<gpu backend>`, one output feeding two backends;
+that option was removed on 2026-12-30, madevent only uses the Fortran matrix
+elements.)
 
 Two things had to be worked around, both pre-existing and neither specific to
 this option:
