@@ -184,6 +184,7 @@ c Only do the reweighting when actually generating the events
       if (abs(lpp(1)) .ge. 1) ndim=ndim+1
       if (abs(lpp(2)) .ge. 1) ndim=ndim+1
       nndim=ndim
+      max_overweight=max_overweight_truncation
       call born_spread_configure(born_spreading.and..not.only_virt
      $     .and.(abrv.eq.'all'.or.abrv.eq.'novi'),nexternal,
      $     nincoming,fks_configs,ndim)

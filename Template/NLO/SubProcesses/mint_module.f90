@@ -104,6 +104,15 @@ module mint_module
   integer, public :: native_mc_capacity=1
   ! |f|/bound of the last trial that passed the hit-or-miss, at least 1
   double precision, public :: accepted_overweight=1d0
+  ! Largest share of the absolute rate of a channel that the events above the
+  ! upper bound may carry (no limit if it is not positive)
+  double precision, public :: max_overweight=0d0
+  ! |f| of the points of imode=1 in bins of log(|f|/bound); bin 0: below the
+  ! bound. (:,1,:) are the points without the virtual, (:,2,:) the virtual, and
+  ! (:,:,1:2) the previous and the current epoch
+  integer, parameter, private :: overweight_bins=1000,overweight_bins_per_e=50
+  double precision, private :: overweight_hist(0:overweight_bins,2,2)=0d0
+  integer(int64), private :: overweight_points=0,overweight_epoch=1024
   integer(int64), private :: issued_draws=0,calibration_draws=0,cohorts_evaluated=0
   integer, private :: peak_cohort=0
   integer, dimension(maxchannels), public :: iconfigs
@@ -271,6 +280,7 @@ module mint_module
        &,check_for_special_channels_loop &
        &,combine_results_channels_special_loop,get_amount_of_points &
        &,add_point_to_grids,add_point_to_bounding_envelope &
+       &,monitor_overweight,limit_overweight &
        &,accumulate_the_point,compute_integrand,get_random_x &
        &,start_iteration,reset_accumulated_grids_for_updating &
        &,check_evenly_random_numbers,finalise_mint,write_results &
@@ -1946,6 +1956,61 @@ contains
     enddo
   end subroutine add_point_to_grids
 
+  subroutine monitor_overweight(bound)
+! Compare a point of imode=1 with the bounds before the point can raise them, as
+! in the event generation. The bounds still improve: only the last points count.
+! An epoch ends when the number of points has doubled, and two are kept, i.e. at
+! least the second half of the points.
+    implicit none
+    double precision, intent(in) :: bound
+    overweight_points=overweight_points+1
+    if (overweight_points.gt.overweight_epoch) then
+       overweight_hist(:,:,1)=overweight_hist(:,:,2)
+       overweight_hist(:,:,2)=0d0
+       overweight_epoch=2*overweight_epoch
+    endif
+    call fill(1,f(1),bound)
+    call fill(2,f(5)*virtual_fraction(ichan),ymax_virt(ichan))
+  contains
+    subroutine fill(stream,value,limit)
+      integer, intent(in) :: stream
+      double precision, intent(in) :: value,limit
+      integer :: bin
+      if (value.le.0d0 .or. limit.le.0d0) return
+      bin=0
+      if (value.gt.limit) bin=1+int(min(dble(overweight_bins-1), &
+           overweight_bins_per_e*log(value/limit)))
+      overweight_hist(bin,stream,2)=overweight_hist(bin,stream,2)+value
+    end subroutine fill
+  end subroutine monitor_overweight
+
+  subroutine limit_overweight
+! Raise the bounds of the channel such that the points above them carry at most
+! the fraction max_overweight of the absolute rate. This has to be done before
+! the event generation: a bound that depends on the events biases them.
+    implicit none
+    integer :: stream,bin
+    double precision :: above,factor,hist(0:overweight_bins)
+    if (max_overweight.le.0d0 .or. nchans.ne.1) return
+    do stream=1,2
+       hist=overweight_hist(:,stream,1)+overweight_hist(:,stream,2)
+       above=0d0
+       do bin=overweight_bins,1,-1
+          above=above+hist(bin)
+          if (above.gt.max_overweight*sum(hist)) exit
+       enddo
+! the upper edge of the bin (or 1 if there is no need to raise the bound)
+       factor=exp(dble(bin)/overweight_bins_per_e)
+       if (stream.eq.1) then
+          ymax(:,1:ndim,1)=ymax(:,1:ndim,1)*factor**(1d0/ndim)
+          write (*,'(1x,a,f10.3)') 'Upper bound raised by a factor',factor
+       else
+          ymax_virt(1)=ymax_virt(1)*factor
+          write (*,'(1x,a,f10.3)') 'Upper bound of the virtual raised by a factor',factor
+       endif
+    enddo
+  end subroutine limit_overweight
+
   subroutine add_point_to_bounding_envelope
     implicit none
     integer :: kdim,k_ord_virt,ithree,isix
@@ -1955,6 +2020,7 @@ contains
     do kdim=1,ndim
        prod=prod*ymax(ncell(kdim),kdim,ichan)
     enddo
+    if (.not.fixed_order) call monitor_overweight(prod)
     prod=(f(1)/prod)
     if (prod.gt.1d0) then
 ! Weight for this PS point is larger than current upper bound. Increase
@@ -2306,6 +2372,7 @@ contains
           nhits_in_grids(kchan)=sum(nhits(1:nint_used,1,kchan),dim=1) 
        endif
     enddo
+    if (imode.eq.1 .and. .not.fixed_order) call limit_overweight
     call write_grids_to_file
     call write_results
   end subroutine finalise_mint
@@ -2377,6 +2444,9 @@ contains
     even_rn=.false.
     min_it=min_it1
     call reset_upper_bounding_envelope
+    overweight_hist=0d0
+    overweight_points=0
+    overweight_epoch=1024
     ans_chan(1:nchans)=ans(1,1:nchans)
     ans_chan(0)=sum(ans(1,1:nchans))
   end subroutine setup_imode_1

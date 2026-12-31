@@ -94,6 +94,12 @@
        same absolute weight, and a few can be heavy, in particular with a narrow peak (see the
        summary of the run). For event_norm=sum the weights stay equal, and a warning gives the
        estimated bias. The cross sections printed by the code were right.
+   OM: new parameter max_overweight_truncation in the NLO run_card (default 0.01), for MC@NLO events:
+       the largest fraction of the cross-section carried by the events with a larger weight than the
+       others. The upper bound of the event generation is raised to respect it, no weight is cut.
+       The event generation is slower (from 1 to 10 minutes on average for four leptons, in a run
+       of 80 minutes).
+       0 or a negative value removes the limit.
        
 - 1.0.0 (16/12/26)
    MG7: First release of MG7

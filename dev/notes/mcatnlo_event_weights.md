@@ -40,8 +40,9 @@ repeated, or undone, on the same files.
 ## Narrow peaks
 
 With a narrow peak that the grids do not resolve, a few events get most of the
-weight. They have their true weight all the same: there is no limit. A run with
-fewer effective events than one half of its events gives a warning.
+weight. They have their true weight all the same: the limit of the next section
+raises the bound, it never cuts a weight. A run with fewer effective events than one
+half of its events gives a warning. The table was made without that limit.
 
 | process | events per run | runs | share above the bounds, mean [largest] |
 |---|---|---|---|
@@ -58,6 +59,45 @@ events, so this is mostly the fluctuation of a few events. Equal weights above a
 share of 7 % were considered and rejected: the bias they leave does not go away
 with more events.
 
+## Limit on the events above the bounds
+
+`max_overweight_truncation` (run_card, default 0.01, `<= 0`: no limit) is the largest
+fraction of the absolute rate of a channel that the events above its bound may carry.
+It is the rule of madspace at LO (`apply_truncation_budget`), where the default is
+0.001. `limit_overweight` in `mint_module.f90` multiplies the bounds of the whole
+channel by the smallest factor that satisfies it, separately for the virtual, which
+has its own bound.
+
+- The factor is fixed at the end of step 1 (`imode=1`), before the first event. A
+  bound that follows the events of step 2 dilutes the point that raised it, which is
+  a bias.
+- `monitor_overweight` compares each point of step 1 with the bound it meets, before
+  it can raise it. The bounds still improve during step 1, so only the last points
+  count (at least the second half).
+- It is an estimate on a finite sample: a peak that step 1 did not see can still give
+  more than the limit in step 2.
+- Raising only the MINT cells where the bound was exceeded is cheaper but does not
+  work: the next point above the bound is mostly in another cell. Four leptons, limit
+  of 0.1 %, tested on independent points: 3.0 % left, against 3.5 % without a limit.
+
+Four leptons, 10000 events, the same 16 seeds (3 cores; grids and envelope take about
+80 minutes):
+
+| limit | events above the bounds carry | effective events | event generation, mean [slowest] | sum - rate |
+|---|---|---|---|---|
+| none | 3.73(10) % | 89.0(2.4) % | 0.8 [1.2] min | -0.26(27) % |
+| 1 % | 1.33(9) % | 97.4(5) % | 10 [21] min | -0.42(26) % |
+| 0.1 % | 0.91(6) % | 96.9(1.3) % | 12 [23] min | 0.00(22) % |
+
+With the 1 % limit the runs need 4 to 13 times more trials without the virtual. The
+time is that of the slowest job: one channel with a bound raised by 15 to 40, which runs
+on one core for 4 to 20 minutes when the others are done after 4 to 5 minutes. A smaller
+`nevt_job` splits it. The cost for a process with a slow loop is not measured: the
+bound of the virtual is raised too.
+
+`e+ e- > j j` is below 1 % without a limit in most channels and hardly changes: 0.78(2) %
+for 0.89(2) %, sum - rate = -0.13(9) % (96 runs of 10000 events).
+
 ## Weight conventions
 
 - `event_norm = average` and `bias` declare `IDWTUP = -4`: the showers, MadSpin and
@@ -68,7 +108,8 @@ with more events.
 
 ## Limits
 
-- The ratio has no upper limit: 1342 is the largest seen, in 0.9 million events.
+- The ratio itself has no upper limit: 1342 is the largest seen, in 0.9 million events
+  without `max_overweight_truncation`.
   The summary of the run gives the largest ratio and the effective number of
   events, and there is a warning if that is below one half of the events.
 - A better envelope would remove the cause. Folding reduces the effect.

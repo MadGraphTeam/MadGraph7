@@ -54,6 +54,18 @@ class TestMintChannels(unittest.TestCase):
             self.run_case('envelope_seed', directory)
             self.run_case('envelope_recover', directory)
 
+    def test_limit_on_the_events_above_the_upper_bound(self):
+        rows = self.run_case('overweight')
+        factors = [float(row[0]) for row in rows]
+        # 900 points of |f|/bound = .5 and ten with 2, 3, ..., 11: the points
+        # above the bound carry 65 of 515. The factor is the smallest that keeps
+        # them within the fraction, up to the 2 % width of a bin
+        for factor, expected in zip(factors, (1., 5., 10., 11.)):
+            self.assertGreaterEqual(factor, expected)
+            self.assertLessEqual(factor, expected * 1.0203)
+        # no limit; the points of the first quarter do not count
+        self.assertEqual(factors[4:], [1., 1.])
+
     def test_rms_allocation_and_unbiased_channel_compensation(self):
         probability, integral = self.run_case('rms')
         probability = list(map(float, probability))
@@ -196,6 +208,7 @@ logical :: hits(3)
 integer, allocatable :: seed(:)
 double precision :: estimate,total,total2,weight,point,error,u
 double precision, external :: integrand
+double precision, parameter :: limits(6)=[.2d0,.1d0,.025d0,.01d0,0d0,.01d0]
 call get_command_argument(1,mode)
 call random_seed(size=nseed)
 allocate(seed(nseed))
@@ -274,6 +287,45 @@ case('virtual_envelope')
  imode=2
  call bootstrap_virtual_envelopes
  if(ymax_virt(1).ne.0d0)error stop 'virtual bootstrap ran during generation'
+case('overweight')
+ fixed_order=.false.
+ nchans=1
+ ichan=1
+ f=0d0
+ do i=1,6
+  overweight_hist=0d0
+  overweight_points=0
+  overweight_epoch=1024
+  ymax=1d0
+  ymax_virt=1d0
+  virtual_fraction(1)=.25d0
+  max_overweight=limits(i)
+  if (i.eq.6) then
+   ! far above the bound, but at the beginning
+   f(1)=1d6
+   f(5)=4d6
+   do j=1,1000
+    call monitor_overweight(1d0)
+   enddo
+   do j=1,4000
+    f(1)=.5d0
+    f(5)=2d0
+    call monitor_overweight(1d0)
+   enddo
+  else
+   do j=1,910
+    f(1)=.5d0
+    if (j.gt.900) f(1)=dble(j-899)
+    ! the virtual is enhanced by 1/virtual_fraction
+    f(5)=4d0*f(1)
+    call monitor_overweight(1d0)
+   enddo
+  endif
+  call limit_overweight
+  point=product(ymax(1,1:ndim,1))
+  if (abs(point-ymax_virt(1)).gt.1d-9*point) error stop 'different factors for the two streams'
+  write (*,*) 'CHECK',point
+ enddo
 case('envelope_seed','envelope_recover')
  nchans=1
  envelope_case=.true.

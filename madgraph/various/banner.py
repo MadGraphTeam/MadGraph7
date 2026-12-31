@@ -6383,6 +6383,8 @@ class RunCardNLO(RunCard):
         self.add_param('nevents', 10000)
         self.add_param('req_acc', -1.0, include=False)
         self.add_param('nevt_job', -1, include=False)
+        self.add_param('max_overweight_truncation', 0.01,
+            comment="MC@NLO event generation: largest fraction of the cross-section of a channel carried by the events above the upper bound of the unweighting. They keep their true weight. Smaller values give more uniform weights and a slower event generation (as [generation] max_overweight_truncation in mg7). 0 or negative: no limit.")
         self.add_param(
             'vector_size', 1, include=False, hidden=True,
             comment='maximum independent native MINT draws per integration batch')
