@@ -17,6 +17,10 @@
          without these lines still works, and gets these defaults.
        - NLO run_card: nevt_job is now 5000 by default (it was -1, one job per channel), so that event
          generation uses all the cores with the fewer channels of the shared flavours.
+   OM: "output standalone" of a one-loop process ([virt=QCD]) now writes the C++ virtual of MadMatrix,
+       with a check program (check_sa.exe) that also measures its speed. A process that MadMatrix
+       cannot evaluate gets the Fortran of MadLoop, with a warning that gives the reason. A script
+       that reads the Fortran files (check_sa.f, PS.input) needs "output standalone_fortran".
    OM: output mg7 and standalone (LO): a process with a particle of spin 3/2 or 2 is now refused, its
        matrix element was wrong. Use "output madevent" or "output standalone_fortran". MadSpin
        generates such decays with madevent (spinmode none if the decaying particle has this spin).
