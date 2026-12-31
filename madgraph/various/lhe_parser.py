@@ -3448,6 +3448,24 @@ class Event(list):
         
         at_rest = R < thres
 
+        # The mass of this_particle is only known up to the rounding of its
+        # momentum in the event file (1e-4 relative for a tau of a few TeV),
+        # the one of the decay is exact. If the two agree within this rounding
+        # the decay products are boosted with the mass of the decay: their sum
+        # has then the three-momentum of this_particle, and its energy.
+        decay_4mom = FourMomentum(decay_particle)
+        target = decay_4mom.with_momentum_of(this_4mom)
+        mass = decay_4mom.mass
+        to_rest = FourMomentum(E=decay_4mom.E, px=-decay_4mom.px,
+                               py=-decay_4mom.py, pz=-decay_4mom.pz)
+
+        if R > thres and D > thres and target:
+            # a decay boosted with the rounded mass is a multiple of this_particle
+            ratio = decay_particle.E / this_particle.E
+            D = max(abs(decay_particle.px - ratio * this_particle.px),
+                    abs(decay_particle.py - ratio * this_particle.py),
+                    abs(decay_particle.pz - ratio * this_particle.pz))
+
         if R > thres and D > thres:
             raise AssertionError(
                 "inconsistent decay boost: "
@@ -3483,7 +3501,13 @@ class Event(list):
                 # the parent becomes status 2 and only EW jets remain.
                 self.matched_scale_data.append(decay_scale)
             # compute and assign the new four_momenta
-            if at_rest:
+            if target:
+                new_momentum = FourMomentum(new_particle)
+                if not at_rest:
+                    new_momentum = new_momentum.boost(to_rest, mass)
+                new_momentum = new_momentum.boost(target, mass)
+            elif at_rest:
+                # really another virtuality
                 new_momentum = FourMomentum(new_particle).boost(this_4mom)
             else:
                 new_momentum = FourMomentum(new_particle) 
@@ -5893,18 +5917,21 @@ class FourMomentum(object):
     def __getitem__(self, item):
          return getattr(self, {0:'E', 1:'px',2:'py',3:'pz'}[item])
     
-    def boost(self, mom):
+    def boost(self, mom, mass=None):
         """mom 4-momenta is suppose to be given in the rest frame of this 4-momenta.
         the output is the 4-momenta in the frame of this 4-momenta
         function copied from HELAS routine.
         if the current momenta is (E,\vec{p}), in order to go to the rest frame
         of the current particle, mom should be (E, -\vec{p})
+        mass is the mass of mom if it is known: the one computed from an
+        energetic momentum is not precise.
         """
 
         pnorm = mom.px**2 + mom.py**2 + mom.pz**2
         if pnorm:
             s3product = self.px * mom.px + self.py * mom.py + self.pz * mom.pz
-            mass = mom.mass
+            if mass is None:
+                mass = mom.mass
             lf = (self.E + (mom.E - mass) * s3product / pnorm ) / mass
             return FourMomentum(E=(self.E*mom.E+s3product)/mass,
                            px=self.px + mom.px * lf,
@@ -6076,6 +6103,17 @@ class FourMomentum(object):
 
         return a[0]*b[0]+a[1]*b[1]+a[2]*b[2]
 
+
+    def with_momentum_of(self, other: "FourMomentum") -> "FourMomentum | None":
+        """The momentum with the mass of self and the three-momentum of other,
+        a momentum read from an event file (11 digits). None if the two masses
+        differ by more than the rounding of other."""
+        mass_sqr = self.mass_sqr
+        allowed = max(1e-6 * mass_sqr, 4e-10 * other.E**2)
+        if mass_sqr <= 0 or abs(mass_sqr - other.mass_sqr) > allowed:
+            return None
+        return FourMomentum(E=math.sqrt(mass_sqr + other.norm_sq),
+                            px=other.px, py=other.py, pz=other.pz)
 
     def get_lorentz_map(self, p2: "FourMomentum", tol: float = 1e-6) -> "LorentzMap":
         """
