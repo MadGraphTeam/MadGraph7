@@ -862,6 +862,10 @@ void LHECompleter::complete_event_data(
         return;
     }
     auto [prop_offset, prop_color_offset, prop_count] = find_propagators->second;
+    double event_energy = 0;
+    for (auto& particle : std::span(event.particles.begin(), n_in)) {
+        event_energy += particle.energy;
+    }
     std::vector<LHEParticle> new_particles;
     int resonant_prop_mask = 0;
     for (std::size_t prop_index = 0;
@@ -890,8 +894,11 @@ void LHECompleter::complete_event_data(
         double m_min = std::max(0., propagator.mass - _bw_cutoff * propagator.width);
         double m_max = propagator.mass + _bw_cutoff * propagator.width;
         // The rounding of m2, which exceeds the whole window for a resonance as
-        // narrow as a tau (M Gamma = 4e-12 GeV^2): it would not be written.
-        double m2_error = 64 * std::numeric_limits<double>::epsilon() * e * e;
+        // narrow as a tau (M Gamma = 4e-12 GeV^2): it would not be written. The
+        // momenta were boosted from the frame of the event, so their error goes
+        // with its energy. At most 15 epsilon * e * event_energy was seen.
+        double m2_error =
+            64 * std::numeric_limits<double>::epsilon() * e * event_energy;
         if (m2 > m_min * m_min - m2_error && m2 < m_max * m_max + m2_error) {
             auto [color, anti_color] = prop_color;
             resonant_prop_mask |= 1 << prop_index;
