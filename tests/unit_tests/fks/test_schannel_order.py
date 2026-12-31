@@ -377,6 +377,10 @@ subroutine record_native_mbar(born)
   type(born_fixture) :: born
 end subroutine
 
+logical function native_virtual_by_pages()
+  native_virtual_by_pages=.false.
+end function
+
 logical function native_virtual_prefetch_on()
   native_virtual_prefetch_on=.true.
 end function

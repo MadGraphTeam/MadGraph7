@@ -183,6 +183,14 @@ module mint_module
   integer(8), public :: virtual_setup_calls=0
   double precision, allocatable, private :: lane_vrand(:,:,:)
   integer, allocatable, private :: lane_vclasses(:)
+  ! The virtuals of an MC@NLO cohort in full SIMD pages
+  ! (dev/notes/nlo_virtual_full_lanes.md): the events that the virtual's
+  ! library evaluates together (virtual_madmatrix.f, 1 before it is loaded)
+  ! and, per channel, the part of a page that the virtual fraction has asked
+  ! for in the cohorts of the iteration and that no cohort has evaluated yet
+  integer, public :: virtual_page_lanes=1
+  double precision, private :: virtual_carry(maxchannels)
+  logical, private :: virtual_carry_drawn(maxchannels)=.false.
 
 ! private variables
   character(len=13), parameter, dimension(nintegrals), private :: title=(/ &
@@ -306,6 +314,7 @@ module mint_module
 ! functions and subroutines:
   public :: mint,gen,read_grids_from_file,mint_vec,get_ave_virt,fo_MC_integer
   public :: draw_virtual_uniforms,clear_virtual_uniforms,virtual_uniform
+  public :: choose_virtual_lanes,virtual_page_count
   public :: get_mint_wgt
   public :: born_spread_configure,born_spread_set_point
   public :: born_spread_observe_sample,born_spread_get_factor
@@ -629,6 +638,61 @@ contains
     if (.not.allocated(lane_vclasses)) return
     if (lane.le.size(lane_vclasses)) lane_vclasses(lane)=0
   end subroutine clear_virtual_uniforms
+
+  ! Decide together which of the draws lanes of a cohort, in channel kchan,
+  ! get their virtual: full pages of virtual_page_lanes. Each is chosen with
+  ! probability virtual_fraction(kchan), as when each decides alone, so the
+  ! weights 1/virtual_fraction do not change. The choice replaces the
+  ! uniforms of the decision, which the record pass and the integrand both
+  ! read (virtual_uniform).
+  subroutine choose_virtual_lanes(lanes,kchan)
+    integer, intent(in) :: lanes(:),kchan
+    double precision, external :: ran2
+    double precision :: uniform(size(lanes))
+    logical :: chosen(size(lanes))
+    integer :: i,m
+    if (size(lanes).eq.0.or.virtual_page_lanes.le.1) return
+    if (.not.virtual_carry_drawn(kchan)) then
+       virtual_carry(kchan)=ran2()
+       virtual_carry_drawn(kchan)=.true.
+    endif
+    m=virtual_page_count(size(lanes),virtual_fraction(kchan), &
+         virtual_page_lanes,virtual_carry(kchan))
+    ! m of them at random: those with the smallest uniforms
+    uniform=lane_vrand(1,1,lanes)
+    chosen=.false.
+    do i=1,m
+       chosen(minloc(uniform,dim=1,mask=.not.chosen))=.true.
+    enddo
+    ! below and above any virtual_fraction
+    lane_vrand(1,1,lanes)=merge(0d0,2d0,chosen)
+  end subroutine choose_virtual_lanes
+
+  ! The number of virtuals of n draws: a multiple of width, or n itself when
+  ! the next multiple does not fit, with mean n*fraction. The rest of the
+  ! rounding is carried to the next cohort: carry is uniform in [0,1) when
+  ! the iteration starts and stays so (it moves by a shift modulo 1 that
+  ! does not depend on it), so the mean is exact for every cohort. Over the
+  ! cohorts of an iteration the number of virtuals then follows the number
+  ! of draws to within a page, where independent roundings would add their
+  ! variances.
+  integer function virtual_page_count(n,fraction,width,carry)
+    integer, intent(in) :: n,width
+    double precision, intent(in) :: fraction
+    double precision, intent(inout) :: carry
+    integer :: low,high
+    double precision :: mean
+    mean=n*min(max(fraction,0d0),1d0)
+    low=width*int(mean/width)
+    high=min(n,low+width)
+    virtual_page_count=low
+    if (high.eq.low) return
+    carry=carry+(mean-low)/dble(high-low)
+    if (carry.ge.1d0) then
+       carry=carry-1d0
+       virtual_page_count=high
+    endif
+  end function virtual_page_count
 
   ! The uniform which (1: the decision, 2: the helicity) of the virtual of
   ! Born class virtual_class: in a cohort that of the draw virtual_lane
@@ -2483,6 +2547,8 @@ contains
     implicit none
     call write_channel_info
     nit=nit+1
+    ! virtual_fraction may have changed, from results that depend on the carry
+    virtual_carry_drawn=.false.
     write (*,*) '------- iteration',nit
     call check_evenly_random_numbers
     if (imode.eq.0) then
@@ -3681,6 +3747,14 @@ logical function virtual_recording()
   implicit none
   virtual_recording=virtual_record_pass
 end function virtual_recording
+
+! The events that the library of the C++ virtual evaluates together
+subroutine virtual_note_lanes(lanes)
+  use mint_module, only: virtual_page_lanes
+  implicit none
+  integer, intent(in) :: lanes
+  virtual_page_lanes=lanes
+end subroutine virtual_note_lanes
 
 subroutine virtual_note_setup()
   use mint_module, only: virtual_setup_calls

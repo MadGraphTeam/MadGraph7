@@ -1629,6 +1629,36 @@ c BinothLHA_OLP.f, which would evaluate theirs twice)
       end
 
 
+      logical function native_virtual_by_pages()
+c The draws of a cohort that get their virtual are chosen together, in
+c full pages of the library of the C++ virtual (mc_native_cohort.f90,
+c choose_native_virtuals): where the virtual trick decides, once the
+c library is loaded. MG7_MC_VIRTUAL_LANES=0 or off lets each draw decide
+c alone, as at vector_size 1.
+      use mint_module, only: born_spread_phase,virtual_page_lanes
+      implicit none
+      include 'nexternal.inc'
+      include 'run.inc'
+      integer state,length,status
+      character(len=16) value
+      character*4      abrv
+      common /to_abrv/ abrv
+      save state
+      data state/-1/
+      if (state.lt.0) then
+         state=1
+         call get_environment_variable('MG7_MC_VIRTUAL_LANES',value,
+     $        length,status)
+         if (status.eq.0.and.(trim(value).eq.'0'.or.
+     $        trim(value).eq.'off')) state=0
+      endif
+      native_virtual_by_pages=state.eq.1.and.virtual_page_lanes.gt.1
+     $     .and.abrv.ne.'born'.and.abrv.ne.'real'.and.
+     $     abrv(1:3).ne.'nov'.and.abrv(1:4).ne.'virt'.and.ickkw.ne.3
+     $     .and.born_spread_phase.ne.1.and.born_spread_phase.ne.2
+      end
+
+
       subroutine record_native_virtual(xx,outer)
 c The record pass of the virtual of the active draw (virtual_lane), in the
 c sector update_fks_dir selected: the steps of sigintF_advance up to its

@@ -2874,6 +2874,9 @@ virtual alone. So a miss costs time and never changes a result. The record pass 
 - with `MG7_MC_VIRTUAL_PREFETCH=0` (the check that the prefetch changes no result);
 - with `MG7_MC_BORN_PREFETCH=0`, which leaves out the whole stage after the group choice.
 
+The draws of a cohort that get their virtual are since chosen together, in full SIMD pages
+(`nlo_virtual_full_lanes.md`; `MG7_MC_VIRTUAL_LANES=0` lets each draw decide alone).
+
 The uniforms are drawn only in an output whose Borns the stage can batch
 (`born_prefetch_available`, mg7). An output with `--me_exporter=fortran` keeps `ran2()` where
 the virtual is evaluated, so its events are unchanged.

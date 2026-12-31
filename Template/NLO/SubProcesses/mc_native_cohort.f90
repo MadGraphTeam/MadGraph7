@@ -1,6 +1,6 @@
 module mc_native_cohort
   use mint_module, only: mint_draw, activate_mint_draw, park_mint_draw, finish_mint_fold, imode, &
-       virtual_lane
+       virtual_lane,choose_virtual_lanes
   use mc_native_points, only: native_mc_point, activate_native_point, park_native_point, mc_fold_complete, mc_wait_real, &
        recycle_native_point, settle_native_points, release_native_points, begin_native_stage
   use mc_native_context, only: native_provider_request, mc_dispatch_provider_wave
@@ -97,7 +97,8 @@ contains
     ! no draw has started. The stage always makes the random choices that
     ! its record passes read: the FKS group, the order of the s-channel
     ! masses (draw_native_order) and the uniforms of the virtual
-    ! (native_virtual_draws). Each draw is then parked with its choices, and
+    ! (native_virtual_draws), and with these the draws that get a virtual
+    ! (choose_native_virtuals). Each draw is parked with its choices, and
     ! must be activated before a pass samples anything for it. So the random
     ! numbers do not depend on whether the Borns and the virtuals are
     ! batched, and a pass sees the point that the draw will see.
@@ -124,6 +125,7 @@ contains
        call park_mint_draw(draws(i))
        lanes(i)%physics%prepared=.true.
     enddo
+    call choose_native_virtuals(draws)
     if (batched==0) then
        call timing_end_stage(born=.false.)
        return
@@ -156,6 +158,26 @@ contains
     call born_prefetch_dispatch()
     call timing_end_stage(born=.true.)
     call record_native_virtuals(draws,sectors)
+  end subroutine
+
+  subroutine choose_native_virtuals(draws)
+    ! Choose together the draws of the cohort that get their virtual, in
+    ! full SIMD pages (mint_module, choose_virtual_lanes), per integration
+    ! channel. All draws take part: the virtual of one that fails the cuts
+    ! leaves its lane empty, which costs less than the cuts of every draw
+    ! here (dev/notes/nlo_virtual_full_lanes.md).
+    type(mint_draw),intent(in) :: draws(:)
+    logical :: todo(size(draws)),selected(size(draws))
+    logical,external :: native_virtual_by_pages
+    integer :: i,j
+    if (.not.native_virtual_by_pages()) return
+    todo=.true.
+    do i=1,size(draws)
+       if (.not.todo(i)) cycle
+       selected=todo.and.draws%channel==draws(i)%channel
+       where (selected) todo=.false.
+       call choose_virtual_lanes(pack([(j,j=1,size(draws))],selected),draws(i)%channel)
+    enddo
   end subroutine
 
   subroutine record_native_virtuals(draws,sectors)
