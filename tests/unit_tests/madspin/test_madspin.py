@@ -12040,6 +12040,52 @@ class TestDensityContractionIsReal(unittest.TestCase):
         self.assertIn('mw * mw', source)
         self.assertIn('ms_density_real(me', source)
 
+    def test_two_very_narrow_decays_have_a_finite_weight(self):
+        """The contraction is a np.float32, and numpy >= 2 keeps this type in
+        the operations with python floats. For two taus the weight is about
+        1/(m*width)^4 = 4e45, above the largest float32: all the weights were
+        inf, and MadSpin stopped with MadSpinDegenerateWeight."""
+        import numpy as np
+        interface = interface_madspin.MadSpinInterface
+
+        class Density(object):
+            def __init__(self, value):
+                self.value = np.complex64(value)
+            def trace(self):
+                return self.value
+            def tensor_product(self, other):
+                return Density(self.value * other.value)
+            scalar_multiplication = \
+                lambda self, other: self.value * other.value
+
+        class Stub(object):
+            f2py_module = [0, 0]
+            calculate_matrix_element_from_density = \
+                interface.calculate_matrix_element_from_density
+            _density_pole_approximation = lambda self: True
+            _density_do_reshuffle = lambda self: False
+            _frame_boost = lambda self, event: None
+            _polarization_weights_enabled = lambda self: False
+            _decay_symmetry_factor = lambda self, decays: 1
+            def _density_basis(self, production, decays_key):
+                return {'decays_key': decays_key, 'iden_p': 1,
+                        'sym_factor_prod_ident': 1, 'init_part': [None, None],
+                        'position': [3, 4], 'helicities': [[1, -1]] * 2,
+                        'allowed_hel': [], 'ncomb': 4, 'dimension': 4}
+
+        class Production(list):
+            pass
+
+        mass, width = 1.777, 2.267e-12
+        me, _, prod_diag, dec_diag, _ = \
+            Stub().calculate_matrix_element_from_density(
+                Production(), {15: [None], -15: [None]},
+                {15: [width, mass, 1, 2], -15: [width, mass, 1, 2]},
+                Density(3.5e-3), decay_densities=[Density(4.5e-9)] * 2)
+        weight = me / (prod_diag * dec_diag)
+        # density_iden_decay = 2*2: the spins of the two taus
+        self.assertAlmostEqual(weight * (mass * width) ** 4 / 4, 1, places=5)
+
     # ---------------- what _dead_trial accepts ----------------
 
     def _dead_trial_stub(self):

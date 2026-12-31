@@ -13250,7 +13250,7 @@ class MadSpinInterface(extended_cmd.Cmd):
                     density_dec = density_dec.tensor_product(density_dec_tmp)
 
                 if MEdenom_decay is None:
-                    dec_diag *= density_dec_tmp.trace().real
+                    dec_diag *= float(density_dec_tmp.trace().real)
                 density_iden_decay *= color * spin
                 prod_color *= color
                 # |D|^2 of the propagator denominator D = i*m*Gamma at the pole.
@@ -13300,7 +13300,10 @@ class MadSpinInterface(extended_cmd.Cmd):
         # include production identical-final-state symmetry factor
         # ------------------------------------------------------------------
         denominator = iden_p * sym_factor_prod_ident * prod_color * prod_denominators * sym_factor_decay
-        me = ms_density_real(me, 'the production/decay density contraction')/ denominator
+        # float: the contraction is a np.float32, and numpy >= 2 keeps this type
+        # in the operations with python floats. The weight is of the order of
+        # 1/(m*width)^2 per decay, above the largest float32 for two taus.
+        me = float(ms_density_real(me, 'the production/decay density contraction'))/ denominator
         if me_unrestricted is not None:
             me_unrestricted = me_unrestricted * density_iden_prod * density_iden_decay
             self._pi_unrestricted_me = float(
@@ -13316,7 +13319,7 @@ class MadSpinInterface(extended_cmd.Cmd):
         #print(f"production = {production}")
         #print(f"decays = {decays}")
         if MEdenom_prod is None:
-            prod_diag = density_prod.trace().real 
+            prod_diag = float(density_prod.trace().real)
         else: 
             prod_diag = MEdenom_prod
         if MEdenom_decay is not None:
