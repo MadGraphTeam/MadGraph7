@@ -695,8 +695,9 @@ c helicities, or for sampled=1 with a random number per point that picks
 c one of them (provider_pick_helicity): per point the return code of
 c MadLoop, then per split-order position the finite part, the single and
 c double poles and the accuracy MadLoop estimates, zero outside the
-c orders of the NLO. Without the pole check of BinothLHA and the
-c conversion of tagged photons.
+c orders of the NLO. Without the pole check of BinothLHA. The points of
+c an output with C++ matrix elements go to its library together (see
+c provider_worker_record).
       subroutine provider_virtual(count,sampled)
       use fks_provider_io
       implicit none
@@ -704,6 +705,7 @@ c conversion of tagged photons.
       include 'orders.inc'
       integer count,sampled,k,ret_code
       double precision accuracy
+      logical recording
       double precision, allocatable :: p(:,:,:),out(:,:,:),scales(:)
      $     ,random(:)
       integer(c_int32_t), allocatable :: codes(:)
@@ -715,6 +717,14 @@ c conversion of tagged photons.
       if (sampled.eq.1) then
          call read_reals(count,random)
          call provider_configuration(1)
+      endif
+      call provider_virtual_recording(.true.,recording)
+      if (recording) then
+         do k=1,count
+            call provider_virtual_point(p(0,1,k),scales(k),random(k)
+     $           ,ret_code,accuracy,out(1,1,k))
+         enddo
+         call provider_virtual_recording(.false.,recording)
       endif
       do k=1,count
          call provider_virtual_point(p(0,1,k),scales(k),random(k)
@@ -1018,6 +1028,29 @@ c   the configuration, or for nfks = 0 of the Born.
          write (*,*) 'fks_provider: unknown block',block
          stop 1
       end select
+      end
+
+
+c The inputs of the virtual in count rows, before provider_worker_point
+c evaluates them one after the other. The first pass over the points gives
+c the calls of MadLoop's entry points without their answers, the library of
+c an output with C++ matrix elements evaluates these together at the first
+c call of the second pass, which gets the same values as from one call per
+c point. No first pass with the MadLoop of a Fortran output.
+      subroutine provider_worker_record(count,inputs,in)
+      implicit none
+      include 'nexternal.inc'
+      include 'orders.inc'
+      integer count,inputs,i,ret_code
+      double precision in(inputs,count),accuracy,out(4,amp_split_size)
+      logical recording
+      call provider_virtual_recording(.true.,recording)
+      if (.not.recording) return
+      do i=1,count
+         call provider_virtual_point(in(1,i),in(4*(nexternal-1)+1,i)
+     $        ,in(4*(nexternal-1)+2,i),ret_code,accuracy,out)
+      enddo
+      call provider_virtual_recording(.false.,recording)
       end
 
 

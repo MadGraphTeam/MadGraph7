@@ -99,6 +99,9 @@ WORKER_TEMPLATES = os.path.join(TEMPLATE_FILES, "loop_worker")
 SOURCES = {
     "fks_provider.f": os.path.join(TEMPLATES, "fks_provider.f"),
     "fks_provider_virtual.f": os.path.join(TEMPLATES, "fks_provider_virtual.f"),
+    "fks_provider_virtual_dummy.f": os.path.join(
+        TEMPLATES, "fks_provider_virtual_dummy.f"
+    ),
     "fks_provider_worker.c": os.path.join(TEMPLATES, "fks_provider_worker.c"),
     "fks_provider_worker.h": os.path.join(TEMPLATES, "fks_provider_worker.h"),
     "worker_process.h": os.path.join(WORKER_TEMPLATES, "worker_process.h"),

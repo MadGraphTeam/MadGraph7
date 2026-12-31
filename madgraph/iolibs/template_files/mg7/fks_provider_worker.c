@@ -7,6 +7,7 @@
  * string */
 void provider_init_(const char* param_card, size_t length);
 void provider_worker_prepare_(const int* configuration);
+void provider_worker_record_(const int* count, const int* inputs, const double* input);
 void provider_worker_point_(
     const int* block,
     const int* configuration,
@@ -17,6 +18,11 @@ void provider_worker_point_(
 );
 
 static FksWorkerHeader* header;
+
+static const double* input_row(int row) {
+    return (const double*)((char*)header + FKS_WORKER_ROWS_OFFSET) +
+        (size_t)row * header->control.inputs;
+}
 
 static void point(const double* input, double* output) {
     provider_worker_point_(
@@ -43,16 +49,17 @@ static void prepare(int command) {
         free(unused);
     } else if (command != WORKER_EVALUATE) {
         worker_fail("unknown command");
+    } else if (header->block == FKS_VIRTUAL && header->batch) {
+        const WorkerControl* control = &header->control;
+        const int count = control->count - control->first;
+        provider_worker_record_(&count, &control->inputs, input_row(control->first));
     }
 }
 
 static void evaluate(int row) {
     const WorkerControl* control = &header->control;
-    const double* input = (const double*)((char*)header + FKS_WORKER_ROWS_OFFSET);
-    double* output = (double*)(input + (size_t)control->capacity * control->inputs);
-    point(
-        input + (size_t)row * control->inputs, output + (size_t)row * control->outputs
-    );
+    double* output = (double*)input_row(control->capacity);
+    point(input_row(row), output + (size_t)row * control->outputs);
 }
 
 /* called by the main program of fks_provider.f with a null-terminated directory */

@@ -331,6 +331,10 @@ public:
     // evaluate the first rows; the virtual of a point that crashes the worker twice
     // has the return code -1, for the other blocks this is an error
     void evaluate(int count) {
+        if (!running()) {
+            start();
+        }
+        _header->batch = 1;
         evaluate_rows(count, [this](int row) {
             if (_header->block != FKS_VIRTUAL) {
                 throw std::runtime_error(
@@ -350,6 +354,8 @@ private:
         // read by the worker before its first message
         const TemporaryCard card(_process.card);
         _warm.clear();
+        // after a crash one point after the other, to find the one that crashes
+        _header->batch = 0;
         launch({"worker", directory(), card.path});
         if (!warm_up_blocks()) {
             stop();

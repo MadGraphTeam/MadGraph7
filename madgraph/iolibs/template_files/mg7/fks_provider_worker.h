@@ -8,7 +8,7 @@
 
 #include "worker_process.h"
 
-#define FKS_WORKER_PROTOCOL 2
+#define FKS_WORKER_PROTOCOL 3
 #define FKS_WORKER_MAX_PAIRS 128
 /* 15 legs and a scale */
 #define FKS_WORKER_MAX_INPUTS 61
@@ -30,6 +30,9 @@ typedef struct {
     int block, configuration;
     /* the pairs of legs of the real process whose linked Born FKS_BORN gives */
     int pair_count, pairs[2 * FKS_WORKER_MAX_PAIRS];
+    /* whether the rows of FKS_VIRTUAL may be evaluated together
+     * (provider_worker_record), not after a crash, to find the point */
+    int batch;
     /* the point of WORKER_WARM_UP and how often it is evaluated */
     int warm_up_calls;
     double warm_up[FKS_WORKER_MAX_INPUTS];

@@ -14,7 +14,9 @@ import contextlib
 import json
 import multiprocessing
 import os
+import subprocess
 import tempfile
+import threading
 
 import numpy as np
 import pytest
@@ -185,6 +187,58 @@ def compare_matrix_elements(name):
 @pytest.mark.parametrize("name", NAMES)
 def test_matrix_elements(name):
     in_own_process(compare_matrix_elements, name)
+
+
+def compare_batches(name):
+    context = ms.Context(device=ms.cpu_device(), thread_count=1)
+    rng = np.random.default_rng(5)
+    with runs(name) as (run, _):
+        run.setup()
+        for integrand in run.integrands:
+            api = integrand.libraries(context)["loop"]
+            out, _, _, ren_scale = kinematics(integrand, np.random.default_rng(23))
+            points = np.flatnonzero(np.asarray(out["born_weight"]) != 0)[:40]
+            momenta = np.asarray(out["born_momenta"])[points]
+            fixed = [np.full(len(points), v) for v in (ALPHA_S, integrand._libraries.e)]
+            arguments = [momenta, *fixed, np.asarray(ren_scale)[points]]
+            inputs = [ME.momenta_in, ME.alpha_s_in, ME.g_ew_in, ME.scale_in]
+            outputs = [ME.loop_out, ME.loop_status_out, ME.loop_accuracy_out]
+            for helicity in ([], [rng.random(len(points))]):
+                element = ME(
+                    api, inputs + [ME.random_helicity_in][: len(helicity)], outputs
+                )
+                function = ms.FunctionRuntime(element.function(), context)
+
+                def evaluate(size):
+                    parts = [
+                        function(*(a[k : k + size] for a in arguments + helicity))
+                        for k in range(0, len(points), size)
+                    ]
+                    return [
+                        np.concatenate([np.asarray(p) for p in q]) for q in zip(*parts)
+                    ]
+
+                single = evaluate(1)
+                assert (single[1] <= 1).all()
+                for size in (7, len(points)):
+                    for value, expected in zip(evaluate(size), single):
+                        np.testing.assert_array_equal(value, expected)
+                # a worker that dies meanwhile is replaced by one that evaluates one
+                # point after the other
+                kill = ["pkill", "-P", str(os.getpid()), "-f", "fks_provider worker"]
+                timer = threading.Timer(0.01, subprocess.run, [kill])
+                timer.start()
+                together = evaluate(len(points))
+                timer.join()
+                for value, expected in zip(together, single):
+                    np.testing.assert_array_equal(value, expected)
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_virtual_batches(name):
+    """The virtuals of a call, which the library evaluates together, have the bits of
+    those of one call per point."""
+    in_own_process(compare_batches, name)
 
 
 def compare_cross_sections(name, run_class):
