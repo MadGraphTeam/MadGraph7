@@ -503,8 +503,8 @@ c should be 'nbr' (number of branchings) clusterings.
       do iclus=1,nbr
 c Do one clustering (returning iwin, jwin and win_id and the scale)
          call cluster_one_step(nleft,pcl(0,1),imap(1),nbr,nconf
-     $        ,valid_words,config_masks,iBWlist,iwin,jwin,win_id
-     $        ,scale,is_bw,cluster_type,particle_type)
+     $        ,valid_words,config_masks,cluster_list,cluster_pdg,iBWlist
+     $        ,iwin,jwin,win_id,scale,is_bw,cluster_type,particle_type)
 c Remove diagrams that do not have the win_id among its clusterings
          call update_valid_confs(win_id,nconf,valid_words,config_masks)
          if (nleft.eq.4 .and. (btest(win_id,0).or.btest(win_id,1))) then
@@ -969,8 +969,8 @@ c For every clustering label, record the configurations containing it.
       end
 
       subroutine cluster_one_step(next,p,imap,nbr,nconf,valid_words
-     $     ,config_masks,iBWlist,iwin,jwin,win_id,min_scale,is_bw
-     $     ,cluster_type,particle_type)
+     $     ,config_masks,cluster_list,cluster_pdg,iBWlist,iwin,jwin
+     $     ,win_id,min_scale,is_bw,cluster_type,particle_type)
 c Finds the pair of particles with the smallest clustering scale and
 c returns that pair (and the scale) in 'iwin', 'jwin', 'win_id' and
 c 'min_scale'. Any clustering that is possible among the diagram
@@ -979,12 +979,14 @@ c anything else) cluster).
       implicit none
       integer next,imap(next),iwin,jwin,id_ij,win_id,nbr,nconf
      $     ,i,j,iBWlist(2,0:nbr),cluster_type(*),particle_type(next)
-     $     ,cl(0:2),word,nwords
+     $     ,cl(0:2),word,nwords,cluster_list(2*nbr,nconf)
+     $     ,cluster_pdg(0:2,0:2*nbr,nconf)
       integer(kind=8) valid_words((nconf+63)/64),
      $     config_masks((nconf+63)/64,*)
       double precision p(0:4,next),cluster_scale,min_scale,scale
+     $     ,mixed_cluster_scale
       logical is_bw,candidate_is_bw,allowed
-      external cluster_scale
+      external cluster_scale,mixed_cluster_scale
       nwords=(nconf+63)/64
       iwin=-1 ! set iwin to -1, so that we can track if a single valid
               ! clustering is found
@@ -1012,8 +1014,18 @@ c anything else) cluster).
             cl(0)=cluster_type(id_ij)
             cl(1)=particle_type(i)
             cl(2)=particle_type(j)
-            scale=cluster_scale(iBWlist,nbr,j,id_ij,p(0,i),p(0,j),cl
-     $           ,candidate_is_bw)
+            if (j.gt.2 .and. (popcnt(cl(0)).gt.1 .or.
+     $           popcnt(cl(1)).gt.1 .or. popcnt(cl(2)).gt.1)) then
+               ! the diagrams put different types of particles on these
+               ! lines (e.g. a gluon and a photon)
+               scale=mixed_cluster_scale(iBWlist,nbr,j,id_ij,imap(i)
+     $              ,imap(j),p(0,i),p(0,j),cl,nconf,valid_words
+     $              ,config_masks,cluster_list,cluster_pdg
+     $              ,candidate_is_bw)
+            else
+               scale=cluster_scale(iBWlist,nbr,j,id_ij,p(0,i),p(0,j),cl
+     $              ,candidate_is_bw)
+            endif
             if (scale.lt.min_scale) then
                min_scale=scale
                iwin=i
@@ -1032,6 +1044,103 @@ c anything else) cluster).
          stop 1
       endif
       return
+      end
+
+
+      double precision function mixed_cluster_scale(iBWlist,nbr,j,id_ij
+     $     ,id_i,id_j,pi,pj,cl,nconf,valid_words,config_masks
+     $     ,cluster_list,cluster_pdg,is_bw)
+c Scale of a final-state clustering in which 'cl' allows more than one
+c type for the mother or a daughter. This happens when diagrams of
+c different coupling orders share a topology, e.g. q qbar -> t tbar
+c through a gluon or a photon/Z. The types are not independent: every
+c diagram fixes all three of them. Hence, take them from each of the
+c still-valid diagrams that contain this clustering. The scale is well
+c defined if all these diagrams agree on it. For two massive daughters
+c that is always the case. For two massless ones the scale is the
+c kT-measure for a gluon and the invariant mass for a photon/Z: these are
+c equal only if the pair has no transverse momentum, as in a 2->2 process.
+      implicit none
+      integer nbr,nconf,j,id_ij,id_i,id_j,iBWlist(2,0:nbr),cl(0:2)
+     $     ,cl_conf(0:2),cluster_list(2*nbr,nconf),cluster_pdg(0:2,0:2
+     $     *nbr,nconf),iconf,word,ibit,itype,itypes,pdg_mother
+     $     ,pdg_first,line_type
+      integer(kind=8) valid_words((nconf+63)/64),
+     $     config_masks((nconf+63)/64,*),todo
+      double precision pi(0:4),pj(0:4),scale,cluster_scale,tiny
+      parameter (tiny=1d-6)
+      logical is_bw
+      external cluster_scale,line_type
+      itypes=0                  ! clustering types already considered
+      mixed_cluster_scale=-1d0
+      do word=1,(nconf+63)/64
+         todo=iand(valid_words(word),config_masks(word,id_ij))
+         do while (todo.ne.0_8)
+            ibit=trailz(todo)
+            todo=ibclr(todo,ibit)
+            iconf=(word-1)*64+ibit+1
+            cl_conf(0)=line_type(id_ij,cl(0),nbr,cluster_list(1,iconf)
+     $           ,cluster_pdg(0,0,iconf),pdg_mother)
+            cl_conf(1)=line_type(id_i,cl(1),nbr,cluster_list(1,iconf)
+     $           ,cluster_pdg(0,0,iconf),itype)
+            cl_conf(2)=line_type(id_j,cl(2),nbr,cluster_list(1,iconf)
+     $           ,cluster_pdg(0,0,iconf),itype)
+            call get_clustering_type(cl_conf,itype)
+            if (btest(itypes,itype)) cycle
+            scale=cluster_scale(iBWlist,nbr,j,id_ij,pi,pj,cl_conf,is_bw)
+            if (itypes.eq.0) then
+               mixed_cluster_scale=scale
+               pdg_first=pdg_mother
+            elseif (abs(scale-mixed_cluster_scale).gt.
+     $              tiny*max(scale,mixed_cluster_scale)) then
+               write (*,*) 'ERROR: the clustering scale is ambiguous.'
+               write (*,*) 'The diagrams of this process cluster '/
+     $              /'the external particles',id_ij,' (binary label)'
+               write (*,*) 'into particles with PDG codes',pdg_first
+     $              ,pdg_mother
+               write (*,*) 'and these need different scales'
+     $              ,mixed_cluster_scale,scale
+               write (*,*) 'Event generation and FxFx merging do not '/
+     $              /'support this mix of coupling orders:'
+               write (*,*) 'restrict the coupling orders of the '/
+     $              /'process, or use a fixed-order run.'
+               stop 1
+            endif
+            itypes=ibset(itypes,itype)
+         enddo
+      enddo
+      if (itypes.eq.0) then
+         write (*,*) 'No diagram for the clustering',id_ij,cl
+         stop 1
+      endif
+      return
+      end
+
+      integer function line_type(id,cl_type,nbr,cluster_list,cluster_pdg
+     $     ,ipdg)
+c Type (as defined in set_particle_type) of the line with binary label
+c 'id' in a single diagram, given by its 'cluster_list' and
+c 'cluster_pdg'. External particles are not in these lists, but have a
+c unique type already: return 'cl_type' for them.
+      implicit none
+      integer id,cl_type,nbr,cluster_list(2*nbr),cluster_pdg(0:2,0:2
+     $     *nbr),ipdg,ibr,get_color
+      double precision get_mass_from_id
+      external get_color,get_mass_from_id
+      ipdg=0
+      line_type=cl_type
+      if (popcnt(id).eq.1) return
+      do ibr=1,2*nbr
+         if (cluster_list(ibr).eq.id) then
+            ipdg=cluster_pdg(0,ibr)
+            line_type=0
+            call set_particle_type(line_type,get_color(ipdg)
+     $           ,get_mass_from_id(ipdg),.false.)
+            return
+         endif
+      enddo
+      write (*,*) 'Line not found in the diagram',id,cluster_list
+      stop 1
       end
 
 
@@ -1349,7 +1458,8 @@ c     final state clustering
             ! for decaying resonance, the scale is the mass of the resonance
             cluster_scale=sqrt(max(sumdot(pi,pj,1d0),0d0))
          else
-            ! Check that it is unique (might need fixing)
+            ! The types must be unique here: mixed_cluster_scale takes
+            ! care of the lines that can be several types of particles
             do i=0,2
                if (popcnt(cl(i)).gt.1)  then
                   write (*,*) 'more than one possibility for clustering'
