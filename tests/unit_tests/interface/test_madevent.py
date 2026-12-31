@@ -533,13 +533,16 @@ class TestLhapdfDataPath(unittest.TestCase):
             get_lhapdf_pdfsetsdir_static = staticmethod(run_cmd.get_lhapdf_pdfsetsdir_static)
             get_lhapdf_pdfsetsdir = run_cmd.get_lhapdf_pdfsetsdir
             patch_lhapdf_info_file = staticmethod(run_cmd.patch_lhapdf_info_file)
+            use_shared_pdfsets_dir = staticmethod(run_cmd.use_shared_pdfsets_dir)
+            get_shared_pdfsets_dirs = run_cmd.get_shared_pdfsets_dirs
             link_lhapdf = run_cmd.link_lhapdf
             copy_lhapdf_set = run_cmd.copy_lhapdf_set
             def install_lhapdf_pdfset(self, pdfsets_dir, filename):
                 raise AssertionError('download of %s' % filename)
         cmd = FakeRunCmd()
         cmd.me_dir = self.me_dir
-        cmd.options = {'lhapdf': lhapdf_config, 'cluster_local_path': None, 'run_mode': 2}
+        cmd.options = {'lhapdf': lhapdf_config, 'cluster_local_path': None,
+                       'run_mode': 2, 'cvmfs_lhapdf_path': None}
         cmd.make_opts_var = {}
         cmd.link_lhapdf(self.libdir)
         return cmd

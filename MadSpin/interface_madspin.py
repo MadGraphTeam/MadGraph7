@@ -6439,6 +6439,9 @@ class MadSpinInterface(extended_cmd.Cmd):
                     # Unweighted events: reject trial and redraw decay event
                     # event weight is kept track of by nb_try which is already incremented.
                     if not no_joint_test:
+                        # bounded: if no mass set ever fits, stop with an error
+                        dead_trials = self._dead_trial(dead_trials, 0.,
+                                                 'the joint accept/reject')
                         continue
                     # Pure interference / weighted events
                     # Spyros: I guess we should break ?

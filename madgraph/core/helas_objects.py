@@ -3556,15 +3556,6 @@ class HelasAmplitude(base_objects.PhysicsObject):
                 i_connected_fermion = fermion_number_list.index(lcut_wf1_number)
                 fermion_number_list[i_connected_fermion] = \
                                             fermion_numbers[iferm_to_replace][0]
-                # With fermion-flow violating vertices (e.g. |dF|=2
-                # diquarks), the first l-cut fermion can be a particle sitting
-                # as the first member of a fermion pair (in fermion-number
-                # conserving or Majorana loops it only gets there as an
-                # antiparticle). The substitution above then misses a sign:
-                # the loop diagram and its CP conjugate come out with
-                # opposite signs and the IR poles do not cancel.
-                if i_connected_fermion % 2 == 0 and lcuf_wf_1.get('is_part'):
-                    fermion_loop_factor = -1
         else:
             for iferm in range(0, len(fermion_numbers), 2):
                 fermion_number_list.append(fermion_numbers[iferm][0])

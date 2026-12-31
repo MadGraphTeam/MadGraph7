@@ -216,6 +216,12 @@ c     Prepare the MINT folding
       ifold(ifold_phi)=iphi_i
       ifold(ifold_yij)=iy_ij
 
+      if (nincoming.eq.1 .and. (ickkw.eq.3 .or. mcatnlo_delta)) then
+         write (*,*) 'FxFx merging and MC@NLO-Delta are not supported'/
+     &        /' for decay processes'
+         stop 1
+      endif
+
       ! initialise the global, but process dependent, information in the process module.
       call init_process_module_global(shower_mc,abrv,nexternal,nincoming
      $     ,mcatnlo_delta,ebeam(1)+ebeam(2),max_bcol,maxflow,ickkw)

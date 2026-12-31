@@ -362,10 +362,18 @@ contains
     double precision,allocatable,save :: FxFx_ren_scales(:)
     double precision,dimension(2) :: FxFx_fac_scale
     integer,allocatable,save :: need_matching(:)
-    double precision :: dummy1,dummy2
+    double precision :: dummy1,dummy2,ptot(0:3)
     logical,parameter :: for_mcatnlo_scale=.true.
     INTEGER              NFKSPROCESS
     COMMON/C_NFKSPROCESS/NFKSPROCESS
+    if (nincoming_mod.eq.1) then
+       ! 1->n decay: the clustering needs two incoming particles. Use the
+       ! invariant mass of the decay products (the incoming momentum is not
+       ! always filled); each dipole is still limited by its own mass.
+       ptot=sum(p(:,2:n),dim=2)
+       global_ref_scale=sqrt(max(0d0,ptot(0)**2-sum(ptot(1:3)**2)))
+       return
+    endif
     if (qed_matching) then
        ! QED recoil systems need a hard reference even with no QCD jets.
        ! Both S and H use the invariant mass of the incoming hard system.
