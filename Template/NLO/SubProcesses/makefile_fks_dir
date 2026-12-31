@@ -333,7 +333,9 @@ boost_to_frame.o born.o sborn_sf.o: FFLAGS += -ffunction-sections
 clean:
 	@rm -f *.o write_ajob_basic reweight_xsec_events madevent_* check_poles\
 	    test_M* gensym
-	for dir in `ls -d V*`; do cd $$dir; make clean; cd ../; done
+	for dir in V*; do \
+	  if [ -d "$$dir" ]; then $(MAKE) -C "$$dir" clean || true; fi; \
+	done
 
 ifneq ("$(wildcard born_support.f)","")
 born.o born_hel.o sborn_sf.o extra_cnt_wrapper.o born_support.o $(patsubst %.f,%.o,$(wildcard matrix_*.f)): $(LIBDIR)mc_born_types.mod $(LIBDIR)mc_born_support.mod

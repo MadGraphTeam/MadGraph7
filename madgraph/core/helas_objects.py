@@ -1461,7 +1461,33 @@ class HelasWavefunction(base_objects.PhysicsObject):
 
         # Flip sign if needed
         if flip_flow or flip_sign:
-            if self in wavefunctions:
+            # In a loop diagram, loop wavefunctions (and hence the loop
+            # amplitudes built from them) created earlier in this same
+            # diagram may already have this wavefunction as a mother.
+            # Flipping it in place, or replacing it in diagram_wavefunctions,
+            # would then silently change (or leave dangling) the mother of
+            # those loop wavefunctions. Keep it untouched and insert the
+            # flipped copy right after it instead. This happens for loops
+            # with fermion-flow violating vertices (e.g. |dF|=2 diquarks).
+            # Loop wavefunctions are excluded: for them the propagation sweep
+            # below redirects all mothers to the flipped copy, so a kept
+            # original would be orphaned (an unused call, possibly to an
+            # ALOHA routine that is never generated -> link error).
+            used_by_loop_wf = not self.get('is_loop') \
+                              and any(wf is self for wf in diagram_wavefunctions) \
+                              and any(wf.get('is_loop') and \
+                                      any(m is self for m in wf.get('mothers'))
+                                      for wf in diagram_wavefunctions)
+            if used_by_loop_wf:
+                new_wf = copy.copy(self)
+                index = [i for i, wf in enumerate(diagram_wavefunctions) \
+                                                              if wf is self][0]
+                new_wf.set('number', self.get('number') + 1)
+                for wf in diagram_wavefunctions[index+1:]:
+                    wf.set('number', wf.get('number') + 1)
+                diagram_wavefunctions.insert(index + 1, new_wf)
+                wf_number = wf_number + 1
+            elif self in wavefunctions:
                 # Need to create a new copy, since we don't want to change
                 # the wavefunction for previous diagrams
                 new_wf = copy.copy(self)

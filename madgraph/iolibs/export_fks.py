@@ -763,6 +763,11 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
                 amp_split_orders)
         self.proc_characteristic['ninitial'] = ninitial
         self.proc_characteristic['nexternal'] = max(self.proc_characteristic['nexternal'], nexternal)
+        if ninitial == 1:
+            born = matrix_element.born_me.get('processes')[0]
+            decaying = born.get('model').get_particle(born.get('legs')[0]['id'])
+            if decaying.get('color') != 1:
+                self.proc_characteristic['colored_decay'] = True
         
         filename = 'maxparticles.inc'
         self.write_maxparticles_file(writers.FortranWriter(filename),

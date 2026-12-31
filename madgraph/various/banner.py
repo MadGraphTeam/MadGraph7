@@ -2090,6 +2090,9 @@ class ProcCharacteristic(ConfigFile):
         self.add_param('nb_channel', 0)
         self.add_param('nexternal', 0)
         self.add_param('ninitial', 0)
+        # NLO: decay (1 > N) of a particle with colour. Its radiation is not in
+        # the MC counterterms: fixed order only.
+        self.add_param('colored_decay', False)
         self.add_param('grouped_matrix', True)
         self.add_param('has_loops', False)
         self.add_param('bias_module','None')
@@ -3124,6 +3127,11 @@ class RunCard(ConfigFile):
     def fill_post_set_from_blocks(cls):
         """set the post_set function for any parameter defined in a run_block"""
 
+        # one dictionary per class: the one of the base class is shared by all
+        # the subclasses, and filling it for one card type (e.g. RunCardNLO)
+        # would prevent the post_set of the blocks of another (e.g. RunCardLO)
+        if 'parameter_in_block' not in cls.__dict__:
+            cls.parameter_in_block = {}
         if not cls.parameter_in_block and cls.blocks:
             for block in cls.blocks:
                 for parameter in block.fields:
@@ -7178,7 +7186,8 @@ class RunCardNLO(RunCard):
             self['quarkphreco'] = False
 
         matching = False
-        if min_particle != max_particle:
+        # no FxFx merging for a decay
+        if min_particle != max_particle and proc_characteristic['ninitial'] != 1:
             #take one of the process with min_particle
             for procmin in proc_def:
                 if len(procmin['legs']) != min_particle:
