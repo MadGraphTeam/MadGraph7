@@ -1,6 +1,11 @@
 # Update notes for MadGraph7 (in reverse time order)
 
 - 1.0.1 (XX/XX/XX):
+   OM: 'set ignore_six_quark_processes <label>' did nothing with flavor grouping (the default),
+       since the label holds u d s c and the legs the merged particle. The same processes are
+       now removed with and without grouping. A label with only some of the flavors of a group
+       is refused when the generated process has both flavors to keep and to ignore. A label
+       changed after 'generate' no longer applies to the decay chains at the output.
    OM: include the fixes of MG5aMC 3.8.2. New: NLO+PS events for decays of a colour-neutral
        particle (z > j j [QCD]), without MC@NLO-Delta or FxFx, and the MadSpin option
        pure_interference_full (all the interference between polarisations).

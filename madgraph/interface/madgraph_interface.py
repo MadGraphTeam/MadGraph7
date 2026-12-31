@@ -4977,6 +4977,10 @@ This implies that with decay chains:
                                self.options['ignore_six_quark_processes'] if \
                                "ignore_six_quark_processes" in self.options \
                                else []
+                # an output can generate decay chains again
+                # (_regenerate_decay_chains): with the label used here
+                myprocdef.ignored_six_quarks = \
+                                         list(ignore_six_quark_processes or [])
     
                 try:
                     myproc = diagram_generation.MultiProcess(myprocdef,
@@ -8807,6 +8811,7 @@ This implies that with decay chains:
                        self.options['ignore_six_quark_processes'] if \
                        "ignore_six_quark_processes" in self.options \
                        else []
+        myprocdef.ignored_six_quarks = list(ignore_six_quark_processes or [])
 
         # Decide here whether one needs a LoopMultiProcess or a MultiProcess
 
@@ -12762,6 +12767,8 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         logger.info("   of the quarks given in multi_part_label.")
         logger.info(" > These processes give negligible contribution to the")
         logger.info("   cross section but have subprocesses/channels.")
+        logger.info(" > With flavor grouping, the label has to hold all the flavors")
+        logger.info("   of a group (e.g. u d s c), or none of them.")
 
     def set2_ignore_six_quark_processes(self, args, log=True):
         """Set the list of quarks to ignore processes with six quarks in the
@@ -14945,6 +14952,23 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
              for dc in dc_amp.get('decay_chains')]))
         return new
 
+    def _regenerate_decay_chains(self):
+        """The decay chains of the session generated again, with each crossed
+        process as an amplitude of its own (merge_crossing=False), for an output
+        that can not read the recorded crossings. The label of
+        ignore_six_quark_processes is the one each line was generated with: it
+        may have been changed since."""
+
+        if self.options['group_subprocesses'] == 'Auto':
+            collect_mirror = True
+        else:
+            collect_mirror = self.options['group_subprocesses']
+        return [diagram_generation.DecayChainAmplitude(
+                    procdef, collect_mirror, procdef.ignored_six_quarks,
+                    merge_crossing=False)
+                for procdef in self._curr_proc_defs
+                if procdef.get('decay_chains')]
+
     def _expand_crossings_for_ungrouped_output(self):
         """The amplitudes an ungrouped output builds its matrix elements from:
         self._curr_amps, with the folded crossings put back if the output
@@ -14980,15 +15004,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
             non_dc_amps = self._expand_recorded_crossings(non_dc_amps)
 
         if dc_crossed:
-            ign6 = self.options.get('ignore_six_quark_processes', []) or []
-            if self.options['group_subprocesses'] == 'Auto':
-                collect_mirror = True
-            else:
-                collect_mirror = self.options['group_subprocesses']
-            dc_amps = [diagram_generation.DecayChainAmplitude(
-                           procdef, collect_mirror, ign6, merge_crossing=False)
-                       for procdef in self._curr_proc_defs
-                       if procdef.get('decay_chains')]
+            dc_amps = self._regenerate_decay_chains()
 
         new_amps = diagram_generation.AmplitudeList()
         new_amps.extend(non_dc_amps)
@@ -15251,22 +15267,9 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                         # self._curr_amps keeps the recorded ones for the next
                         # output.
                         if self._has_recorded_crossings(dc_amps):
-                            ign6 = self.options.get(
-                                'ignore_six_quark_processes', []) or []
-                            if self.options['group_subprocesses'] == 'Auto':
-                                collect_mirror = True
-                            else:
-                                collect_mirror = \
-                                    self.options['group_subprocesses']
                             regenerated = \
-                                diagram_generation.DecayChainAmplitudeList()
-                            for procdef in self._curr_proc_defs:
-                                if not procdef.get('decay_chains'):
-                                    continue
-                                regenerated.append(
-                                    diagram_generation.DecayChainAmplitude(
-                                        procdef, collect_mirror, ign6,
-                                        merge_crossing=False))
+                                diagram_generation.DecayChainAmplitudeList(
+                                    self._regenerate_decay_chains())
                             # Regenerating walks _curr_proc_defs, so the
                             # diagram-count ordering _curr_amps was sorted into
                             # above is lost -- and that ordering decides the
