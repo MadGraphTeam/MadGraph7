@@ -28,6 +28,7 @@ from madgraph import MG5DIR
 from os.path import join as pjoin
 import madgraph.iolibs.files as files
 import madgraph.iolibs.export_v4 as export_v4
+import madgraph.iolibs.crossing_table as crossing_table
 import madgraph.iolibs.export_cpp as export_cpp
 import madgraph.iolibs.helas_call_writers as helas_call_writers
 import madgraph.various.misc as misc
@@ -1544,8 +1545,11 @@ class ProcessExporterMadMatrixStandalone(ProcessExporterMadMatrix):
         out = super().generate_subprocess_directory(matrix_element, cpp_helas_call_writer, proc_number)
         if not hasattr(self, 'processes_of_subprocess'):
             self.processes_of_subprocess = []
-        crossed, crossed_flavors = self.crossed_flavor_ids(
+        crossed, crossed_flavors, crossing_perms = self.crossed_flavor_ids(
             matrix_element, os.path.basename(self.process_info[-1]['path']))
+        self.process_info[-1]['leg_exchanges'] = \
+            export_v4.ProcessExporterFortranSA.get_leg_exchanges(
+                matrix_element.get('processes')[0], crossing_perms, signed=False)
         self.processes_of_subprocess.append((
             [[leg.get('id') for leg in process.get_legs_with_decays()]
              for process in matrix_element.get('processes')],
@@ -1573,19 +1577,20 @@ class ProcessExporterMadMatrixStandalone(ProcessExporterMadMatrix):
         in the leg order of the crossed process: the rows of the crossing table
         (the one ProcessTables.h was written from, in the coupling-class
         convention of the C++ flavor index, export_cpp get_crossing_table) that
-        serve them. No flavor id when the directory has no crossing machinery."""
+        serve them. No flavor id when the directory has no crossing machinery.
+        Then {row: base leg in each slot} for these rows."""
         folded = self.folded_crossed_processes(matrix_element)
         legs = [[leg.get('id') for leg in process.get_legs_with_decays()]
                 for process in folded]
         if not folded:
-            return legs, []
+            return legs, [], {}
         tables = pjoin(self.dir_path, 'SubProcesses', proc_dir_name, 'ProcessTables.h')
         try:
             with open(tables) as fsock:
                 if 'constexpr bool use_crossing = true;' not in fsock.read():
-                    return legs, []
+                    return legs, [], {}
         except IOError:
-            return legs, []
+            return legs, [], {}
         crossing_all = str((self.opt.get('output_options') or {}).get(
             'crossing_table', '')).lower() == 'all'
         table = export_v4.ProcessExporterFortran.get_crossing_table(
@@ -1594,7 +1599,28 @@ class ProcessExporterMadMatrixStandalone(ProcessExporterMadMatrix):
         # a decay-chain base records its crossings at the production level:
         # the table's records carry their leaf ids
         legs = [list(record.labels) for record in table.records]
-        return legs, [[a.index(nflav), list(a.pdgs)] for a in table.assignments()]
+        flavors = [[a.index(nflav), list(a.pdgs)] for a in table.assignments()]
+        # an assignment serves all the processes with the same final particles:
+        # with decays, those with other flavors in the decays (z > u u~ with
+        # d d~, z > d d~ with u u~) are other matrix elements
+        fixed = export_v4.ProcessExporterFortran.crossing_table_inputs(
+            self, matrix_element)['fixed']
+        if fixed:
+            ninitial = matrix_element.get_nexternal_ninitial()[1]
+            def key(pdgs):
+                return (crossing_table.physical_key(pdgs, ninitial),
+                        tuple(pdgs[leg] for leg in sorted(fixed)))
+            listed = set(key(pdgs) for _, pdgs in flavors)
+            entries = export_v4.ProcessExporterFortran.crossing_base_entries(
+                self, matrix_element, 'classes')
+            for K, crossed in table.recorded_entries(
+                    entries, folded[0].get('model')).items():
+                for flavor, pdgs in crossed:
+                    if key(pdgs) not in listed:
+                        listed.add(key(pdgs))
+                        flavors.append([K * nflav + flavor, list(pdgs)])
+        return (legs, flavors,
+                dict((K, table[K].D) for K in table.recorded_rows()))
 
     @staticmethod
     def scale_dependence(matrix_element):
@@ -1658,7 +1684,10 @@ class ProcessExporterMadMatrixStandalone(ProcessExporterMadMatrix):
         crossed processes folded onto it, per flavor index, every pdg
         combination (in the leg order of the process) that this index stands
         for and, for the crossed processes, [extended flavor id, pdgs] for
-        each of their pdg combinations (crossed_flavors).
+        each of their pdg combinations (crossed_flavors). leg_exchanges gives,
+        per crossing row (0: no crossing), the class of each leg and the
+        exchanges of whole decays that only rename the legs
+        (get_leg_exchanges): a pdg combination is listed in one order only.
 
         A crossed process is evaluated with an extended flavor index (crossing
         row K of ProcessTables.h, K*nmaxflavor + flavor). Its selected
@@ -1693,6 +1722,7 @@ class ProcessExporterMadMatrixStandalone(ProcessExporterMadMatrix):
                 # what depends on MU_R besides alpha_s (scale_dependence)
                 'scale_dependence': scale,
                 'flavors': flavors,
+                'leg_exchanges': info['leg_exchanges'],
                 'crossed_flavors': crossed_flavors})
         with open(pjoin(self.dir_path, 'SubProcesses', self.processes_file), 'w') as fsock:
             json.dump({'common_library': 'libmadmatrix_common{libtag}_%s_{backend}_{fptype}.so'
