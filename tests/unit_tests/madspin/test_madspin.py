@@ -15469,6 +15469,161 @@ class TestAllMomentaMergedAntiparticles(unittest.TestCase):
             self.assertEqual(len(stub._all_momenta(event, order)), len(full))
 
 
+class TestSharedDecayTag(unittest.TestCase):
+    """w+ z j j and w+ w- j j with z > j j and w- > j j have the same
+    particles, so one entry of all_me: the decays of both are kept, and the
+    flavors place the quarks of an event without its resonances"""
+
+    EVENT = """<event>
+ %(n)d  1 +1.0e+00 1.0e+02 7.5e-03 1.2e-01
+ 2 -1 0 0 501 0 0.0 0.0 300.0 300.0 0.0 0. 1.
+ -1 -1 0 0 0 501 0.0 0.0 -300.0 300.0 0.0 0. 1.
+ 24 1 1 2 0 0 30.0 -20.0 60.0 200.0 80.4 0. 1.
+%(resonance)s -1 1 1 2 0 502 -30.0 20.0 40.0 60.0 0.0 0. 1.
+ 2 1 %(mother)s 503 0 50.0 10.0 -50.0 130.0 0.0 0. 1.
+ -2 1 %(mother)s 0 503 -50.0 -10.0 -50.0 131.0 0.0 0. 1.
+ 1 1 1 2 502 0 0.0 0.0 0.0 79.0 0.0 0. 1.
+</event>"""
+    CODES = ((81, -81), (24, 81, -81, 81, -81))
+    Z = [(23, (3, 4))]
+    W = [(-24, (3, 4))]
+    # u d~ > w+ (z > u u~) d d~, and u d~ > w+ (w- > d u~) u d~
+    Z_ROWS = [(2, -1, 0, 2, -2, 1, -1)]
+    W_ROWS = [(2, -1, 0, 1, -2, 2, -1)]
+
+    @staticmethod
+    def info(codes, decays, rows, pdir='P'):
+        prefix = tuple(decays)
+        return {'pdir': pdir, 'type': 'production',
+                'order': lhe_parser.LegOrder(codes, {prefix: decays},
+                                             {prefix: set(rows)})}
+
+    def place(self, infos, resonance=True):
+        """The energies and the pdgs on the final legs after the w+"""
+        event = lhe_parser.Event(self.EVENT % {
+            'n': 8 if resonance else 7, 'mother': '4 4' if resonance else '1 2',
+            'resonance': ' 23 2 1 2 0 0 0.0 0.0 -100.0 261.0 91.2 0. 1.\n'
+                         if resonance else ''})
+        stub = interface_madspin.MadSpinInterface.__new__(
+            interface_madspin.MadSpinInterface)
+        stub._revert_merged = {1: 81, 2: 81, 3: 81, 4: 81}
+        stub.model = {'merged_particles': {81: [1, 2, 3, 4]}}
+        stub.all_me = {}
+        tag, _ = event.get_tag_and_order(stub._revert_merged)
+        for info in infos:
+            madspin.add_me_info(stub.all_me, tag, info)
+        stub.pdg2prefix = [collections.defaultdict(lambda: ('', 0))]
+        flavour = stub._density_flavour(event)
+        self.assertEqual(len(stub.all_me), 1)
+        if flavour is None:
+            # no single assignment: get_density takes its general path
+            event.get_momenta(stub.get_pdir(event)[1],
+                              merged_map=stub._revert_merged, decay_chain=True)
+        _, _, legs, pdgs = flavour
+        return [event[i].E for i, _ in legs[3:]], pdgs[3:]
+
+    def test_every_decay_is_kept(self):
+        z = lambda: self.info(self.CODES, self.Z, self.Z_ROWS)
+        w = lambda: self.info(self.CODES, self.W, self.W_ROWS)
+        wanted = ([130., 131., 79., 60.], [2, -2, 1, -1])
+        for infos in ([z()], [z(), w()], [w(), z()]):
+            self.assertEqual(self.place(infos), wanted)
+
+    def test_other_leg_order(self):
+        """w- w+ j j, w- > j j: the w- decay comes first"""
+        first = ((81, -81), (81, -81, 24, 81, -81))
+        w = lambda: self.info(first, [(-24, (2, 3))], [], 'W')
+        z = lambda: self.info(self.CODES, self.Z, self.Z_ROWS, 'Z')
+        wanted = ([130., 131., 79., 60.], [2, -2, 1, -1])
+        for infos in ([z(), w()], [w(), z()]):
+            self.assertEqual(self.place(infos), wanted)
+
+    def test_event_without_resonance(self):
+        info = self.info(self.CODES, self.Z, self.Z_ROWS)
+        self.assertEqual(self.place([info], False),
+                         ([130., 131., 79., 60.], [2, -2, 1, -1]))
+        # the w- fits as well
+        self.assertRaises(lhe_parser.AmbiguousDecays, self.place,
+                          [self.info(self.CODES, self.Z, self.Z_ROWS),
+                           self.info(self.CODES, self.W, self.W_ROWS)], False)
+
+    def test_process_without_decay(self):
+        """w+ j j j j has the same particles too: the flavors are not used"""
+        plain = {'pdir': 'J', 'type': 'production', 'order': self.CODES}
+        for infos in ([self.info(self.CODES, self.Z, self.Z_ROWS), plain],
+                      [plain, self.info(self.CODES, self.Z, self.Z_ROWS)]):
+            all_me = {}
+            for info in infos:
+                madspin.add_me_info(all_me, 'tag', info)
+            self.assertEqual(all_me['tag']['order'].decays,
+                             {tuple(self.Z): self.Z})
+            self.assertIsNone(all_me['tag']['order'].flavors)
+
+
+class TestDecayedProductionLegs(unittest.TestCase):
+    """p p > w+ z j, z > q q~, where only the w+ is decayed by MadSpin: the
+    quarks of the z go on the legs of its decay, not the one of the
+    production, also when they come later in the event"""
+
+    # the jet is written before the z
+    EVENT = """<event>
+ 7  1 +1.0e+00 1.0e+02 7.5e-03 1.2e-01
+ -%(q)d -1 0 0 0 501 0.0 0.0 300.0 300.0 0.0 0. 1.
+ 21 -1 0 0 501 502 0.0 0.0 -300.0 300.0 0.0 0. 1.
+ -%(jet)d 1 1 2 0 502 -30.0 20.0 40.0 100.0 0.0 0. 1.
+ 24 1 1 2 0 0 30.0 -20.0 60.0 240.0 80.4 0. 1.
+ 23 2 1 2 0 0 0.0 0.0 -100.0 260.0 91.2 0. 1.
+ 1 1 5 5 503 0 50.0 10.0 -50.0 130.0 0.0 0. 1.
+ -1 1 5 5 0 503 -50.0 -10.0 -50.0 130.0 0.0 0. 1.
+</event>"""
+    MERGED = {1: 81, 2: 81, 3: 81, 4: 81}
+
+    def setUp(self):
+        self.order = lhe_parser.LegOrder(((-81, 21), (24, 81, -81, -81)),
+                                         {'': [(23, (3, 4))]})
+        self.stub = interface_madspin.MadSpinInterface.__new__(
+            interface_madspin.MadSpinInterface)
+        self.stub._revert_merged = self.MERGED
+        self.stub.model = {'merged_particles': {81: [1, 2, 3, 4]}}
+        self.stub.get_pdir = lambda event: ('P', self.order, '', 0, 'tag')
+
+    def test_legs_of_the_decay(self):
+        event = lhe_parser.Event(self.EVENT % {'q': 1, 'jet': 2})
+        _, _, legs, pdgs = self.stub._density_flavour(event)
+        self.assertEqual(pdgs, [-1, 21, 24, 1, -1, -2])
+        self.assertEqual([event[i].E for i, _ in legs[3:]], [130., 130., 100.])
+        momenta, = self.stub._all_momenta(event, self.order)
+        self.assertEqual([p[0] for p in momenta[3:]], [130., 130., 100.])
+
+    def test_same_particles_other_mothers(self):
+        """The two d~ look alike: the legs kept for one event can not be used
+        for the same particles with the z somewhere else"""
+        def energies(text):
+            event = lhe_parser.Event(text)
+            return [[event[i].E for i, _ in
+                     self.stub._density_flavour(event)[2][3:]]
+                    for _ in range(2)]
+
+        event = str(lhe_parser.Event(self.EVENT % {'q': 2, 'jet': 1}))
+        self.assertEqual(energies(event), [[130., 130., 100.]] * 2)
+        # the other d~ comes from the z
+        lines = event.split('\n')
+        first, second = [i for i, line in enumerate(lines)
+                         if line.split()[:2] == ['-1', '1']]
+        one, two = lines[first].split(), lines[second].split()
+        one[2:4], two[2:4] = two[2:4], one[2:4]
+        lines[first], lines[second] = ' '.join(one), ' '.join(two)
+        found = energies('\n'.join(lines))
+        self.assertEqual(found, [[130., 100., 130.]] * 2)
+
+    def test_mapping_options(self):
+        """Without decays, or two legs with one id, there is nothing to keep"""
+        options = interface_madspin.mapping_options
+        self.assertEqual(options(((81, 21), (24, 81)), {}), {'merged_map': None})
+        self.assertEqual(options(self.order, self.MERGED),
+                         {'merged_map': self.MERGED, 'decay_chain': True})
+
+
 class TestDensityLibtag(unittest.TestCase):
     """_density_libtag: the madmatrix libraries are loaded with the LIBTAG this
     run builds them with, not one guessed from the library names -- a reused
