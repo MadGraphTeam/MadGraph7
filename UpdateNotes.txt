@@ -1,6 +1,11 @@
 # Update notes for MadGraph7 (in reverse time order)
 
 - 1.0.1 (XX/XX/XX):
+   OM: 'set ignore_six_quark_processes <label>' did nothing with flavor grouping (the default),
+       since the label holds u d s c and the legs the merged particle. The same processes are
+       now removed with and without grouping. A label with only some of the flavors of a group
+       is refused when the generated process has both flavors to keep and to ignore. A label
+       changed after 'generate' no longer applies to the decay chains at the output.
    OM: include the fixes of MG5aMC 3.8.2. New: NLO+PS events for decays of a colour-neutral
        particle (z > j j [QCD]), without MC@NLO-Delta or FxFx, and the MadSpin option
        pure_interference_full (all the interference between polarisations).
@@ -46,6 +51,11 @@
        a few events with a wrong resonance and colour flow (4 of 6000 for g u > w+ w- > 5j).
        With vector_size > 1 some resonances of the events were also missing or far off shell.
    OM: bug fix for flavor grouping (the default) in both madevent and mg7 outputs: in presence of leptoquarks
+   OM: LO flavour grouping (the default): only the first color/Lorentz structure of a vertex was
+       compared between two flavours. In BSM models where u and d differ only in a later one
+       (a Z' with the same right-handed coupling but not the same left-handed one), both silently
+       got the matrix element of one of them. If a flavour has only some of the structures, the
+       Fortran outputs could crash, or the code did not compile. The sm is not affected.
    OM: the C++/GPU output (mg7, standalone) did not compile for models where an alpha_s dependent
        coupling is a complex number divided by a real expression, like complex/(2.*param).
    OM: LO flavour grouping (the default): wrong rates in processes with decays, polarised particles
@@ -94,6 +104,12 @@
    VD: density mode of the reweighting:it was helding the complex conjugate of the density matrix 
    OM: NLO output with --me_exporter=mg7 and low_mem_multicore_nlo_generation True: a stray file
        EvaluateDiagrams.inc was written in the directory MadGraph was started from.
+   OM: LO flavour grouping (the default), `output mg7_v5` and the C++ column of `check language`:
+       |M|^2 was zero for the d quark when the model has five massless quarks (g d > z d with
+       sm-no_b_mass), and for a grouped flavour with a running coupling (g u > go ul in the
+       MSSM). The mg7, standalone and Fortran outputs were right.
+   OM: output matchbox_cpp: the process code (CPPProcess.cc) did not compile, for any process.
+       calculate_wavefunctions takes the flavour of each leg as third argument.
    OM: aMC@NLO event generation with mixed QCD and QED orders (p p > t t~ [LOonly=QCD QED])
        stopped with "more than one possibility for clustering", since the t t~ pair can come
        from a gluon or from a photon/Z. A light quark pair that recoils against another
