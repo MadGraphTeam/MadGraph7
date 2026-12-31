@@ -1114,11 +1114,17 @@ class TestCmdLoop(unittest.TestCase):
         self.assertGreater(abs(expected[0][0] - expected[1][0]), 1e-2 * expected[0][0])
         compare(found, expected, 1e-9)
 
-        # no double precision answer is that accurate: every point is
-        # evaluated again in quadruple precision (the tens digit of the code,
-        # 4 while the filters are set up)
-        text = self._run_checked(['./check_sa.exe', '--threshold', '1e-25'], cpp_dir)
-        self.assertEqual(len(re.findall(r'return code *= *\d[24]\d', text)), 2, text)
+        # with a threshold of 0 no accuracy is good enough, not even the 0 that
+        # NinjaRS finds at this point: quadruple precision (the tens digit of
+        # the code, 4 while the filters are set up), declared unstable as well
+        card = pjoin(cpp, 'Cards', 'MadLoopParams.dat')
+        with open(card) as stream:
+            params, changed = re.subn(r'(#MLStabThres\s*\n)[^\n]*', r'\g<1>0.0d0', stream.read())
+        self.assertEqual(changed, 1)
+        with open(card, 'w') as stream:
+            stream.write(params)
+        text = self._run_checked(['./check_sa.exe'], cpp_dir)
+        self.assertEqual(len(re.findall(r'return code *= *4[24]\d', text)), 2, text)
         compare(values(text), found, 1e-9)
 
     def test_polarised_rotation_stability_leg_at_rest(self):

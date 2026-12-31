@@ -168,7 +168,7 @@ After the first step, all the SIMD work together brings at most 6 to 8 % of an M
 Each stage can be stopped at, and has a test that decides on the next.
 
 0. **NinjaRS in the runs.** It is optional today (decision 26 of the reactivation plan). Question for the user: should an `mg7` NLO output install it, or say that it is missing? Repeat the profiles of section 2 with it.
-1. **Standalone C++ virtual.** `output standalone` is C++ for trees only; the C++ virtual runs in a test harness (`tests/input_files/loop_virtual_harness.py`). Make it an output, checked against MadLoop. Always time it with 1, 2 and 4 events per call beside
+1. **Standalone C++ virtual: done, times in section 8** (`dev/plans/standalone_loop_virtual.md`). `output standalone` was C++ for trees only; the C++ virtual runs in a test harness (`tests/input_files/loop_virtual_harness.py`). Make it an output, checked against MadLoop. Always time it with 1, 2 and 4 events per call beside
    full pages, or we tune a case that MC@NLO does not reach.
 2. **Full vectors from the integrator.** Draw the number of virtuals per cohort in multiples of the vector, with the same probability for each event. In a toy with 8 lanes and 64 events (`lane_trick.py`) one decision for a whole vector is unbiased,
    but costs variance when the mean of (virtual − approximation) is not small: x1.5 at 0.3 of its spread, for 12 % of virtuals. Rounding the number costs nothing there, and x1.3 for 5 % of virtuals.
@@ -190,7 +190,48 @@ Each stage can be stopped at, and has a test that decides on the next.
 
 If the GPU is a goal, the C++ side is the better investment, and the Rust lanes should then not be finished. NinjaRS is 0BSD, so a port is allowed; the bridge itself is GPL-3. NinjaRS would stay the scalar reference and the retry.
 
+## 8. Times of the standalone C++ virtual (stage 1)
+
+`output standalone` of three processes, measured by its own check program (`./check_sa.exe perf --energy-max 2000 --repeat 5`): one thread on a Xeon Silver 4214 of manneback (job 12561722, a shared node), gcc 13.3, backend `simd_512`
+(8 events in a vector), points between 1 and 2 TeV, no unstable point. **Library 6 is Ninja 1.2.1, library 8 is NinjaRS (`vendor/ninjars` of this branch)**; one binary, the library chosen in `MadLoopParams.dat`. CutTools and COLLIER were never needed.
+
+Microseconds per event, median of 5 (spread below 2 %). **One helicity per event**, as in MC@NLO:
+
+| Process | Library | 1 event per call | 2 | 4 | 8 | 32 | Parts at 8: numerator / reduction / glue |
+|---|---|---|---|---|---|---|---|
+| `u u~ > t t~` | Ninja | 206 | 179 | 165 | 159 | 159 | 6 / 130 / 23 |
+| | NinjaRS | 207 | 161 | 137 | 119 | 119 | 7 / 88 / 24 |
+| `d d~ > e+ e- g` | Ninja | 599 | 496 | 438 | 408 | 409 | 26 / 343 / 39 |
+| | NinjaRS | 480 | 352 | 269 | 203 | 203 | 27 / 142 / 34 |
+| `g g > t t~ g` | Ninja | 21380 | 19080 | 17890 | 17280 | 17290 | 550 / 15700 / 1020 |
+| | NinjaRS | 11450 | 8930 | 7640 | 6950 | 6950 | 570 / 5460 / 920 |
+
+**Sum over the helicities:**
+
+| Process | Library | 1 event per call | 2 | 4 | 8 | 32 | Parts at 8: numerator / reduction / glue |
+|---|---|---|---|---|---|---|---|
+| `u u~ > t t~` | Ninja | 306 | 229 | 191 | 172 | 171 | 18 / 131 / 23 |
+| | NinjaRS | 305 | 210 | 162 | 132 | 132 | 19 / 88 / 25 |
+| `d d~ > e+ e- g` | Ninja | 2021 | 1208 | 797 | 589 | 589 | 204 / 346 / 39 |
+| | NinjaRS | 1910 | 1065 | 625 | 382 | 382 | 205 / 143 / 34 |
+| `g g > t t~ g` | Ninja | 138000 | 77400 | 47000 | 31800 | 31900 | 15100 / 15700 / 1030 |
+| | NinjaRS | 128500 | 67200 | 36700 | 21400 | 21500 | 15300 / 5220 / 940 |
+
+*Numerator*: the coefficients and the Born. *Reduction*: the calls of the library, with its scalar integrals (they are inside the library and not split here; section 4 has them for NinjaRS). *Glue*: the rest. The parts come from runs with the timers on.
+
+What it says:
+
+- **The numerator always costs a whole vector.** One event per call takes the time of eight, so its cost per event falls as 1/n up to 8. There is nothing to gain beyond 8.
+- **One helicity, `g g > t t~ g`, NinjaRS: 11.5 to 6.9 ms from 1 to 8 events, x1.65** (Ninja x1.24). Nearly all of it is the numerator; the reduction gains 6 %. This is what stage 2 can win at most for this process on this CPU.
+- **NinjaRS instead of Ninja, 8 events: x1.33, x2.0 and x2.5** on the whole virtual of the three processes, for one helicity. In `d d~ > e+ e- g` and `u u~ > t t~` its reduction needs full calls (x1.5 and x1.4 from 1 to 8 events); in `g g > t t~ g` one event already fills its batches.
+- **With the reduction by NinjaRS and full vectors**, one helicity of `g g > t t~ g` is 8 % numerator, 79 % reduction, 13 % glue. The sum over the helicities is 71 % numerator: its 32 helicities are 32 numerators for one reduction.
+- Points at one energy share scalar integrals: at 1 TeV only (job 12561576) NinjaRS is 6 to 9 % faster in `u u~ > t t~`, and nothing else moves by more than 1.5 %. So measure with `--energy-max`.
+
+Ninja and NinjaRS agree on 200 points of each process within their accuracy (largest difference 1.6e-7, at a point of accuracy 6e-5).
+
 ## Reproducing
+
+Section 8: `loop_reduction_simd/standalone_times.sbatch`, with the archive of this branch; the logs are in `/globalscratch/ucl/cp3/omatt/loopsa`.
 
 In `loop_reduction_simd/`; the jobs, logs and libraries are in `/globalscratch/ucl/cp3/omatt/looplanes` on manneback.
 
