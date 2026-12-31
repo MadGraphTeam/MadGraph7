@@ -2388,6 +2388,14 @@ class ALOHAWriterForCPP(WriteALOHA):
 
 
 
+    def get_zero_output(self):
+        """Line setting all the components of the outgoing wavefunction to
+        zero (16 for a tensor)"""
+
+        spin = self.particles[self.outgoing-1]
+        return 'for(int i=0; i<%d; i++){%s%d.W[i] = std::complex<double>(0.,0.);}' % \
+            (self.type_to_size[spin] - 2, spin, self.outgoing)
+
     def get_coupling_def(self):
         """Define the coupling constant"""
         
@@ -2407,7 +2415,7 @@ class ALOHAWriterForCPP(WriteALOHA):
                 if not self.outgoing:
                     fail = "vertex = std::complex<double>(0,0);"
                 else:
-                    fail = 'for(int i=0; i<4; i++){%s%d.W[i] = std::complex<double>(0.,0.);}' % (self.particles[self.outgoing-1], self.outgoing)
+                    fail = self.get_zero_output()
 
                 out.write('   int flv_index1 = F1.flv_index;\n')
                 out.write('   int flv_index2 = F2.flv_index;\n')
@@ -2423,7 +2431,7 @@ class ALOHAWriterForCPP(WriteALOHA):
             if not self.outgoing:
                 fail = "vertex = std::complex<double>(0.,0.);"
             else:
-                fail = 'for(int i=0; i<4; i++){%s%d.W[i] = std::complex<double>(0.,0.);}' % (self.particles[self.outgoing-1], self.outgoing)
+                fail = self.get_zero_output()
 
             out.write('   int flv_index1 = F1.flv_index;\n')
             out.write('   int flv_index2 = F2.flv_index;\n')
@@ -2435,7 +2443,7 @@ class ALOHAWriterForCPP(WriteALOHA):
                 out.write('   if(MCOUP.partner[flv_index1] != flv_index2){ \n %s\n return;\n}\n' %fail)
             else:
                 for i in range(1,nb_coupling+1):
-                    out.write('   if(MCOUP%i.partner[flv_index1] != flv_index2 || MCOUP%i.partner2[flv_index1] != flv_index2){ \n zero_coup%i = 1;\n COUP%i = std::complex<double>(0.,0.); \n}\n' %(i,i,i,i))
+                    out.write('   if(MCOUP%i.partner[flv_index1] != flv_index2){ \n zero_coup%i = 1;\n COUP%i = std::complex<double>(0.,0.); \n}\n' %(i,i,i))
             if nb_coupling ==1:
                 out.write('   COUP = *MCOUP.val[flv_index1];\n')
             else:
@@ -2473,8 +2481,15 @@ class ALOHAWriterForCPP(WriteALOHA):
                 out.write('   F%i.flv_index = flv_index1;\n' % outgoing)                
  
             for ftype, name in self.declaration:
-                if name.startswith('COUP'):
+                if not name.startswith('COUP'):
+                    continue
+                if nb_coupling == 1:
                     out.write(' %s = *M%s.val[flv_index1]; \n' % (name, name))
+                else:
+                    # the outgoing flavor is the one of the first coupling
+                    # which has a partner: the other ones may have none
+                    out.write(' %s = std::complex<double>(0.,0.); \n' % name)
+                    out.write(' if(M%s.partner[flv_index1] == flv_index2){%s = *M%s.val[flv_index1];}\n' % (name, name, name))
         return out.getvalue()   
 
 
@@ -2677,7 +2692,8 @@ class ALOHAWriterForCPP(WriteALOHA):
                            'id': self.outgoing}
         for i, name in enumerate(lor_list):
             data['name'] = name
-            data['coup'] = 'COUP%d' % (i+1)
+            # the routines with the M flag take the table of the flavors
+            data['coup'] = '%sCOUP%d' % ('M' if 'M' in self.tag else '', i+1)
             if i == 0:
                 if  not offshell: 
                     data['out'] = 'vertex'
@@ -2701,6 +2717,10 @@ class ALOHAWriterForCPP(WriteALOHA):
                     routine.write(" %(main)s.W[i] = %(main)s.W[i] + %(tmp)s.W[i];\n i++;\n" %\
                                {'main': main, 'tmp': data['out']})
                     routine.write('}\n')
+                    if 'M' in self.tag and main.startswith('F'):
+                        # the first coupling may have no entry for this flavor
+                        routine.write(' if (%(main)s.flv_index == -1)\n{\n %(main)s.flv_index = %(tmp)s.flv_index;\n}\n' % \
+                               {'main': main, 'tmp': data['out']})
                     self.declaration.add(('int','i'))
         self.declaration.discard(('complex','COUP'))
         self.declaration.discard(('complex', 'denom'))

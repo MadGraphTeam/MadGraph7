@@ -1006,6 +1006,8 @@ class AskRunNLO(cmd.ControlSwitch):
                    ('madanalysis','Run MadAnalysis5 on the events generated')]
     
     quit_on = cmd.ControlSwitch.quit_on + ['onlyshower']
+    # input/default_switch.txt is applied, with its warnings, before any command
+    nb_fo_warning = 0
     
     def __init__(self, question, line_args=[], mode=None, force=False,
                                                                   *args, **opt):
@@ -1032,6 +1034,12 @@ class AskRunNLO(cmd.ControlSwitch):
     def qed_ps_restricted(self):
         return ('QED' in self.proc_characteristics['splitting_types'] and
                 not self.allow_qed_ps)
+
+    def no_nlo_events(self, switch):
+        """True for the decay of a coloured particle (t > w+ b) at NLO: the MC
+        counterterms do not have the radiation of a decaying particle."""
+        return (switch['order'] == 'NLO' and
+                self.proc_characteristics['colored_decay'])
 
     @property
     def answer(self):
@@ -1153,7 +1161,15 @@ class AskRunNLO(cmd.ControlSwitch):
 #    
     def get_allowed_fixed_order(self):
         """ """
-        if self.proc_characteristics['ninitial'] == 1 or self.qed_ps_restricted:
+        # A colour-neutral decay (ninitial==1, e.g. z > j j) has no
+        # initial-state singularity and can be generated as events
+        # (fixed_order=OFF -> noshower) just like e+ e- collisions.
+        # A coloured decay has LO events only: see consistency_QED.
+        if self.qed_ps_restricted:
+            return ['ON']
+        if self.proc_characteristics['ninitial'] == 1 and \
+                       'QED' in self.proc_characteristics['splitting_types']:
+            # the QED matching (--allow_qed_ps) needs two incoming particles
             return ['ON']
         return ['ON', 'OFF']
         
@@ -1178,6 +1194,8 @@ class AskRunNLO(cmd.ControlSwitch):
     def print_options_fixed_order(self):
         if self.qed_ps_restricted:
             return "No NLO+PS available for EW correction"
+        if self.no_nlo_events(self.switch):
+            return "No NLO events for the decay of a coloured particle"
         return self.print_options('fixed_order', keep_default=True)
     
     def print_options_madspin(self):
@@ -1197,8 +1215,9 @@ class AskRunNLO(cmd.ControlSwitch):
     
    
     def consistency_QED(self, key, value, switch):
-        """Restrict unvalidated QED matching unless explicitly enabled."""
-        if self.qed_ps_restricted:
+        """Restrict unvalidated QED matching unless explicitly enabled, and
+        the NLO events of the decay of a coloured particle."""
+        if self.qed_ps_restricted or self.no_nlo_events(switch):
             out = {}
             to_check = {'fixed_order': ['ON'],
                         'shower': ['OFF'],
@@ -1206,15 +1225,26 @@ class AskRunNLO(cmd.ControlSwitch):
                         'madspin': ['OFF', 'none'],
                         'reweight': ['OFF']}
             for name, allowed in to_check.items():
+                if switch[name] == 'Not Avail' and not self.qed_ps_restricted:
+                    continue
                 if switch[name] not in allowed:
                     out[name] = allowed[0]
-                    if not self.nb_fo_warning:
-                        logger.warning('NLO+PS mode is not allowed for processes '
-                                       'including electroweak corrections. Use '
-                                       '--allow_qed_ps for experimental runs.')
-                        self.nb_fo_warning = 1
+                    self.warn_no_nlo_events()
             return out
         return self.check_consistency_with_all(key, value)
+
+    def warn_no_nlo_events(self):
+        """why a switch is changed, only once"""
+        if self.nb_fo_warning:
+            return
+        if self.qed_ps_restricted:
+            logger.warning('NLO+PS mode is not allowed for processes '
+                           'including electroweak corrections. Use '
+                           '--allow_qed_ps for experimental runs.')
+        else:
+            logger.warning('NLO events are not available for the '
+                           'decay of a coloured particle.')
+        self.nb_fo_warning = 1
     #apply to all related to the group 
     consistency_fixed_order = lambda self, *args, **opts: self.consistency_QED('fixed_order', *args, **opts)
     consistency_shower = lambda self, *args, **opts: self.consistency_QED('shower', *args, **opts)
@@ -1236,6 +1266,14 @@ class AskRunNLO(cmd.ControlSwitch):
     consistency_fixed_order_madspin = consistency_fixed_order_shower
     consistency_fixed_order_reweight = consistency_fixed_order_shower
 
+
+    def consistency_order_fixed_order(self, vorder, vfix):
+        """ no NLO events for the decay of a coloured particle"""
+
+        if vfix == 'OFF' and self.no_nlo_events({'order': vorder}):
+            self.warn_no_nlo_events()
+            return 'ON'
+        return None
 
     def consistency_fixed_order_madanalysis(self, vfix, vma5):
         
@@ -1956,11 +1994,19 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
         randinit.close()
             
         
+    colored_decay_message = (
+        'NLO events are not available for the decay of a coloured particle: '
+        'the MC counterterms do not have the radiation of the decaying '
+        'particle. Use fixed_order=ON.')
+
     def check_shower_compatibility(self, mode, options=None):
         """Reject unsupported matching before compiling or submitting jobs."""
         if options and options.get('reweightonly'):
             return
         if mode.split('+', 1)[0] in ['aMC@NLO', 'aMC@LO', 'noshower', 'noshowerLO']:
+            if self.proc_characteristics['colored_decay'] and \
+                               mode.split('+', 1)[0] in ['aMC@NLO', 'noshower']:
+                raise aMCatNLOError(self.colored_decay_message)
             if self.run_card['parton_shower'].upper() == 'PYTHIA6PT' and \
                     self.proc_characteristics['has_fsr']:
                 raise aMCatNLOError('PYTHIA6PT does not support processes with FSR')
@@ -2025,8 +2071,13 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
             return
 
         elif mode in ['aMC@NLO','aMC@LO','noshower','noshowerLO']:
-            if self.ninitial == 1:
-                raise aMCatNLOError('Decay processes can only be run at fixed order.')
+            if self.ninitial == 1 and mode in ['aMC@NLO', 'aMC@LO']:
+                # A decay has no beams to recoil against, so the MC@NLO shower
+                # interface cannot shower it. Writing the (unshowered) events is
+                # still fine: 'noshower' events are meant to be fed to MadSpin.
+                raise aMCatNLOError('Decay processes cannot be matched to a parton shower. '
+                                    'Use fixed_order=OFF with shower=OFF to write events '
+                                    '(e.g. for MadSpin).')
             mode_dict = {'aMC@NLO': 'all', 'aMC@LO': 'born',\
                          'noshower': 'all', 'noshowerLO': 'born'}
             shower = self.run_card['parton_shower'].upper()
@@ -6585,6 +6636,10 @@ RESTART = %(mint_mode)s
                 ['aMC@NLO', 'aMC@LO', 'noshower', 'noshowerLO', 'onlyshower']):
             raise self.InvalidCmd('NLO QED+PS matching is disabled. Use '
                                   '--allow_qed_ps to enable experimental runs.')
+        if self.proc_characteristics['colored_decay'] and \
+                                  mode in ['aMC@NLO', 'noshower'] and \
+                                  not options['reweightonly']:
+            raise self.InvalidCmd(self.colored_decay_message)
         
         passing_cmd = []
         for key,value in switch.keys():
@@ -6943,6 +6998,9 @@ if '__main__' == __name__:
                     cmd_line.error_handling(error, line)
                     sys.exit(1)
                 cmd_line.run_cmd('quit')
+                # a failed command gives a non-zero exit code, so that the parent process sees it
+                if getattr(cmd_line, 'last_error', None) is not None and getattr(cmd_line, 'options', {}).get('crash_on_error') != 'never':
+                    sys.exit(1)
 
     except KeyboardInterrupt:
         print('quit on KeyboardInterrupt')

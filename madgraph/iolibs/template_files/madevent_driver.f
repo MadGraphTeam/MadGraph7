@@ -46,6 +46,9 @@ c
 
       logical init_mode
       common /to_determine_zero_hel/init_mode
+
+      integer           use_cut
+      common /to_weight/use_cut
 c
 c     PARAM_CARD
 c
@@ -203,10 +206,12 @@ c         (e.g. the Z at rest of q q~ > z).
          endif
       enddo
 c      ncall =  ncall * max(1., min(3., (nb_tchannel+1.)/2.))
-c     (an overweight-limit top-up job, marked by ow_threshold.dat, runs
-c     a single iteration on a fixed grid: nothing to adapt)
+c     A partial job (grid mode -2) does exactly one iteration and
+c     combine_grid.py assumes itmax=1 for its weights. An overweight-limit
+c     top-up job, marked by ow_threshold.dat, also runs a single iteration
+c     on a fixed grid: nothing to adapt.
       inquire(file='ow_threshold.dat', exist=ow_topup)
-      if (nb_tchannel.gt.1 .and. .not.ow_topup) then
+      if (nb_tchannel.gt.1.and.use_cut.ne.-2.and..not.ow_topup) then
 c         itmin = itmin + 1
          itmax = itmax + 2
       endif

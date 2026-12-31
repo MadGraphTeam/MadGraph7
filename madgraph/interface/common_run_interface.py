@@ -2439,8 +2439,16 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
                         #stdout = open(pjoin(self.me_dir,'Events', self.run_name, 'reweight%s.log' % i),'w')
                         new_command.append('--multicore=wait')
                     mycluster.submit(prog=command[0], argument=new_command[1:], stdout=stdout, cwd=os.getcwd())
-                mycluster.wait(self.me_dir,update_status)
-                devnull.close()
+                try:
+                    mycluster.wait(self.me_dir,update_status)
+                except Exception:
+                    # the events are unchanged: only remove the split files
+                    for path in all_lhe:
+                        if os.path.exists(path):
+                            os.remove(path)
+                    raise
+                finally:
+                    devnull.close()
                 logger.info("Collect and combine the various output file.")
                 try:
                     os.remove(new_args[0])
@@ -5083,7 +5091,9 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
                          pdfset_dir)
             return
         try:
-            info_names = [n for n in os.listdir(pdfset_dir) if n.endswith('.info')]
+            # skip hidden files from binary AppleDouble
+            info_names = [n for n in os.listdir(pdfset_dir)
+                          if n.endswith('.info') and not n.startswith('.')]
         except OSError:
             return
         for name in info_names:
@@ -5091,7 +5101,7 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
             try:
                 with open(path, 'r') as f:
                     content = f.read()
-            except (OSError, IOError):
+            except (OSError, IOError, ValueError):
                 continue
             present = set()
             mirror = {}
@@ -5259,38 +5269,32 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
                     except Exception as error:
                         logger.debug('%s', error)
                 continue
-            if not require_local and (os.path.exists(pjoin(pdfsets_dir, pdfset)) or \
-                                    os.path.isdir(pjoin(pdfsets_dir, pdfset))):
-                self.patch_lhapdf_info_file(pjoin(pdfsets_dir, pdfset))
+            # the set can be in pdfsets_dir or in any directory of LHAPDF_DATA_PATH
+            set_dir = pdfsets_dir
+            for path in [pdfsets_dir] + os.environ.get('LHAPDF_DATA_PATH', '').split(':'):
+                if path and os.path.exists(pjoin(path, pdfset)):
+                    set_dir = path
+                    break
+            if not require_local and os.path.exists(pjoin(set_dir, pdfset)):
+                self.patch_lhapdf_info_file(pjoin(set_dir, pdfset))
                 continue
-            if not require_local:
-                if 'LHAPDF_DATA_PATH' in os.environ:
-                    found = False
-                    for path in os.environ['LHAPDF_DATA_PATH'].split(":"):
-                        if (os.path.exists(pjoin(path, pdfset)) or \
-                                    os.path.isdir(pjoin(path, pdfset))):
-                            found =True
-                            break
-                    if found:
-                        self.patch_lhapdf_info_file(pjoin(path, pdfset))
-                        continue
 
             # ensure that the set used at run time has the metadata required
             # by recent LHAPDF versions: the code can read the global copy
             # (in particular if the local one is not picked up), and the
             # local copy is created from it.
-            self.patch_lhapdf_info_file(pjoin(pdfsets_dir, pdfset))
+            self.patch_lhapdf_info_file(pjoin(set_dir, pdfset))
 
             #check that the pdfset is not already there
             if not os.path.exists(pjoin(self.me_dir, 'lib', 'PDFsets', pdfset)) and \
                not os.path.isdir(pjoin(self.me_dir, 'lib', 'PDFsets', pdfset)):
 
-                if pdfset and not os.path.exists(pjoin(pdfsets_dir, pdfset)):
+                if pdfset and not os.path.exists(pjoin(set_dir, pdfset)):
                     self.install_lhapdf_pdfset(pdfsets_dir, pdfset)
                     self.patch_lhapdf_info_file(pjoin(pdfsets_dir, pdfset))
 
-                if os.path.exists(pjoin(pdfsets_dir, pdfset)):
-                    files.cp(pjoin(pdfsets_dir, pdfset), pjoin(self.me_dir, 'lib', 'PDFsets'))
+                if os.path.exists(pjoin(set_dir, pdfset)):
+                    files.cp(pjoin(set_dir, pdfset), pjoin(self.me_dir, 'lib', 'PDFsets'))
                 elif os.path.exists(pjoin(os.path.dirname(pdfsets_dir), pdfset)):
                     self.patch_lhapdf_info_file(pjoin(os.path.dirname(pdfsets_dir), pdfset))
                     files.cp(pjoin(os.path.dirname(pdfsets_dir), pdfset), pjoin(self.me_dir, 'lib', 'PDFsets'))
@@ -5453,9 +5457,15 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
     def get_lhapdf_pdfsets_list(self, pdfsets_dir):
         """read the PDFsets.index file, which should be located in the same
         place as pdfsets_dir, and return a list of dictionaries with the information
-        about each pdf set"""
+        about each pdf set. The sets of the directories in LHAPDF_DATA_PATH are added:
+        for the same lhaid, the first directory has priority (as in LHAPDF)."""
         lhapdf_version = self.get_lhapdf_version()
-        return self.get_lhapdf_pdfsets_list_static(pdfsets_dir, lhapdf_version)
+        pdfsets = self.get_lhapdf_pdfsets_list_static(pdfsets_dir, lhapdf_version)
+        if not lhapdf_version.startswith('5.'):
+            for path in reversed(os.environ.get('LHAPDF_DATA_PATH', '').split(':')):
+                if path and os.path.exists(pjoin(path, 'pdfsets.index')):
+                    pdfsets.update(self.get_lhapdf_pdfsets_list_static(path, lhapdf_version))
+        return pdfsets
 
     @staticmethod
     def get_lhapdf_pdfsets_list_static(pdfsets_dir, lhapdf_version):

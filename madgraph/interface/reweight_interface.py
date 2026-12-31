@@ -1241,7 +1241,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
 
             with misc.chdir(pjoin(os.path.dirname(rw_dir), path)):
                 with misc.stdchannel_redirected(sys.stdout, os.devnull):                    
-                    if path.startswith(('rw_me_', 'rw_mevirt_')) or tag == 3:
+                    if self.use_new_param_card(path, tag):
                         param_card = self.new_param_card
                     else:
                         param_card = check_param_card.ParamCard(self.orig_param_card_text)
@@ -1454,6 +1454,14 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         self._beampol_set[id(module)] = value
 
         
+    @staticmethod
+    def use_new_param_card(path, tag):
+        """True if the library is the one of the new hypothesis: either the second
+        library (tag 3) of the original process or the one of a new process/model,
+        for the tree (rw_me_<N>) and for the virtual (rw_mevirt_<N>)."""
+
+        return tag == 3 or path.startswith(('rw_me_', 'rw_mevirt_'))
+
     def do_set(self, line):
         "Not in help"
         
@@ -1560,8 +1568,12 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         if not self.inc_sudakov:
             if self.has_nlo and self.rwgt_mode != "LO":
                 if not hasattr(self,'pdf'):
-                    lhapdf = misc.import_python_lhapdf(self.mg5cmd.options['lhapdf'])
-                    self.pdf = lhapdf.mkPDF(self.banner.run_card.get_lhapdf_id())
+                    self.lpp = self.get_lpp()
+                    if any(self.lpp):
+                        lhapdf = misc.import_python_lhapdf(self.mg5cmd.options['lhapdf'])
+                        self.pdf = lhapdf.mkPDF(self.banner.run_card.get_lhapdf_id())
+                    else:
+                        self.pdf = None # no beam with PDF
                 
                 return self.calculate_nlo_weight(event)
         
@@ -2045,6 +2057,21 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
             counts.clear()
 
 
+    def get_lpp(self):
+        """type of the two beams (0: no PDF)"""
+
+        return (self.banner.run_card['lpp1'], self.banner.run_card['lpp2'])
+
+    @staticmethod
+    def get_pdf_factor(pdf, lpp, pdg, bjx, muf2):
+        """PDF of the parton pdg in the beam lpp. pdf is the one of the proton."""
+
+        if lpp == 0:
+            return 1. # beam without PDF
+        elif lpp == -1 and pdg not in (21, 22):
+            pdg = -pdg # antiproton
+        return pdf.xfxQ2(pdg, bjx, muf2)/bjx
+
     def combine_wgt_local(self, scale2s, pdgs, bjxs, base_wgts, gss, qcdpowers, pdf):
 
         wgt = 0.
@@ -2052,9 +2079,8 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         for (scale2, pdg, bjx, base_wgt, gs, qcdpower) in   zip(scale2s, pdgs, bjxs, base_wgts, gss, qcdpowers):
             Q2, mur2, muf2 = scale2 #Q2 is Ellis-Sexton scale
             #misc.sprint(Q2, mur2, muf2, base_wgt, gs, qcdpower)
-            pdf1 = pdf.xfxQ2(pdg[0], bjx[0], muf2)/bjx[0]
-            pdf2 = pdf.xfxQ2(pdg[1], bjx[1], muf2)/bjx[1]
-            alphas = pdf.alphasQ2(mur2)
+            pdf1 = self.get_pdf_factor(pdf, self.lpp[0], pdg[0], bjx[0], muf2)
+            pdf2 = self.get_pdf_factor(pdf, self.lpp[1], pdg[1], bjx[1], muf2)
             tmp = base_wgt[0] + base_wgt[1] * math.log(mur2/Q2) + base_wgt[2] * math.log(muf2/Q2)
             tmp *= gs**qcdpower*pdf1*pdf2
             wgt += tmp
@@ -3356,8 +3382,9 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
             raise Exception("NLO reweighting requires LHAPDF to work correctly")
 
         # Download LHAPDF SET
-        common_run_interface.CommonRunCmd.install_lhapdf_pdfset_static(\
-            mgcmd.options['lhapdf'], None, self.banner.run_card.get_lhapdf_id())
+        if any(self.get_lpp()):
+            common_run_interface.CommonRunCmd.install_lhapdf_pdfset_static(\
+                mgcmd.options['lhapdf'], None, self.banner.run_card.get_lhapdf_id())
         
         # now store the id information             
         if False:
@@ -3472,7 +3499,13 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                 else:
                     data['model_name'] = self.second_model
             else:
-                data['model_name'] = None
+                # The 'set' and 'define' lines of the proc_card are executed
+                # again below: 'set gauge unitary' unloads a model supporting
+                # only the Feynman gauge (e.g. loop_qcd_qed_sm*) and 'define'
+                # then imports sm. Reload the original model explicitly.
+                info = self.banner.get('proc_card', 'full_model_line')
+                data['mg_names'] = '-modelname' not in info
+                data['model_name'] = self.banner.get('proc_card', 'model')
             #processes
             if self.second_process:
                 data['processes'] = self.second_process
@@ -3540,9 +3573,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         # 1. prepare the interface----------------------------------------------
         mgcmd = self.mg5cmd
         complex_mass = False  
-        ew_scheme = None 
         has_cms = re.compile(r'''set\s+complex_mass_scheme\s*(True|T|1|true|$|;)''')
-        has_ew = re.compile(r'''set\s+EWscheme\s*(\w*)''')
         for line in self.banner.proc_card:
             # 'set gauge X' is run: the matrix elements must be the ones of
             # the sample; the automatic choice stays off (auto_gauge False)
@@ -3560,8 +3591,6 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                     continue
                 if has_cms.search(line):
                     complex_mass = True
-                if has_ew.search(line, re.I):
-                    ew_scheme = has_ew.search(line).group(1)
             elif line.startswith('define'):
                 try:
                     mgcmd.exec_cmd(line, printcmd=False, precmd=False, postcmd=False)
@@ -3575,7 +3604,19 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         if  not data['model_name'] and not second:
             raise self.InvalidCmd('Only UFO model can be loaded in this module.')
         elif data['model_name']:
+            # the EW scheme of the process card belongs to the original model; a second model
+            # (change model) keeps its own scheme
+            asked_scheme = ew_scheme = maybe_lost = None
+            if not (second and self.second_model):
+                asked_scheme, ew_scheme, maybe_lost = self.get_ew_scheme(self.banner.proc_card)
             self.load_model(data['model_name'], data['mg_names'], complex_mass, ew_scheme)
+            if ew_scheme and self.lost_ew_scheme(maybe_lost):
+                ew_scheme = None
+                self.load_model(data['model_name'], data['mg_names'], complex_mass)
+            if asked_scheme != ew_scheme:
+                logger.warning('The sample does not have the EW scheme of `set EWscheme %s`: the'
+                               ' generation loaded the model again after that line. The'
+                               ' reweighting uses the scheme of the sample.', asked_scheme)
             modelpath = self.model.get('modelpath')
             if os.path.basename(modelpath) != mgcmd._curr_model['name']:
                 name, restrict = mgcmd._curr_model['name'].rsplit('-',1)
@@ -3586,6 +3627,12 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
             if not data['mg_names']:
                 commandline += ' -modelname '
             mgcmd.exec_cmd(commandline)
+            # `import model` restores the default EW scheme of the model, and the `set EWscheme`
+            # of the process card above ran before the model was loaded. Apply it again (if it
+            # comes after the last `import model` of the card and if the sample has it), so that
+            # the reweight matrix elements are built in the scheme of the generation.
+            if ew_scheme:
+                mgcmd.exec_cmd('set EWscheme %s' % ew_scheme, printcmd=False, precmd=False, postcmd=False)
             
             #multiparticles
             for name, content in self.banner.get('proc_card', 'multiparticles'):
@@ -3594,6 +3641,58 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                 except madgraph.InvalidCmd:
                     pass
         return path_me, data, mgcmd
+
+    @staticmethod
+    def get_ew_scheme(proc_card):
+        """The scheme of the last `set EWscheme` of the proc card, the one that
+        the model still has at the end of it (None: the default one), and True
+        if this is not sure.
+        A model which is loaded has its default scheme: with `import model`, but
+        also when the gauge (`set gauge FD` is written for the automatic choice)
+        or the complex mass scheme changes, and maybe for a [QCD] process. The
+        proc card has such a lost `set EWscheme` only if it was written before
+        MadGraphCmd.forget_EWscheme existed."""
+
+        # not `set EWscheme XXX`, a refused command which stays in the history
+        has_ew = re.compile(r'''set\s+EWscheme\s*=?\s*(external|MZ_MW_alpha)\b''', re.I)
+        asked, scheme, maybe_lost = None, None, False
+        options = {'gauge': 'unitary', 'complex_mass_scheme': 'False'}
+        for line in proc_card:
+            words = line.replace(';', ' ').split()
+            if words[:2] == ['import', 'model']:
+                asked, scheme = None, None
+            elif has_ew.match(line):
+                asked = scheme = has_ew.match(line).group(1)
+                maybe_lost = False
+            elif words[:1] == ['set'] and len(words) > 2 and \
+                     options.get(words[1], words[2]).lower() != words[2].lower():
+                options[words[1]] = words[2]
+                scheme = None
+            elif re.match(r'(generate|add\s+process)\b', line) and '[' in line:
+                maybe_lost = True
+        return asked, scheme, maybe_lost
+
+    def lost_ew_scheme(self, maybe_lost):
+        """True if the param_card of the sample shows that its model did not
+        have the scheme just applied to self.model. The scheme makes the W mass
+        and sw2 inputs of the model: they have to be in the card. If the scheme
+        is maybe_lost, the W mass should also not be written as a dependent one
+        (which is no proof: the user can give the card of another output)."""
+
+        if 'slha' not in self.banner:
+            return False
+        card = banner.Banner(self.banner).charge_card('slha')
+        for param in self.model.get('parameters')[('external',)]:
+            block, code = param.lhablock.lower(), tuple(param.lhacode)
+            if (block, code) in [('mass', (24,)), ('sminputs', (4,))]:
+                try:
+                    comment = card[block].get(code).comment
+                except KeyError:
+                    return True
+                if maybe_lost and ' : ' in comment:
+                    # a dependent mass: '# w+ : cmath.sqrt(MZ__exp__2/2. ...'
+                    return True
+        return False
 
     @staticmethod
     def keep_tchannel_width(event_banner):
@@ -3667,8 +3766,9 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                 raise Exception("NLO_tree reweighting requires LHAPDF to work correctly")
             
             # Download LHAPDF SET
-            common_run_interface.CommonRunCmd.install_lhapdf_pdfset_static(\
-                mgcmd.options['lhapdf'], None, self.banner.run_card.get_lhapdf_id())
+            if any(self.get_lpp()):
+                common_run_interface.CommonRunCmd.install_lhapdf_pdfset_static(\
+                    mgcmd.options['lhapdf'], None, self.banner.run_card.get_lhapdf_id())
             
                 
             

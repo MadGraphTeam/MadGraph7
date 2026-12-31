@@ -6,13 +6,16 @@
 // Initialize process. 
   
 void CPPProcess::initProc(string param_card_name) {
-// Instantiate the model class and set parameters that stay fixed during run
-    pars = Parameters_%(model_name)s::getInstance();
+// Set parameters that stay fixed during run
     SLHAReader slha(param_card_name);
-    pars->setIndependentParameters(slha);
-    pars->setIndependentCouplings();
-    pars->setDependentParameters();
-    pars->setDependentCouplings();
+    model_pars = std::make_shared<Parameters_%(model_name)s>();
+    Parameters_%(model_name)s& pars = *model_pars;
+    pars.resetParameterOverrides();
+    pars.setIndependentParameters(slha);
+    pars.setIndependentCouplings();
+    pars.setDependentParameters();
+    pars.setDependentCouplings();
+    mME.clear();
     %(initProc_lines)s
 } 
 

@@ -4469,7 +4469,12 @@ class Event(list):
         be redrawn in place. A mass set redrawn after an infeasible one is
         held to the same floor.
 
-        It applies only when a massless particle recoils: one of the
+        Returns 0 also if a resonance of the event cannot decay to the new
+        masses (a production with h2 > t t~, both tops off their mass shell),
+        whatever _allow_retry says: only the caller can draw the masses again.
+        The event is left untouched in that case too.
+
+        min_recoil applies only when a massless particle recoils: one of the
         particles RAMBO rescales -- the top-level final state, see
         split_event_by_onshell_propagator -- carries no virtuality of its own
         and is massless by recoil_massless(particle) (default: its LHE mass is
@@ -4500,11 +4505,14 @@ class Event(list):
         # new_mass attribute so callers fall back to the original momenta,
         # and return jac = 1 (treat as narrow-width approximation at the
         # production-determined virtuality, i.e. equivalent to running with
-        # density_do_reshuffle=False for this event).
-        if len(old_momenta) <= 1:
+        # density_do_reshuffle=False for this event). The decay products of
+        # that particle (g g > h2 > t t~) can still have a new mass.
+        single = len(old_momenta) <= 1
+        if single:
             for p in production:
                 if hasattr(p, 'new_mass'):
                     del p.new_mass
+        if single and not any(hasattr(p, 'new_mass') for p in self):
             if not Event._warned_2to1_reshuffle:
                 import logging as _logging
                 _logging.getLogger('decay.stdout').info(
@@ -4515,7 +4523,9 @@ class Event(list):
                 Event._warned_2to1_reshuffle = True
             return 1
 
-        if sum(new_masses,0) <=  sqrts:
+        if single:
+            new_mom, jac = old_momenta, 1.
+        elif sum(new_masses,0) <=  sqrts:
             # apply the RAMBO algo
             new_mom, jac, chi = self.mass_shuffle(old_momenta, sqrts,
                                                   new_masses, return_chi=True)
@@ -4544,6 +4554,11 @@ class Event(list):
                                              recoil_massless=recoil_massless)
 
         
+        # a decay can turn out to be impossible once some particles are moved
+        before = []
+        if any(p.status == 2 for p in self):
+            before = [(p, p.E, p.px, p.py, p.pz, p.mass) for p in self]
+
         #modify the momenta of the particles:
         ind =0
         for part in production:
@@ -4551,17 +4566,20 @@ class Event(list):
                 continue
             if part.event_id in mapping: # means that particle is itself decaying
                 decay = mapping[part.event_id]
-                decaying = part
                 if getattr(part, 'new_mass', False):
-                    # Need to reshugffle the decay part
-                    old_p = FourMomentum(part)
-                    jac *= self.reshuffle_decay(decay, new_mom[ind], part.new_mass, mapping)
-                    assert part.E == new_mom[ind][0]
-                    ind+=1
+                    # Need to reshuffle the decay part
+                    jac_decay = self.reshuffle_decay(decay, new_mom[ind], part.new_mass, mapping)
                 else:
-                    # Need to rotate/boost the decay part
-                    self.rotateboost_decay(decay, new_mom[ind], mapping)
-                    ind+=1
+                    # Need to rotate/boost the decay part (and to reshuffle it
+                    # if some of its particles have a new mass)
+                    jac_decay = self.rotateboost_decay(decay, new_mom[ind], mapping)
+                if jac_decay == 0:
+                    for p, E, px, py, pz, mass in before:
+                        p.E, p.px, p.py, p.pz, p.mass = E, px, py, pz, mass
+                    return 0
+                jac *= jac_decay
+                assert part.E == new_mom[ind][0]
+                ind+=1
             elif part.status == 1.0:
                 part.E, part.px, part.py, part.pz, part.mass = \
                 new_mom[ind].E, new_mom[ind].px, new_mom[ind].py, new_mom[ind].pz,new_mom[ind].mass
@@ -4617,10 +4635,13 @@ class Event(list):
         # only the subsequent boost to new_incoming is applied.
         new_mom, jac = Event.mass_shuffle(old_momenta, old_sqrts, masses, new_sqrts=offshellmass)
 
+        # Zero Jacobian means that the reshuffling failed
+        # (the new mass set is kinematically impossible).
+        # Return 0 to the caller so it can retry with a new mass set.
+        if jac == 0:
+            return 0
         check = sum([FourMomentum(p) for p in new_mom], FourMomentum())
         transformation = check.get_lorentz_map(new_incoming)
-   
-
         all_final = [p for p in subdiag[1:] if not isinstance(p, list)]
 
         #modify the momenta of the final state particles:
@@ -4628,6 +4649,8 @@ class Event(list):
             pnew = FourMomentum(new_mom[ind]).apply_lorentzmap(transformation)
             if particle.event_id in mapping:
                 jac *= Event.rotateboost_decay(mapping[particle.event_id], pnew, mapping)
+                if jac == 0:
+                    return 0
             else:
                 particle.set_momentum(pnew)
                 particle.mass = pnew.mass
@@ -4642,40 +4665,46 @@ class Event(list):
     @staticmethod
     def reshuffle_decay_final(subdiag, new_decay_mom, mapping):
         """reshuffle the decay part since some final state mass needs to be 
-           modified. If needed apply boost/rotation such that the production
-           momentum match new_decay_mom (note that the invariant mass of that 
-           particle should be preserve)"""
+           modified, and boost/rotate it such that the momentum of the decaying
+           particle is new_decay_mom (note that the invariant mass of that
+           particle should be preserved).
+           Return the jacobian, 0 if the decay to the new masses is impossible
+           (the momenta are then meaningless)."""
 
         final = [p for p in subdiag[1:] if not isinstance(p, list)]
         new_masses = [getattr(p, 'new_mass', p.mass) for p in final]
         old_momenta = [FourMomentum(p) for p in final]
         sqrts = subdiag[0].mass
-        
-
 
         # apply the RAMBO algo
         new_mom, jac = Event.mass_shuffle(old_momenta, sqrts, new_masses)
-        
+        if jac == 0:
+            return 0
+
+        # RAMBO keeps the momentum that the decaying particle has in the event
+        lor = sum(new_mom, FourMomentum()).get_lorentz_map(new_decay_mom)
+
         #modify the momenta of the particles:
-        ind =0
-        for part in final:
+        for part, mass, mom in zip(final, new_masses, new_mom):
+            mom = mom.apply_lorentzmap(lor)
             if part.event_id in mapping: # means that particle is itself decaying
                 decay = mapping[part.event_id]
-                decaying = part
                 if getattr(part, 'new_mass', False):
-                    # Need to reshugffle the decay part
-                    jac *= Event.reshuffle_decay(decay, new_mom[ind], part.new_mass, mapping)
-                    ind+=1
+                    # Need to reshuffle the decay part
+                    jac *= Event.reshuffle_decay(decay, mom, part.new_mass, mapping)
                 else:
                     # Need to rotate/boost the decay part
-                    jac *= Event.rotateboost_decay(decay, new_mom[ind], mapping)
-                    ind+=1
-            elif part.status == 1.0:
-                part.E, part.px, part.py, part.pz, part.mass = \
-                new_mom[ind].E, new_mom[ind].px, new_mom[ind].py, new_mom[ind].pz,new_mom[ind].mass
-                ind+=1
+                    jac *= Event.rotateboost_decay(decay, mom, mapping)
+                if jac == 0:
+                    return 0
+            else:
+                part.set_momentum(mom)
+                part.mass = mass
 
-        return jac       
+        # the decaying particle itself
+        subdiag[0].set_momentum(new_decay_mom)
+
+        return jac
 
     @staticmethod
     def rotateboost_decay(subdiag, new_mom, mapping):
@@ -4705,6 +4734,8 @@ class Event(list):
                 particle.mass = new_p.mass
             else:
                 jac *= Event.rotateboost_decay(mapping[particle.event_id], new_p, mapping)
+                if jac == 0:
+                    return 0
         # set initial decay
         decay_particle.set_momentum(new_mom)
         decay_particle.mass = new_mom.mass
@@ -6238,7 +6269,14 @@ class LorentzMap:
         m1_2 = float(p1.mass_sqr)
         m2_2 = float(p2.mass_sqr)
 
-        if abs(m1_2 - m2_2) > tol * max(abs(m1_2), abs(m2_2)):
+        # the mass of a light and energetic particle (tau of a few hundred GeV)
+        # is only known up to the rounding of its momentum, 10 digits in a LHEF.
+        # It has no meaning if it is smaller than this rounding (electron).
+        allowed = tol * max(abs(m1_2), abs(m2_2))
+        rounding = 4e-10 * max(p1.E, p2.E)**2
+        if min(m1_2, m2_2) > max(tol, rounding):
+            allowed = max(allowed, rounding)
+        if abs(m1_2 - m2_2) > allowed:
             misc.sprint(abs(abs(m1_2 - m2_2))/max(abs(m1_2), abs(m2_2)), tol)
             raise ValueError("No Lorentz transformation exists: p1^2 != p2^2.")
 
@@ -6246,7 +6284,11 @@ class LorentzMap:
         if m1_2 > tol:
             # β = p/E
             beta1 = p1._beta()
-            beta2 = p2._beta()
+            # with the mass of p1: the three-momentum of p2 is then exact, and
+            # the rounding of the mass only enters its energy
+            v2 = p2._spatial_vec()
+            e2 = math.sqrt(m1_2 + v2[0]**2 + v2[1]**2 + v2[2]**2)
+            beta2 = [x / e2 for x in v2]
             steps = [
                 ("boost_beta", (-beta1[0], -beta1[1], -beta1[2])),
                 ("boost_beta", ( beta2[0],  beta2[1],  beta2[2])),

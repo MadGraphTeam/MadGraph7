@@ -9205,6 +9205,7 @@ This implies that with decay chains:
                 logger.critical("Support for V4 model is deprecated and known to not be fully working in this version of MadGraph7. Please consider to use an older (Long Term Stable) version if you can not use UFO model")
                 self._curr_model, self._model_v4_path = \
                                  import_v4.import_model(args[1], self._mgme_dir)
+                self.forget_EWscheme()
             else:
                 # avoid loading the qcd/qed model twice
                 if (args[1].startswith('loop_qcd_qed_sm') or\
@@ -9242,7 +9243,9 @@ This implies that with decay chains:
                                 raise err
                     else:
                         raise self.InvalidCmd('UFO model is not compatible with Python 3. You can convert it via the command \nconvert model %s\nYou can also type \"set auto_convert_model T\" to automatically convert all python2 module to be python3 compatible in the future.' % model_path)
-                if os.path.sep in args[1] and "import" in self.history[-1]:
+                self.forget_EWscheme()
+                if os.path.sep in args[1] and self.history and \
+                                                 "import" in self.history[-1]:
                     self.history[-1] = 'import model %s' % self._curr_model.get('modelpath+restriction')
 
                 if self.options['gauge'] in ['unitary', 'axial']:
@@ -12421,6 +12424,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
             # do not leave the interface with the unrestricted model
             self._curr_model = reference_model
             raise
+        self.forget_EWscheme()
 
     def customize_model(self, model_path, reference_model, name, explain=None,
                                                                    full=False):
@@ -12857,6 +12861,20 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         self.options[args[0]] = level
         if log:
             logger.info('set output information to level: %s' % level)
+
+    def forget_EWscheme(self):
+        """To call after a model is loaded: it has its default EW scheme, also
+        when the user did not ask to load it (NLO process, automatic gauge, `set
+        gauge`). Remove `set EWscheme` from the history: the reweighting uses
+        the proc card to know the scheme of the sample."""
+
+        lines = [l for l in self.history if re.match(r'set\s+EWscheme\b', l, re.I)]
+        if not lines:
+            return
+        if not self.history[-1].startswith('import'):
+            logger.warning('The model is loaded again, with its default EW scheme: '
+                           '`%s` is lost.', lines[-1])
+        self.history[:] = [l for l in self.history if l not in lines]
 
     def set2_EWscheme(self, args, log=True):
         """Set the electroweak scheme to be used in the model. Options are:
@@ -15867,6 +15885,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
             modelname = self._curr_model.get('modelpath+restriction')
             with misc.MuteLogger(['madgraph'], ['INFO']):
                 model = import_ufo.import_model(modelname, decay=True)
+            self.forget_EWscheme()
         self._curr_model = model
             
         if not isinstance(model, model_reader.ModelReader):

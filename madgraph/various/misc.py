@@ -436,16 +436,25 @@ def which(program):
     return None
 
 def default_f2py():
-    """The f2py to use when none is configured (f2py_compiler): the one
-    installed with this Python (next to sys.executable, e.g. in a virtual
-    environment), else f2pyX.Y, f2pyX or f2py on the PATH -- which may
-    belong to another Python, whose modules this one cannot import. None
-    when there is none."""
-    for name in ('f2py%d.%d' % sys.version_info[:2], 'f2py%d' % sys.version_info[0], 'f2py'):
-        path = os.path.join(os.path.dirname(sys.executable), name)
-        if os.path.isfile(path) and os.access(path, os.X_OK):
-            return path
-    for name in ('f2py%d.%d' % sys.version_info[:2], 'f2py%d' % sys.version_info[0], 'f2py'):
+    """The f2py command to use when none is configured (f2py_compiler).
+
+    The modules built by f2py are imported by the running Python, so use the
+    f2py of that Python: "<sys.executable> -m numpy.f2py". The f2py executables
+    in the PATH can belong to another Python (e.g. the f2py3 of the system).
+    They are only used, as f2pyX.Y, f2pyX or f2py, if this Python has no numpy.
+    Return None if no f2py is found."""
+
+    import importlib.util
+    import shlex
+    if sys.executable:
+        spec = importlib.util.find_spec('numpy')
+        if spec and spec.origin and \
+           os.path.isdir(os.path.join(os.path.dirname(spec.origin), 'f2py')):
+            return '%s -m numpy.f2py' % shlex.quote(sys.executable)
+
+    for name in ['f2py%d.%d' % sys.version_info[:2],
+                 'f2py%d' % sys.version_info[0],
+                 'f2py']:
         if which(name):
             return name
     return None

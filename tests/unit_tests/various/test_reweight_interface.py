@@ -25,8 +25,10 @@ import unittest
 from unittest import mock
 
 import madgraph.interface.reweight_interface as rwgt_interface
+import madgraph.models.import_ufo as import_ufo
 import madgraph.various.banner as banner
 import madgraph.various.lhe_parser as lhe_parser
+from madgraph import MG5DIR
 
 
 class FakeEvent(object):
@@ -262,6 +264,98 @@ class TestReweightGenerationFoldsCrossings(unittest.TestCase):
         self.assertEqual(
             rwgt_interface.ReweightInterface.with_crossing_flag(lines, ''),
             lines)
+
+
+class TestEWSchemeOfTheProcCard(unittest.TestCase):
+    """The matrix elements of the reweighting are in the EW scheme of the
+    generation: a `set EWscheme` of the proc card acts on the model loaded at
+    that point, an `import model` below it restores the default scheme."""
+
+    @staticmethod
+    def load(scheme, complex_mass=False):
+        model = import_ufo.import_model(
+            os.path.join(MG5DIR, 'models', 'sm'), decay=False,
+            complex_mass_scheme=complex_mass)
+        if scheme:
+            model.change_electroweak_mode(scheme)
+        return model
+
+    def param_card(self, scheme, complex_mass):
+        return self.load(scheme, complex_mass).write_param_card()
+
+    def scheme(self, *lines, **opts):
+        """the scheme of the model of the reweighting, after a check that the
+        model of mg5cmd has the same one. The inputs of the sample are
+        those of the model in the scheme `sample` (default: the last `set
+        EWscheme` of the proc card)"""
+        obj = rwgt_interface.ReweightInterface.__new__(
+            rwgt_interface.ReweightInterface)
+        obj.exitted = True      # nothing to clean at deletion
+        obj.inc_sudakov = False
+        obj.rwgt_dir = '/not/existing'
+        obj.mg5cmd = FakeMG5Cmd()
+        obj.mg5cmd.options = {}
+        obj.mg5cmd._curr_model = {'name': 'sm'}
+        obj.banner = banner.Banner()
+        obj.banner['mg5proccard'] = '\n'.join(
+            ('#* VERSION 3.8.2 *',) + lines +
+            (opts.get('process', 'generate e+ e- > mu+ mu-'), ''))
+        obj.banner.charge_card('proc_card')
+        complex_mass = opts.get('complex_mass', False)
+        last = [l.split()[-1] for l in lines if 'EWscheme' in l]
+        obj.banner['slha'] = self.param_card(
+            opts.get('sample', last[-1] if last else None), complex_mass)
+        def load_model(name, mg_names, cms=False, ew_scheme=None):
+            obj.model = self.load(ew_scheme, complex_mass)
+        obj.load_model = mock.Mock(side_effect=load_model)
+        obj.load_interface_model()
+        commands = obj.mg5cmd.commands
+        start = [i for i, c in enumerate(commands) if c.startswith('import model')]
+        self.assertEqual(len(start), 1)
+        after = [c for c in commands[start[0]:] if 'EWscheme' in c]
+        scheme = (obj.load_model.call_args[0] + (None,))[3]
+        self.assertEqual(after, ['set EWscheme %s' % scheme] if scheme else [])
+        return scheme
+
+    def test_scheme_of_the_last_model(self):
+        self.assertEqual(self.scheme('import model sm', 'set EWscheme external'),
+                         'external')
+        self.assertEqual(self.scheme('set EWscheme external'), 'external')
+        self.assertEqual(self.scheme('import model sm', 'set EWscheme external',
+                                     'define q = u d', 'import model sm-no_b_mass',
+                                     'set EWscheme MZ_MW_alpha'), 'MZ_MW_alpha')
+
+    def test_scheme_set_before_the_model(self):
+        self.assertIsNone(self.scheme('import model sm'))
+        self.assertIsNone(self.scheme('import model sm', 'set EWscheme external',
+                                      'import model sm-no_b_mass'))
+        self.assertIsNone(self.scheme('set EWscheme external', 'import model sm'))
+
+    def test_scheme_lost_by_the_generation(self):
+        """the generation loaded the model again, without an `import model`
+        in the proc card (process at NLO, choice of the gauge)"""
+        for scheme in ('external', 'MZ_MW_alpha'):
+            lines = ('import model sm', 'set EWscheme %s' % scheme)
+            # whatever the param_card: the user can give the one of another output
+            for sample in (None, scheme):
+                self.assertIsNone(self.scheme(*lines + ('set gauge FD',), sample=sample))
+            nlo = 'generate e+ e- > u u~ [QCD]'
+            self.assertIsNone(self.scheme(*lines, process=nlo, sample=None))
+            self.assertEqual(self.scheme(*lines, process=nlo), scheme)
+            # no change: the model was not loaded again
+            for line in ('set gauge unitary', 'set complex_mass_scheme False'):
+                self.assertEqual(self.scheme(*lines + (line,)), scheme)
+            fd = ('set gauge FD',) + lines
+            self.assertEqual(self.scheme(*fd + ('set gauge FD',)), scheme)
+            self.assertIsNone(self.scheme(*fd + ('set gauge unitary',)))
+        self.assertIsNone(self.scheme(
+            'set EWscheme external', 'set complex_mass_scheme True',
+            sample=None, complex_mass=True))
+        # nothing in the proc card shows it, but sw2 is not in the param_card
+        self.assertIsNone(self.scheme('set EWscheme external', sample=None))
+        # a param_card of the default scheme, given by the user
+        self.assertEqual(self.scheme('set EWscheme MZ_MW_alpha', 'set gauge unitary',
+                                     sample=None), 'MZ_MW_alpha')
 
 
 class FakeOutputMG5Cmd(FakeMG5Cmd):
