@@ -159,6 +159,22 @@ def events(lhe_completer, mapping):
     return result
 
 
+def test_very_narrow_resonances_are_written(subproc_meta, monkeypatch):
+    """A window of bw_cutoff widths can be below the rounding of the invariant
+    mass (3e-11 GeV for a tau), and the resonance was then missing from some of
+    the events."""
+    monkeypatch.setitem(WIDTHS, 24, 1e-12)
+    topo, permutations, subproc_args = build_topology_and_args(subproc_meta)
+    mapping = ms.PhaseSpaceMapping(topo, CM_ENERGY, permutations=permutations)
+    completer = ms.LHECompleter([subproc_args], bw_cutoff=BW_CUTOFF)
+    rand_gen = ms.MixMaxRandom(2024)
+    for row in sample_external_momenta(mapping, 300, seed=1234):
+        event = build_event(row)
+        completer.complete_event_data(event, 0, 0, 0, 0, 0, rand_gen)
+        written = sorted(p.pdg_id for p in event.particles if p.status_code == 2)
+        assert written == sorted(RESONANCE_PDGS)
+
+
 def momentum(particle):
     return np.array([particle.energy, particle.px, particle.py, particle.pz])
 

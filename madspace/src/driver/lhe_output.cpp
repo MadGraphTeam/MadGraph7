@@ -8,6 +8,7 @@
 #include <cmath>
 #include <concepts>
 #include <cstdio>
+#include <limits>
 #include <span>
 #include <stdexcept>
 
@@ -888,7 +889,10 @@ void LHECompleter::complete_event_data(
         // clamp m_min at zero so that a negative lower edge is not squared
         double m_min = std::max(0., propagator.mass - _bw_cutoff * propagator.width);
         double m_max = propagator.mass + _bw_cutoff * propagator.width;
-        if (m2 > m_min * m_min && m2 < m_max * m_max) {
+        // The rounding of m2, which exceeds the whole window for a resonance as
+        // narrow as a tau (M Gamma = 4e-12 GeV^2): it would not be written.
+        double m2_error = 64 * std::numeric_limits<double>::epsilon() * e * e;
+        if (m2 > m_min * m_min - m2_error && m2 < m_max * m_max + m2_error) {
             auto [color, anti_color] = prop_color;
             resonant_prop_mask |= 1 << prop_index;
             new_particles.push_back({
@@ -902,7 +906,7 @@ void LHECompleter::complete_event_data(
                 .py = py,
                 .pz = pz,
                 .energy = e,
-                .mass = std::sqrt(m2),
+                .mass = std::sqrt(std::max(0., m2)),
                 .lifetime = 0,
                 .spin = 9,
             });
