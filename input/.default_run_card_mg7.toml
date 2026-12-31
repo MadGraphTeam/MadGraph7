@@ -34,7 +34,7 @@
 #  # condor, pbs, sge, lsf, ge, slurm, htcaas, htcaas2, or the batch system
 #  # of a plugin (new_cluster), e.g. a site's own
 #  type = "auto"
-#  parallel_jobs = -1 # jobs at once with type local_parallel; -1 uses every core
+#  parallel_jobs = -1 # jobs at once with type local_parallel; -1 uses every available core
 #  # training pass; an empty queue takes cluster_queue of the configuration
 #  train_queue = ""
 #  train_walltime = ""

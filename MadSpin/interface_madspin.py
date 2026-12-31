@@ -242,6 +242,17 @@ def ms_density_real(value, what):
     return real
 
 
+def mapping_options(orig_order, merged_map):
+    """The options of Event.get_mapping, get_momenta and get_all_momenta for the
+    matrix element orig_order: when it has decays and several legs with one id
+    (generate_all_matrix_element), the products of each resonance of the event
+    go on the legs of a decay."""
+    options = {'merged_map': merged_map or None}
+    if getattr(orig_order, 'decays', None):
+        options['decay_chain'] = True
+    return options
+
+
 class MadSpinOptions(banner.ConfigFile):
 
     # Unweighting schemes that still work but are no longer offered to the
@@ -3531,9 +3542,10 @@ class MadSpinInterface(extended_cmd.Cmd):
     # MS_DIR_FORMAT is bumped whenever what such a directory caches changes
     # meaning without the MadGraph version changing: 1 = density matrices
     # from madmatrix, offshell max-weight scan evaluated per draw,
-    # offshell_min_recoil.
+    # offshell_min_recoil; 2 = the quarks of a decay in the production are no
+    # longer exchanged with the jets (the maximum weights could be wrong).
     VERSION_STAMP = 'ms_version.dat'
-    MS_DIR_FORMAT = 1
+    MS_DIR_FORMAT = 2
 
     def _reused_directory(self):
         """The directory whose already-built content this run would reuse, or
@@ -3772,9 +3784,13 @@ class MadSpinInterface(extended_cmd.Cmd):
         line (a multiparticle label counts for all its members) that is in
         the final state of the production. The Python-side propagator of
         those particles keeps its width.
+
+        Empty when density_debug is active: the matrix element it compares
+        with has these resonances on shell, and diverges without their width.
         """
         if self.options['spinmode'] != 'PA' or \
-                not self.options['auto_zero_width_PA']:
+                not self.options['auto_zero_width_PA'] or \
+                (self.options['density_debug'] and self._density_debug_active()):
             return []
         # Only particles the production does have in its final state: the
         # default card carries 'decay z > ...' for every process, which must
@@ -3801,6 +3817,12 @@ class MadSpinInterface(extended_cmd.Cmd):
 
     def _announce_zero_width(self):
         """Say which widths auto_zero_width_PA zeroes (PA only)."""
+        if self.options['spinmode'] == 'PA' and \
+                self.options['auto_zero_width_PA'] and \
+                self._density_debug_active():
+            logger.warning("MadSpin PA: density_debug switches "
+                           "auto_zero_width_PA off, the matrix element it "
+                           "compares with needs the width of the resonances.")
         pdgs = self._zero_width_pdgs()
         if pdgs:
             logger.info("MadSpin PA: propagators of pdg %s have a zero width "
@@ -4691,6 +4713,7 @@ class MadSpinInterface(extended_cmd.Cmd):
         density_needs_reshuffle = self._density_needs_reshuffle(density_method)
 
         # 3. generate the various matrix-elements
+        self._warn_density_debug_ignored(density_method)
         time_me_generation = time.time()
         self.update_status('generating Madspin matrix element (density_method=%s)' % density_method)
         if density_method:
@@ -5250,6 +5273,31 @@ class MadSpinInterface(extended_cmd.Cmd):
                        if asked == 'auto' else 'set explicitly')
         return mode
 
+    def _density_debug_active(self):
+        """Whether density_debug compares anything in this run: only with the
+        joint accept/reject. If not, the run has to be the one without the
+        option (same widths, no matrix element with the decays).
+
+        do_launch asks before the decay groups are resolved, so a group tag in
+        the card counts as a group: the answer is the same during all the run."""
+        if not self.options['density_debug'] or not self._spinmode_has_density():
+            return False
+        if any(self._split_group_tag(branch)[1] is not None
+               for branches in self.list_branches.values() for branch in branches):
+            return True
+        return not self._sequential_active(True)
+
+    def _warn_density_debug_ignored(self, density_method=True):
+        """density_debug is a check of the joint accept/reject: say it when the
+        run uses another one, also when 'auto' chose it."""
+        if self.options['density_debug'] and self._sequential_active(density_method):
+            logger.warning("MadSpin: density_debug is ignored with unweighting = "
+                           "%s, NOTHING is compared with the full matrix element. "
+                           "Use 'set unweighting joint' for this check "
+                           "(sequential_debug checks the weights of the "
+                           "sequential schemes).",
+                           self._unweighting_mode(density_method))
+
     def _sequential_active(self, density_method):
         """Whether any of the per-particle / two-stage schemes is in use, i.e.
         anything but the historical joint accept/reject."""
@@ -5448,10 +5496,7 @@ class MadSpinInterface(extended_cmd.Cmd):
         import multiprocessing as mp
         import json
         budget = self._resolve_nb_core()
-        try:
-            budget = min(budget, mp.cpu_count())
-        except NotImplementedError:
-            pass
+        budget = min(budget, misc.available_cores())
         per = max(1, 2 * budget // len(gen_jobs))
         logger.info("MadSpin: generating the decay events of %s particles at "
                     "once, %s core(s) each", len(gen_jobs), per)
@@ -9377,7 +9422,7 @@ class MadSpinInterface(extended_cmd.Cmd):
         # same defaults: event_pos2order maps the index among the |status| == 1
         # particles, in event order, onto the matrix element's leg index.
         event_pos2order, _ = production.get_mapping(
-            orig_order, merged_map=self._revert_merged or None)
+            orig_order, **mapping_options(orig_order, self._revert_merged))
 
         # (particle, density leg) for every external particle, in event order.
         # get_mapping keys on the position among the |status| == 1 particles,
@@ -11617,13 +11662,7 @@ class MadSpinInterface(extended_cmd.Cmd):
 
 
         if not hasattr(self, 'f2py_module'):
-            self.f2py_module = [0, 0] # first index is production, second is decay
-            self.pdg2prefix = [0, 0]
-            all_prefix = [0, 0]
-            all_pdg = [0, 0]
-            all_procid = [0, 0]
-
-            self.create_and_initialise_f2py_modules(all_prefix, all_pdg, all_procid)
+            self._load_density_modules()
 
         prod_static = getattr(production, '_ms_density_static', None)
         if not prod_static or prod_static.get('decays_key') != decays_key:
@@ -12313,7 +12352,6 @@ class MadSpinInterface(extended_cmd.Cmd):
         density_pole_approximation = self._density_pole_approximation()
         density_do_reshuffle = self._density_do_reshuffle()
         decay_me = 1.0
-        decay_me_debug = 1.0
         jac = 1.0
         # a production event (all of whose offshell trial copies share its
         # flavours) is checked once, not on every trial
@@ -12336,13 +12374,12 @@ class MadSpinInterface(extended_cmd.Cmd):
                 for dec in decays[pdg]:
                     #print(f"dec = {dec}")
                     decay_me *= self.calculate_matrix_element(dec)
-        else:
-            if self.options['density_debug']:
-                #print(f"len(decays) = {len(decays)}")
-                for pdg in decays:
-                    for dec in decays[pdg]:
-                        #print(f"dec = {dec}")
-                        decay_me_debug *= self.calculate_matrix_element(dec)
+        elif self.options['density_debug'] and self._density_debug_active():
+            # before the offshell modes reshuffle the decays
+            decay_me_debug = 1.0
+            for pdg in decays:
+                for dec in decays[pdg]:
+                    decay_me_debug *= self.calculate_matrix_element(dec, permute=False)
 
         # Calculate production*decay ME
         if self.generate_all.mode == 'onshell':
@@ -12406,7 +12443,13 @@ class MadSpinInterface(extended_cmd.Cmd):
             #print(f"full_me from density = {full_me}")
    
             full_event = None
-            if build_event or self.options['density_debug']:
+            # a mass set the recoil floor refused (jac_reshuffle 0) has weight
+            # zero and nothing reshuffled to compare with
+            if self.options['density_debug'] and jac_reshuffle != 0 and \
+                    self._density_debug_active():
+                self._check_density(production, decays, decay_dict, full_me,
+                                    prod_density_cached, dec_diag, decay_me_debug)
+            if build_event:
                 # Create full event from production and decays
                 if density_pole_approximation:
                     full_event = production.copy()
@@ -12417,22 +12460,6 @@ class MadSpinInterface(extended_cmd.Cmd):
                 # what lets fixed_order attach the same draw to every member of
                 # the event group.
                 full_event = full_event.add_decays(decays)
-            
-                #print(f"full event 2 = {full_event}")
-                # a mass set the recoil floor refused (jac_reshuffle 0) has
-                # weight zero and nothing reshuffled to compare with
-                if self.options['density_debug'] and jac_reshuffle != 0:
-                    me1 = self.calculate_matrix_element(full_event)
-                    #print(f"me1 = {me1} , me2 = {full_me} , ratio = {me1/full_me}")
-                    if (abs(full_me - me1) > self.options['density_tolerance'] * abs(full_me)
-                            if full_me else me1 != 0):
-                        print(f"full = {me1} , density = {full_me} , ratio = {me1/full_me}")	    
-                        print(full_event)
-                        print(production)
-                        print(decays)
-
-                        print("ERROR matrix element from density does not match with full matrix element")	
-                        raise RuntimeError("ERROR matrix element from density does not match with full matrix element")	 
     
         # Calculate production ME and cache it so that if we reject 
         # the decay the production ME will not be recalculated
@@ -12443,16 +12470,6 @@ class MadSpinInterface(extended_cmd.Cmd):
                             else prod_diag
             production.me_wgt = production_me
 
-        if self.generate_all.mode == 'density' and self.options['density_debug']:
-            prod_me = self.calculate_matrix_element(production)
-            #print(f"prod_diag = {prod_diag} , prod_me = {prod_me}")
-            if abs(1-prod_diag/prod_me) > self.options['density_tolerance']:
-                print(f"prod_me = {prod_me} , prod_diag = {prod_diag} , ratio = {prod_diag/prod_me}")	    
-                raise RuntimeError("ERROR production matrix element from density does not match with diagonal")	     
-            if abs(1-dec_diag/decay_me_debug) > self.options['density_tolerance']:
-                print(f"decay_me = {decay_me_debug} , dec_diag = {dec_diag} , ratio = {dec_diag/decay_me_debug}")	    
-                raise RuntimeError("ERROR decay matrix element from density does not match with diagonal")	   
-        
         if self.generate_all.mode == 'density':
             decay_me = dec_diag
 
@@ -12474,6 +12491,83 @@ class MadSpinInterface(extended_cmd.Cmd):
 
         return full_event, full_me/(production_me*decay_me)*jac, prod_density_cached
 
+
+    def _check_density(self, production, decays, decay_dict, full_me,
+                       prod_density, dec_diag, decay_me):
+        """density_debug: compare the density matrices of one trial with the
+        matrix elements. RuntimeError if they differ by more than
+        density_tolerance.
+
+        - the trace of the production density, with |M_prod|^2 at the same momenta;
+        - dec_diag, the product of the |M|^2 (or of the traces) of the decays,
+          with decay_me, from calculate_matrix_element;
+        - full_me, the production/decay contraction, with |M|^2 of the
+          production with its decays, which has all the spin correlations. Not
+          with pure_interference, where full_me is the interference block only,
+          nor for a resonance too narrow for the precision of the momenta.
+        """
+        tolerance = self.options['density_tolerance']
+        def compare(what, density, me, tolerance=tolerance):
+            # written so that a NaN fails
+            if abs(density - me) <= tolerance * abs(me):
+                return
+            logger.critical('density_debug: production\n%s\ndecays\n%s', production,
+                            '\n'.join(str(dec) for pdg in decays for dec in decays[pdg]))
+            raise RuntimeError(
+                'density_debug: the %s from the density matrices does not match '
+                'the matrix element: %s against %s (ratio %s, tolerance %.3g)' %
+                (what, density, me, density / me if me else 'undefined', tolerance))
+
+        compare('production matrix element', prod_density.trace().real,
+                self.calculate_matrix_element(production, permute=False))
+        compare('decay matrix element', dec_diag, decay_me)
+        if self._pure_interference():
+            return
+        for pdg in decays:
+            width, mass = decay_dict[pdg][:2]
+            # The 11 digits of the events leave an error of about 2e-10 E^2 on
+            # p^2, and the propagator is only known if this is small against
+            # M Gamma (not for a tau, 4e-12 GeV^2).
+            if any(2e-10 * dec[0].E**2 > 1e-2 * mass * width for dec in decays[pdg]):
+                if not getattr(self, '_ms_narrow_reported', False):
+                    self._ms_narrow_reported = True
+                    logger.warning('MadSpin: density_debug does not compare the '
+                        'matrix element of the production with its decays: the '
+                        'width of pdg %s (%s GeV) is below the precision of the '
+                        'momenta.', pdg, width)
+                return
+
+        full_event = production.copy().add_decays(decays)
+        expected = self.calculate_matrix_element(full_event, permute=False)
+        # the identical-particle factors of the two sides
+        expected *= self._decay_chain_identical_factor(production, decays)
+        expected /= self._decay_symmetry_factor(decays)
+        # the same without spin correlations: the size of the terms that add up
+        uncorrelated = prod_density.trace().real * dec_diag \
+                       / self._decay_symmetry_factor(decays)
+        offshell = 0.
+        for pdg in decays:
+            width, mass, _, spin = decay_dict[pdg]
+            for dec in decays[pdg]:
+                # The density has the propagator at the pole, 1/(M Gamma)^2: the
+                # virtuality is drawn along the Breit-Wigner.
+                delta = lhe_parser.FourMomentum(dec[0]).mass_sqr - mass**2
+                expected *= 1. + (delta / (mass * width))**2
+                uncorrelated /= (mass * width)**2
+                # Off the pole the numerators differ too: pslash + M against
+                # pslash + sqrt(p^2) for a fermion, p p/M^2 against p p/p^2 for a
+                # vector (zero for massless products). At most
+                # 1.1 |p^2-M^2|/M^2 per top over 110000 trials of p p > t t~,
+                # relative to the uncorrelated value where the spin correlations
+                # suppress the matrix element.
+                # The reshuffling leaves a rounding mass on massless products.
+                if spin != 1 and (spin != 3 or
+                                  any(p.mass > 1e-3 * mass for p in dec[1:])):
+                    offshell += 2. * abs(delta) / mass**2
+        if offshell and expected:
+            tolerance += offshell * max(1., abs(uncorrelated / expected))
+        compare('matrix element of the production with its decays', full_me,
+                expected, tolerance)
 
     def me_param_card(self, folder_name=None):
         """The parameters every MadSpin matrix element is initialised with.
@@ -12612,6 +12706,16 @@ class MadSpinInterface(extended_cmd.Cmd):
             self.initialise_f2py_module(mymod, sp_path, prod_or_decay='decay')
 
 
+    def _load_density_modules(self):
+        """Load the production and the decay module of the density modes
+        (self.f2py_module and self.pdg2prefix, production first). Every entry
+        point that evaluates a matrix element does it when f2py_module is not
+        there: which one comes first depends on the unweighting and on
+        density_debug."""
+        self.f2py_module = [0, 0] # first index is production, second is decay
+        self.pdg2prefix = [0, 0]
+        self.create_and_initialise_f2py_modules([0, 0], [0, 0], [0, 0])
+
     def create_and_initialise_f2py_modules(self, all_prefix, all_pdg, all_procid):
         """ Routine to create the f2py modules and to initialise them. It separates production and decay.
             It also fills all_prefix, all_pdg, all_procid which are lists of 2 elements. 
@@ -12651,13 +12755,7 @@ class MadSpinInterface(extended_cmd.Cmd):
         # Since we need to compute the density matrix for both the production and the decay, we need to import two fortran modules
          
         if not hasattr(self, 'f2py_module'):
-            self.f2py_module = [0, 0] # first index is production, second is decay
-            self.pdg2prefix = [0, 0]
-            all_prefix = [0, 0]
-            all_pdg = [0, 0]
-            all_procid = [0, 0]
-
-            self.create_and_initialise_f2py_modules(all_prefix, all_pdg, all_procid)
+            self._load_density_modules()
 
 
         # ------------------------------------------------------------------
@@ -13185,7 +13283,7 @@ class MadSpinInterface(extended_cmd.Cmd):
         # "ValueError: list.index(x): x not in list" -- exactly as the matrix
         # element call twenty lines below already guards against.
         momenta = event.get_momenta(orig_order,
-                                    merged_map=self._revert_merged or None)
+                                    **mapping_options(orig_order, self._revert_merged))
         selected = [n for n in range(1, len(momenta) + 1) if frame_id >> n & 1]
         if not selected:
             return None
@@ -13293,8 +13391,9 @@ class MadSpinInterface(extended_cmd.Cmd):
 
     def _density_flavour(self, event):
         """What get_density needs of the flavours of event, for every event
-        with the same particles (pid, status) in the same order, which is all
-        that get_pdir, get_mapping (no decay_chain) and get_pdg look at:
+        with the same particles (pid, status) in the same order -- and mothers,
+        when the matrix element has decays --, which is all that get_pdir,
+        get_mapping (see mapping_options) and get_pdg look at:
         (orig_order, tag, legs, pdgs), legs[k] = (index in the event, crossed)
         of the k-th leg of the matrix element -- what get_momenta reads off
         get_mapping -- and pdgs the raw ones when the legs are merged
@@ -13306,14 +13405,19 @@ class MadSpinInterface(extended_cmd.Cmd):
         every trial (~5 us per call)."""
         key = tuple((part.pid, part.status) for part in event)
         cache = self.__dict__.setdefault('_ms_density_flavours', {})
-        try:
+        if key in cache and cache[key] != 'mothers':
             return cache[key]
-        except KeyError:
-            pass
         _, orig_order, _, _, tag = self.get_pdir(event)
+        if getattr(orig_order, 'decays', None):
+            cache[key] = 'mothers'
+            index = dict((id(part), i) for i, part in enumerate(event))
+            key = (key, tuple((index.get(id(part.mother1)),
+                               index.get(id(part.mother2))) for part in event))
+            if key in cache:
+                return cache[key]
         try:
             event_pos2order, _ = event.get_mapping(
-                orig_order, merged_map=self._revert_merged or None)
+                orig_order, **mapping_options(orig_order, self._revert_merged))
         except Exception:
             cache[key] = None
             return None
@@ -13393,10 +13497,10 @@ class MadSpinInterface(extended_cmd.Cmd):
             # PDGs (e.g. 1, 2, 3): get_momenta must be told about the merge so
             # that final.index(pdg) succeeds.
             try:
-                p = event.get_momenta(orig_order, merged_map=self._revert_merged or None)
+                p = event.get_momenta(orig_order, **mapping_options(orig_order, self._revert_merged))
             except Exception:
                 # Safety fallback for unusual event structures.
-                all_p = event.get_all_momenta(orig_order, merged_map=self._revert_merged or None)
+                all_p = event.get_all_momenta(orig_order, **mapping_options(orig_order, self._revert_merged))
                 assert len(all_p) == 1, "Error: get_density can only be called for a single phase-space point"
                 p = all_p[0]
             # f77_density runs `flavormapping` on the pdgs we pass: when the ME
@@ -13531,7 +13635,6 @@ class MadSpinInterface(extended_cmd.Cmd):
         if len(allow_hel) % n_changing != 0:
             raise ValueError("Error in get_density_batch: inconsistent 'allow_hel' and 'position' lengths")
 
-        merged_map = self._revert_merged or None
         merged_particles = self.model.get('merged_particles') or {}
 
         # Same derivation as get_density, per event. One fortran call carries a
@@ -13559,10 +13662,10 @@ class MadSpinInterface(extended_cmd.Cmd):
                 raise ValueError("The key 'type' of self.all_me can only take "
                                  "as values 'production' or 'decay'.")
             try:
-                p = event.get_momenta(orig_order, merged_map=merged_map)
+                p = event.get_momenta(orig_order, **mapping_options(orig_order, self._revert_merged))
             except Exception:
                 # Safety fallback for unusual event structures.
-                all_p = event.get_all_momenta(orig_order, merged_map=merged_map)
+                all_p = event.get_all_momenta(orig_order, **mapping_options(orig_order, self._revert_merged))
                 assert len(all_p) == 1, "Error: get_density_batch can only be called for single phase-space points"
                 p = all_p[0]
             pdg_template = list(orig_order[0]) + list(orig_order[1])
@@ -13681,7 +13784,19 @@ class MadSpinInterface(extended_cmd.Cmd):
             finals = [lhe_parser.merged_pdg(pid, merged) for pid in finals]
         if len(set(finals)) == len(finals):
             return [event.get_momenta(orig_order, merged_map=merged)]
-        return event.get_all_momenta(orig_order, merged_map=merged)
+        return event.get_all_momenta(orig_order,
+                                     **mapping_options(orig_order, self._revert_merged))
+
+    def _get_me_info(self, event, tag):
+        """The entry of all_me for event. If processes with one tag have their
+        legs in different orders (madspin.add_me_info), the resonances of the
+        event tell which one it is."""
+        info = self.all_me[tag]
+        if 'alternatives' in info:
+            for one in [info] + info['alternatives']:
+                if event.has_decays(one['order'], self._revert_merged or None):
+                    return one
+        return info
 
     def get_pdir(self,event):
         # Use the merged-PDG tag (same as calculate_matrix_element). MadSpin's
@@ -13701,7 +13816,7 @@ class MadSpinInterface(extended_cmd.Cmd):
         except KeyError:
             pass
         try:
-            orig_order = self.all_me[tag]['order']
+            info = self._get_me_info(event, tag)
         except Exception:
             # try to pass to full anti-particles for 1->N
             init, final = tag
@@ -13710,8 +13825,8 @@ class MadSpinInterface(extended_cmd.Cmd):
             init = (-init[0],)
             final = tuple(-i for i in final)
             tag = (init, final)
-            orig_order = self.all_me[tag]['order']
-        pdir = self.all_me[tag]['pdir']
+            info = self._get_me_info(event, tag)
+        orig_order, pdir = info['order'], info['pdir']
 
         if self.all_me[tag]['type'] == 'production':
             pdg2prefix = self.pdg2prefix[0]
@@ -13724,14 +13839,16 @@ class MadSpinInterface(extended_cmd.Cmd):
         # (the iden of that slot cancels in the density normalisation, see
         # _density_basis); its density and |M|^2 come from its own pdg codes
         key = tuple(list(orig_order[0]) + list(orig_order[1]))
-        if key not in pdg2prefix and 'base_order' in self.all_me[tag]:
-            base_order = self.all_me[tag]['base_order']
+        if key not in pdg2prefix and 'base_order' in info:
+            base_order = info['base_order']
             key = tuple(list(base_order[0]) + list(base_order[1]))
         prefix, pos = pdg2prefix[key]
         #misc.sprint(f"get_pdir: pdir = {pdir} , orig_order = {orig_order} , prefix = {prefix}")
         # Cache under the tag we were asked about, not the anti-particle tag the
         # fallback above may have rewritten it to.
-        self._pdir_cache[event_tag] = (pdir, orig_order, prefix, pos, tag)
+        # With alternatives the answer depends on the event.
+        if 'alternatives' not in self.all_me[tag]:
+            self._pdir_cache[event_tag] = (pdir, orig_order, prefix, pos, tag)
         return pdir,orig_order, prefix, pos, tag
 
     # no run_card in the banner: the partons may be anywhere, keep projecting
@@ -13754,12 +13871,17 @@ class MadSpinInterface(extended_cmd.Cmd):
     model_init_prod = True
     model_init_decay = True
     model_init = True
-    def calculate_matrix_element(self, event):
-        """routine to return the matrix element"""
+    def calculate_matrix_element(self, event, permute=True):
+        """routine to return the matrix element
+
+        permute=False: only with the particles of each resonance of the event on
+        the legs of its decay, as the density matrices have them, and not over
+        the assignments of the identical particles of different resonances
+        (identical_particle_in_prod_and_decay)."""
 
         tag, order = event.get_tag_and_order(self._revert_merged or None)
         try:
-            orig_order = self.all_me[tag]['order']
+            info = self._get_me_info(event, tag)
         except Exception:
             # try to pass to full anti-particles for 1->N
             init, final = tag
@@ -13768,10 +13890,14 @@ class MadSpinInterface(extended_cmd.Cmd):
             init = (-init[0],)
             final = tuple(-i for i in final)
             tag = (init, final)
-            orig_order = self.all_me[tag]['order']
-        pdir = self.all_me[tag]['pdir']
+            info = self._get_me_info(event, tag)
+        orig_order, pdir = info['order'], info['pdir']
         if pdir in self.all_f2py:
-            all_p = self._all_momenta(event, orig_order)
+            if permute:
+                all_p = self._all_momenta(event, orig_order)
+            else:
+                all_p = [event.get_momenta(
+                    orig_order, **mapping_options(orig_order, self._revert_merged))]
             identical = self.options['identical_particle_in_prod_and_decay']
             if identical == "crash" and len(all_p)> 1:
                 raise Exception("Ambiguous particle in production and decay. crash as requested by 'identical_particle_in_prod_and_decay'")
@@ -13823,9 +13949,13 @@ class MadSpinInterface(extended_cmd.Cmd):
             # but wasteful, and on macOS would re-walk the install_name
             # bookkeeping every time).
 
-            # Valentin: we only pass here with the options 'onshell_v1' and 'madspin_v1' for which I kept only one madspin_me directory
-            # it is not adapted to modes where the directories for production and decays are separated
-            if not hasattr(self, 'f2py_module'):
+            # The legacy modes have one madspin_me directory, the density modes
+            # one for the production and one for the decays.
+            if hasattr(self, 'f2py_module'):
+                pass
+            elif self.options['spinmode'] not in ['onshell_v1', 'madspin_v1']:
+                self._load_density_modules()
+            else:
                 sp_path = pjoin(self.path_me, self.ms_me_subdir, 'SubProcesses')
                 if sys.path[0] != sp_path:
                     sys.path.insert(0, sp_path)
@@ -13886,7 +14016,7 @@ class MadSpinInterface(extended_cmd.Cmd):
             else:
                 raise ValueError("The key 'type' of self.all_me can only take as values 'production' or 'decay'.")
             self.all_f2py[pdir] = self._matrix_element_call(module)
-            return self.calculate_matrix_element(event)
+            return self.calculate_matrix_element(event, permute)
 
     @staticmethod
     def _matrix_element_call(module):

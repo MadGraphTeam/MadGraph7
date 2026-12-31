@@ -62,6 +62,8 @@ import madgraph.interface.madevent_interface as me_interface
 import madgraph.interface.common_run_interface as common_run_interface
 import madgraph.iolibs.save_load_object as save_load_object
 import madgraph.iolibs.files as files
+import madgraph.iolibs.export_v4 as export_v4
+import madgraph.iolibs.crossing_table as crossing_table
 import madgraph.fks.fks_common as fks_common
 import aloha
 logger = logging.getLogger('decay.stdout') # -> stdout
@@ -70,6 +72,7 @@ logger_stderr = logging.getLogger('decay.stderr') # ->stderr
 import random 
 import math
 from madgraph import MG5DIR, MadGraph5Error
+import madgraph.various.lhe_parser as lhe_parser
 import madgraph.various.misc as misc
 import madmatrix.density as madmatrix_density
 #import time
@@ -143,6 +146,82 @@ def crossed_processes_with_decays(matrix_element):
             process.set('legs_with_decays', base_objects.LegList())
         out.append(process)
     return out
+
+
+def get_order_flavors(matrix_element, order):
+    """The flavors that matrix_element has, folded crossings included, for the
+    leg codes of order: rows of lhe_parser.LegOrder.flavors. Beams with the
+    same code can be in any order. None without merged particles."""
+    model = matrix_element.get('processes')[0].get('model')
+    merged = model.get('merged_particles') or {}
+    if not merged:
+        return None
+    members = set(pdg for pdgs in merged.values() for pdg in pdgs)
+    codes = list(order[0]) + list(order[1])
+    exporter = export_v4.ProcessExporterFortran
+    entries = exporter.crossing_base_entries(None, matrix_element, 'classes')
+    rows = [row for _, row in entries]
+    if 'crossed_processes' in matrix_element and \
+                                    matrix_element.get('crossed_processes'):
+        table = exporter.get_crossing_table(None, matrix_element, 'classes')
+        rows += [row for crossed in
+                 table.recorded_entries(entries, model).values()
+                 for _, row in crossed]
+    matches = crossing_table.make_leg_matches(model)
+    rows = set(tuple(pdg if abs(pdg) in members else 0 for pdg in row)
+               for row in rows if len(row) == len(codes) and
+               all(matches(code, pdg) for code, pdg in zip(codes, row)))
+    if len(order[0]) == 2 and order[0][0] == order[0][1]:
+        rows.update([(row[1], row[0]) + row[2:] for row in rows])
+    return rows
+
+
+def add_me_info(all_me, tag, info, replace=True):
+    """File info ({'pdir', 'order', ...}) of a process under tag in all_me.
+
+    Several processes can have one tag (w+ z j and w+ w- j, z > j j and
+    w- > j j): the decays of those with the same leg order go in one LegOrder,
+    and one with another leg order and other decays is kept in 'alternatives',
+    see MadSpinInterface._get_me_info. replace: whether a process with nothing
+    new takes the place of the one already there."""
+    old = all_me.get(tag)
+    if old is None:
+        all_me[tag] = info
+        return
+    new_order = info['order']
+    old_decays = getattr(old['order'], 'decays', None)
+    new_decays = getattr(new_order, 'decays', None)
+    if not old_decays and not new_decays:
+        if replace:
+            all_me[tag] = info
+        return
+    if not new_decays or not old_decays:
+        # a process without decays has the same particles: the flavors do not
+        # tell which of the two an event without resonances is from
+        if new_decays:
+            all_me[tag] = info
+        for one in [all_me[tag]] + all_me[tag].get('alternatives', []):
+            one['order'].flavors = None
+        all_me[tag]['undecayed'] = True
+        return
+    if old.get('undecayed'):
+        new_order.flavors = None
+    known = [old] + old.get('alternatives', [])
+    for one in known:
+        order = one['order']
+        if list(order) == list(new_order):
+            order.decays.update(new_decays)
+            if order.flavors is None or new_order.flavors is None:
+                order.flavors = None
+            else:
+                for prefix, rows in new_order.flavors.items():
+                    order.flavors.setdefault(prefix, set()).update(rows)
+            return
+    contents = set(one['order'].get_decay_content(prefix) for one in known
+                   for prefix in one['order'].decays)
+    if not contents.issuperset(new_order.get_decay_content(prefix)
+                               for prefix in new_decays):
+        old.setdefault('alternatives', []).append(info)
 
 
 class MadSpinError(MadGraph5Error):
@@ -1547,9 +1626,31 @@ class AllMatrixElement(dict):
                 return decay
 
             
+    @staticmethod
+    def check_flavors(matrix_elements):
+        """Refuse two matrix elements (production, or production and decay)
+        with the same merged particles for different flavors: g q > z q g $$ b
+        has other diagrams for b. The matrix elements are found here from the
+        ids of the particles: one would be used for all the flavors."""
+
+        flavors = {}
+        for me in matrix_elements:
+            for process in me.get('processes'):
+                tag = (process.get_initial_final_ids(),
+                       process.get_initial_final_ids_after_decay())
+                current = process.flavors_for_sort()
+                other, known = flavors.setdefault(tag, (me, current))
+                if other is not me and known != current:
+                    raise MadSpinError(
+                        "The spinmode of this decay (madspin_v1) can not handle "
+                        "%s: its diagrams depend on the flavor of the quarks or "
+                        "leptons. Use 'set spinmode madspin' instead." %
+                        process.nice_string().replace('Process: ', ''))
+
     def adding_me(self, matrix_elements, path):
         """Adding one element to the list based on the matrix element"""
         
+        self.check_flavors(matrix_elements)
         for me in matrix_elements:
             skip = [] # due to particles/anti-particles some me need to be add
                       # as a separate matrix element in the instance.
@@ -3590,6 +3691,8 @@ class decay_all_events(object):
 
 
         # 5. add the decay information to the all_topology object --------------                        
+        self.all_ME.check_flavors(
+                              mgcmd._curr_matrix_elements.get_matrix_elements())
         for matrix_element in mgcmd._curr_matrix_elements.get_matrix_elements():
             me_path = pjoin(path_me,'full_me', 'SubProcesses', \
                        "P%s" % matrix_element.get('processes')[0].shell_string())
@@ -5536,7 +5639,7 @@ class decay_all_events_onshell(decay_all_events):
     # format of ME_CACHE: bumped when what generate_all_matrix_element
     # stores there changes meaning
     ME_CACHE = 'ms_me_cache.pkl'
-    ME_CACHE_FORMAT = 1
+    ME_CACHE_FORMAT = 2
  
     
     @misc.mute_logger()
@@ -5592,7 +5695,7 @@ class decay_all_events_onshell(decay_all_events):
         
 
         # 4. compute the full matrix element -----------------------------------
-        if self.mode == "onshell" or (self.mode == "density" and self.options['density_debug']):
+        if self.mode == "onshell" or (self.mode == "density" and self.density_check()):
             commandline += self.get_full_matrix_command(processes)
             #misc.sprint(commandline)
             logger.debug("Full ME calculation") 
@@ -5628,13 +5731,24 @@ class decay_all_events_onshell(decay_all_events):
 #            return
 
         # 6. generate decay only part ------------------------------------------
-        def leg_order(process):
+        def leg_order(process, matrix_element):
             """((initial ids), (final ids)) in the leg order of process, and
-            the same sorted: the tag an event is looked up by."""
+            the same sorted: the tag an event is looked up by. With decays and
+            several legs with one id, the order also has the legs of each
+            decay: an event has to put its resonances there
+            (interface_madspin.mapping_options). An event without them is
+            placed by its flavors."""
             initial = []
             final = [l.get('id') for l in process.get_legs_with_decays()\
                         if l.get('state') or initial.append(l.get('id'))]
             order = (tuple(initial), tuple(final))
+            if process.get('decay_chains') and len(set(final)) < len(final):
+                decays = process.get_decay_legs()
+                prefix = tuple(decays)
+                order = lhe_parser.LegOrder(order, {prefix: decays})
+                rows = get_order_flavors(matrix_element, order)
+                if rows is not None:
+                    order.flavors = {prefix: rows}
             initial.sort(), final.sort()
             return order, (tuple(initial), tuple(final))
 
@@ -5646,8 +5760,10 @@ class decay_all_events_onshell(decay_all_events):
                 me_string = matrix_element.get('processes')[0].shell_string()
                 for me in matrix_element.get('processes'):
                     # get the original order:
-                    order, tag = leg_order(me)
-                    self.all_me[tag] = {'pdir': "P%s" % me_string, 'order': order, 'type': prod_or_decay}
+                    order, tag = leg_order(me, matrix_element)
+                    add_me_info(self.all_me, tag,
+                                {'pdir': "P%s" % me_string, 'order': order,
+                                 'type': prod_or_decay})
             # The crossed processes folded onto a matrix element: evaluated by
             # the library of the base, which the pdg-keyed entry points
             # (smatrixhel, py_get_density, of the f2py module and of
@@ -5659,13 +5775,13 @@ class decay_all_events_onshell(decay_all_events):
             # process's: MadSpin puts the event legs in its order.
             for matrix_element in mgcmd._curr_matrix_elements.get_matrix_elements():
                 base = matrix_element.get('processes')[0]
-                base_order, _ = leg_order(base)
+                base_order, _ = leg_order(base, matrix_element)
                 for process in crossed_processes_with_decays(matrix_element):
-                    order, tag = leg_order(process)
-                    if tag not in self.all_me:
-                        self.all_me[tag] = {'pdir': "P%s" % base.shell_string(),
-                                            'order': order, 'type': prod_or_decay,
-                                            'base_order': base_order}
+                    order, tag = leg_order(process, matrix_element)
+                    add_me_info(self.all_me, tag,
+                                {'pdir': "P%s" % base.shell_string(),
+                                 'order': order, 'type': prod_or_decay,
+                                 'base_order': base_order}, replace=False)
 
 
         mgcmd = self.mgcmd
@@ -5723,30 +5839,48 @@ class decay_all_events_onshell(decay_all_events):
                 return self.all_me
             clean()
             logger.info(commandline_production)
-            mgcmd.exec_cmd(commandline_production, precmd=True)
-            # same t-channel widths as madevent (zerowidth_tchannel)
-            self.output_density_me(pjoin(path_me, ms_me_subdir), backend, 'p',
-                                   '--zerowidth_tchannel=True --zerowidth_decay=%s'
-                                   % zero_width,
-                                   generation=commandline_production)
+            # density_debug: the matrix element with the decays has the width of
+            # every internal line, so keep those that zerowidth_external drops
+            # in the production (the internal w of p p > w+ z j) and in the
+            # decays (the one of h > w+ e- ve~)
+            zerowidth_external = mgcmd.options['zerowidth_external']
+            if self.density_check():
+                mgcmd.options['zerowidth_external'] = False
+            try:
+                mgcmd.exec_cmd(commandline_production, precmd=True)
+                # same t-channel widths as madevent (zerowidth_tchannel)
+                self.output_density_me(pjoin(path_me, ms_me_subdir), backend, 'p',
+                                       '--zerowidth_tchannel=True --zerowidth_decay=%s'
+                                       % zero_width,
+                                       generation=commandline_production)
 
-            # store information about the production matrix elements
-            fill_all_me(self, "production")
+                # store information about the production matrix elements
+                fill_all_me(self, "production")
 
-            logger.info(commandline_decay)
-            mgcmd.exec_cmd(commandline_decay, precmd=True)
-            self.output_density_me(pjoin(path_me, ms_me_decay_subdir),
-                                   decay_backend, 'd',
-                                   '--zerowidth_decay=%s' % bool(zero_width))
+                logger.info(commandline_decay)
+                mgcmd.exec_cmd(commandline_decay, precmd=True)
+                self.output_density_me(pjoin(path_me, ms_me_decay_subdir),
+                                       decay_backend, 'd',
+                                       '--zerowidth_decay=%s' % bool(zero_width))
 
-            # store information about the decay matrix elements
-            fill_all_me(self, "decay")
+                # store information about the decay matrix elements
+                fill_all_me(self, "decay")
+            finally:
+                mgcmd.options['zerowidth_external'] = zerowidth_external
             # written once compile() has built them
             self._me_cache_pending = cache_key
 
         logger.info('Done %.4g' % (time.time()-start))
 
         return self.all_me
+
+    def density_check(self):
+        """Whether this run compares the density matrices with the full matrix
+        element: density_debug, unless the unweighting ignores it."""
+        if not self.options['density_debug']:
+            return False
+        active = getattr(self.mscmd, '_density_debug_active', None)
+        return active() if active else True
 
     def polarised_beams(self):
         """Whether the beams are polarised (beampol, madevent convention)."""

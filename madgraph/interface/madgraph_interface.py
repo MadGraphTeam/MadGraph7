@@ -389,6 +389,58 @@ def _fd_gauge_criterion_one(amp, decayed, decay):
     return False
 
 
+def launch_positionals(args, parsers=()):
+    """The arguments of a 'launch' line that are neither an option nor the
+    value of one: the directory and/or the aMC@NLO run mode.
+
+    The options that take a value ('-n NAME') are those of the MadGraph launch
+    and of the given 'launch' option parsers (e.g. the aMC@NLO one)."""
+
+    value_options = set()
+    for parser in [_launch_parser] + list(parsers):
+        for option in parser.option_list:
+            if option.takes_value():
+                value_options.update(option._short_opts + option._long_opts)
+    positionals = []
+    skip_value = False
+    for arg in args:
+        if skip_value:
+            # the value of the previous option, even if it names a directory
+            skip_value = False
+            continue
+        if arg.startswith('--'):
+            # '--name NAME' takes the next argument, '--name=NAME' does not
+            skip_value = arg in value_options
+            continue
+        if arg.startswith('-'):
+            # short options, possibly grouped ('-fn NAME'): the first one that
+            # takes a value takes the rest of the group, or else the next
+            # argument
+            for end, char in enumerate(arg[1:], 2):
+                if '-' + char in value_options:
+                    skip_value = end == len(arg)
+                    break
+            continue
+        positionals.append(arg)
+    return positionals
+
+
+def find_launch_dir(args, parsers=()):
+    """The directory named on a 'launch' line, or None if there is none.
+
+    It is the first positional argument (see launch_positionals) that names a
+    directory, as given or relative to MG5DIR (or MG4DIR). Options may come
+    before it, as in 'launch -f DIR'."""
+
+    for arg in launch_positionals(args, parsers):
+        if os.path.isdir(arg):
+            return os.path.realpath(arg)
+        for root in (MG5DIR, MG4DIR):
+            if root and os.path.isdir(pjoin(root, arg)):
+                return pjoin(root, arg)
+    return None
+
+
 def split_backend_line(line):
     """(line without the bracket, backend) for a process with a matrix-element
     backend bracket like '[amplicol]', (line, '') for any other line."""
@@ -3793,9 +3845,17 @@ class CompleteForCmd(cmd.CompleteCmd):
 
         return self.list_completion(text, possibility)
 
+    @staticmethod
+    def continues_directory(args, text, line, begidx):
+        """True if the word to complete goes on with the directory which is the
+        last of args ('DIR/te'), and is not a new word after it ('DIR/ te',
+        'DIR/ --op': begidx is before the space for a word with a '-')."""
+
+        return args[-1].endswith(os.path.sep) and \
+               not line[:begidx][-1:].isspace() and not text.startswith('-')
+
     @cmd.debug()
     def complete_output(self, text, line, begidx, endidx,
-                        possible_options = ['f', 'noclean', 'nojpeg'],
                         possible_options_full = ['-f', '-noclean', '-nojpeg', '--noeps=True','--hel_recycling=False', '--hel_recycling=True', '--hel_recycling_chunk=', '--hel_recycling_max=', '--hel_recycling_jamp=', '--hel_recycling_tables=False',
                                                  '--jamp_optim=', '--jamp_orbit=', '--t_strategy=', '--vector_size=4', '--nb_warp=1',
                                                  '--mask=False', '--prefix=', '--use_crossing=True', '--use_crossing=False',
@@ -3822,18 +3882,15 @@ class CompleteForCmd(cmd.CompleteCmd):
                 except Exception as error:
                     print(error)
             if 'standalone_fortran' in args:
-                possible_options_full = list(possible_options_full) + ['--prefix=int', '--prefix=proc', '--density=', '--f2py_per_process=False', '--zerowidth_decay=', '--color_links=']
+                possible_options_full = list(possible_options_full) + ['--prefix=int', '--prefix=proc', '--density=', '--f2py_per_process=False', '--zerowidth_decay=', '--zerowidth_tchannel=', '--color_links=']
 
             # Directory continuation
-            if args[-1].endswith(os.path.sep):
+            if self.continues_directory(args, text, line, begidx):
                 return [name for name in self.path_completion(text,
                         pjoin(*[a for a in args if a.endswith(os.path.sep)]),
                         only_dirs = True) if name not in forbidden_names]
-            # options
-            if args[-1][0] == '-' or len(args) > 1 and args[-2] == '-':
-                return self.list_completion(text, possible_options)
-            
-            if len(args) > 2:
+            # options (no directory is read after one)
+            if len(args) > 2 or args[-1].startswith('-'):
                 return self.list_completion(text, possible_options_full)
             # Formats
             if len(args) == 1:
@@ -4890,6 +4947,7 @@ This implies that with decay chains:
                 
 
             self._curr_proc_defs.append(myprocdef)
+            nb_amps = len(self._curr_amps)
 
             try:
                 # Negative coupling order constraints can be given on at most one
@@ -4935,8 +4993,13 @@ This implies that with decay chains:
                         "[treextree]: there is no interference to compute." %
                         myprocdef.nice_string(prefix=False))
     
+                previous_amps = list(self._curr_amps)
                 for amp in amplitudes:
                     if amp not in self._curr_amps:
+                        if amp.shares_flavors(previous_amps):
+                            raise self.InvalidCmd("Duplicate process %s found "
+                                "for some of its flavors. Please check your "
+                                "processes." % amp.nice_string_processes())
                         if warning_duplicate and self._curr_amplicol_defs:
                             check_amplicol_overlap(
                                 amp.get('process'), list(self._curr_amplicol_defs),
@@ -4945,8 +5008,12 @@ This implies that with decay chains:
                     elif warning_duplicate:
                         raise self.InvalidCmd( "Duplicate process %s found. Please check your processes." % \
                                                     amp.nice_string_processes())
+                diagram_generation.MultiProcess.set_flavor_parts(self._curr_amps)
             except Exception:
                 self._curr_proc_defs.pop(-1)
+                # a refused line leaves nothing behind: remove the subprocesses
+                # added before the one that is refused
+                del self._curr_amps[nb_amps:]
                 raise
 
             # Reset _done_export, since we have new process
@@ -13284,7 +13351,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
     set2_tirust = lambda self, *args, **opts : self.setup_path_for_options('tirust', *args, **opts)
     set2_collier = lambda self,*args, **opts : self.setup_path_for_options('collier' , *args, **opts)
 
-    def set2_lhapdf(self, args, log=True):
+    def set2_lhapdf(self, args, log=True, name='lhapdf'):
         """Set the lhapdf-config path.
         Example: set lhapdf /PATH/TO/lhapdf-config
         or: set lhapdf None
@@ -13292,7 +13359,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         only apply the setting if the python version match the current one
         """
         
-        args = ['lhapdf'] + args
+        args = [name] + args
         self.check_set(args)  
         
         # allow filter for python version  
@@ -13305,6 +13372,14 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                return  
             # remove the --python- argument to not include it in the option/configuration file
             del args[2]
+
+        if args[0] != 'lhapdf' and args[1] == 'None':
+            previous = self.options[args[0]]
+            self.options[args[0]] = None
+            # the path was also stored as lhapdf: do not keep that copy
+            if previous and self.options['lhapdf'] == previous:
+                self.options['lhapdf'] = self.options_configuration['lhapdf']
+            return
 
         to_do = True
         if args[0].endswith('_py2'):
@@ -13320,6 +13395,10 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                 self.options[args[0]] = args[1]
             except Exception:
                 res = 1
+            if res == 0 and log and args[0] == 'lhapdf' and \
+                          self.options['lhapdf_py3'] not in [None, args[1]]:
+                logger.warning('lhapdf_py3 is set to %s and will replace lhapdf in the next session. '
+                    'To avoid this: set lhapdf_py3 None' % self.options['lhapdf_py3'])
             if res != 0 and args[1] != 'None':
                 # the shipped default just means "no LHAPDF here", which the
                 # mg7 output does not need (it downloads the PDF sets itself)
@@ -13331,8 +13410,16 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                         'and the mg7 output downloads its PDF sets without LHAPDF\n' + \
                         ' MadGraph7> set lhapdf /PATH/TO/lhapdf-config\n')
                
-    set2_lhapdf_py2 = set2_lhapdf
-    set2_lhapdf_py3 = set2_lhapdf
+    def set2_lhapdf_py2(self, args, log=True):
+        """Set the lhapdf-config path for Python 2, which is not used anymore."""
+        self.set2_lhapdf(args, log=log, name='lhapdf_py2')
+
+    def set2_lhapdf_py3(self, args, log=True):
+        """Set the lhapdf-config path for Python 3.
+        Example: set lhapdf_py3 /PATH/TO/lhapdf-config
+        or: set lhapdf_py3 None
+        """
+        self.set2_lhapdf(args, log=log, name='lhapdf_py3')
 
 
 
@@ -13820,8 +13907,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         Example: set nb_core 4
         """
         if args[0] in ['None', None, '0', 0]:
-            import multiprocessing
-            self.options['nb_core'] = multiprocessing.cpu_count()
+            self.options['nb_core'] = misc.available_cores()
         else:
             self.options['nb_core'] = int(args[0])
 
@@ -13864,7 +13950,8 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
            - 0: sequential execution of all steps
            - 1: use a job scheduler for cluster execution (set via the cluster_type parameter)
            - 2: parallel execution on the current machine (multi-core) [default]
-                use nb_core option to set the number of cores (default is all)
+                use nb_core option to set the number of cores (default is
+                all the cores this process may use)
         """
         return self.set_default('run_mode', args, log=log)
         
@@ -14711,9 +14798,6 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         else:
             collect_mirror = self.options['group_subprocesses']
 
-        def _fastproc(amp):
-            return tuple(l.get('id') for l in amp.get('process').get('legs'))
-
         folds = self._output_folds_crossings()
         originals = []
         for amp in amps:
@@ -14742,7 +14826,14 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                        sorted(zip(ranks, range(len(entries)), entries))]
 
         expanded = diagram_generation.AmplitudeList()
-        seen = {}   # fast_proc -> amplitude, for mirror fold
+
+        def beam_key(proc, mirror=False):
+            """For the mirror fold, between the processes of one definition:
+            u u > u u of another one is not the mirror of this one"""
+            definition = proc.generation_rank[0] if None not in ranks else None
+            return (definition, proc.get('id'), proc.get_beam_key(mirror))
+
+        seen = {}   # beam_key -> amplitude
         for proc, amp, record, kept in entries:
             if record is None:
                 # a base, with the crossings it still folds
@@ -14750,21 +14841,19 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                 if 'crossed_processes' in amp:
                     amp.set('crossed_processes', kept)
                 expanded.append(amp)
-                seen[_fastproc(amp)] = amp
+                seen[beam_key(proc)] = amp
                 continue
             _proc, base_perm, cross_perm = record
             xamp = diagram_generation.MultiProcess.\
                 cross_amplitude(amp, proc, base_perm, cross_perm)
             xamp.set('crossed_processes', [])
-            fp = _fastproc(xamp)
-            mirror = (fp[1], fp[0]) + fp[2:]
-            if collect_mirror and mirror in seen and \
-                    proc.get_ninitial() == 2:
-                seen[mirror].set('has_mirror_process', True)
+            mirror = seen.get(beam_key(proc, mirror=True))
+            if collect_mirror and mirror is not None:
+                mirror.set('has_mirror_process', True)
                 continue
             xamp.set('has_mirror_process', False)
             expanded.append(xamp)
-            seen[fp] = xamp
+            seen[beam_key(proc)] = xamp
         return expanded
 
     @staticmethod
@@ -14786,12 +14875,9 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                 seen = set()
                 for record in a.get('crossed_processes'):
                     xproc = record[0]
-                    initial = xproc.get_initial_ids()
-                    if len(initial) == 2:
-                        key = (tuple(sorted(initial)), tuple(xproc.get_final_ids()))
-                        if key in seen:
-                            continue
-                        seen.add(key)
+                    if xproc.get_beam_key(mirror=True) in seen:
+                        continue
+                    seen.add(xproc.get_beam_key())
                     pairs.append((a, xproc))
         return pairs
 
@@ -15187,9 +15273,16 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                                   group_subprocs.DecayChainSubProcessGroup.\
                                   group_amplitudes(dc_amps, grouping_criteria,
                                       matrix_elements_opts=matrix_elements_opts)
-                        subproc_groups.extend(dc_subproc_group.\
+                        try:
+                            subproc_groups.extend(dc_subproc_group.\
                                     generate_helas_decay_chain_subproc_groups())
+                        except helas_objects.HelasMatrixElement.NoFlavorError:
+                            # none of the decay chains has a flavor: the
+                            # processes without decays can still have one
+                            if not subproc_groups:
+                                raise
 
+                    subproc_groups.remove_groups_without_flavor()
                     ndiags = sum([len(m.get('diagrams')) for m in \
                               subproc_groups.get_matrix_elements()])
                     
@@ -15197,20 +15290,11 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                         subproc_groups = subproc_groups.split_nonidentical_grouping()
 
                     self._curr_matrix_elements = subproc_groups
-                    # assign a unique id number to all groups
-                    uid = 0
-                    last_error = None
-                    for group in subproc_groups:
-                        try:
-                            groupme = group.get('matrix_elements')
-                        except  helas_objects.HelasMatrixElement.NoFlavorError as error:
-                            last_error = error
-                            continue
-                        uid += 1 # update the identification number
-                        for me in groupme:
-                            me.get('processes')[0].set('uid', uid)
-                    if uid == 0 and last_error:
-                        raise last_error
+                    # assign a unique id number to all matrix elements: it is
+                    # part of the names that are too long (shell_string)
+                    for uid, me in enumerate(
+                                      subproc_groups.get_matrix_elements()):
+                        me.get('processes')[0].set('uid', uid + 1)
                 else: # Not grouped subprocesses
                     # Same automatic expansion as the grouped path above: an
                     # ungrouped output (e.g. the ungrouped madevent) cannot read
@@ -15277,6 +15361,11 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         # duplicate diagrams then keep a valid flavor and are not trimmed, while
         # genuinely unphysical diagrams (no flavor at all) are still removed.
         enumerate_all = not getattr(self._curr_exporter, 'use_flavor_mask', True)
+        # Likewise for the two orders of the beams, of which one is left to the
+        # mirror process: an output without mirror processes needs both.
+        keep_beam_orders = getattr(self._curr_exporter,
+                                   'needs_both_beam_orders', False)
+        flavor_policy = (enumerate_all, keep_beam_orders)
         # An output replaces self._curr_amps by the base amplitudes of its
         # matrix elements (end of export), which only have the diagrams that
         # output kept: with merged flavors, those its --mask trimmed are gone,
@@ -15284,17 +15373,17 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         # q q > w+ w- q q QCD=0, q = u d, 183 diagrams of 294 and 3 of its 6
         # flavors wrong). self._trimmed_amps keeps, for an output that
         # trimmed, [those base amplitudes, the amplitudes they were made
-        # from, the --mask of its matrix elements]. Matrix elements kept from
-        # an output with the other --mask are made again (`output
+        # from, the flavor_policy of its matrix elements]. Matrix elements
+        # kept from an output with another policy are made again (`output
         # standalone_fortran A` then `output standalone B --mask=False` used
         # to write B from A's flavors and diagrams), and whenever they are
         # made, from the amplitudes as generated (the base amplitudes of that
         # output may sit in self._curr_amps with processes added since).
         trimmed = getattr(self, '_trimmed_amps', None)
         if trimmed is not None:
-            base_amps, generated_amps, trimmed_all = trimmed
+            base_amps, generated_amps, trimmed_policy = trimmed
             if self._curr_matrix_elements.get_matrix_elements() and \
-                    trimmed_all != enumerate_all:
+                    trimmed_policy != flavor_policy:
                 self._curr_matrix_elements = helas_objects.HelasMultiProcess()
             if not self._curr_matrix_elements.get_matrix_elements() and base_amps:
                 base_ids = set(id(amp) for amp in base_amps)
@@ -15306,13 +15395,15 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
 
         made = not self._curr_matrix_elements.get_matrix_elements()
         generated_amps = self._curr_amps
-        ndiags, cpu_time = generate_matrix_elements(self,group_processes)
+        with misc.TMP_variable(helas_objects.HelasMatrixElement,
+                               'keep_beam_orders', keep_beam_orders):
+            ndiags, cpu_time = generate_matrix_elements(self,group_processes)
         if made:
             self._trimmed_amps = None
             if any(getattr(me, '_flavor_allow_trimming', False) for me in
                    self._curr_matrix_elements.get_matrix_elements()):
                 # the base amplitudes are known at the end of export
-                self._trimmed_amps = [None, generated_amps, enumerate_all]
+                self._trimmed_amps = [None, generated_amps, flavor_policy]
 
         # zerowidth_external: an external (initial/final) particle is an on-shell
         # asymptotic state, so an internal propagator of the same field must not
@@ -16223,7 +16314,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
             if sig not in [signatures[first] for first in unique]:
                 unique.append(number)
         workers = max(1, min(len(unique), 4))
-        cores = max(1, (self.options['nb_core'] or os.cpu_count() or 1) // workers)
+        cores = max(1, (self.options['nb_core'] or misc.available_cores()) // workers)
 
         logger_mg.info('NLO %s width of %d two-body decay(s) with MC@NLO (%d run(s)) ...',
                        '+'.join(corrections), len(channels), len(unique))

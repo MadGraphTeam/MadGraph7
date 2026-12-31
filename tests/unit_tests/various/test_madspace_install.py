@@ -298,6 +298,42 @@ class TestMainSourceBuildCommand(StubbedMainTestCase):
 
 
 
+class TestYesInstallMode(StubbedMainTestCase):
+    """--yes alone (what a scripted first launch passes) takes the release
+    wheel when one matches, and builds from source otherwise."""
+
+    def release(self, wheel=True):
+        for name, value in (('_release_version', install._madspace_version()),
+                            ('_release_wheel_available', wheel)):
+            patch = mock.patch.object(install, name, return_value=value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_release_wheel_is_the_default(self):
+        self.release()
+        cmd, written, _ = self.main({}, '--yes')
+        self.assertIn('madspace==%s' % install._madspace_version(), cmd)
+        self.assertEqual(written, {'mode': 'bin'})
+
+    def test_saved_source_is_kept_in_a_release(self):
+        self.release()
+        cmd, written, _ = self.main(CPU_SAVED, '--yes')
+        self.assertNotIn('madspace==%s' % install._madspace_version(), cmd)
+        self.assertEqual(written['mode'], 'source')
+
+    def test_saved_bin_without_wheel_builds_from_source(self):
+        # git checkout (no release marker): never pip-install a wheel of
+        # other sources, whatever an earlier install saved
+        cmd, written, _ = self.main({'mode': 'bin'}, '--yes')
+        self.assertNotIn('madspace==%s' % install._madspace_version(), cmd)
+        self.assertEqual(written['mode'], 'source')
+
+    def test_release_without_wheel_for_this_python_builds_from_source(self):
+        self.release(wheel=False)
+        cmd, written, _ = self.main({}, '--yes')
+        self.assertEqual(written['mode'], 'source')
+
+
 class TestNvcomp(StubbedMainTestCase):
     """--nvcomp installs nvCOMP from PyPI unless nvcomp_ROOT is set, and fails
     when CMake does not pick it up instead of silently gzipping on the CPU."""

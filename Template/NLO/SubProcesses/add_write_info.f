@@ -5,6 +5,7 @@ c Computes all the info needed to write out the events including the
 c intermediate resonances. It also boosts the events to the lab frame
       use fks_phase_space, only: fks_phase_space_point,generate_born_event,
      $     generate_momenta
+      use fks_phase_space_helpers, only: boost_z_onshell
       use process_module
       use scale_module
       implicit none
@@ -92,8 +93,7 @@ c The FKS partons
       common/fks_indices/i_fks,j_fks
 
 c For the boost to the lab frame
-      double precision chy,shy,chymo,p1(0:3,nexternal),xdir(3)
-      data (xdir(i),i=1,3) /0,0,1/
+      double precision p1(0:3)
 
 c For (n+1)-body this is the configuration mapping
       integer            this_config
@@ -429,25 +429,26 @@ c
             endif
          enddo
       else
-         chy=cosh(ybst_til_tolab)
-         shy=sinh(ybst_til_tolab)
-         chymo=chy-1d0
+c The momenta are on the mass shells to be written. Use them in the boost:
+c cosh and sinh lose energy-momentum conservation in H events whose
+c radiation takes nearly all of the energy.
          do i=1,nexpart
-            if (Hevents) then
-               call boostwdir2(chy,shy,chymo,xdir,
-     &              pp(0,i),p1(0,i))
-            else
-               call boostwdir2(chy,shy,chymo,xdir,
-     &              p_born(0,i),p1(0,i))
-            endif
-            do j=0,3
-               pb(j,i)=p1(j,i)
-            enddo
             if (Hevents .or. i.lt.i_fks) then
                pb(4,i)=xmcmass(i)
             else
                pb(4,i)=xmcmass(i+1)
             endif
+            do j=0,3
+               if (Hevents) then
+                  p1(j)=pp(j,i)
+               else
+                  p1(j)=p_born(j,i)
+               endif
+            enddo
+            call boost_z_onshell(p1,ybst_til_tolab,pb(4,i)**2)
+            do j=0,3
+               pb(j,i)=p1(j)
+            enddo
          enddo
 c In some rare cases (due to numerical inaccuracies in the boost) the
 c energy of the incoming partons can be larger than the beam energy This
@@ -1708,12 +1709,13 @@ c
 
       subroutine put_on_MC_mshell_Hevin(p,xmi,xm1,xm2,mfail)
       use fks_phase_space_data, only: ybst_til_tolab,ybst_til_tocm,shat
+      use fks_phase_space_helpers, only: boost_z_onshell
       implicit none
       double precision p(0:3,99),xmi,xm1,xm2
       integer mfail
       include 'run.inc'
       include 'nexternal.inc'
-      double precision chy,shy,chymo,shatp,q0,stot,xm1_r,xm2_r,
+      double precision shatp,q0,stot,xm1_r,xm2_r,
      # ybst_cm_tolab
       double precision p1(0:3),p2(0:3),xk(0:3)
       integer i 
@@ -1725,9 +1727,6 @@ c
       double precision xmcmass(nexternal)
       common/cxmcmass/xmcmass
 
-      double precision zaxis(1:3)
-      data zaxis/0,0,1/
-
       double precision rho
       external rho
 c
@@ -1737,9 +1736,6 @@ c
       endif
 c
       stot=4d0*ebeam(1)*ebeam(2)
-      chy=cosh(ybst_til_tocm)
-      shy=sinh(ybst_til_tocm)
-      chymo=chy-1.d0
       do i=0,3
         p1(i)=p(i,1)
         p2(i)=p(i,2)
@@ -1748,10 +1744,13 @@ c
 c        write(*,*) 'p1:',(p1(i),i=0,3)
 c        write(*,*) 'p2:',(p2(i),i=0,3)
 c        write(*,*) 'xk:',(xk(i),i=0,3)
-      call boostwdir2(chy,shy,chymo,zaxis,p1,p1)
-      call boostwdir2(chy,shy,chymo,zaxis,p2,p2)
-      call boostwdir2(chy,shy,chymo,zaxis,xk,xk)
-      if(abs(p1(3)+p2(3)).gt.1.d-6)then
+c The incoming partons and i_fks are massless here. This boost has
+c exp(2*|y|)=1/(1-xi), which is huge when the radiation takes nearly all
+c of the energy: use the on-shell form, not cosh and sinh.
+      call boost_z_onshell(p1,ybst_til_tocm,0d0)
+      call boost_z_onshell(p2,ybst_til_tocm,0d0)
+      call boost_z_onshell(xk,ybst_til_tocm,0d0)
+      if(abs(p1(3)+p2(3)).gt.max(p1(0)+p2(0),1d0)*1.d-8)then
         write(*,*)'Error #1 in put_on_MC_mshell_Hevin',p1(3),p2(3)
         write(*,*) 'p1:',(p1(i),i=0,3)
         write(*,*) 'p2:',(p2(i),i=0,3)
@@ -1782,9 +1781,9 @@ c        write(*,*) 'xk:',(xk(i),i=0,3)
       p2(0)=sqrt(xm2_r**2+p2(3)**2)
       xmcmass(1)=xm1_r
       xmcmass(2)=xm2_r
-      call boostwdir2(chy,-shy,chymo,zaxis,p1,p1)
-      call boostwdir2(chy,-shy,chymo,zaxis,p2,p2)
-      call boostwdir2(chy,-shy,chymo,zaxis,xk,xk)
+      call boost_z_onshell(p1,-ybst_til_tocm,xm1_r**2)
+      call boost_z_onshell(p2,-ybst_til_tocm,xm2_r**2)
+      call boost_z_onshell(xk,-ybst_til_tocm,xmi**2)
       do i=0,3
         p(i,1)=p1(i)
         p(i,2)=p2(i)

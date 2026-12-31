@@ -266,8 +266,7 @@ end function
             template = template.split('integer function sdk_get_ncomb()')[0]
             source = template % dict(
                 ncomb=2, helicity_lines='data nhel /1,1,1,-1,-1,-1/',
-                process_declarations='', born_cache_declarations='',
-                iflist='iflist=1', reset_born_cache='',
+                process_declarations='', iflist='iflist=1',
                 calls_to_me='amp_split_ewsud_lsc=amp_split_ewsud_lsc+amp_split_born_onehel')
             writer = FortranWriter(str(work / 'wrapper.f'))
             writer.writelines(source)
@@ -295,6 +294,11 @@ subroutine sdk_get_invariants(p,iflist,invariants)
 double precision p(0:3,3),invariants(3,3)
 integer iflist(3)
 invariants=1d0
+end subroutine
+subroutine firsttime_setup(firsttime)
+logical firsttime
+if(.not.firsttime)error stop 'Born orders selected twice'
+firsttime=.false.
 end subroutine
 subroutine sborn_onehel(p,helicities,ihel,answer)
 double precision p(0:3,3)
