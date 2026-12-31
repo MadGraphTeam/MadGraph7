@@ -35,6 +35,21 @@ AVX-512 where the CPU has it, which was 1.4 to 1.7 times slower on Xeon Silver
 all calls of MadLoop's Fortran do; a batch is for a caller that has several
 phase-space points or several loops of the same size at hand.
 
+The double-precision calls keep the master integrals they get from oneloopmaster
+in a cache by exact arguments (`src/cache.rs`): the loops of an event share
+many. A value from the cache has the bits of its evaluation, so the cache needs
+no reset between events. It holds a fixed number of values, about 1.6 MB per
+context.
+
+A batch can also say in which of the two directions of MadLoop's stability test
+its loops are. The cache then finds a triangle or a box whichever of its
+propagators the loop counts from, and either way round: it evaluates one of the
+equivalent argument lists, chosen by their values, so that a value still depends
+on the request alone. The two directions choose different lists: with common
+masters the test would miss their rounding errors. The caller must give equal
+invariants the same bits. Calls
+without a direction, MadLoop's Fortran among them, evaluate what they are asked.
+
 NinjaRS registers the Symbolica library key issued for the Rust crate
 `ninjars`. Its persistent unlock handle stays private upstream. Scoped guards
 cover NinjaRS operations, including oneloopmaster calls, and the bridge holds
@@ -51,7 +66,7 @@ all transitive Git sources in `lib/ninjars-config.json`, alongside copies of
 `Cargo.toml` and `Cargo.lock`. Explicit local overrides additionally record the
 source revision and a digest of the copied source files, so a modified checkout
 is distinguished from the same clean revision. Reference checkouts are copied
-before building. The batch entry below requires bridge ABI 5; older
+before building. The batch entry above requires bridge ABI 6; older
 installations are rejected before export or linking. After updating the
 MadGraph checkout with `git pull`, run
 `install ninjars --update` to rebuild an older installation with that checkout's

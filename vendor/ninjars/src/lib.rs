@@ -8,6 +8,7 @@
 
 #[cfg(test)]
 mod batch_tests;
+mod cache;
 mod guarded;
 #[cfg(test)]
 mod pole_bridge_tests;
@@ -42,7 +43,7 @@ const UNSTABLE: i32 = 1;
 const ERROR: i32 = 2;
 const RECORD: usize = 64;
 const MP_BITS: u32 = 256;
-const ABI_VERSION: u32 = 5;
+const ABI_VERSION: u32 = 6;
 type Result<T> = std::result::Result<T, String>;
 type Z = Complex<Float>;
 type MpAmplitude = Amplitude<Z, SymbolicaAmplitudeKernels<Float>>;
@@ -206,19 +207,22 @@ struct DpEntry {
 }
 struct DpState {
     entries: HashMap<(usize, usize), DpEntry>,
-    masters: OneLoopNativeMasters,
+    masters: cache::CachedMasters<OneLoopNativeMasters>,
 }
 impl DpState {
     fn new() -> Result<Self> {
         Ok(Self {
             entries: HashMap::new(),
-            masters: OneLoopNativeMasters::new().map_err(|e| e.to_string())?,
+            masters: cache::CachedMasters::new(
+                OneLoopNativeMasters::new().map_err(|e| e.to_string())?,
+            ),
         })
     }
     /// Reduce `mu2.len()` numerators of n lines and one rank, each with its own
     /// kinematics; every buffer is lane after lane.
     fn evaluate_lanes(
         &mut self,
+        order: cache::Order,
         n: usize,
         rank: usize,
         coeff: &[C64],
@@ -230,6 +234,7 @@ impl DpState {
         statuses: &mut [FastStatus],
     ) -> Result<()> {
         check_dp_inputs(coeff, s, p, m, mu2)?;
+        self.masters.order = order;
         let lanes = mu2.len();
         limit_simd(lanes);
         if !self.entries.contains_key(&(n, rank)) {
@@ -266,6 +271,7 @@ impl DpState {
     }
     fn evaluate(
         &mut self,
+        order: cache::Order,
         n: usize,
         rank: usize,
         coeff: &[C64],
@@ -276,7 +282,7 @@ impl DpState {
     ) -> Result<(i32, FastResult)> {
         let mut result = [FastResult::default()];
         let mut status = [FastStatus::NotEvaluated];
-        self.evaluate_lanes(n, rank, coeff, s, p, m, &[mu2], &mut result, &mut status)?;
+        self.evaluate_lanes(order, n, rank, coeff, s, p, m, &[mu2], &mut result, &mut status)?;
         Ok((dp_status(status[0]), result[0]))
     }
 }
@@ -454,7 +460,7 @@ pub unsafe extern "C" fn ninjars_evaluate_dp_with_poles(
             let value = state
                 .as_mut()
                 .unwrap()
-                .evaluate(n, rank, coeff, s, p, m, scale_squared)?;
+                .evaluate(cache::Order::Asked, n, rank, coeff, s, p, m, scale_squared)?;
             value
         };
         if selection == PoleSelection::NONE {
@@ -473,7 +479,10 @@ pub unsafe extern "C" fn ninjars_evaluate_dp_with_poles(
 
 /// Evaluate a batch of DP numerators with the same number of lines and rank.
 /// Each lane gets the values and status that `ninjars_evaluate_dp_with_poles`
-/// gives it alone, bit for bit; its output is committed only on success.
+/// gives it alone, bit for bit; its output is committed only on success. In a
+/// loop direction (1 or 2, 0 for none), the triangles and boxes are evaluated
+/// at the arguments of `cache::Order`, and a lane has the bits of a batch of
+/// its own.
 ///
 /// # Safety
 /// Buffers have the dimensions in ninjars.h and are valid/disjoint for this call.
@@ -498,12 +507,19 @@ pub unsafe extern "C" fn ninjars_evaluate_dp_batch(
     rational_length: usize,
     statuses: *mut i32,
     pole_mode: i32,
+    direction: i32,
 ) -> i32 {
     guard(|| {
         let selection = poles::from_mode(pole_mode)?;
         if selection == PoleSelection::UV || selection == PoleSelection::IR {
             return Err("a batch has no separate UV or IR poles".into());
         }
+        let order = match direction {
+            0 => cache::Order::Asked,
+            1 => cache::Order::Smallest,
+            2 => cache::Order::Largest,
+            _ => return Err(format!("unknown loop direction {direction}")),
+        };
         if lanes == 0 {
             return Err("empty batch".into());
         }
@@ -540,7 +556,7 @@ pub unsafe extern "C" fn ninjars_evaluate_dp_batch(
         let mut results = vec![FastResult::default(); lanes];
         let mut evaluated = vec![FastStatus::NotEvaluated; lanes];
         let status: Vec<i32> = if state
-            .evaluate_lanes(n, rank, coeff, s, p, m, mu2, &mut results, &mut evaluated)
+            .evaluate_lanes(order, n, rank, coeff, s, p, m, mu2, &mut results, &mut evaluated)
             .is_ok()
         {
             evaluated.into_iter().map(dp_status).collect()
@@ -550,6 +566,7 @@ pub unsafe extern "C" fn ninjars_evaluate_dp_batch(
             (0..lanes)
                 .map(|l| {
                     let value = state.evaluate(
+                        order,
                         n,
                         rank,
                         &coeff[l * nc..(l + 1) * nc],
@@ -1843,6 +1860,7 @@ mod tests {
                 let (status, dp) = DpState::new()
                     .unwrap()
                     .evaluate(
+                        cache::Order::Asked,
                         5,
                         5,
                         &c64(&tensors),

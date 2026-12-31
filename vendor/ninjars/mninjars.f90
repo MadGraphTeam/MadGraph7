@@ -2,6 +2,7 @@
 ! res(0) contains the complete finite result. r1 is an engine-basis diagnostic;
 ! the generic engine (MP and selected-pole DP) may use a different rational/CC split.
 ! Optional pole_mode: 0 combined (default), 1 UV, 2 IR, 3 neither.
+! Optional direction of a batch: 0 none (default), 1 or 2 (ninjars.h).
 module mninjars
   use, intrinsic :: iso_c_binding
   implicit none
@@ -17,7 +18,7 @@ module mninjars
   integer, parameter, public :: NINJARS_POLES_NONE = 3
   integer, parameter :: record_size = 64
   type(c_ptr), save :: context = c_null_ptr
-  public :: ninjars_tensor_evaluate_compensated, ninjars_tensor_evaluate_batch
+  public :: ninjars_tensor_evaluate_compensated, ninjars_tensor_evaluate_lanes
   public :: ninjars_tensor_evaluate, ninjars_error_message, ninjars_finalize
 
   interface ninjars_tensor_evaluate
@@ -60,10 +61,10 @@ module mninjars
       integer(c_int) :: status
     end function
     function evaluate_dp_batch(handle,n,r,lanes,count,coeff,s,slen,p,plen,m,mlen,mu2,res,reslen,r1,r1len, &
-                               statuses,pole_mode) bind(C,name="ninjars_evaluate_dp_batch") result(status)
+                               statuses,pole_mode,direction) bind(C,name="ninjars_evaluate_dp_batch") result(status)
       import
       type(c_ptr), value :: handle
-      integer(c_int), value :: n,r,pole_mode
+      integer(c_int), value :: n,r,pole_mode,direction
       integer(c_size_t), value :: lanes,count,slen,plen,mlen,reslen,r1len
       complex(c_double_complex), intent(in) :: coeff(*),m(*)
       real(c_double), intent(in) :: s(*),p(*),mu2(*)
@@ -92,7 +93,7 @@ contains
   subroutine ensure_context(status)
     integer, intent(out) :: status
     status = NINJARS_SUCCESS
-    if (.not.c_associated(context)) status = create_context(5_c_int,context)
+    if (.not.c_associated(context)) status = create_context(6_c_int,context)
   end subroutine
 
   subroutine ninjars_finalize(status)
@@ -131,18 +132,22 @@ contains
   ! ninjars_tensor_evaluate in double precision for lanes numerators with the same
   ! n and rank, each with its own kinematics, masses and scale: the last dimension
   ! of every argument. Each lane has the results and status of a call of its own.
-  subroutine ninjars_tensor_evaluate_batch(coeff,n,rank,lanes,s,p,m,mu2,res,r1,statuses,pole_mode)
+  ! (Until ABI 5 ninjars_tensor_evaluate_batch, without direction: an object compiled
+  ! for that one must not link with this library.)
+  subroutine ninjars_tensor_evaluate_lanes(coeff,n,rank,lanes,s,p,m,mu2,res,r1,statuses,pole_mode,direction)
     integer, intent(in) :: n,rank,lanes
     complex(KI_NRS), intent(in) :: coeff(coefficient_count(rank),lanes),m(n,lanes)
     real(KI_NRS), intent(in) :: s(n,n,lanes),p(0:3,n,lanes),mu2(lanes)
     complex(KI_NRS), intent(out) :: res(0:2,lanes),r1(lanes)
     integer(c_int), intent(out) :: statuses(lanes)
-    integer, intent(in), optional :: pole_mode
-    integer(c_int) :: selected_poles
+    integer, intent(in), optional :: pole_mode,direction
+    integer(c_int) :: selected_poles,loop_direction
     integer :: status
     res = cmplx(0,0,kind=KI_NRS)
     r1 = cmplx(0,0,kind=KI_NRS)
     statuses = NINJARS_ERROR
+    loop_direction = 0_c_int
+    if (present(direction)) loop_direction = int(direction,c_int)
     selected_poles = 0_c_int
     if (present(pole_mode)) selected_poles = int(pole_mode,c_int)
     call ensure_context(status)
@@ -150,7 +155,7 @@ contains
     status = evaluate_dp_batch(context,int(n,c_int),int(rank,c_int),int(lanes,c_size_t), &
                          size(coeff,kind=c_size_t),coeff,s,size(s,kind=c_size_t),p,size(p,kind=c_size_t), &
                          m,size(m,kind=c_size_t),mu2,res,size(res,kind=c_size_t),r1,size(r1,kind=c_size_t), &
-                         statuses,selected_poles)
+                         statuses,selected_poles,loop_direction)
   end subroutine
 
   subroutine ninjars_tensor_evaluate_compensated(coeff,n,rank,s,p,m,mu2,res,r1,status,pole_mode)

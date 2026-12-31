@@ -2,14 +2,14 @@
 use super::*;
 use serde_json::Value;
 
-struct Lanes {
-    n: usize,
-    rank: usize,
-    coeff: Vec<C64>,
-    s: Vec<f64>,
-    p: Vec<f64>,
-    m: Vec<C64>,
-    mu2: Vec<f64>,
+pub(crate) struct Lanes {
+    pub(crate) n: usize,
+    pub(crate) rank: usize,
+    pub(crate) coeff: Vec<C64>,
+    pub(crate) s: Vec<f64>,
+    pub(crate) p: Vec<f64>,
+    pub(crate) m: Vec<C64>,
+    pub(crate) mu2: Vec<f64>,
 }
 
 fn complex(v: &Value) -> C64 {
@@ -17,7 +17,7 @@ fn complex(v: &Value) -> C64 {
 }
 
 /// `lanes` calls made of the three of a case in turn, with other coefficients.
-fn load(path: &std::path::Path, lanes: usize) -> Lanes {
+pub(crate) fn load(path: &std::path::Path, lanes: usize) -> Lanes {
     let case: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let recorded = case["lanes"].as_array().unwrap();
     let mut out = Lanes {
@@ -54,6 +54,10 @@ const MARK: C64 = C64 { re: 991., im: 992. };
 type Values = Vec<(i32, [C64; 3], C64)>;
 
 fn batch(context: *mut Context, x: &Lanes, pole_mode: i32) -> (i32, Values) {
+    batch_in_direction(context, x, pole_mode, 0)
+}
+
+fn batch_in_direction(context: *mut Context, x: &Lanes, pole_mode: i32, direction: i32) -> (i32, Values) {
     let lanes = x.mu2.len();
     let (mut laurent, mut rational) = (vec![MARK; 3 * lanes], vec![MARK; lanes]);
     let mut statuses = vec![-1; lanes];
@@ -78,6 +82,7 @@ fn batch(context: *mut Context, x: &Lanes, pole_mode: i32) -> (i32, Values) {
             rational.len(),
             statuses.as_mut_ptr(),
             pole_mode,
+            direction,
         )
     };
     let lane = |l: usize| {
@@ -134,7 +139,7 @@ fn with_context(body: impl FnOnce(*mut Context)) {
     assert_eq!(unsafe { ninjars_context_destroy(context) }, SUCCESS);
 }
 
-fn cases() -> Vec<std::path::PathBuf> {
+pub(crate) fn cases() -> Vec<std::path::PathBuf> {
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/cases");
     let cases = std::fs::read_dir(folder).unwrap();
     cases.map(|f| f.unwrap().path()).collect()
@@ -155,6 +160,51 @@ fn every_lane_has_the_bits_of_its_own_call() {
             }
         }
     });
+}
+
+/// Lane l of x.
+fn lane(x: &Lanes, l: usize) -> Lanes {
+    let (n, nc) = (x.n, x.coeff.len() / x.mu2.len());
+    Lanes {
+        n,
+        rank: x.rank,
+        coeff: x.coeff[l * nc..(l + 1) * nc].to_vec(),
+        s: x.s[l * n * n..(l + 1) * n * n].to_vec(),
+        p: x.p[l * n * 4..(l + 1) * n * 4].to_vec(),
+        m: x.m[l * n..(l + 1) * n].to_vec(),
+        mu2: vec![x.mu2[l]],
+    }
+}
+
+#[test]
+fn in_a_direction_every_lane_has_the_bits_of_its_own_batch() {
+    for case in cases() {
+        let x = load(&case, 7);
+        let (mut asked, mut apart) = (vec![], [vec![], vec![]]);
+        with_context(|context| asked = batch(context, &x, 0).1);
+        // each lane in a context that has seen nothing
+        for l in 0..7 {
+            for direction in [1, 2] {
+                with_context(|context| {
+                    let (status, values) = batch_in_direction(context, &lane(&x, l), 0, direction);
+                    assert_eq!(status, SUCCESS);
+                    apart[direction as usize - 1].extend(values);
+                });
+            }
+        }
+        with_context(|context| {
+            for direction in [2, 1, 2, 0, 1] {
+                let (status, values) = batch_in_direction(context, &x, 0, direction);
+                assert_eq!(status, SUCCESS);
+                let expected = if direction == 0 { &asked } else { &apart[direction as usize - 1] };
+                assert_eq!(bits(&values), bits(expected), "{case:?} {direction}");
+                for (value, asked) in values.iter().zip(&asked) {
+                    let size = asked.1.iter().map(|z| z.abs()).fold(0., f64::max);
+                    assert!((0..3).all(|k| (value.1[k] - asked.1[k]).abs() < 1e-8 * size), "{case:?} {value:?} {asked:?}");
+                }
+            }
+        });
+    }
 }
 
 #[test]
@@ -190,6 +240,9 @@ fn an_invalid_batch_writes_nothing() {
         let untouched = vec![(-1, [MARK; 3], MARK); 3];
         for pole_mode in [1, 2, 7] {
             assert_eq!(batch(context, &x, pole_mode), (ERROR, untouched.clone()));
+        }
+        for direction in [-1, 3] {
+            assert_eq!(batch_in_direction(context, &x, 0, direction), (ERROR, untouched.clone()));
         }
         let mut short = load(&cases()[0], 3);
         short.s.pop();

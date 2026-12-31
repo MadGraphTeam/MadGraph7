@@ -7,7 +7,7 @@ extern "C" {
 #endif
 typedef struct { double re, im; } ninjars_complex;
 typedef struct ninjars_context ninjars_context;
-#define NINJARS_ABI_VERSION 5
+#define NINJARS_ABI_VERSION 6
 enum { NINJARS_POLES_BOTH = 0, NINJARS_POLES_UV = 1, NINJARS_POLES_IR = 2, NINJARS_POLES_NONE = 3 };
 enum { NINJARS_SUCCESS = 0, NINJARS_UNSTABLE_KINEMATICS = 1, NINJARS_ERROR = 2 };
 uint32_t ninjars_abi_version(void);
@@ -54,12 +54,23 @@ int32_t ninjars_evaluate_dp_with_poles(ninjars_context *context, int32_t n, int3
  * statuses; the outputs of the lanes that fail remain unchanged. Otherwise
  * (invalid dimensions or pole mode) no output is written. pole_mode:
  * NINJARS_POLES_BOTH or NINJARS_POLES_NONE.
+ *
+ * direction is 0, or 1 or 2 when the loops of all lanes run in the first or the
+ * second direction of a stability test that compares the two. A triangle or a
+ * box is then evaluated at one of its equivalent argument lists (its propagators
+ * counted from any of them, both ways round), so that loops that count them
+ * differently share its evaluation, and a lane has the bits of a batch of its
+ * own with that direction. The two directions evaluate different lists, and the
+ * test sees the rounding errors of the masters. The masters are recognised by
+ * the bits of their arguments: give the equal invariants of an event the same
+ * bits in every s_matrix.
  */
 int32_t ninjars_evaluate_dp_batch(ninjars_context *context, int32_t n, int32_t rank, size_t lanes, size_t count,
     const ninjars_complex *coefficients, const double *s_matrix, size_t s_length,
     const double *momenta, size_t p_length, const ninjars_complex *masses, size_t m_length,
     const double *scales_squared, ninjars_complex *laurent, size_t laurent_length,
-    ninjars_complex *rational, size_t rational_length, int32_t *statuses, int32_t pole_mode);
+    ninjars_complex *rational, size_t rational_length, int32_t *statuses, int32_t pole_mode,
+    int32_t direction);
 
 /* Explicit compensated DP retry. Same buffer and transactional contract as
  * ninjars_evaluate_dp; owns separate lazy state. The caller controls stability
