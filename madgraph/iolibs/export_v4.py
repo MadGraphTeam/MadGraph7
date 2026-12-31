@@ -188,6 +188,10 @@ class VirtualExporter(object):
     # False to avoid grouping (only identical matrix element are merged)
     # 'madevent' group the massless quark and massless lepton
     # 'madweight' group the gluon with the massless quark
+    needs_both_beam_orders = False
+    # True if this output integrates over the beams without mirror processes:
+    # with the same multiparticle in both beams, `u d` and `d u` are then two
+    # flavors (HelasMatrixElement.keep_beam_orders).
     sa_symmetry = False
     # If no grouped_mode=False, uu~ and u~u will be called independently. 
     #Putting sa_symmetry generates only one of the two matrix-element.
@@ -1084,6 +1088,7 @@ class ProcessExporterFortran(VirtualExporter,
         calls = 0
         self._crossgroup = {}   # (group_idx, me_idx) -> base info; Track B below
         self._router_base_mes = set()  # id(me) of the within-group (Track A) bases
+        self._crossed_configs = {}  # see add_crossed_configs
         self._crossgroup_dirs = []  # (dependent_dir, base_dir) for the parallel makefile
         # base_dir -> {base_proc_id -> set of the P directories routing through
         # it from another group}, see write_crossgroup_shared
@@ -1111,6 +1116,15 @@ class ProcessExporterFortran(VirtualExporter,
             # to these MEs only, keeping every other madevent ME byte-identical.
             self._crossgroup_base_mes = set(
                 id(cg['base_me']) for cg in self._crossgroup.values())
+            for (igroup, ime), cg in self._crossgroup.items():
+                dep_me = matrix_elements[igroup].get('matrix_elements')[ime]
+                nflav = len(cg['base_me'].get_external_flavors_with_iden())
+                for cross in sorted(set((iflav - 1) // nflav
+                                        for iflav in cg['flav_idx'])):
+                    self.add_crossed_configs(
+                        cg['base_me'], cross,
+                        self._crossgroup_configmap(dep_me, cg['base_me'], cross),
+                        dep_me, matrix_elements[igroup].get('diagram_maps')[ime])
             if self._crossgroup:
                 logger.info('Cross-group crossing: %d subprocess(es) will reuse '
                             'a base group\'s matrix element via crossing.'
@@ -5379,6 +5393,33 @@ C     process's own leg, the view APPLY_CROSSING_TABLE takes.
         return [[(coeff, slots[number]) for coeff, number in col_amp]
                 for col_amp in color_amplitudes]
 
+    def _get_config_amp2_line(self, matrix_element, idiags, slot=None):
+        """The AMP2 line of a configuration made of the diagrams at the (0-
+        based) positions idiags. It fills the entry of the diagram slot, the
+        first one by default."""
+
+        diagrams = matrix_element.get('diagrams')
+        slots = self.get_amplitude_slot_map(matrix_element)
+        # a P-wave bound state: the amplitude is a dual number and
+        # only its top component is the physical one
+        amp_addon = "%COMP(2**NPWAVE-1)" if aloha.dual_mode else ""
+        amp = "+".join(["AMP(%(num)d)%(addon)s" %
+                        {"num": slots[a.get('number')] if slots
+                         else a.get('number'),
+                         "addon": amp_addon} for a in \
+                          sum([diagrams[idiag].get('amplitudes') for \
+                               idiag in idiags], [])])
+
+        # Not using \sum |M|^2 anymore since this creates troubles
+        # when ckm is not diagonal due to the JIM mechanism.
+        if '+' in amp:
+            amp = "(%s)*dconjg(%s)" % (amp, amp)
+        else:
+            amp = "%s*dconjg(%s)" % (amp, amp)
+
+        return "AMP2(%(num)d)=AMP2(%(num)d)+%(amp)s" % {
+            "num": (idiags[0] if slot is None else slot) + 1, "amp": amp}
+
     def get_amp2_lines(self, matrix_element, config_map = [], replace_dict=None):
         """Return the amp2(i) = sum(amp for diag(i))^2 lines"""
 
@@ -5402,31 +5443,8 @@ C     process's own leg, the view APPLY_CROSSING_TABLE takes.
             # for that AMP2.
             
             for config in sorted(config_to_diag_dict.keys()):
-
-                line = "AMP2(%(num)d)=AMP2(%(num)d)+" % \
-                       {"num": (config_to_diag_dict[config][0] + 1)}
-
-                slots = self.get_amplitude_slot_map(matrix_element)
-                # a P-wave bound state: the amplitude is a dual number and
-                # only its top component is the physical one
-                amp_addon = "%COMP(2**NPWAVE-1)" if aloha.dual_mode else ""
-                amp = "+".join(["AMP(%(num)d)%(addon)s" %
-                                {"num": slots[a.get('number')] if slots
-                                 else a.get('number'),
-                                 "addon": amp_addon} for a in \
-                                  sum([diagrams[idiag].get('amplitudes') for \
-                                       idiag in config_to_diag_dict[config]], [])])
-                
-                # Not using \sum |M|^2 anymore since this creates troubles
-                # when ckm is not diagonal due to the JIM mechanism.
-                if '+' in amp:
-                    amp = "(%s)*dconjg(%s)" % (amp, amp)
-                else:
-                    amp = "%s*dconjg(%s)" % (amp, amp)
-                
-                line =  line + "%s" % (amp)
-                #line += " * get_channel_cut(p, %s) " % (config)
-                ret_lines.append(line)
+                ret_lines.append(self._get_config_amp2_line(matrix_element,
+                                                config_to_diag_dict[config]))
         else:
             for idiag, diag in enumerate(matrix_element.get('diagrams')):
                 # Ignore any diagrams with 4-particle vertices.
@@ -5441,6 +5459,69 @@ C     process's own leg, the view APPLY_CROSSING_TABLE takes.
                 ret_lines.append(line)
 
         return ret_lines
+
+    def add_crossed_configs(self, base_me, cross, cmap, dep_me, dep_config_map):
+        """Record how the subprocess dep_me, evaluated by row `cross` of the
+        crossing table of base_me, distributes the diagrams on its
+        configurations: {cross: {AMP2 entry: diagrams}}, both as 0-based
+        positions in base_me. cmap is the map of _crossing_configmap.
+
+        This is not the distribution of base_me: a photon and a Z exchanged in
+        the t-channel share one configuration, but crossed to the s-channel
+        they are two. The entry is the one the crossed call reads, i.e. the
+        first diagram that dep_me has in the configuration."""
+
+        ngraphs = len(base_me.get('diagrams'))
+        if sorted(cmap) != list(range(1, ngraphs + 1)):
+            # no usable map: the call keeps the configurations of the base
+            return
+        configs = {}
+        for idiags in self.get_multi_channel_dictionary(
+                      dep_me.get('diagrams'), dep_config_map).values():
+            mapped = [cmap[idiag] - 1 for idiag in idiags]
+            configs[mapped[0]] = tuple(sorted(mapped))
+        # update: the same row can serve subprocesses of several directories
+        self._crossed_configs.setdefault(id(base_me), {}).setdefault(
+            cross, {}).update(configs)
+
+    def get_crossed_amp2_lines(self, matrix_element, config_map):
+        """The AMP2 lines of a matrix element whose crossed subprocesses have
+        other configurations than its own (see add_crossed_configs): the
+        entries that all of them share, then the others for each crossing
+        ICROSS. None when get_amp2_lines is right for everyone."""
+
+        own = dict((idiags[0], tuple(idiags)) for idiags in
+                   self.get_multi_channel_dictionary(
+                       matrix_element.get('diagrams'), config_map).values())
+        cases = []      # [configurations, crossings that have them]
+        for cross, configs in sorted(getattr(self, '_crossed_configs', {}).get(
+                                             id(matrix_element), {}).items()):
+            if configs == own:
+                continue
+            for case in cases:
+                if case[0] == configs:
+                    case[1].append(cross)
+                    break
+            else:
+                cases.append([configs, [cross]])
+        if not cases:
+            return None
+
+        common = dict((slot, idiags) for slot, idiags in own.items()
+                      if all(configs.get(slot) == idiags for configs, _ in cases))
+
+        def lines(configs, skip=()):
+            return [self._get_config_amp2_line(matrix_element, idiags, slot)
+                    for slot, idiags in sorted(configs.items())
+                    if slot not in skip]
+        output = lines(common) + ['SELECT CASE (ICROSS)']
+        for configs, crossings in cases:
+            output.append('CASE (%s)' % ','.join(str(c) for c in crossings))
+            output += lines(configs, common)
+        output.append('CASE DEFAULT')
+        output += lines(own, common)
+        output.append('END SELECT')
+        return output
 
     #===========================================================================
     # Returns the data statements initializing the coeffictients for the JAMP
@@ -7318,8 +7399,7 @@ c         the dressed-lepton densities read 1-x from OMX_EE, not from x
         if default_compiler['f2py'] and misc.which(default_compiler['f2py']):
             f2py_compiler = default_compiler['f2py']
         elif misc.default_f2py():
-            # this Python's own f2py first: f2py3 on the PATH may build
-            # modules for another Python
+            # the f2py of the running Python (which imports the compiled module)
             f2py_compiler = misc.default_f2py()
 
 
@@ -8651,18 +8731,20 @@ CF2PY integer, intent(out) :: NCALL
                 % prefix]) + ['              found = .true.'],
             maxpart, f2py_prefix, '.true.' if max_ncomb else 'nhel.lt.1')
 
-    def get_leg_exchanges(self, process, crossing_perms):
+    @staticmethod
+    def get_leg_exchanges(process, crossing_perms, signed=True):
         """The exchanges of external legs that only rename the legs of a
         process and of the crossed processes folded into it, as {0 or K:
         (classes, exchanges)}: see base_objects.LegSymmetry and
         FLAVOR_ORDER_MATCH. crossing_perms is {crossing-table row K: base leg
-        in each slot}, see recorded_crossing_codes."""
+        in each slot}, see recorded_crossing_codes; signed: see
+        LegSymmetry.leg_classes."""
         symmetry = process.get_leg_symmetry()
-        out = {0: (symmetry.leg_classes(), symmetry.block_exchanges())}
-        if crossing_perms:
-            anti = crossing_table.make_anti(self.model)
+        out = {0: (symmetry.leg_classes(signed=signed),
+                   symmetry.block_exchanges())}
+        anti = crossing_table.make_anti(process.get('model'))
         for K, perm in crossing_perms.items():
-            out[K] = (symmetry.leg_classes(perm, anti),
+            out[K] = (symmetry.leg_classes(perm, anti, signed),
                       symmetry.block_exchanges(perm))
         return out
 
@@ -8677,6 +8759,21 @@ CF2PY integer, intent(out) :: NCALL
                 for name, values in flat] + [
                 '      data %s /%s/' % (name, ','.join(map(str, values)))
                 for name, values in flat]
+
+    def write_flavor_order_madspin(self, writer, matrix_element, prefix=''):
+        """flavor_order.inc, included by MadSpin/src/driver.f: the order of the
+        legs in which the matrix element has the flavors MadSpin asks for"""
+
+        template_dir = pjoin(_file_path, 'iolibs', 'template_files')
+        template = open(pjoin(template_dir, 'madspin_flavor_order.inc')).read()
+        text = template % {
+            'leg_exchanges': '\n'.join(self._leg_exchanges_data(
+                                         prefix, [0], 'legcls', 'blocks')),
+            'nblk': len(self.leg_exchanges[prefix][0][1]),
+            'nflav': self._build_flav_table_flat(matrix_element)[0]}
+        for name in ('order_match', 'order_repair'):
+            text += open(pjoin(template_dir, 'f2py_flavor_%s.inc' % name)).read()
+        writer.writelines(text)
 
     def _prefix_ncomb(self, prefix):
         """NCOMB of the matrix element written with proc_prefix `prefix`."""
@@ -9235,6 +9332,12 @@ C     of a density move with their legs).
             ncomb=matrix_element.get_helicity_combinations()
             self.write_helamp_madspin(writers.FortranWriter(filename),
                              ncomb)
+
+            self.leg_exchanges[proc_prefix] = self.get_leg_exchanges(
+                                 matrix_element.get('processes')[0], {})
+            self.write_flavor_order_madspin(
+                writers.FortranWriter(pjoin(dirpath, 'flavor_order.inc')),
+                matrix_element, proc_prefix)
             
         filename = pjoin(dirpath, 'nexternal.inc')
         self.write_nexternal_file(writers.FortranWriter(filename),
@@ -11227,7 +11330,11 @@ class ProcessExporterFortranMW(ProcessExporterFortran):
         2) Adding the definition of cut_bw at the file.
         """
         
-        template = open(pjoin(MG5DIR,'Template','LO','SubProcesses','cuts.f'))
+        template = open(pjoin(MG5DIR,'Template','LO','SubProcesses','cuts.f')).read()
+        # MW does not link to_cuts.inc, so inline it
+        to_cuts = open(pjoin(MG5DIR,'Template','LO','SubProcesses','to_cuts.inc')).read()
+        template = template.replace("      include 'to_cuts.inc'\n", to_cuts)
+        template = template.splitlines(True)
         
         text = StringIO()
         #1) remove all dependencies in ickkw >1:
@@ -11937,6 +12044,8 @@ class ProcessExporterFortranME(ProcessExporterFortran):
     MadEvent format."""
 
     matrix_file = "matrix_madevent_v4.inc"
+    # no mirrorprocs.inc here, unlike the subprocess group output
+    needs_both_beam_orders = True
     jamp_orbit = True
     # The color sum runs on the DDM basis for a fully adjoint process; the color
     # flow written into the events still needs the trace one, rebuilt from the
@@ -12512,6 +12621,10 @@ class ProcessExporterFortranME(ProcessExporterFortran):
                      'setscales.f',
                      'sudakov.inc',
                      'symmetry.f',
+                     'to_cuts.inc',
+                     'to_forest.inc',
+                     'to_sprop.inc',
+                     'to_stot.inc',
                      'unwgt.f',
                      'dummy_fct.f',
                      'ldme.inc'
@@ -12524,6 +12637,8 @@ class ProcessExporterFortranME(ProcessExporterFortran):
         ln(self.dir_path + '/Source/genps.inc', 
                                      self.dir_path + '/SubProcesses', log=False)
         ln(self.dir_path + '/Source/maxconfigs.inc',
+                                     self.dir_path + '/SubProcesses', log=False)
+        ln(self.dir_path + '/Source/to_forest.inc',
                                      self.dir_path + '/SubProcesses', log=False)
 
         linkfiles = self.link_Sub_files
@@ -12721,6 +12836,9 @@ class ProcessExporterFortranME(ProcessExporterFortran):
         # to an empty string.
         replace_dict = {'proc_prefix':'',
                         'set_amp2_line': 'ANS=ANS*AMP2(MAPCONFIG(ICONFIG))/XTOT',
+                        'me_icross_arg': '',
+                        'me_icross_param': '',
+                        'me_icross_decl': '',
                         'flavor_mask_decl':'',
                         'flavor_mask_setup':''}
 
@@ -12927,7 +13045,17 @@ class ProcessExporterFortranME(ProcessExporterFortran):
                 replace_dict['wavefunctionsize'] = 8
 
         # Extract amp2 lines
-        amp2_lines = self.get_amp2_lines(matrix_element, config_map, replace_dict)
+        amp2_lines = None
+        if me_use_crossing:
+            amp2_lines = self.get_crossed_amp2_lines(matrix_element, config_map)
+        if amp2_lines:
+            # MATRIX has to know for which crossing it is called
+            replace_dict['me_icross_arg'] = ', CROSSUSE'
+            replace_dict['me_icross_param'] = ', ICROSS'
+            replace_dict['me_icross_decl'] = '\n    INTEGER ICROSS'
+        else:
+            amp2_lines = self.get_amp2_lines(matrix_element, config_map,
+                                             replace_dict)
         replace_dict['amp2_lines'] = '\n'.join(amp2_lines)
 
         # The JAMP definition depends on the splitting order
@@ -15460,6 +15588,7 @@ class ProcessExporterFortranMEGroup(ProcessExporterFortranME):
     goodhel_dims = 'MAXFLAVPERPROC, MAXSPROC'
     ntry_dims = '2, MAXFLAVPERPROC, MAXSPROC'
     grouped_mode = 'madevent'
+    needs_both_beam_orders = False  # see write_mirrorprocs
     # The group SMATRIX decodes an extended FLAV_IDX (M0) and the router lets
     # crossed subprocesses share a base's matrix element, so this exporter can
     # honour --use_crossing (the _check_crossing_support gate lets it through).
@@ -15937,6 +16066,10 @@ class ProcessExporterFortranMEGroup(ProcessExporterFortranME):
                     if key not in cfg_cache:
                         cfg_cache[key] = self._crossgroup_configmap(
                             matrix_elements[idep], base_me, cross)
+                        self.add_crossed_configs(
+                            base_me, cross, cfg_cache[key],
+                            matrix_elements[idep],
+                            subproc_group.get('diagram_maps')[idep])
                     base_xgrow.setdefault(base_index, {})[cross] = (
                         idep + 1, cfg_cache[key])
 

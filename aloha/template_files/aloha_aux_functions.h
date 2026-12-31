@@ -5,8 +5,11 @@
 double Sgn(double e,double f);
 
 struct ALOHAOBJ{
+     // number of components, 16 for a model with a spin 3/2 or spin 2 particle
+     // (set by read_aloha_template_files in export_cpp.py)
+     static const int nw = 4;
      double p[4];
-     std::complex<double> W[4];
+     std::complex<double> W[nw];
      int flv_index =1;
 
      public:

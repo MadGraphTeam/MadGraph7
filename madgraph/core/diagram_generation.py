@@ -3001,6 +3001,100 @@ class MultiProcess(base_objects.PhysicsObject):
         return self['process_definitions'][0]['model']
 
     @classmethod
+    def is_ignored_six_quark_process(cls, process, ignored):
+        """Whether at least six legs of the process are quarks of the list
+        ignored (absolute pdg codes, option ignore_six_quark_processes).
+
+        A leg of a merged particle (flavor grouping) stands for several
+        flavors: all the members of the group, or those of its 'flavor'
+        restriction. It counts if all of them are in the list, or if the merged
+        code itself is. If only some of them are, and the answer depends on it,
+        look at the flavor combinations that have diagrams. They can still all
+        agree (no b quark in the beams of p p > w+ b b~ b b~). If not, the
+        process holds combinations to keep and others to ignore. This can not
+        be written as a restriction of each leg, so it is refused."""
+
+        model = process.get('model')
+        legs = process.get('legs')
+        merged = model.get('merged_particles')
+        nb_ignored = 0
+        partial = []
+        for leg in legs:
+            pdg = abs(leg.get('id'))
+            if pdg in ignored:
+                nb_ignored += 1
+            elif pdg in merged:
+                flavors = set(abs(f) for f in leg.get('flavor') or merged[pdg])
+                if flavors.issubset(ignored):
+                    nb_ignored += 1
+                elif flavors.intersection(ignored):
+                    partial.append(pdg)
+
+        if nb_ignored >= 6:
+            return True
+        if nb_ignored + len(partial) < 6:
+            return False
+
+        # without any combination, the diagram generation fails by itself
+        combinations = cls.get_flavor_combinations(process)
+        if combinations is not None:
+            answers = set(sum(abs(leg.get('id')) in ignored or
+                              flavor is not None and abs(flavor) in ignored
+                              for leg, flavor in zip(legs, flavors)) >= 6
+                          for flavors in combinations)
+            if len(answers) < 2:
+                return True in answers
+
+        def names(pdgs):
+            return ' '.join(model.get_particle(i).get_name() for i in pdgs)
+        groups = [merged[pdg] for pdg in sorted(set(partial))]
+        raise InvalidCmd(
+            "ignore_six_quark_processes is set for only some of the flavors "
+            "grouped in one particle (%s out of %s): the process %s has flavor "
+            "combinations to keep and others to ignore. Either use a "
+            "multiparticle label with all the flavors of the group, or run 'set "
+            "apply_flavor_grouping False' and import the model again before "
+            "generating the process." % (
+                ', '.join(names([i for i in group if abs(i) in ignored])
+                          for group in groups),
+                ', '.join(names(group) for group in groups),
+                ' '.join(('> ' if i and leg.get('state') and
+                          not legs[i-1].get('state') else '') +
+                         (model.get_merged_particle_label(leg.get('id')) or
+                          model.get_particle(leg.get('id')).get_name())
+                         for i, leg in enumerate(legs))))
+
+    @classmethod
+    def get_flavor_combinations(cls, process):
+        """The flavors of the external legs for which the process has diagrams:
+        a list with, for each combination, the member of the merged particle of
+        each leg (None for a leg that is not merged). None if they are not
+        known (loop diagrams).
+
+        This generates the diagrams, of a copy: the process is not changed."""
+
+        import madgraph.core.helas_objects as helas_objects
+        process = copy.copy(process)
+        process.set('legs', base_objects.LegList(
+                               [copy.copy(leg) for leg in process.get('legs')]))
+        amplitude = cls.get_amplitude_from_proc(process, loop_filter=None)
+        if 'loop_diagrams' in amplitude:
+            return None
+        opts = {'split_flavors': False} \
+               if process.get_split_merged_particles() else {}
+        try:
+            amplitude.generate_diagrams(**opts)
+        except InvalidCmd:
+            return []
+        if not amplitude.get('diagrams'):
+            return []
+        # the parts hold the restrictions on the propagators (/ $$ > A >)
+        return [flavors for part in amplitude.split_by_flavor_restrictions()
+                for flavors, _, lines in helas_objects.HelasMatrixElement(
+                              part, gen_color=False).get_propagator_flavors()
+                if lines]
+
+    @classmethod
     def generate_multi_amplitudes(cls,process_definition,
                                   collect_mirror_procs = False,
                                   ignore_six_quark_processes = [],
@@ -3219,8 +3313,9 @@ class MultiProcess(base_objects.PhysicsObject):
 
                 # Check for six-quark processes
                 if ignore_six_quark_processes and \
-                       len([i for i in sorted_legs if abs(i) in \
-                            ignore_six_quark_processes]) >= 6:
+                       cls.is_ignored_six_quark_process(
+                               process_definition.get_process_with_legs(legs),
+                               ignore_six_quark_processes):
                     continue
                     
                 # Check if crossed process has already failed,
@@ -3761,6 +3856,38 @@ class MultiProcess(base_objects.PhysicsObject):
 
         # If no valid processes found with nfinal-1 couplings, return maximal
         return {coupling: max_order_now}
+
+    @staticmethod
+    def find_minimal_decay_order(process_definition, diagram_filter=False):
+        """The minimal WEIGHTED order for which one of the processes of a decay
+        (1 > N) has diagrams: find_optimal_process_orders does not do it for a
+        decay, since it uses crossings and removes the final state gluons.
+        If no order gives a diagram (a loop-induced decay, a process which does
+        not exist), return the starting guess of get_minimum_WEIGHTED."""
+
+        # this guess can be too high with required s-channels: h > w+ w- > ...
+        any_channel = copy.copy(process_definition)
+        any_channel.set('required_s_channels', [])
+        start = any_channel.get_minimum_WEIGHTED()[0]
+        max_order = (len(process_definition['legs']) - 2) * \
+                    int(process_definition.get('model').get_max_WEIGHTED())
+
+        oldloglevel = logger.level
+        logger.setLevel(logging.WARNING)
+        try:
+            for order in range(start, max_order + 1):
+                for process in process_definition:
+                    process.set('orders', {'WEIGHTED': order})
+                    amplitude = Amplitude({'process': process})
+                    try:
+                        amplitude.generate_diagrams(diagram_filter=diagram_filter)
+                    except InvalidCmd:
+                        continue
+                    if amplitude.get('diagrams'):
+                        return order
+        finally:
+            logger.setLevel(oldloglevel)
+        return process_definition.get_minimum_WEIGHTED()[0]
 
     @staticmethod
     def crossing_flavor_pairing(base_legs, crossed_legs, model):

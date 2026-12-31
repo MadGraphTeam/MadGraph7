@@ -4977,6 +4977,10 @@ This implies that with decay chains:
                                self.options['ignore_six_quark_processes'] if \
                                "ignore_six_quark_processes" in self.options \
                                else []
+                # an output can generate decay chains again
+                # (_regenerate_decay_chains): with the label used here
+                myprocdef.ignored_six_quarks = \
+                                         list(ignore_six_quark_processes or [])
     
                 try:
                     myproc = diagram_generation.MultiProcess(myprocdef,
@@ -8807,6 +8811,7 @@ This implies that with decay chains:
                        self.options['ignore_six_quark_processes'] if \
                        "ignore_six_quark_processes" in self.options \
                        else []
+        myprocdef.ignored_six_quarks = list(ignore_six_quark_processes or [])
 
         # Decide here whether one needs a LoopMultiProcess or a MultiProcess
 
@@ -9200,6 +9205,7 @@ This implies that with decay chains:
                 logger.critical("Support for V4 model is deprecated and known to not be fully working in this version of MadGraph7. Please consider to use an older (Long Term Stable) version if you can not use UFO model")
                 self._curr_model, self._model_v4_path = \
                                  import_v4.import_model(args[1], self._mgme_dir)
+                self.forget_EWscheme()
             else:
                 # avoid loading the qcd/qed model twice
                 if (args[1].startswith('loop_qcd_qed_sm') or\
@@ -9237,7 +9243,9 @@ This implies that with decay chains:
                                 raise err
                     else:
                         raise self.InvalidCmd('UFO model is not compatible with Python 3. You can convert it via the command \nconvert model %s\nYou can also type \"set auto_convert_model T\" to automatically convert all python2 module to be python3 compatible in the future.' % model_path)
-                if os.path.sep in args[1] and "import" in self.history[-1]:
+                self.forget_EWscheme()
+                if os.path.sep in args[1] and self.history and \
+                                                 "import" in self.history[-1]:
                     self.history[-1] = 'import model %s' % self._curr_model.get('modelpath+restriction')
 
                 if self.options['gauge'] in ['unitary', 'axial']:
@@ -12416,6 +12424,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
             # do not leave the interface with the unrestricted model
             self._curr_model = reference_model
             raise
+        self.forget_EWscheme()
 
     def customize_model(self, model_path, reference_model, name, explain=None,
                                                                    full=False):
@@ -12758,6 +12767,8 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         logger.info("   of the quarks given in multi_part_label.")
         logger.info(" > These processes give negligible contribution to the")
         logger.info("   cross section but have subprocesses/channels.")
+        logger.info(" > With flavor grouping, the label has to hold all the flavors")
+        logger.info("   of a group (e.g. u d s c), or none of them.")
 
     def set2_ignore_six_quark_processes(self, args, log=True):
         """Set the list of quarks to ignore processes with six quarks in the
@@ -12850,6 +12861,20 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         self.options[args[0]] = level
         if log:
             logger.info('set output information to level: %s' % level)
+
+    def forget_EWscheme(self):
+        """To call after a model is loaded: it has its default EW scheme, also
+        when the user did not ask to load it (NLO process, automatic gauge, `set
+        gauge`). Remove `set EWscheme` from the history: the reweighting uses
+        the proc card to know the scheme of the sample."""
+
+        lines = [l for l in self.history if re.match(r'set\s+EWscheme\b', l, re.I)]
+        if not lines:
+            return
+        if not self.history[-1].startswith('import'):
+            logger.warning('The model is loaded again, with its default EW scheme: '
+                           '`%s` is lost.', lines[-1])
+        self.history[:] = [l for l in self.history if l not in lines]
 
     def set2_EWscheme(self, args, log=True):
         """Set the electroweak scheme to be used in the model. Options are:
@@ -14927,6 +14952,23 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
              for dc in dc_amp.get('decay_chains')]))
         return new
 
+    def _regenerate_decay_chains(self):
+        """The decay chains of the session generated again, with each crossed
+        process as an amplitude of its own (merge_crossing=False), for an output
+        that can not read the recorded crossings. The label of
+        ignore_six_quark_processes is the one each line was generated with: it
+        may have been changed since."""
+
+        if self.options['group_subprocesses'] == 'Auto':
+            collect_mirror = True
+        else:
+            collect_mirror = self.options['group_subprocesses']
+        return [diagram_generation.DecayChainAmplitude(
+                    procdef, collect_mirror, procdef.ignored_six_quarks,
+                    merge_crossing=False)
+                for procdef in self._curr_proc_defs
+                if procdef.get('decay_chains')]
+
     def _expand_crossings_for_ungrouped_output(self):
         """The amplitudes an ungrouped output builds its matrix elements from:
         self._curr_amps, with the folded crossings put back if the output
@@ -14962,15 +15004,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
             non_dc_amps = self._expand_recorded_crossings(non_dc_amps)
 
         if dc_crossed:
-            ign6 = self.options.get('ignore_six_quark_processes', []) or []
-            if self.options['group_subprocesses'] == 'Auto':
-                collect_mirror = True
-            else:
-                collect_mirror = self.options['group_subprocesses']
-            dc_amps = [diagram_generation.DecayChainAmplitude(
-                           procdef, collect_mirror, ign6, merge_crossing=False)
-                       for procdef in self._curr_proc_defs
-                       if procdef.get('decay_chains')]
+            dc_amps = self._regenerate_decay_chains()
 
         new_amps = diagram_generation.AmplitudeList()
         new_amps.extend(non_dc_amps)
@@ -15233,22 +15267,9 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                         # self._curr_amps keeps the recorded ones for the next
                         # output.
                         if self._has_recorded_crossings(dc_amps):
-                            ign6 = self.options.get(
-                                'ignore_six_quark_processes', []) or []
-                            if self.options['group_subprocesses'] == 'Auto':
-                                collect_mirror = True
-                            else:
-                                collect_mirror = \
-                                    self.options['group_subprocesses']
                             regenerated = \
-                                diagram_generation.DecayChainAmplitudeList()
-                            for procdef in self._curr_proc_defs:
-                                if not procdef.get('decay_chains'):
-                                    continue
-                                regenerated.append(
-                                    diagram_generation.DecayChainAmplitude(
-                                        procdef, collect_mirror, ign6,
-                                        merge_crossing=False))
+                                diagram_generation.DecayChainAmplitudeList(
+                                    self._regenerate_decay_chains())
                             # Regenerating walks _curr_proc_defs, so the
                             # diagram-count ordering _curr_amps was sorted into
                             # above is lost -- and that ordering decides the
@@ -15271,8 +15292,14 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                                   group_subprocs.DecayChainSubProcessGroup.\
                                   group_amplitudes(dc_amps, grouping_criteria,
                                       matrix_elements_opts=matrix_elements_opts)
-                        subproc_groups.extend(dc_subproc_group.\
+                        try:
+                            subproc_groups.extend(dc_subproc_group.\
                                     generate_helas_decay_chain_subproc_groups())
+                        except helas_objects.HelasMatrixElement.NoFlavorError:
+                            # none of the decay chains has a flavor: the
+                            # processes without decays can still have one
+                            if not subproc_groups:
+                                raise
 
                     subproc_groups.remove_groups_without_flavor()
                     ndiags = sum([len(m.get('diagrams')) for m in \
@@ -15353,6 +15380,11 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         # duplicate diagrams then keep a valid flavor and are not trimmed, while
         # genuinely unphysical diagrams (no flavor at all) are still removed.
         enumerate_all = not getattr(self._curr_exporter, 'use_flavor_mask', True)
+        # Likewise for the two orders of the beams, of which one is left to the
+        # mirror process: an output without mirror processes needs both.
+        keep_beam_orders = getattr(self._curr_exporter,
+                                   'needs_both_beam_orders', False)
+        flavor_policy = (enumerate_all, keep_beam_orders)
         # An output replaces self._curr_amps by the base amplitudes of its
         # matrix elements (end of export), which only have the diagrams that
         # output kept: with merged flavors, those its --mask trimmed are gone,
@@ -15360,17 +15392,17 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         # q q > w+ w- q q QCD=0, q = u d, 183 diagrams of 294 and 3 of its 6
         # flavors wrong). self._trimmed_amps keeps, for an output that
         # trimmed, [those base amplitudes, the amplitudes they were made
-        # from, the --mask of its matrix elements]. Matrix elements kept from
-        # an output with the other --mask are made again (`output
+        # from, the flavor_policy of its matrix elements]. Matrix elements
+        # kept from an output with another policy are made again (`output
         # standalone_fortran A` then `output standalone B --mask=False` used
         # to write B from A's flavors and diagrams), and whenever they are
         # made, from the amplitudes as generated (the base amplitudes of that
         # output may sit in self._curr_amps with processes added since).
         trimmed = getattr(self, '_trimmed_amps', None)
         if trimmed is not None:
-            base_amps, generated_amps, trimmed_all = trimmed
+            base_amps, generated_amps, trimmed_policy = trimmed
             if self._curr_matrix_elements.get_matrix_elements() and \
-                    trimmed_all != enumerate_all:
+                    trimmed_policy != flavor_policy:
                 self._curr_matrix_elements = helas_objects.HelasMultiProcess()
             if not self._curr_matrix_elements.get_matrix_elements() and base_amps:
                 base_ids = set(id(amp) for amp in base_amps)
@@ -15382,13 +15414,15 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
 
         made = not self._curr_matrix_elements.get_matrix_elements()
         generated_amps = self._curr_amps
-        ndiags, cpu_time = generate_matrix_elements(self,group_processes)
+        with misc.TMP_variable(helas_objects.HelasMatrixElement,
+                               'keep_beam_orders', keep_beam_orders):
+            ndiags, cpu_time = generate_matrix_elements(self,group_processes)
         if made:
             self._trimmed_amps = None
             if any(getattr(me, '_flavor_allow_trimming', False) for me in
                    self._curr_matrix_elements.get_matrix_elements()):
                 # the base amplitudes are known at the end of export
-                self._trimmed_amps = [None, generated_amps, enumerate_all]
+                self._trimmed_amps = [None, generated_amps, flavor_policy]
 
         # zerowidth_external: an external (initial/final) particle is an on-shell
         # asymptotic state, so an internal propagator of the same field must not
@@ -15851,6 +15885,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
             modelname = self._curr_model.get('modelpath+restriction')
             with misc.MuteLogger(['madgraph'], ['INFO']):
                 model = import_ufo.import_model(modelname, decay=True)
+            self.forget_EWscheme()
         self._curr_model = model
             
         if not isinstance(model, model_reader.ModelReader):

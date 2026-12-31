@@ -24,6 +24,7 @@ import shutil
 pjoin = os.path.join
 
 from subprocess import Popen, PIPE, STDOUT
+from unittest import mock
 
 root_path = os.path.split(os.path.dirname(os.path.realpath( __file__ )))[0]
 sys.path.insert(0, os.path.join(root_path,'..','..'))
@@ -36,6 +37,7 @@ import copy
 import array
 import collections
 import inspect
+import itertools
 import math
 import random
 
@@ -66,7 +68,8 @@ def _borrow_decision_helpers(namespace):
     AttributeError; it still *is* an AttributeError, so `getattr(self, x, d)`
     and `hasattr` keep behaving as before.
     """
-    for name in ('_auto_unweighting_mode', '_density_pole_approximation',
+    for name in ('_load_density_modules', '_density_debug_active',
+                 '_auto_unweighting_mode', '_density_pole_approximation',
                  '_density_do_reshuffle', '_density_needs_reshuffle',
                  '_spinmode_has_density', '_is_upfront_scheme',
                  # _auto_unweighting_mode's polarisation branch is built on
@@ -3773,6 +3776,92 @@ class TestPureInterferenceRestriction(unittest.TestCase):
                         None if spec == [None] else spec[0]])))
 
 
+    # -- pure_interference_full: the complete off-diagonal remainder -------
+
+    def test_the_event_loop_helper_subtracts_the_diagonal_blocks(self):
+        """Exercise the method the event loop calls, not only the identity, so
+        a regression that dropped the subtraction would fail here."""
+        import numpy as np
+        import itertools
+        hels = [self.VECTOR, self.VECTOR]
+        dim = len(hels[0]) * len(hels[1])
+        allowed_hel = [h for combo in itertools.product(*hels) for h in combo]
+        prod = madspin.DensityMatrix(self._packed(list(range(dim)), 171),
+                                     2, allowed_hel, dim)
+        dec = self._density(hels[0], 172).tensor_product(
+              self._density(hels[1], 173))
+
+        diagonals = [
+            madspin.DensityMatrix.normalize_hel_restriction([ga, gb])
+            for ga in ((0,), (-1, 1)) for gb in ((0,), (-1, 1))]
+
+        interface = interface_madspin.MadSpinInterface
+
+        class _Self(object):
+            _pi_unrestricted_contraction = staticmethod(
+                interface._pi_unrestricted_contraction)
+
+        got = interface._pi_full_interference_contraction(
+            _Self(), prod, dec, diagonals)
+
+        expected = 0j
+        table = {tuple(int(x) for x in lab): complex(val)
+                 for lab, val in zip(prod.helicities, prod.values)}
+        for lab, val in zip(dec.helicities, dec.values):
+            lab = tuple(int(x) for x in lab)
+            if any((lab[2 * k] == 0) != (lab[2 * k + 1] == 0)
+                   for k in range(2)):
+                expected += complex(val) * table[lab]
+        self.assertTrue(np.allclose(complex(got), expected, atol=1e-4))
+
+    def test_full_offdiagonal_equals_unrestricted_minus_diagonals(self):
+        """W_offdiag = W_full - sum(W_diag) selects exactly the rows where at
+        least one particle has bra and ket in different helicity groups. This
+        is the identity the identical-particle fix relies on."""
+        import numpy as np
+        import itertools
+        hels = [self.VECTOR, self.VECTOR]
+        dim = len(hels[0]) * len(hels[1])
+        allowed_hel = [h for combo in itertools.product(*hels) for h in combo]
+        prod = madspin.DensityMatrix(self._packed(list(range(dim)), 161),
+                                     2, allowed_hel, dim)
+        dec = self._density(hels[0], 162).tensor_product(
+              self._density(hels[1], 163))
+
+        groups_a, groups_b = ((0,), (-1, 1)), ((0,), (-1, 1))
+        diagonals = []
+        for ga, gb in itertools.product(groups_a, groups_b):
+            diagonals.append(madspin.DensityMatrix.normalize_hel_restriction(
+                [ga, gb]))
+
+        saved = prod.hel_restriction
+        try:
+            prod.hel_restriction = None
+            full = dec.scalar_multiplication(prod)
+            diag_sum = 0j
+            for diag in diagonals:
+                prod.hel_restriction = diag
+                diag_sum += dec.scalar_multiplication(prod)
+            remainder = full - diag_sum
+        finally:
+            prod.hel_restriction = saved
+
+        # Independent brute force: a row survives iff at least one particle's
+        # (bra, ket) crosses the 0 / T boundary.
+        expected = 0j
+        table = {tuple(int(x) for x in lab): complex(val)
+                 for lab, val in zip(prod.helicities, prod.values)}
+        for lab, val in zip(dec.helicities, dec.values):
+            lab = tuple(int(x) for x in lab)
+            cross = any(((lab[2 * k] == 0) != (lab[2 * k + 1] == 0))
+                        for k in range(2))
+            if cross:
+                expected += complex(val) * table[lab]
+        self.assertTrue(np.allclose(complex(remainder), expected, atol=1e-4))
+        self.assertLess(abs(complex(remainder).imag),
+                        1e-4 * max(abs(complex(remainder).real), 1e-6))
+
+
 class TestPureInterferenceMode(unittest.TestCase):
     """The mode itself: card syntax, validation, and the two restrictions it
     hands the density matrices."""
@@ -4693,6 +4782,45 @@ class TestUnweightRangeWeightPaths(unittest.TestCase):
                                 nb_events=4)
         self.assertEqual([round(w, 9) for w in wgts], [2.0, 0.0, 2.0, 0.0])
         self.assertEqual(stats['nb_pi_dead'], 2)
+
+    def _run_failing_reshuffle(self, stub, ctx, jacobians, nb_events=4):
+        """density_keep_jacobian = False, with the given jacobians (cycled) for
+        the reshuffle made after the acceptance. A failed one leaves the event
+        half updated, which the marker weight shows if it is written."""
+        jacs = itertools.cycle(jacobians)
+
+        def reshuffle(event, _allow_retry=True):
+            jac = next(jacs)
+            if jac <= 0:
+                event.wgt = 1e6
+            return jac
+        with mock.patch.object(lhe_parser.Event, 'reshuffle_production',
+                               reshuffle):
+            return self._run(stub, dict(ctx, density_needs_reshuffle=True),
+                             nb_events=nb_events)
+
+    def test_a_reshuffle_failing_after_the_acceptance_is_redrawn(self):
+        random.seed(7)
+        stub = self._Stub([1.0])
+        wgts, stats = self._run_failing_reshuffle(stub, self._ctx(),
+                                                  [1.0, 0, -1])
+        self.assertEqual([round(w, 9) for w in wgts], [2.0] * 4)
+        self.assertGreater(stats['nb_try'], 4)
+
+    def test_a_reshuffle_failing_after_the_only_draw_has_no_weight(self):
+        """No redraw in these modes: weight 0, or nothing written."""
+        random.seed(7)
+        stub = self._Stub([0.5])
+        wgts, stats = self._run_failing_reshuffle(
+            stub, self._ctx(weighted_decay=True), [1.0, 0])
+        self.assertEqual([round(w, 9) for w in wgts], [2.0, 0.0, 2.0, 0.0])
+        self.assertEqual(stats['nb_pi_dead'], 2)
+        stub = self._Stub([1.0, -1.0], pure_interference='w+ = 0 T')
+        wgts, stats = self._run_failing_reshuffle(
+            stub, self._ctx(pure_interference_unweighted=True), [1.0, 1.0, 0])
+        self.assertEqual(len(wgts), 3)
+        self.assertEqual(stats['nb_pi_reject'], 1)
+        self.assertEqual(set(abs(round(w, 9)) for w in wgts), {1.0})
 
     def test_the_unweighted_interference_path_does_not_test_twice(self):
         """THE regression. Every trial here has |W| = maxwgt, so the |W| test
@@ -13401,6 +13529,9 @@ class TestReusedMsDirParameters(unittest.TestCase):
             _reused_directory = interface._reused_directory
             _holds_cached_material = interface._holds_cached_material
             _check_reused_param_card = interface._check_reused_param_card
+            PDF_STAMP = interface.PDF_STAMP
+            _alphas_pdf_of_run = interface._alphas_pdf_of_run
+            _alphas_pdf_of_stamp = interface._alphas_pdf_of_stamp
         stub = Stub()
         stub.options = {'ms_dir': ms_dir, 'use_old_dir': use_old_dir,
                         'curr_dir': curr_dir}
@@ -13454,6 +13585,93 @@ class TestReusedMsDirParameters(unittest.TestCase):
         stub = self._stub(ms_dir=self.tmpdir,
                           card=self.CARD.replace('1 0.000000e+00 # ctg',
                                                  '1 -1.000000e+00 # ctg'))
+        self.assertRaises(interface_madspin.MadSpinStaleParameters,
+                          stub._check_reused_param_card)
+
+    def _stub_pdf(self, alphas, **run_card):
+        """A run with this alpha_s(MZ) and these entries of the run_card."""
+        card = 'BLOCK SMINPUTS\n   3 %e # aS\n' % alphas + self.CARD
+        stub = self._stub(ms_dir=self.tmpdir, card=card)
+        settings = {'lpp1': 1, 'lpp2': 1, 'pdlabel': 'nn23lo1', 'lhaid': 230000}
+        settings.update(run_card)
+        stub.banner['mgruncard'] = ''.join('  %s = %s\n' % (value, name)
+                                           for name, value in settings.items())
+        return stub
+
+    def test_alpha_s_updated_from_the_same_pdf_is_allowed(self):
+        """update_dependent writes the alpha_s of the PDF in the param_card."""
+        self._stub_pdf(0.1184)._check_reused_param_card()
+        self._stub_pdf(0.130)._check_reused_param_card()
+        lhapdf = {'pdlabel': 'lhapdf', 'lhaid': 247000}
+        shutil.rmtree(self.tmpdir)
+        self._stub_pdf(0.1184, **lhapdf)._check_reused_param_card()
+        self._stub_pdf(0.119, **lhapdf)._check_reused_param_card()
+
+    def test_alpha_s_of_another_pdf_stops_the_run(self):
+        """The cached decays and maximum weights have the alpha_s of the first
+        PDF (h > g g: 20% on the cross-section)."""
+        for first, second in [
+                ({'pdlabel': 'nn23lo1'}, {'pdlabel': 'cteq6_l'}),
+                ({'pdlabel': 'lhapdf', 'lhaid': 247000},
+                 {'pdlabel': 'lhapdf', 'lhaid': 331900}),
+                ({'lpp1': 0, 'lpp2': 0}, {'pdlabel': 'nn23lo1'})]:
+            shutil.rmtree(self.tmpdir)
+            self._stub_pdf(0.130, **first)._check_reused_param_card()
+            self.assertRaises(
+                interface_madspin.MadSpinStaleParameters,
+                self._stub_pdf(0.118, **second)._check_reused_param_card)
+
+    def test_pdf_given_per_beam(self):
+        """pdlabel1/pdlabel2 instead of pdlabel, which keeps its default."""
+        def stub(alphas, label, lpp2=1, **opts):
+            stub = self._stub_pdf(alphas, lpp2=lpp2, **opts)
+            stub.banner['mgruncard'] = stub.banner['mgruncard'].replace(
+                '  nn23lo1 = pdlabel\n', '  %s = pdlabel1\n  %s = pdlabel2\n'
+                                         % (label, label if lpp2 else 'none'))
+            self.assertIn('pdlabel1', stub.banner['mgruncard'])
+            return stub
+        for lpp2 in (1, 0):
+            shutil.rmtree(self.tmpdir)
+            first = stub(0.118, 'cteq6_l', lpp2)
+            self.assertEqual(first._alphas_pdf_of_run(), 'cteq6_l')
+            first._check_reused_param_card()
+            stub(0.1184, 'cteq6_l', lpp2)._check_reused_param_card()
+            for label in ('nn23lo1', 'lhapdf'):
+                self.assertRaises(interface_madspin.MadSpinStaleParameters,
+                                  stub(0.130, label, lpp2)._check_reused_param_card)
+        # the run_card of the banner is not modified
+        run = stub(0.118, 'cteq6_l')
+        run.banner.charge_card('run_card')
+        before = dict(run.banner.run_card)
+        run._alphas_pdf_of_run()
+        self.assertEqual(dict(run.banner.run_card), before)
+
+    def test_pdf_of_a_photon_or_lepton_beam(self):
+        """The launch replaces the PDF of these beams by a photon flux or a
+        lepton density: alpha_s is then the one of the param_card."""
+        pdf = lambda **opts: self._stub_pdf(0.118, **opts)._alphas_pdf_of_run()
+        for lpps in ((2, 2), (3, -3), (0, 2), (4, 0)):
+            for label in ('nn23lo1', 'lhapdf'):
+                with self.subTest(lpps=lpps, label=label):
+                    self.assertIsNone(pdf(lpp1=lpps[0], lpp2=lpps[1], pdlabel=label))
+        self._stub_pdf(0.118, lpp1=2, lpp2=2)._check_reused_param_card()
+        self.assertRaises(
+            interface_madspin.MadSpinStaleParameters,
+            self._stub_pdf(0.135, lpp1=2, lpp2=2)._check_reused_param_card)
+        # one proton beam
+        self.assertEqual(pdf(lpp1=1, lpp2=0), 'nn23lo1')
+        self.assertEqual(pdf(lpp1=0, lpp2=-1), 'nn23lo1')
+        self.assertEqual(pdf(lpp1=2, lpp2=1, pdlabel='lhapdf'), 'lhapdf 230000')
+
+    def test_another_pdf_with_the_same_alpha_s_is_allowed(self):
+        self._stub_pdf(0.118, pdlabel='cteq6_l')._check_reused_param_card()
+        self._stub_pdf(0.118, pdlabel='ct14q00')._check_reused_param_card()
+
+    def test_the_same_pdf_does_not_hide_a_changed_mass(self):
+        self._stub_pdf(0.1184)._check_reused_param_card()
+        stub = self._stub_pdf(0.130)
+        stub.banner['slha'] = stub.banner['slha'].replace('1.727600e+02',
+                                                          '1.500000e+02')
         self.assertRaises(interface_madspin.MadSpinStaleParameters,
                           stub._check_reused_param_card)
 
@@ -15469,6 +15687,412 @@ class TestAllMomentaMergedAntiparticles(unittest.TestCase):
             self.assertEqual(len(stub._all_momenta(event, order)), len(full))
 
 
+class TestSharedDecayTag(unittest.TestCase):
+    """w+ z j j and w+ w- j j with z > j j and w- > j j have the same
+    particles, so one entry of all_me: the decays of both are kept, and the
+    flavors place the quarks of an event without its resonances"""
+
+    EVENT = """<event>
+ %(n)d  1 +1.0e+00 1.0e+02 7.5e-03 1.2e-01
+ 2 -1 0 0 501 0 0.0 0.0 300.0 300.0 0.0 0. 1.
+ -1 -1 0 0 0 501 0.0 0.0 -300.0 300.0 0.0 0. 1.
+ 24 1 1 2 0 0 30.0 -20.0 60.0 200.0 80.4 0. 1.
+%(resonance)s -1 1 1 2 0 502 -30.0 20.0 40.0 60.0 0.0 0. 1.
+ 2 1 %(mother)s 503 0 50.0 10.0 -50.0 130.0 0.0 0. 1.
+ -2 1 %(mother)s 0 503 -50.0 -10.0 -50.0 131.0 0.0 0. 1.
+ 1 1 1 2 502 0 0.0 0.0 0.0 79.0 0.0 0. 1.
+</event>"""
+    CODES = ((81, -81), (24, 81, -81, 81, -81))
+    Z = [(23, (3, 4))]
+    W = [(-24, (3, 4))]
+    # u d~ > w+ (z > u u~) d d~, and u d~ > w+ (w- > d u~) u d~
+    Z_ROWS = [(2, -1, 0, 2, -2, 1, -1)]
+    W_ROWS = [(2, -1, 0, 1, -2, 2, -1)]
+
+    @staticmethod
+    def info(codes, decays, rows, pdir='P'):
+        prefix = tuple(decays)
+        return {'pdir': pdir, 'type': 'production',
+                'order': lhe_parser.LegOrder(codes, {prefix: decays},
+                                             {prefix: set(rows)})}
+
+    def place(self, infos, resonance=True):
+        """The energies and the pdgs on the final legs after the w+"""
+        event = lhe_parser.Event(self.EVENT % {
+            'n': 8 if resonance else 7, 'mother': '4 4' if resonance else '1 2',
+            'resonance': ' 23 2 1 2 0 0 0.0 0.0 -100.0 261.0 91.2 0. 1.\n'
+                         if resonance else ''})
+        stub = interface_madspin.MadSpinInterface.__new__(
+            interface_madspin.MadSpinInterface)
+        stub._revert_merged = {1: 81, 2: 81, 3: 81, 4: 81}
+        stub.model = {'merged_particles': {81: [1, 2, 3, 4]}}
+        stub.all_me = {}
+        tag, _ = event.get_tag_and_order(stub._revert_merged)
+        for info in infos:
+            madspin.add_me_info(stub.all_me, tag, info)
+        stub.pdg2prefix = [collections.defaultdict(lambda: ('', 0))]
+        flavour = stub._density_flavour(event)
+        self.assertEqual(len(stub.all_me), 1)
+        if flavour is None:
+            # no single assignment: get_density takes its general path
+            event.get_momenta(stub.get_pdir(event)[1],
+                              merged_map=stub._revert_merged, decay_chain=True)
+        _, _, legs, pdgs = flavour
+        return [event[i].E for i, _ in legs[3:]], pdgs[3:]
+
+    def test_every_decay_is_kept(self):
+        z = lambda: self.info(self.CODES, self.Z, self.Z_ROWS)
+        w = lambda: self.info(self.CODES, self.W, self.W_ROWS)
+        wanted = ([130., 131., 79., 60.], [2, -2, 1, -1])
+        for infos in ([z()], [z(), w()], [w(), z()]):
+            self.assertEqual(self.place(infos), wanted)
+
+    def test_other_leg_order(self):
+        """w- w+ j j, w- > j j: the w- decay comes first"""
+        first = ((81, -81), (81, -81, 24, 81, -81))
+        w = lambda: self.info(first, [(-24, (2, 3))], [], 'W')
+        z = lambda: self.info(self.CODES, self.Z, self.Z_ROWS, 'Z')
+        wanted = ([130., 131., 79., 60.], [2, -2, 1, -1])
+        for infos in ([z(), w()], [w(), z()]):
+            self.assertEqual(self.place(infos), wanted)
+
+    def test_event_without_resonance(self):
+        info = self.info(self.CODES, self.Z, self.Z_ROWS)
+        self.assertEqual(self.place([info], False),
+                         ([130., 131., 79., 60.], [2, -2, 1, -1]))
+        # the w- fits as well
+        self.assertRaises(lhe_parser.AmbiguousDecays, self.place,
+                          [self.info(self.CODES, self.Z, self.Z_ROWS),
+                           self.info(self.CODES, self.W, self.W_ROWS)], False)
+
+    def test_process_without_decay(self):
+        """w+ j j j j has the same particles too: the flavors are not used"""
+        plain = {'pdir': 'J', 'type': 'production', 'order': self.CODES}
+        for infos in ([self.info(self.CODES, self.Z, self.Z_ROWS), plain],
+                      [plain, self.info(self.CODES, self.Z, self.Z_ROWS)]):
+            all_me = {}
+            for info in infos:
+                madspin.add_me_info(all_me, 'tag', info)
+            self.assertEqual(all_me['tag']['order'].decays,
+                             {tuple(self.Z): self.Z})
+            self.assertIsNone(all_me['tag']['order'].flavors)
+
+
+class TestDecayedProductionLegs(unittest.TestCase):
+    """p p > w+ z j, z > q q~, where only the w+ is decayed by MadSpin: the
+    quarks of the z go on the legs of its decay, not the one of the
+    production, also when they come later in the event"""
+
+    # the jet is written before the z
+    EVENT = """<event>
+ 7  1 +1.0e+00 1.0e+02 7.5e-03 1.2e-01
+ -%(q)d -1 0 0 0 501 0.0 0.0 300.0 300.0 0.0 0. 1.
+ 21 -1 0 0 501 502 0.0 0.0 -300.0 300.0 0.0 0. 1.
+ -%(jet)d 1 1 2 0 502 -30.0 20.0 40.0 100.0 0.0 0. 1.
+ 24 1 1 2 0 0 30.0 -20.0 60.0 240.0 80.4 0. 1.
+ 23 2 1 2 0 0 0.0 0.0 -100.0 260.0 91.2 0. 1.
+ 1 1 5 5 503 0 50.0 10.0 -50.0 130.0 0.0 0. 1.
+ -1 1 5 5 0 503 -50.0 -10.0 -50.0 130.0 0.0 0. 1.
+</event>"""
+    MERGED = {1: 81, 2: 81, 3: 81, 4: 81}
+
+    def setUp(self):
+        self.order = lhe_parser.LegOrder(((-81, 21), (24, 81, -81, -81)),
+                                         {'': [(23, (3, 4))]})
+        self.stub = interface_madspin.MadSpinInterface.__new__(
+            interface_madspin.MadSpinInterface)
+        self.stub._revert_merged = self.MERGED
+        self.stub.model = {'merged_particles': {81: [1, 2, 3, 4]}}
+        self.stub.get_pdir = lambda event: ('P', self.order, '', 0, 'tag')
+
+    def test_legs_of_the_decay(self):
+        event = lhe_parser.Event(self.EVENT % {'q': 1, 'jet': 2})
+        _, _, legs, pdgs = self.stub._density_flavour(event)
+        self.assertEqual(pdgs, [-1, 21, 24, 1, -1, -2])
+        self.assertEqual([event[i].E for i, _ in legs[3:]], [130., 130., 100.])
+        momenta, = self.stub._all_momenta(event, self.order)
+        self.assertEqual([p[0] for p in momenta[3:]], [130., 130., 100.])
+
+    def test_same_particles_other_mothers(self):
+        """The two d~ look alike: the legs kept for one event can not be used
+        for the same particles with the z somewhere else"""
+        def energies(text):
+            event = lhe_parser.Event(text)
+            return [[event[i].E for i, _ in
+                     self.stub._density_flavour(event)[2][3:]]
+                    for _ in range(2)]
+
+        event = str(lhe_parser.Event(self.EVENT % {'q': 2, 'jet': 1}))
+        self.assertEqual(energies(event), [[130., 130., 100.]] * 2)
+        # the other d~ comes from the z
+        lines = event.split('\n')
+        first, second = [i for i, line in enumerate(lines)
+                         if line.split()[:2] == ['-1', '1']]
+        one, two = lines[first].split(), lines[second].split()
+        one[2:4], two[2:4] = two[2:4], one[2:4]
+        lines[first], lines[second] = ' '.join(one), ' '.join(two)
+        found = energies('\n'.join(lines))
+        self.assertEqual(found, [[130., 100., 130.]] * 2)
+
+    def test_mapping_options(self):
+        """Without decays, or two legs with one id, there is nothing to keep"""
+        options = interface_madspin.mapping_options
+        self.assertEqual(options(((81, 21), (24, 81)), {}), {'merged_map': None})
+        self.assertEqual(options(self.order, self.MERGED),
+                         {'merged_map': self.MERGED, 'decay_chain': True})
+
+
+class TestDensityDebug(unittest.TestCase):
+    """density_debug: the matrix elements of the production, of the decays and
+    of the production with its decays against the density matrices"""
+
+    MZ, WZ = 91.188, 2.4414
+    MERGED = {1: 81, 2: 81, 3: 81, 4: 81}
+    # u g > z u; the jet of the production is written before the decay of the z
+    PRODUCTION = """<event>
+ 4  1 +1.0e+00 1.0e+02 7.5e-03 1.2e-01
+ 2 -1 0 0 501 0 0.0 0.0 300.0 300.0 0.0 0. 9.
+ 21 -1 0 0 502 501 0.0 0.0 -300.0 300.0 0.0 0. 9.
+ 23 1 1 2 0 0 0.0 0.0 %(pz).15e %(ez).15e %(mz).15e 0. 9.
+ 2 1 1 2 502 0 0.0 0.0 -%(pz).15e %(pz).15e 0.0 0. 9.
+</event>"""
+    DECAY = """<event>
+ 3  1 +1.0e+00 1.0e+02 7.5e-03 1.2e-01
+ 23 -1 0 0 0 0 0.0 0.0 0.0 %(mz).15e %(mz).15e 0. 9.
+ 2 1 1 1 501 0 %(half).15e 0.0 0.0 %(half).15e 0.0 0. 9.
+ -2 1 1 1 0 501 -%(half).15e 0.0 0.0 %(half).15e 0.0 0. 9.
+</event>"""
+
+    class _Module(object):
+        """An f2py-like library: the |M|^2 depends on the energy of the last
+        leg, i.e. on which u quark is on the leg of the jet"""
+
+        def __init__(self, norm):
+            self.norm = norm
+            self.calls = []
+
+        def smatrixhel(self, pdgs, procid, p, alphas, scale2, nhel):
+            self.calls.append((list(pdgs), [e for e in p[0]]))
+            return self.norm * p[0][-1]
+
+    def _events(self, mz=None):
+        mz = mz or self.MZ
+        pz = (600.**2 - mz**2) / (2 * 600.)
+        values = {'mz': mz, 'half': mz / 2, 'pz': pz, 'ez': 600. - pz}
+        return (lhe_parser.Event(self.PRODUCTION % values),
+                {23: [lhe_parser.Event(self.DECAY % values)]})
+
+    def _stub(self, spinmode='onshell', **options):
+        stub = interface_madspin.MadSpinInterface.__new__(
+            interface_madspin.MadSpinInterface)
+        stub.options = interface_madspin.MadSpinOptions()
+        stub.options['spinmode'] = spinmode
+        for name, value in options.items():
+            stub.options[name] = value
+        stub._revert_merged = self.MERGED
+        stub._input_on_mc_mass_shell = False
+        stub.model = {'merged_particles': {81: [1, 2, 3, 4]},
+                      'name2pdg': {'z': 23}}
+        stub.list_branches = {}
+        stub.all_f2py = {}
+        full = lhe_parser.LegOrder(((81, 21), (81, -81, 81)),
+                                   {'': [(23, (2, 3))]})
+        orders = [('production', ((81, 21), (23, 81))),
+                  ('production', full), ('decay', ((23,), (81, -81)))]
+        stub.all_me = dict(
+            (tuple(tuple(sorted(ids)) for ids in order),
+             {'pdir': 'P%s' % i, 'order': order, 'type': kind})
+            for i, (kind, order) in enumerate(orders))
+        stub.modules = [self._Module(2.), self._Module(3.)]
+        stub.loaded = []
+
+        def load(*args):
+            stub.loaded.append(args)
+            stub.f2py_module = stub.modules
+        stub.create_and_initialise_f2py_modules = load
+
+        def legacy(*args, **opts):
+            raise AssertionError('the module of the v1 modes was asked for')
+        stub._load_f2py_matrix_module = legacy
+        return stub
+
+    def test_first_matrix_element_loads_the_density_modules(self):
+        """density_debug evaluates the decays before any density: that call
+        looked for the f2py module of the v1 modes"""
+        for spinmode in ('onshell', 'madspin', 'PA'):
+            stub = self._stub(spinmode)
+            production, decays = self._events()
+            self.assertAlmostEqual(
+                stub.calculate_matrix_element(decays[23][0]) / (3 * self.MZ / 2), 1.)
+            self.assertEqual(len(stub.modules[1].calls), 1)
+            self.assertEqual(stub.modules[0].calls, [])
+            stub.calculate_matrix_element(production)
+            self.assertEqual(len(stub.modules[0].calls), 1)
+            self.assertEqual(len(stub.loaded), 1)
+
+    def test_only_the_assignment_of_the_event(self):
+        """Two u quarks, one from the z: the average over the two assignments is
+        not what the density matrices have"""
+        stub = self._stub()
+        production, decays = self._events()
+        full = production.copy().add_decays(decays)
+        jet = production[3].E
+        self.assertAlmostEqual(
+            stub.calculate_matrix_element(full, permute=False), 2 * jet, 6)
+        self.assertEqual(len(stub.modules[0].calls), 1)
+        self.assertEqual(stub.modules[0].calls[0][0], [2, 21, 2, -2, 2])
+        average = stub.calculate_matrix_element(full)
+        self.assertEqual(len(stub.modules[0].calls), 3)
+        self.assertGreater(abs(average / (2 * jet) - 1), 1e-2)
+
+    def _check(self, mz, spin=3, scale=(1., 1., 1.), massive=False, bw=True,
+               width=None, decay=5., **options):
+        """_check_density with the values the matrix elements ask for, times
+        scale (production, decays, both)"""
+        stub = self._stub(**options)
+        width = width or self.WZ
+        production, decays = self._events(mz)
+        if massive:
+            for particle in decays[23][0][1:]:
+                particle.mass = massive
+        me = 2 * production[3].E
+        # the density has the propagator at the pole
+        pole = 1 + ((mz**2 - self.MZ**2) / (self.MZ * width))**2 if bw else 1
+        rho = type('Rho', (), {'trace': lambda self: complex(me * scale[0])})()
+        logger = interface_madspin.logger
+        disabled, logger.disabled = logger.disabled, True   # prints the events
+        try:
+            stub._check_density(production, decays,
+                                {23: [width, self.MZ, 1, spin]},
+                                me * pole * scale[2], rho, decay * scale[1], decay)
+        finally:
+            logger.disabled = disabled
+        # the events are still the undecayed ones
+        self.assertEqual([len(production), production[2].status], [4, 1])
+
+    def test_check(self):
+        for mz in (self.MZ, 80., 100.):
+            self._check(mz)
+        self.assertRaisesRegex(RuntimeError, 'with its decays', self._check, 100.,
+                               bw=False)
+        nan = float('nan')
+        for wrong in (1.001, 0.5, 0., nan):
+            for scale, what in (((wrong, 1., 1.), 'the production matrix element'),
+                                ((1., wrong, 1.), 'the decay matrix element'),
+                                ((1., 1., wrong), 'with its decays')):
+                self.assertRaisesRegex(RuntimeError, what, self._check, self.MZ,
+                                       scale=scale)
+
+    def test_numerators_off_the_pole(self):
+        """pslash + M is not pslash + sqrt(p^2): a difference of the order of
+        the virtuality is accepted, for a fermion or for a vector with massive
+        products, and only off the pole"""
+        scale = (1., 1., 1.02)
+        mz = 1.02 * self.MZ
+        self._check(mz, spin=2, scale=scale)
+        self._check(mz, spin=3, scale=scale, massive=4.7)
+        # 1e-6: what the reshuffling leaves on a massless product
+        for options in ({'spin': 3}, {'spin': 1}, {'spin': 3, 'massive': 1e-6}):
+            self.assertRaisesRegex(RuntimeError, 'with its decays', self._check,
+                                   mz, scale=scale, **options)
+        self.assertRaisesRegex(RuntimeError, 'with its decays', self._check,
+                               self.MZ, spin=2, scale=scale)
+        self.assertRaisesRegex(RuntimeError, 'with its decays', self._check,
+                               mz, spin=2, scale=(1., 1., 1.2))
+        # unless the spin correlations suppress the matrix element, here to a
+        # tenth of the product of the traces
+        self._check(mz, spin=2, scale=(1., 1., 1.2),
+                    decay=10. * (self.MZ * self.WZ)**2)
+
+    def test_nothing_to_compare_with(self):
+        """pure_interference: the contraction is the interference block only;
+        a tau-like width: p^2 - M^2 is rounding. The traces are still compared"""
+        for options in ({'pure_interference': 'z = 0 T'}, {'width': 1e-12}):
+            messages = self._warnings(lambda: self._check(
+                self.MZ, scale=(1., 1., -0.1), **options))
+            self.assertEqual(len(messages), int('width' in options))
+            for scale in ((1.001, 1., 1.), (1., 1.001, 1.)):
+                self.assertRaisesRegex(RuntimeError, 'matrix element from',
+                                       self._check, self.MZ, scale=scale, **options)
+
+    def _warnings(self, function):
+        messages = []
+        original = interface_madspin.logger.warning
+        interface_madspin.logger.warning = \
+            lambda text, *args: messages.append(text % args)
+        try:
+            function()
+        finally:
+            interface_madspin.logger.warning = original
+        return messages
+
+    def test_ignored_by_the_sequential_schemes(self):
+        for unweighting, debug, nb in (('joint', True, 0), ('sequential', True, 1),
+                                       ('auto', True, 1), ('sequential', False, 0)):
+            stub = self._stub(unweighting=unweighting, density_debug=debug)
+            stub._production_polarization = lambda: None
+            messages = self._warnings(stub._warn_density_debug_ignored)
+            self.assertEqual(len(messages), nb, (unweighting, debug, messages))
+            if nb:
+                self.assertIn('density_debug is ignored', messages[0])
+
+    def test_widths_are_kept(self):
+        """auto_zero_width_PA: the resonances on shell need their width"""
+        # only if the check runs: PA uses the sequential unweighting by default
+        for option, unweighting, tag, debug in (
+                (False, 'joint', '', False), (True, 'joint', '', True),
+                (True, 'auto', '', False), (True, 'auto', ' @1', True)):
+            stub = self._stub('PA', density_debug=option, unweighting=unweighting)
+            stub.final_state = [23]
+            stub.list_branches = {'z': ['z > u u~' + tag]}
+            stub._label_to_abs_pdgs = lambda label: [23]
+            self.assertEqual(stub._zero_width_pdgs(), [] if debug else [23])
+            messages = self._warnings(stub._announce_zero_width)
+            self.assertEqual(len(messages), int(debug))
+
+
+    def test_widths_of_the_internal_lines(self):
+        """zerowidth_external drops the width of the internal w of
+        p p > w+ z j, not with w+ > e+ ve: the two could not be compared"""
+
+        class Interface(object):
+            def __init__(self):
+                self.options = {'zerowidth_external': True}
+                self._curr_matrix_elements = self
+            def exec_cmd(self, *args, **opts):
+                pass
+            def get_matrix_elements(self):
+                return []
+
+        class Generator(madspin.decay_all_events_density):
+            def __init__(self, debug):
+                self.options = {'spinmode': 'onshell', 'density_debug': debug}
+                self.mode, self.path_me = 'density', os.devnull
+                self.mscmd, self.mgcmd = None, Interface()
+                self.banner = type('Banner', (), {
+                                    'proc_card': ['generate p p > w+ z j']})
+                self.widths = []
+            def output_density_me(self, *args, **opts):
+                self.widths.append(self.mgcmd.options['zerowidth_external'])
+
+        nothing = lambda self, *args: ''
+        for name in ('handle_model', 'get_production_command',
+                     'get_full_matrix_command', 'get_decay_command'):
+            setattr(Generator, name, nothing)
+        for debug in (False, True):
+            generator = Generator(debug)
+            generator.generate_all_matrix_element()
+            # the production, then the decays (the internal w of h > w+ e- ve~)
+            self.assertEqual(generator.widths, [not debug, not debug])
+            self.assertTrue(generator.mgcmd.options['zerowidth_external'])
+        def fail(*args, **opts):
+            raise KeyboardInterrupt
+        generator = Generator(True)
+        generator.output_density_me = fail
+        self.assertRaises(KeyboardInterrupt, generator.generate_all_matrix_element)
+        self.assertTrue(generator.mgcmd.options['zerowidth_external'])
+
+
 class TestDensityLibtag(unittest.TestCase):
     """_density_libtag: the madmatrix libraries are loaded with the LIBTAG this
     run builds them with, not one guessed from the library names -- a reused
@@ -15514,3 +16138,23 @@ class TestDensityLibtag(unittest.TestCase):
             self.assertIn('LIBTAG=_ms2p', str(error))
         else:
             self.fail('no library, yet a LIBTAG was found')
+
+
+class TestPureInterferenceFullOption(unittest.TestCase):
+    """The new option exists, defaults off, and is refused without a card."""
+
+    def test_option_defaults_to_false(self):
+        opts = interface_madspin.MadSpinOptions()
+        self.assertIn('pure_interference_full', opts)
+        self.assertFalse(opts['pure_interference_full'])
+
+    def test_bool_spelling_is_parsed(self):
+        opts = interface_madspin.MadSpinOptions()
+        opts['pure_interference_full'] = 'True'
+        self.assertIs(opts['pure_interference_full'], True)
+
+    def test_guard_refuses_full_without_an_entry(self):
+        stub = TestPureInterferenceMode._Stub('z = 0 T', branches=('z',))
+        stub.options['pure_interference_full'] = True
+        stub.options['pure_interference'] = ''
+        self.assertRaises(stub.InvalidCmd, stub._validate_pure_interference)

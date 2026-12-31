@@ -4377,6 +4377,11 @@ class LegSymmetry(object):
                                                 for node in nodes])))
                           for label, nodes in self.decays))
 
+        def nodes(self):
+            """This node and those of the decays, in the order of leg_groups"""
+            return [self] + [inner for _, nodes in self.decays
+                             for node in nodes for inner in node.nodes()]
+
         def leg_groups(self):
             """The positions of the legs, those with one label in one decay
             together. Two nodes of one shape give the same list of lengths."""
@@ -4408,22 +4413,25 @@ class LegSymmetry(object):
                        for done in res for new in exchanges]
             return res
 
-    def __init__(self, process):
+    def __init__(self, process, mirror_beams=True):
+        """mirror_beams=False: for an output without mirror processes, u d and
+        d u never have the same signature."""
         self.nexternal = len(process.get_legs_with_decays())
         positions = iter(range(self.nexternal))
         self.initial = self.Node([(leg, None) for leg in process.get('legs')
                                   if not leg.get('state')], positions)
         self.final = self.Node(process.get_final_state_tree(), positions)
-        self.mirror_beams = process.has_same_initial_multiparticle()
+        self.mirror_beams = mirror_beams and \
+                                    process.has_same_initial_multiparticle()
 
     def signature(self, values):
         """Hashable, equal for two lists of flavours of the external legs if an
         exchange of legs turns one into the other.
 
         The beams are not only names: u d and d u are two contributions. They
-        have one signature if the outputs add the second from the first
-        (Process.has_same_initial_multiparticle), as for 'q q', and not for
-        'q u' with a q that can be a u."""
+        have one signature if the output adds the second from the first
+        (mirror_beams, and Process.has_same_initial_multiparticle), as for
+        'q q', and not for 'q u' with a q that can be a u."""
         if self.mirror_beams:
             initial = self.initial.signature(values)
         else:
@@ -4444,22 +4452,26 @@ class LegSymmetry(object):
                              sum(mine.leg_groups(), [])))
         return [order[slot] for slot in range(self.nexternal)]
 
-    def leg_classes(self, crossing=None, anti=None):
+    def leg_classes(self, crossing=None, anti=None, signed=True):
         """For each leg a number, from 1, equal for those that can be exchanged
         alone.
+
+        With signed False, q and q~ have the same number: for a caller that
+        compares the signed flavors itself, and can hold the legs of a process
+        in another order than here (u~ u instead of u u~).
 
         With crossing, those of the crossed process that has in its slot k the
         leg crossing[k] of this one (the decays stay in the final state); anti
         gives the code of the antiparticle."""
         if crossing is None:
             crossing, anti = range(self.nexternal), lambda pdg: pdg
-        labels = dict((i, legs) for legs in map(tuple, self.final.leg_groups())
-                      for i in legs)
-        # the legs of the core process, read as outgoing
-        labels.update((i, (pol, anti(pdg))) for (pdg, pol), legs in
-                      self.initial.legs for i in legs)
-        labels.update((i, (pol, pdg)) for (pdg, pol), legs in self.final.legs
-                      for i in legs)
+        code = (lambda pdg: pdg) if signed else abs
+        # the legs of the core process (node 0), read as outgoing
+        labels = dict((i, (0, pol, code(anti(pdg))))
+                      for (pdg, pol), legs in self.initial.legs for i in legs)
+        labels.update((i, (number, pol, code(pdg)))
+                      for number, node in enumerate(self.final.nodes())
+                      for (pdg, pol), legs in node.legs for i in legs)
         ninitial = sum(len(legs) for _, legs in self.initial.legs)
         numbers = {}
         return [numbers.setdefault((k < ninitial, labels[i]), len(numbers) + 1)
@@ -5508,10 +5520,10 @@ class Process(PhysicsObject):
         walk(self.get_final_state_tree(), ())
         return polarizations
 
-    def get_leg_symmetry(self):
+    def get_leg_symmetry(self, mirror_beams=True):
         """See LegSymmetry"""
 
-        return LegSymmetry(self)
+        return LegSymmetry(self, mirror_beams)
 
     def get_beam_key(self, mirror=False):
         """What tells apart two processes of one definition when the outputs
@@ -5799,6 +5811,10 @@ class ProcessDefinition(Process):
                           model
                           process id
     """
+
+    # Quarks (absolute pdg codes) of the option ignore_six_quark_processes when
+    # the processes of this definition were generated
+    ignored_six_quarks = ()
 
     def default_setup(self):
         """Default values for all properties"""

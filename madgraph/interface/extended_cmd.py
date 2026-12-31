@@ -1745,6 +1745,8 @@ class Cmd(CheckCmd, HelpCmd, CompleteCmd, BasicCmd):
 
     def error_handling(self, error, line):
         
+        # remembered so that the non-interactive entry points can report it in the exit code
+        self.last_error = error
         me_dir = ''
         if hasattr(self, 'me_dir'):
             me_dir = os.path.basename(me_dir) + ' '
@@ -3497,13 +3499,12 @@ class ControlSwitch(SmartQuestion):
             self.inconsistent_details = {} 
         elif isinstance(keys, list):
             for key in keys:
-                if key in self.inconsistent_keys:
-                    del self.inconsistent_keys[keys]
-                    del self.inconsistent_details[keys]                
+                self.remove_inconsistency(key)
         else:
             if keys in self.inconsistent_keys:
                 del self.inconsistent_keys[keys]
-                del self.inconsistent_details[keys]
+                # no details if the key was replaced to solve another conflict
+                self.inconsistent_details.pop(keys, None)
         
     def check_consistency(self, key, value):
         """check the consistency of the new flag with the old ones"""
