@@ -831,7 +831,8 @@ Two related points fell out:
   where `m_t > M_W + M_b` always). A zero-weight candidate is an ordinary
   rejection; counting it as one makes `Z_k`, which includes those zeros, the
   exact correction again. A virtuality no pool decay can reach is killed by the
-  table itself (`zero_below`), with a 200-draw fail-safe behind it.
+  table itself (`zero_below`), with a 200-draw fail-safe behind it (20 draws in
+  the probe, which records the zeros and has no event to complete).
 - The `max_wgt_sequential` cache splits: the up-front-mass bounds travel with
   their tables (and depend on `sequential_global_retry`), so they get their own file
   name and a JSON format (`_read_upfront_cache` / `_UPFRONT_CACHE_FORMAT`). The
@@ -839,6 +840,47 @@ Two related points fell out:
   (`max_wgt_sequential_offshell...` / `max_wgt_sequential_pa...`), since the
   mass-set weight is a different quantity in each and neither cache may be read
   back for the other.
+
+#### A decay threshold inside the window: interpolate, do not fit
+
+The quadratic is only good for a smooth `ln Z`. With a decay threshold inside
+the Breit-Wigner window `Z_k` falls to zero at the threshold and `ln Z_k`
+diverges. The bin that contains the threshold made it worse: the probe redraws a
+decay up to 200 times at a virtuality that no decay can reach, so this bin had a
+tiny mean *and* most of the samples, hence most of the weight in the fit. The
+only sign was the 'bin/fit deviation' of the INFO line; `sequential_debug` cannot
+see it, since `Z_hat` cancels in that check.
+
+`_build_z_tables` now keeps the quadratic only if it describes the samples. If a
+sample is zero, or if a bin deviates by more than 2% and 5 statistical errors,
+the table is a linear interpolation between up to about 70 bin means
+(`_interpolate_z`, table entry `nodes` instead of `coeff`). The bins are defined
+on the virtualities, not on the samples, and are smaller just above the
+threshold. The last virtuality below the first possible decay is `zero_below`.
+
+Measured with `e+ e- > z h` at 1 TeV, `h > t t~`, MH = 400 GeV, WH = 25 GeV,
+20000 events; chi2 of the `t t~` mass against `joint`, 20 bins of equal
+probability (19 degrees of freedom):
+
+    spinmode  scheme                    before: mean, chi2     after: mean, chi2
+    PA        joint                     412.19 +- 0.28
+    PA        sequential                438.04   6765          412.28    9.7
+    PA        sequential_global_retry   does not end           412.29   14.7
+    madspin   joint                     431.54 +- 0.43
+    madspin   sequential                459.25   8106          432.20   18.9
+
+`sequential_global_retry` is exact for any `Z_hat`, but `w_k/Z_hat_k` is what its
+angle stage tests: the bad fit raised that bound to 3637, i.e. thousands of mass
+sets per event. It is now 1.20 (1.19 trials per event). The table also holds
+with several channels (`h > t t~` and `h > b b~`, 11.4), with the tops decayed in
+the same line (5.5), and with WH = 40 GeV, where the window reaches zero mass
+(16.3). The maximum-weight scan of the first case takes 4.5 s instead of 25 s.
+
+`p p > t t~` and `p p > w+ z`, in PA and in madspin mode, keep the quadratic
+(deviations up to 0.2% and 1.4%) and give the same events, byte for byte.
+
+(The `joint` numbers need the changes of PR #734 in `lhe_parser.py`: before it,
+`joint` stops on the first virtuality below the threshold.)
 
 #### `sequential_global_retry`: the escape hatch
 
