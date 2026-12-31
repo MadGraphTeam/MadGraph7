@@ -136,6 +136,19 @@ public:
     bool all_groups() const { return _all_groups; }
     /// Whether the beams are dressed leptons.
     bool lepton() const { return _lepton_luminosity.has_value(); }
+    /// The densities x f(x) of the flavors of the two beams at one kinematics, and
+    /// the momentum fractions they are divided by.
+    struct Densities {
+        std::array<Value, 2> pdfs, xs;
+    };
+    /// The densities at the kinematics of @p args, the arguments without the
+    /// indices, for group_luminosity.
+    Densities densities(FunctionBuilder& fb, const NamedVector<Value>& args) const;
+    /// The luminosity of the group of every event from the densities, for its
+    /// flavor in the group or, with a negative one, summed over its flavors.
+    Value group_luminosity(
+        FunctionBuilder& fb, const Densities& densities, Value group, Value flavor
+    ) const;
 
 private:
     NamedVector<Value> build_function_impl(

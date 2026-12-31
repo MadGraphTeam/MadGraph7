@@ -447,6 +447,9 @@ public:
     /// The members of the resonances per configuration and permutation, in
     /// ascending order, empty for none.
     const nested_vector3<std::size_t>& resonances() const { return _resonances; }
+    /// Whether the Born of a point is the same in every configuration: not with
+    /// the luminosity of lepton beams or different floors of the Born mapping.
+    bool shared_born() const;
     /// Number of random numbers, those of the Born mapping, two of the
     /// luminosity of lepton beams and three of the emission.
     std::size_t random_dim() const {
@@ -689,6 +692,8 @@ public:
     FKSKinematics(const Configurations& mapping);
     /// The mapping.
     const Configurations& mapping() const { return _mapping; }
+    /// Whether the Born of a point is the same in every configuration.
+    bool shared_born() const;
 
 private:
     NamedVector<Value> build_function_impl(

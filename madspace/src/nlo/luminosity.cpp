@@ -193,9 +193,8 @@ NLOLuminosity::NLOLuminosity(
     }
 }
 
-NamedVector<Value> NLOLuminosity::build_function_impl(
-    FunctionBuilder& fb, const NamedVector<Value>& args
-) const {
+NLOLuminosity::Densities
+NLOLuminosity::densities(FunctionBuilder& fb, const NamedVector<Value>& args) const {
     auto batch_size = fb.batch_size({args.at("x1")});
     std::array<Value, 2> pdfs, xs;
     for (std::size_t beam = 0; beam < 2; ++beam) {
@@ -239,28 +238,43 @@ NamedVector<Value> NLOLuminosity::build_function_impl(
         pdfs.at(beam) = _pdfs.at(beam)->build_function(fb, {x, q}).at(0);
         xs.at(beam) = x;
     }
+    return {pdfs, xs};
+}
+
+Value NLOLuminosity::group_luminosity(
+    FunctionBuilder& fb, const Densities& densities, Value group, Value flavor
+) const {
+    return fb.nlo_luminosity(
+        densities.pdfs.at(0),
+        densities.pdfs.at(1),
+        densities.xs.at(0),
+        densities.xs.at(1),
+        group,
+        flavor,
+        _positions,
+        _factors
+    );
+}
+
+NamedVector<Value> NLOLuminosity::build_function_impl(
+    FunctionBuilder& fb, const NamedVector<Value>& args
+) const {
+    auto batch_size = fb.batch_size({args.at("x1")});
+    auto beams = densities(fb, args);
     Value flavor = _sum_flavors
         ? fb.full({static_cast<me_int_t>(-1), batch_size})
         : args.at("flavor_index");
-    auto luminosity = [&](Value group) {
-        return fb.nlo_luminosity(
-            pdfs.at(0),
-            pdfs.at(1),
-            xs.at(0),
-            xs.at(1),
-            group,
-            flavor,
-            _positions,
-            _factors
-        );
-    };
     if (!_all_groups) {
-        return {{"luminosity", luminosity(args.at("group_index"))}};
+        return {
+            {"luminosity", group_luminosity(fb, beams, args.at("group_index"), flavor)}
+        };
     }
     // every group from the same densities
     ValueVec groups;
     for (std::size_t c = 0; c < _positions.size(); ++c) {
-        groups.push_back(luminosity(fb.full({static_cast<me_int_t>(c), batch_size})));
+        groups.push_back(group_luminosity(
+            fb, beams, fb.full({static_cast<me_int_t>(c), batch_size}), flavor
+        ));
     }
     return {{"luminosity", fb.stack(groups)}};
 }

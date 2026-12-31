@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -810,6 +811,14 @@ Value FKSConfigurationMapping::resonance_row(
     return fb.add_int(
         fb.gather_int(fks_index, _resonance_offsets), conditions.at("permutation_index")
     );
+}
+
+bool FKSConfigurationMapping::shared_born() const {
+    return !_luminosity &&
+        (!_born.sqrt_s_hat_min_condition() ||
+         std::adjacent_find(
+             _born_floors.begin(), _born_floors.end(), std::not_equal_to<>()
+         ) == _born_floors.end());
 }
 
 bool FKSConfigurationMapping::has(EmitterKind kind) const {
@@ -1856,6 +1865,11 @@ FKSKinematics::FKSKinematics(const Configurations& mapping) :
         std::visit([](const auto& m) { return m.counter_event_types(); }, mapping)
     ),
     _mapping(mapping) {}
+
+bool FKSKinematics::shared_born() const {
+    auto several = std::get_if<FKSConfigurationMapping>(&_mapping);
+    return !several || several->shared_born();
+}
 
 NamedVector<Value> FKSKinematics::build_function_impl(
     FunctionBuilder& fb, const NamedVector<Value>& args

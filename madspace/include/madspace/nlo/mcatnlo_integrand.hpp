@@ -39,7 +39,8 @@ namespace madspace {
  * repartition of the H events.
  *
  * A point is a Born and the variables of the radiation, the random numbers of
- * @ref FKSKinematics, which every FKS configuration radiates from. At the
+ * @ref FKSKinematics, which every FKS configuration radiates from. The Born,
+ * its scales and its luminosity are evaluated once per point. At the
  * Born the integrand draws a color flow (@ref MCatNLOColorFlow) and takes the
  * range of the shower scale (@ref MCatNLOShowerScale), whose hard scale is
  * that of the S events. Per configuration the
@@ -92,7 +93,10 @@ namespace madspace {
  * The matrix elements come through @ref MatrixElement as in
  * @ref FKSChannelIntegrand, at @f$\alpha_s = 1 / (4 \pi)@f$ and the
  * electroweak coupling of the model, the Born also with the weights of its
- * color flows and once more with the spin vector of the MC counterterms.
+ * color flows. Its spin correlations with the vectors of the collinear limit
+ * and of the MC counterterms at the mother of every configuration come from its
+ * helicity flips, or from one more call per configuration where the library
+ * does not give them.
  * The virtual takes the virtual trick of @ref FKSChannelIntegrand.
  *
  * `batch` is the leading batch dimension, `n` the number of particles of the
@@ -263,7 +267,8 @@ public:
      *                         the starting scales of the lines of the events,
      *                         with a split that takes the probability.
      * @throws std::invalid_argument if the pieces do not fit together, the
-     *         subtraction has no MC@NLO counterterms, the scales take the
+     *         subtraction has no MC@NLO counterterms, the Born of a point
+     *         depends on the configuration, the scales take the
      *         scale of the user, the luminosity is not that of every group at
      *         once or takes dressed leptons, or a table has another length than
      *         the configurations or points to no flavor.

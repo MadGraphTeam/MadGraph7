@@ -407,3 +407,37 @@ def test_rejections(context):
             MCatNLOSubprocessIntegrand(
                 directory, {**run_card, **change}, param_card, None, context, 4, 3
             )
+
+
+def test_one_born_per_point(context):
+    """The Born is evaluated once per point, so that a floor of the Born
+    mapping that depends on the emitter is refused."""
+    path = next(f for f in FILES if process_name(f) == "pp_epem")
+    output = fks_output(OUTPUTS[process_name(path)])
+    with open(path) as f:
+        data = json.load(f)
+    channel = data["channels"][0]
+    integrand = subprocess_integrand(data, channel, output, context)
+    try:
+        arguments = integrand.channel_arguments(0, context)
+        mapping = integrand.mappings[0]
+        emitters = [j for _, j in mapping.configurations()]
+        assert min(emitters) < 2
+        born = ms.PhaseSpaceMapping(
+            integrand.born_masses, integrand.energy, sqrt_s_hat_min_condition=True
+        )
+        for pairs, refused in (
+            (mapping.configurations(), False),
+            (mapping.configurations()[:-1] + [(4, 3)], True),
+        ):
+            kinematics = ms.FKSKinematics(
+                ms.FKSConfigurationMapping(born, pairs, sqrt_s_hat_floor=100.0)
+            )
+            change = {**arguments, "kinematics": kinematics}
+            if refused:
+                with pytest.raises(ValueError, match="need the same Born"):
+                    ms.MCatNLOChannelIntegrand(**change)
+            else:
+                ms.MCatNLOChannelIntegrand(**change)
+    finally:
+        integrand.close()

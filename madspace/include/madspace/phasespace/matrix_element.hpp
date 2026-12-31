@@ -337,6 +337,39 @@ public:
     std::size_t interference_count() const { return _interference_count; }
     /// Number of color flows of `color_flow_weights_out`.
     std::size_t color_flow_count() const { return _color_flow_count; }
+    /// Number of legs with helicity-flip interferences that the spin correlation
+    /// comes from, zero without @p spin_from_flips.
+    std::size_t flip_count() const { return _flip_legs.size(); }
+    /**
+     * The outputs but `spin_correlated`, which build_spin_correlated then gives
+     * for any number of legs and vectors at the same points, such as those of
+     * the FKS configurations with the same Born.
+     * @param fb    The function to build in.
+     * @param args  The arguments without `spin_legs` and `spin_vectors`.
+     * @return The outputs without `spin_correlated`, with flip_count() also
+     *         `squared_orders` and `helicity_flip` – `float`, shape `(batch, o,
+     *         flip_count(), 2)`.
+     */
+    NamedVector<Value>
+    build_without_spin(FunctionBuilder& fb, const NamedVector<Value>& args) const;
+    /**
+     * `spin_correlated` with the polarization of one leg replaced, from the
+     * helicity flips with flip_count() and from a call of the library else.
+     * @param fb            The function to build in.
+     * @param args          The arguments without `spin_legs` and `spin_vectors`.
+     * @param spin_leg      The leg of every point, `int`, shape `(batch,)`.
+     * @param spin_vector   The vector that replaces its polarization, `float`,
+     *                      shape `(batch, 4)`.
+     * @param without_spin  With flip_count(), `squared_orders` and
+     *                      `helicity_flip` of build_without_spin at the points.
+     */
+    Value build_spin_correlated(
+        FunctionBuilder& fb,
+        const NamedVector<Value>& args,
+        Value spin_leg,
+        Value spin_vector,
+        const NamedVector<Value>& without_spin
+    ) const;
     /// The configured input quantities.
     const std::vector<MatrixElementInput>& inputs() const { return _inputs; }
     /// The configured output quantities.
@@ -374,6 +407,15 @@ private:
     NamedVector<Value> build_function_impl(
         FunctionBuilder& fb, const NamedVector<Value>& args
     ) const override;
+    // the call of the library with these outputs, without spin_legs and
+    // spin_vectors if it does not take them. spin_correlated_out gives the
+    // helicity flips where the spin correlation comes from them.
+    ValueVec call_library(
+        FunctionBuilder& fb,
+        const NamedVector<Value>& args,
+        const std::vector<MatrixElementOutput>& outputs,
+        bool spin_inputs
+    ) const;
 
     std::size_t _matrix_element_index;
     std::size_t _particle_count;

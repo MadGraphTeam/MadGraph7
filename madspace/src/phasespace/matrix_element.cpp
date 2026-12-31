@@ -401,23 +401,21 @@ MatrixElement::MatrixElement(
     }
 }
 
-NamedVector<Value> MatrixElement::build_function_impl(
-    FunctionBuilder& fb, const NamedVector<Value>& args
+ValueVec MatrixElement::call_library(
+    FunctionBuilder& fb,
+    const NamedVector<Value>& args,
+    const std::vector<MatrixElementOutput>& outputs,
+    bool spin_inputs
 ) const {
-    // with the spin correlation from helicity flips the library gives those and the
-    // squared orders, and does not take the legs and vectors
-    std::vector<MatrixElementOutput> outputs = _outputs;
-    std::size_t input_count = _inputs.size();
-    if (_spin_from_flips) {
-        input_count -= 2;
-        if (_flip_legs.empty()) {
-            std::erase(outputs, spin_correlated_out);
-        }
-        if (std::find(outputs.begin(), outputs.end(), squared_orders_out) ==
-            outputs.end()) {
-            outputs.push_back(squared_orders_out);
-        }
+    auto has_output = [&](MatrixElementOutput output) {
+        return std::find(outputs.begin(), outputs.end(), output) != outputs.end();
+    };
+    std::vector<MatrixElementInput> inputs = _inputs;
+    if (!spin_inputs) {
+        std::erase(inputs, spin_legs_in);
+        std::erase(inputs, spin_vectors_in);
     }
+    std::size_t input_count = inputs.size();
     if (_flavor >= 0) {
         ++input_count;
     }
@@ -429,7 +427,7 @@ NamedVector<Value> MatrixElement::build_function_impl(
     ValueVec random;
     if (_sample_random_inputs) {
         std::size_t random_count = 0;
-        for (auto& input : _inputs) {
+        for (auto& input : inputs) {
             if (is_random_input(input)) {
                 ++random_count;
             }
@@ -438,7 +436,7 @@ NamedVector<Value> MatrixElement::build_function_impl(
             fb.random(fb.batch_size(args.values()), static_cast<me_int_t>(random_count))
         );
     }
-    for (std::size_t arg_index = 0, random_index = 0; auto& input : _inputs) {
+    for (std::size_t arg_index = 0, random_index = 0; auto& input : inputs) {
         UmamiInputKey input_key;
         switch (input) {
         case momenta_in:
@@ -504,10 +502,6 @@ NamedVector<Value> MatrixElement::build_function_impl(
         case spin_vectors_in:
             input_key = UMAMI_IN_SPIN_VECTORS;
             break;
-        }
-        if (_spin_from_flips && (input == spin_legs_in || input == spin_vectors_in)) {
-            ++arg_index;
-            continue;
         }
         matrix_args.push_back(static_cast<me_int_t>(input_key));
         if (_sample_random_inputs && is_random_input(input)) {
@@ -634,52 +628,121 @@ NamedVector<Value> MatrixElement::build_function_impl(
     }
     // the number of colour pairs, then that of the interferences, after all
     // other arguments
-    if (std::find(_outputs.begin(), _outputs.end(), color_correlated_out) !=
-        _outputs.end()) {
+    if (has_output(color_correlated_out)) {
         matrix_args.push_back(static_cast<me_int_t>(_color_pair_count));
     }
-    if (std::find(_outputs.begin(), _outputs.end(), ew_sudakov_interference_out) !=
-        _outputs.end()) {
+    if (has_output(ew_sudakov_interference_out)) {
         matrix_args.push_back(static_cast<me_int_t>(_interference_count));
     }
-    if (_spin_from_flips && !_flip_legs.empty()) {
+    if (_spin_from_flips && has_output(spin_correlated_out)) {
         matrix_args.push_back(static_cast<me_int_t>(_flip_legs.size()));
     }
-    ValueVec library_results = fb.matrix_element(matrix_args), results;
-    auto result = [&](MatrixElementOutput output) {
-        auto position = std::find(outputs.begin(), outputs.end(), output);
-        return library_results.at(position - outputs.begin());
-    };
-    for (auto output : _outputs) {
-        if (output == spin_correlated_out && _spin_from_flips) {
-            results.push_back(
-                _flip_legs.empty()
-                    ? fb.full(
-                          {0.,
-                           fb.batch_size(args.values()),
-                           static_cast<me_int_t>(_squared_order_count)}
-                      )
-                    : fb.helicity_flip_correlation(
-                          args.at("momenta"),
-                          fb.unstack(args.at("spin_legs")).at(0),
-                          fb.unstack(args.at("spin_vectors")).at(0),
-                          result(squared_orders_out),
-                          result(spin_correlated_out),
-                          _flip_legs,
-                          _flip_signs
-                      )
-            );
-        } else if (output == diagram_amp2_out && !_diagrams.empty()) {
-            ValueVec all = fb.unstack(result(diagram_amp2_out)), selected;
+    ValueVec results = fb.matrix_element(matrix_args);
+    for (std::size_t k = 0; k < outputs.size(); ++k) {
+        if (outputs.at(k) == diagram_amp2_out && !_diagrams.empty()) {
+            ValueVec all = fb.unstack(results.at(k)), selected;
             for (auto diagram : _diagrams) {
                 selected.push_back(all.at(diagram));
             }
-            results.push_back(fb.stack(selected));
-        } else {
-            results.push_back(result(output));
+            results.at(k) = fb.stack(selected);
         }
     }
-    return {return_types().keys(), results};
+    return results;
+}
+
+NamedVector<Value> MatrixElement::build_without_spin(
+    FunctionBuilder& fb, const NamedVector<Value>& args
+) const {
+    std::vector<MatrixElementOutput> outputs = _outputs;
+    std::vector<std::string> names = return_types().keys();
+    std::erase(outputs, spin_correlated_out);
+    std::erase(names, "spin_correlated");
+    // the library gives the helicity flips in place of the spin correlation, which
+    // needs the squared orders with them
+    if (flip_count() > 0) {
+        if (std::find(outputs.begin(), outputs.end(), squared_orders_out) ==
+            outputs.end()) {
+            outputs.push_back(squared_orders_out);
+            names.push_back("squared_orders");
+        }
+        outputs.push_back(spin_correlated_out);
+        names.push_back("helicity_flip");
+    }
+    if (outputs.empty()) {
+        return {};
+    }
+    return {names, call_library(fb, args, outputs, false)};
+}
+
+Value MatrixElement::build_spin_correlated(
+    FunctionBuilder& fb,
+    const NamedVector<Value>& args,
+    Value spin_leg,
+    Value spin_vector,
+    const NamedVector<Value>& without_spin
+) const {
+    Value batch = fb.batch_size({spin_leg});
+    if (flip_count() > 0) {
+        return fb.helicity_flip_correlation(
+            args.at("momenta"),
+            spin_leg,
+            spin_vector,
+            without_spin.at("squared_orders"),
+            without_spin.at("helicity_flip"),
+            _flip_legs,
+            _flip_signs
+        );
+    }
+    if (_spin_from_flips) {
+        return fb.full({0., batch, static_cast<me_int_t>(_squared_order_count)});
+    }
+    NamedVector<Value> all_args;
+    for (auto& name : arg_types().keys()) {
+        if (name == "spin_legs") {
+            all_args.push_back(
+                name, fb.stack({spin_leg, fb.full({static_cast<me_int_t>(-1), batch})})
+            );
+        } else if (name == "spin_vectors") {
+            all_args.push_back(
+                name,
+                fb.stack({spin_vector, fb.full({0., batch, static_cast<me_int_t>(4)})})
+            );
+        } else {
+            all_args.push_back(name, args.at(name));
+        }
+    }
+    return call_library(fb, all_args, {spin_correlated_out}, true).at(0);
+}
+
+NamedVector<Value> MatrixElement::build_function_impl(
+    FunctionBuilder& fb, const NamedVector<Value>& args
+) const {
+    if (!_spin_from_flips) {
+        return {return_types().keys(), call_library(fb, args, _outputs, true)};
+    }
+    NamedVector<Value> spinless_args;
+    for (auto& name : arg_types().keys()) {
+        if (name != "spin_legs" && name != "spin_vectors") {
+            spinless_args.push_back(name, args.at(name));
+        }
+    }
+    auto without_spin = build_without_spin(fb, spinless_args);
+    NamedVector<Value> results;
+    for (auto& name : return_types().keys()) {
+        results.push_back(
+            name,
+            name == "spin_correlated"
+                ? build_spin_correlated(
+                      fb,
+                      spinless_args,
+                      fb.unstack(args.at("spin_legs")).at(0),
+                      fb.unstack(args.at("spin_vectors")).at(0),
+                      without_spin
+                  )
+                : without_spin.at(name)
+        );
+    }
+    return results;
 }
 
 std::vector<MatrixElement::MatrixElementInput> MatrixElement::external_inputs() const {
