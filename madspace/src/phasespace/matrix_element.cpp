@@ -51,7 +51,8 @@ MatrixElement::MatrixElement(
     bool spin_from_flips,
     const std::vector<me_int_t>& flip_legs,
     const std::vector<me_int_t>& flip_references,
-    const std::vector<me_int_t>& diagrams
+    const std::vector<me_int_t>& diagrams,
+    me_int_t flavor
 ) :
     FunctionGenerator(
         "MatrixElement",
@@ -289,6 +290,7 @@ MatrixElement::MatrixElement(
     _spin_from_flips(spin_from_flips),
     _flip_legs(flip_legs),
     _diagrams(diagrams),
+    _flavor(flavor),
     _inputs(inputs),
     _outputs(outputs),
     _sample_random_inputs(sample_random_inputs),
@@ -350,6 +352,11 @@ MatrixElement::MatrixElement(
     if (has_output(color_flow_weights_out) && color_flow_count == 0) {
         throw std::invalid_argument("the colour-flow weights need colour flows");
     }
+    if (flavor >= 0 && std::any_of(inputs.begin(), inputs.end(), [](auto input) {
+            return input == flavor_in || input == random_flavor_in;
+        })) {
+        throw std::invalid_argument("a fixed flavor and one as an input");
+    }
     for (auto diagram : diagrams) {
         if (diagram < 0 || std::cmp_greater_equal(diagram, diagram_count)) {
             throw std::invalid_argument(std::format("no diagram {}", diagram));
@@ -410,6 +417,9 @@ NamedVector<Value> MatrixElement::build_function_impl(
             outputs.end()) {
             outputs.push_back(squared_orders_out);
         }
+    }
+    if (_flavor >= 0) {
+        ++input_count;
     }
     ValueVec matrix_args{
         static_cast<me_int_t>(_matrix_element_index),
@@ -524,6 +534,10 @@ NamedVector<Value> MatrixElement::build_function_impl(
             matrix_args.push_back(args.at(arg_index));
             ++arg_index;
         }
+    }
+    if (_flavor >= 0) {
+        matrix_args.push_back(static_cast<me_int_t>(UMAMI_IN_FLAVOR_INDEX));
+        matrix_args.push_back(fb.full({_flavor, fb.batch_size(args.values())}));
     }
 
     for (auto output : outputs) {

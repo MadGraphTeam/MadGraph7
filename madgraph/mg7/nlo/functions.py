@@ -290,8 +290,8 @@ class NLOFunctions:
                 **libraries.born_options,
             ),
             reals=[
-                function(api, plain, [element.squared_orders_out])
-                for api in apis["reals"]
+                function(api, plain, [element.squared_orders_out], **options)
+                for api, options in zip(apis["reals"], libraries.real_options)
             ],
             loop=function(apis["loop"], plain + [element.scale_in], [element.loop_out]),
             extras=[

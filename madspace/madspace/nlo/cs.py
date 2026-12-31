@@ -60,10 +60,11 @@ The alpha parameters of the families and kappa of CDST are parameters of
 the subtraction, not of the dipoles: they stay in the run card.
 """
 
-import json
 import math
 import os
 import re
+
+from .fks import flavor_classes, read_fks_configurations
 
 FAMILIES = ("ff", "fi", "if", "ii", "fd")
 FINAL_KERNELS = ("qg", "gg", "gq")
@@ -364,7 +365,9 @@ def _final_key(pdgs, nincoming):
 def read_cs_subtraction(output, masses=None):
     """The cs block of an aMC@NLO output (output DIR of a process with
     [QCD]) from the fks_configurations.json of its P* directories: each
-    subprocess a Born, each real matrix element of a configuration a real,
+    subprocess (with merged flavors each flavor class <name>_class<k> of the
+    directory <name>, if it has several) a Born, each real matrix element of a
+    configuration a real,
     each flavor line once over the subprocesses and within a real (the final
     state in any order: MadFKS lists e+ e- > d d~ s s~ also as s s~ d d~ for
     its other FKS sector, one process for CS), with the dipoles of the
@@ -372,11 +375,16 @@ def read_cs_subtraction(output, masses=None):
     root = os.path.join(output, "SubProcesses")
     # (an output with C++ matrix elements has directories PMM_* beside them)
     names = sorted(d for d in os.listdir(root) if re.match(r"P\d", d))
+    subprocesses = []
+    for name in names:
+        classes = flavor_classes(read_fks_configurations(os.path.join(root, name)))
+        subprocesses += [
+            (name if len(classes) == 1 else f"{name}_class{k}", data)
+            for k, data in enumerate(classes, start=1)
+        ]
     borns, reals, seen, nincoming = [], [], set(), None
     groups = set()
-    for name in names:
-        with open(os.path.join(root, name, "fks_configurations.json")) as f:
-            data = json.load(f)
+    for name, data in subprocesses:
         if nincoming not in (None, data["nincoming"]):
             raise ValueError("the subprocesses have different incoming particles")
         nincoming = data["nincoming"]

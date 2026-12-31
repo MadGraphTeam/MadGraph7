@@ -8,7 +8,7 @@
 
 #include "worker_process.h"
 
-#define FKS_WORKER_PROTOCOL 3
+#define FKS_WORKER_PROTOCOL 4
 #define FKS_WORKER_MAX_PAIRS 128
 /* 15 legs and a scale */
 #define FKS_WORKER_MAX_INPUTS 61
@@ -26,6 +26,9 @@ enum {
 
 typedef struct {
     WorkerControl control;
+    /* the FKS configuration (from 1) of the blocks that depend on none, one of the
+     * flavor class of the worker */
+    int first_configuration;
     /* the block of the request and its FKS configuration (from 1, 0 for none) */
     int block, configuration;
     /* the pairs of legs of the real process whose linked Born FKS_BORN gives */

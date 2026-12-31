@@ -1186,6 +1186,76 @@ class TestSplitOrdersInfo(unittest.TestCase):
         self.assertEqual(size_born, info['amp_split_size_born'])
 
 
+class TestFKSFlavorClasses(unittest.TestCase):
+    """fks_configurations.json with merged flavours: the flavours of the Born
+    with the same matrix elements, each as a subprocess directory without"""
+
+    @classmethod
+    def setUpClass(cls):
+        interface = MGCmd.MasterCmd()
+        # the switch of the versions with and without the option
+        # nlo_flavor_grouping
+        interface._experimental_nlo_flavor_grouping = True
+        interface.do_import('model loop_sm')
+        interface.do_generate('e+ e- > j j j [real=QCD]')
+        matrix_element = fks_helas.FKSHelasMultiProcess(
+            interface._fks_multi_proc, loop_optimized=True)
+        cls.matrix_element = matrix_element['matrix_elements'][0]
+        cls.data = fks_configurations.get_fks_configurations(
+            cls.matrix_element,
+            fks_configurations.get_split_orders_info(cls.matrix_element))
+
+    def test_entries(self):
+        self.assertNotIn('configurations', self.data)
+        self.assertEqual(self.data['nincoming'], 2)
+        classes = self.data['flavor_classes']
+        self.assertGreater(len(classes), 1)
+        # the up-type quarks couple to the Z in another way
+        for entry in classes:
+            self.assertEqual(entry['born_flavors'][0], entry['born_pdgs'])
+            self.assertEqual(
+                len(set(abs(flavor[2]) % 2 for flavor in entry['born_flavors'])), 1)
+            self.assertEqual(entry['orders'], self.data['orders'])
+            self.assertEqual(entry['born_color_flows']['leading'], [True])
+        flavors = [tuple(flavor) for entry in classes
+                   for flavor in entry['born_flavors']]
+        self.assertEqual(len(set(flavors)), len(flavors))
+        self.assertEqual(sorted(set(abs(flavor[2]) for flavor in flavors)),
+                         [1, 2, 3, 4])
+        # the configurations of fks_info.inc, each in one class
+        indices = [configuration['index'] for entry in classes
+                   for configuration in entry['configurations']]
+        self.assertEqual(sorted(indices), list(range(
+            1, 1 + len(self.matrix_element.get_fks_info_list()))))
+
+    def test_configurations(self):
+        merged = [81, 82, 83]
+        for entry in self.data['flavor_classes']:
+            for configuration in entry['configurations']:
+                i, j = configuration['i_fks'] - 1, configuration['j_fks'] - 1
+                pdgs = configuration['real_pdgs']
+                self.assertFalse(set(map(abs, pdgs)) & set(merged))
+                # the Born is the real process without i
+                born = pdgs[:i] + pdgs[i + 1:]
+                born[j if j < i else j - 1] = configuration['ij_pdg']
+                self.assertEqual(born, entry['born_pdgs'])
+                flavors = entry['real_flavors'][configuration['real_me'] - 1]
+                self.assertEqual(flavors[0], pdgs)
+                self.assertIn(j + 1, configuration['fks_j_from_i'][i])
+            self.assertEqual(len(entry['real_flavors']),
+                             len(entry['real_matrix_elements']))
+
+    def test_diagrams(self):
+        """d d~ d d~ has the exchange of the quarks, d d~ u u~ has not"""
+        for entry in self.data['flavor_classes']:
+            self.assertEqual(entry['born_diagrams'], [1, 2, 3, 4])
+            for flavors, real in zip(entry['real_flavors'],
+                                     entry['real_matrix_elements']):
+                quarks = flavors[0][2:]
+                same = 21 in quarks or quarks[0] == quarks[2]
+                self.assertEqual(len(real['diagrams']), 16 if same else 8)
+
+
 class IOExportFKSTest(IOTests.IOTestManager):
     """Test class for the export fks module"""
 

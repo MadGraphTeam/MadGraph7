@@ -15,15 +15,18 @@ ifeq ("$(wildcard ../../Source/RUNNING)","")
 PROVIDER += fks_provider_setrun.o
 endif
 
-# an output with C++ matrix elements
+# the virtual of an output with C++ matrix elements, that of MadLoop with the
+# index of its flavor, or of an older output without it
 ifneq ("$(wildcard virtual_madmatrix.f)","")
+PROVIDER += fks_provider_virtual_madmatrix.o
+else ifneq ("$(shell grep -l VIRTUAL_FLAVOR_INDEX_D fks_info.inc)","")
 PROVIDER += fks_provider_virtual.o
 else
-PROVIDER += fks_provider_virtual_dummy.o
+PROVIDER += fks_provider_virtual_unmerged.o
 endif
 
-fks_provider_virtual.o: FFLAGS += -I$(LIBDIR)
-fks_provider_virtual.o: $(RUN)
+fks_provider_virtual_madmatrix.o: FFLAGS += -I$(LIBDIR)
+fks_provider_virtual_madmatrix.o: $(RUN)
 
 fks_provider_setrun.f: ../../Source/setrun.f
 	sed -e '/call pdfwrap/d' -e 's/call numberPDFm(1,nmemPDF(1))/nmemPDF(1)=1/' $< > $@

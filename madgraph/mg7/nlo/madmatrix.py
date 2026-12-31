@@ -10,7 +10,11 @@ MatrixElement of madspace), the color-correlated Borns, the weights of the color
 flows and the helicity-flip interferences, from which MatrixElement takes the spin
 correlation. The virtual, the extra counterterms, the Sudakov approximation and the
 scale of the user stay with the provider, whose virtual is then that of the output
-as well, in C++, in the worker processes, since its reductions keep global state."""
+as well, in C++, in the worker processes, since its reductions keep global state.
+
+With merged flavors (nlo_flavor_grouping) a library evaluates all the flavors of a
+P* directory, and the drivers take a subprocess per flavor class of it (Subprocess of
+provider.py), whose matrix elements get the index of its flavor."""
 
 import json
 import os
@@ -36,10 +40,20 @@ def _supported(entry, orders, wanted):
     )
 
 
+def _flavor_index(flavors, pdgs, name):
+    """The index of a flavor among those of a library, -1 for a library of one."""
+    if len(flavors) == 1:
+        return -1
+    if list(pdgs) not in flavors:
+        raise ValueError(f"{name}: no matrix element of MadMatrix for {pdgs}")
+    return flavors.index(list(pdgs))
+
+
 def madmatrix_libraries(provider, name):
-    """The paths of the libraries of MadMatrix that can take the place of those of a
-    provider, born and real_<r> by real matrix element, none for an output with
-    Fortran matrix elements."""
+    """The libraries of MadMatrix that can take the place of those of a provider, born
+    and real_<r> by real matrix element, none for an output with Fortran matrix
+    elements: per name the path and the index of the flavor, -1 for a library of
+    one."""
     directory = provider.directory
     paths = {}
     manifests = {}
@@ -50,11 +64,7 @@ def madmatrix_libraries(provider, name):
         with open(path) as f:
             manifests[kind] = json.load(f)
     born, real = manifests["born"], manifests["real"]
-    if len(born["flavours"]) > 1:
-        raise NotImplementedError(
-            f"{name}: matrix elements with several flavors, write the output after "
-            "set nlo_flavor_grouping False and generate"
-        )
+    configurations = provider.fks_configurations
     root = os.path.dirname(os.path.dirname(os.path.realpath(directory)))
     build = os.path.join(root, BORN_BACKEND)
 
@@ -75,11 +85,24 @@ def madmatrix_libraries(provider, name):
     if not born.get("fortran_reason") and _supported(
         born, born["squared_orders"], provider.orders["born"]
     ):
-        paths["born"] = path(
-            born, born["library_model"], _constant(build, "mmb_default_backend")
+        paths["born"] = (
+            path(born, born["library_model"], _constant(build, "mmb_default_backend")),
+            _flavor_index(born["flavours"], configurations["born_pdgs"], name),
         )
     backend = _constant(os.path.join(directory, REAL_BACKEND), "default_backend")
-    for r, entry in enumerate(real["real_matrix_elements"]):
+    entries = real["real_matrix_elements"]
+    if "real_matrix_elements" in configurations:
+        # those of the flavor class
+        entries = [
+            entries[r["matrix_element"] - 1]
+            for r in configurations["real_matrix_elements"]
+        ]
+    for r, entry in enumerate(entries):
         if _supported(entry, entry["local_squared_orders"], provider.orders["nlo"]):
-            paths[f"real_{r}"] = path(entry, real["library_model"], backend)
+            paths[f"real_{r}"] = (
+                path(entry, real["library_model"], backend),
+                _flavor_index(
+                    entry["local_flavours"], configurations["real_flavors"][r][0], name
+                ),
+            )
     return paths

@@ -192,6 +192,10 @@ public:
      * @param flip_references        Their helicity in the conjugate amplitude.
      * @param diagrams               The diagrams of `diagram_amp2_out`, from zero, all
      *                               if empty.
+     * @param flavor                 If non-negative, the library takes this flavor
+     *                               index at every point, not an input of the
+     *                               function (a matrix element of an NLO output with
+     *                               merged flavors for one of them).
      * @throws std::invalid_argument for `spin_vectors_in` with @p me_frame, as
      *         the vectors would need the boost of the momenta, for an output
      *         per squared order without squared orders, for
@@ -218,7 +222,8 @@ public:
         bool spin_from_flips = false,
         const std::vector<me_int_t>& flip_legs = {},
         const std::vector<me_int_t>& flip_references = {},
-        const std::vector<me_int_t>& diagrams = {}
+        const std::vector<me_int_t>& diagrams = {},
+        me_int_t flavor = -1
     );
     /**
      * Take @p matrix_element_index, @p particle_count, @p diagram_count (only
@@ -240,6 +245,7 @@ public:
      * @param incoming_count        See the other constructor.
      * @param channel               See the other constructor.
      * @param diagrams              See the other constructor.
+     * @param flavor                See the other constructor.
      */
     MatrixElement(
         const MatrixElementApi& matrix_element_api,
@@ -249,7 +255,8 @@ public:
         const std::vector<me_int_t>& me_frame = {},
         std::size_t incoming_count = 2,
         me_int_t channel = -1,
-        const std::vector<me_int_t>& diagrams = {}
+        const std::vector<me_int_t>& diagrams = {},
+        me_int_t flavor = -1
     ) :
         MatrixElement(
             matrix_element_api.index(),
@@ -284,7 +291,8 @@ public:
             needs_flips(matrix_element_api, outputs)
                 ? matrix_element_api.helicity_flip_references()
                 : std::vector<me_int_t>{},
-            diagrams
+            diagrams,
+            flavor
         ) {};
     /// Whether the spin correlation of the outputs has to come from the helicity-flip
     /// interferences of the library.
@@ -342,6 +350,8 @@ public:
     }
     /// The fixed channel passed as `channel_in`, or -1 if it is an input.
     me_int_t channel() const { return _channel; }
+    /// The fixed flavor index that the library takes, or -1 if there is none.
+    me_int_t flavor() const { return _flavor; }
     /// The inputs that must be supplied by the caller (excludes the `random_*`
     /// ones when they are drawn internally, and `channel_in` for a fixed channel).
     std::vector<MatrixElementInput> external_inputs() const;
@@ -378,6 +388,7 @@ private:
     std::vector<me_int_t> _flip_legs;
     std::vector<me_int_t> _flip_signs;
     std::vector<me_int_t> _diagrams;
+    me_int_t _flavor;
     std::vector<MatrixElementInput> _inputs;
     std::vector<MatrixElementOutput> _outputs;
     bool _sample_random_inputs;

@@ -6,6 +6,7 @@
 /* fks_provider.f; the last argument of provider_init is the hidden length of the
  * string */
 void provider_init_(const char* param_card, size_t length);
+void provider_first_configuration_(const int* configuration);
 void provider_worker_prepare_(const int* configuration);
 void provider_worker_record_(const int* count, const int* inputs, const double* input);
 void provider_worker_point_(
@@ -72,5 +73,6 @@ void fks_worker_run_(
     (void)directory_length;
     header = (FksWorkerHeader*)worker_open(directory, FKS_WORKER_PROTOCOL);
     provider_init_(param_card, param_card_length);
+    provider_first_configuration_(&header->first_configuration);
     exit(worker_serve(&header->control, prepare, evaluate));
 }

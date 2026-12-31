@@ -10,6 +10,10 @@ processes: the libraries of a P* directory share a pool of processes, from
 which each call takes one, so that the threads of madspace evaluate in
 parallel. ProviderLibraries writes the data of the subprocess that they need
 (fks_provider_libraries.dat), builds them (build_libraries) and loads them.
+With merged flavors a subprocess is one of the flavor classes of its directory
+(Subprocess of nlo/provider.py), with the names class<k>_<name> for the libraries
+below, tables and processes of its own, and evaluates at the FKS configurations of
+that class.
 
 One library per matrix element, as at LO, with no FKS rows: the scheme stays
 on the side of the caller.
@@ -160,9 +164,20 @@ class ProviderLibraries:
         ]
         if self.ew_sudakov is not None:
             self.names.append("ew_sudakov")
+        # with merged flavors the libraries and their tables of the flavor class
+        flavor_class = provider.flavor_class
+        self._prefix = "" if flavor_class is None else f"class{flavor_class}_"
+        self._tables_path = os.path.join(
+            provider.directory,
+            (
+                "fks_provider_libraries.dat"
+                if flavor_class is None
+                else f"fks_provider_libraries_class{flavor_class}.dat"
+            ),
+        )
         self._functions = None
         # the libraries of MadMatrix in their place, and the arguments of the
-        # MatrixElement of the Born for its diagrams and vector bosons
+        # MatrixElement of the Born for its diagrams, vector bosons and flavor
         self._madmatrix = madmatrix_libraries(provider, self.name)
         self._madmatrix_apis = {}
         self.born_options = {}
@@ -170,7 +185,13 @@ class ProviderLibraries:
             self.born_options = dict(
                 incoming_count=provider.incoming,
                 diagrams=[c["diagram"] - 1 for c in provider.channels()],
+                flavor=self._madmatrix["born"][1],
             )
+        # per real matrix element the arguments of its MatrixElement
+        self.real_options = [
+            dict(flavor=self._madmatrix.get(f"real_{r}", (None, -1))[1])
+            for r in range(self.real_count)
+        ]
 
     def real_indices(self):
         """Per FKS configuration its real matrix element, an index of
@@ -210,14 +231,14 @@ class ProviderLibraries:
         Born with them, for MC@NLO) and ew_sudakov (None without
         --ewsudakov)."""
         directory = self.provider.directory
-        write_if_changed(
-            os.path.join(directory, "fks_provider_libraries.dat"), self._table_text()
-        )
+        write_if_changed(self._tables_path, self._table_text())
         replaced = [name for name in self.names if name in self._madmatrix]
         if "born" in self._madmatrix:
             replaced += BORNS
         names = [name for name in self.names if name not in replaced]
-        paths = build_libraries(directory, names, self.provider.log)
+        paths = build_libraries(
+            directory, {name: self._prefix + name for name in names}, self.provider.log
+        )
         if self._functions is None:
             self._functions = ctypes.CDLL(
                 os.path.join(os.path.dirname(directory), "libfks_provider.so")
@@ -230,7 +251,7 @@ class ProviderLibraries:
         }
         self._madmatrix_apis = {
             name: context.load_matrix_element(path, card)
-            for name, path in self._madmatrix.items()
+            for name, (path, _) in self._madmatrix.items()
         }
         apis.update(self._madmatrix_apis)
         if "born" in self._madmatrix:
@@ -276,9 +297,7 @@ class ProviderLibraries:
     def _counts(self):
         size = len(STATISTICS) * len(COUNTS)
         values = (ctypes.c_double * (size + len(LOOP_STATUS)))()
-        self._functions.fks_provider_statistics(
-            os.fsencode(self.provider.directory), values
-        )
+        self._functions.fks_provider_statistics(os.fsencode(self._tables_path), values)
         return np.array(values)
 
     def statistics(self):
@@ -310,9 +329,7 @@ class ProviderLibraries:
         until the context is gone or until they have been idle for some minutes.
         The libraries remain usable, a call starts other processes."""
         if self._functions is not None:
-            self._functions.fks_provider_end_workers(
-                os.fsencode(self.provider.directory)
-            )
+            self._functions.fks_provider_end_workers(os.fsencode(self._tables_path))
 
     def _linked_borns(self, configuration):
         """The linked Borns of a configuration (from 0) as (m, n, pair), the
@@ -354,6 +371,7 @@ class ProviderLibraries:
         FKS configurations and legs of the real process from 1 as in the
         Fortran, the others from 0."""
         provider = self.provider
+        fortran = provider.fortran_configurations
         born, nlo = provider.orders["born"], provider.orders["nlo"]
         extra_born = provider.orders.get("extra_born", [])
         tables = dict(
@@ -361,8 +379,10 @@ class ProviderLibraries:
             incoming=[provider.incoming],
             positions=[provider.size],
             split_orders=[provider.split_order_count],
-            configurations=[provider.configuration_count],
-            channels=[provider.channel_count],
+            configurations=[provider.fortran_configuration_count],
+            first_configuration=[fortran[0] if fortran else 1],
+            channels=[provider.fortran_channel_count],
+            channel_indices=provider.channel_indices,
             color_flows=[self.color_count],
             e=[self.e],
             color_representations=self.color_representations,
@@ -381,26 +401,29 @@ class ProviderLibraries:
         if linked and provider.qcd_pos < 0:
             raise ValueError(f"{self.name}: no QCD in the split orders")
         complete = [c for c in range(len(self._links)) if self._complete(c)]
-        tables["born_configuration"] = [complete[0] + 1 if complete else 1]
+        tables["born_configuration"] = (
+            [fortran[complete[0]]] if complete else tables["first_configuration"]
+        )
         tables["link_positions"] = (
             self._positions(born, provider.qcd_pos) if linked else [-1] * len(born)
         )
         for c in complete:
-            tables[f"links_{c + 1}"] = [v for link in self._links[c] for v in link]
+            tables[f"links_{fortran[c]}"] = [v for link in self._links[c] for v in link]
         seen, configurations = set(), []
         for c, links in enumerate(self._links):
             new = [link for link in links if link[2] not in seen]
             if new:
                 seen.update(pair for _, _, pair in new)
-                configurations.append(c + 1)
-                tables[f"some_links_{c + 1}"] = [v for link in new for v in link]
+                configurations.append(fortran[c])
+                tables[f"some_links_{fortran[c]}"] = [v for link in new for v in link]
         tables["link_configurations"] = configurations
         if linked and len(seen) != len(self.color_pairs):
             raise ValueError(f"{self.name}: no colour link of some coloured Born legs")
         for leg, (c, mother) in self.spin_configuration.items():
-            tables[f"spin_{leg}"] = [c + 1, mother, *self._positions(born, mother)]
+            positions = self._positions(born, mother)
+            tables[f"spin_{leg}"] = [fortran[c], mother, *positions]
         for r, c in self.real_configuration.items():
-            tables[f"real_{r}"] = [c + 1]
+            tables[f"real_{r}"] = [fortran[c]]
         for e in range(self.extra_count):
             # the configurations with the counterterm take the same columns
             columns = {
@@ -419,7 +442,7 @@ class ProviderLibraries:
                     "different orders of its Born"
                 )
             row, _, factor = columns[first][0]
-            tables[f"extra_{e}"] = [first + 1, row, factor]
+            tables[f"extra_{e}"] = [fortran[first], row, factor]
             tables[f"extra_{e}_positions"] = [
                 -1 if position is None else position
                 for _, position, _ in columns[first]

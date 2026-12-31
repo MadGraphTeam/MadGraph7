@@ -88,7 +88,7 @@ from madgraph.mg7.nlo.core import (
     scale_parameters,
 )
 from madgraph.mg7.nlo.fks import XI_SAMPLINGS, check_xi_sampling
-from madgraph.mg7.nlo.provider import FortranProvider
+from madgraph.mg7.nlo.provider import FortranProvider, subprocess_name
 
 SHOWERS = ("PYTHIA8", "HERWIG7")
 # the part of the cross section in points above the maximum weights of the
@@ -200,7 +200,7 @@ class MCatNLOSubprocessIntegrand:
             read_mc_masses,
         )
 
-        self.name = os.path.basename(os.path.normpath(directory))
+        self.name = subprocess_name(directory)
         self.context = context
         self.shower = str(run_card["parton_shower"]).upper()
         if self.shower not in SHOWERS:
@@ -445,8 +445,9 @@ class MCatNLOSubprocessIntegrand:
                 api,
                 [element.momenta_in, element.alpha_s_in, element.g_ew_in],
                 [element.squared_orders_out],
+                **options,
             )
-            for api in apis["reals"]
+            for api, options in zip(apis["reals"], self._libraries.real_options)
         ]
         loop = self._libraries.loop(sample_helicity)
         return dict(

@@ -50,6 +50,10 @@ madgraph/iolibs/fks_configurations.py):
         interference[]: the interferences, each with type (cew, iz1, iz2 or
             ipm2), base (0 the Born, k the Goldstone amplitude k), legs,
             old_pdgs, new_pdgs and pdgs
+    flavor_classes[]: with merged flavors (nlo_flavor_grouping of MadGraph)
+        the entries of each class of Born flavors with the same matrix
+        elements, in place of those of the Born and its configurations above
+        (see flavor_classes)
 
 The functions here turn it into the FKSMappings of a Born mapping, one per
 configuration, or into one FKSConfigurationMapping for all of them, with the
@@ -137,6 +141,16 @@ def read_fks_configurations(path):
         path = os.path.join(path, FILE_NAME)
     with open(path) as f:
         return json.load(f)
+
+
+def flavor_classes(configurations):
+    """The FKS configurations of each flavor class of a subprocess directory
+    with merged flavors, each as those of a directory without, which has one
+    entry, configurations itself."""
+    if "flavor_classes" not in configurations:
+        return [configurations]
+    common = {k: v for k, v in configurations.items() if k != "flavor_classes"}
+    return [{**common, **entry} for entry in configurations["flavor_classes"]]
 
 
 def born_of_real(configuration):

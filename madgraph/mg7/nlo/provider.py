@@ -99,8 +99,11 @@ WORKER_TEMPLATES = os.path.join(TEMPLATE_FILES, "loop_worker")
 SOURCES = {
     "fks_provider.f": os.path.join(TEMPLATES, "fks_provider.f"),
     "fks_provider_virtual.f": os.path.join(TEMPLATES, "fks_provider_virtual.f"),
-    "fks_provider_virtual_dummy.f": os.path.join(
-        TEMPLATES, "fks_provider_virtual_dummy.f"
+    "fks_provider_virtual_madmatrix.f": os.path.join(
+        TEMPLATES, "fks_provider_virtual_madmatrix.f"
+    ),
+    "fks_provider_virtual_unmerged.f": os.path.join(
+        TEMPLATES, "fks_provider_virtual_unmerged.f"
     ),
     "fks_provider_worker.c": os.path.join(TEMPLATES, "fks_provider_worker.c"),
     "fks_provider_worker.h": os.path.join(TEMPLATES, "fks_provider_worker.h"),
@@ -147,6 +150,8 @@ EWSUDAKOV_SOURCES = {
     MC_SCALE,
     REAL_CHANNELS,
 ) = range(16)
+# the FKS configuration of the blocks that depend on none
+CLASS = 17
 INT = np.dtype(np.int32)
 FLOAT = np.dtype(np.float64)
 
@@ -299,6 +304,50 @@ def make(directory, makefile, target, log):
         )
 
 
+class Subprocess(str):
+    """The path of a P* directory of an aMC@NLO output with merged flavors
+    (nlo_flavor_grouping) and one of its flavor classes, the flavors of the
+    Born with the same matrix elements (from 1, those of flavor_classes of
+    fks_configurations.json). A class is to the drivers what a P* directory
+    without merged flavors is, whose path is a plain string."""
+
+    def __new__(cls, directory, flavor_class, count):
+        self = super().__new__(cls, directory)
+        self.flavor_class, self.class_count = flavor_class, count
+        return self
+
+
+def flavor_class_of(directory):
+    """The flavor class of a Subprocess, None for a plain path."""
+    return getattr(directory, "flavor_class", None)
+
+
+def subprocess_name(directory):
+    """The name of a subprocess, that of its P* directory, with the number of the
+    flavor class where the directory has several."""
+    name = os.path.basename(os.path.normpath(directory))
+    if flavor_class_of(directory) is None or directory.class_count == 1:
+        return name
+    return f"{name}_class{directory.flavor_class}"
+
+
+def read_configurations(directory):
+    """The fks_configurations.json of a subprocess, with merged flavors the
+    entries of its flavor class, which are those of a P* directory without."""
+    path = os.path.join(directory, "fks_configurations.json")
+    with open(path) as f:
+        data = json.load(f)
+    classes = data.pop("flavor_classes", None)
+    if classes is None:
+        return data
+    flavor_class = flavor_class_of(directory)
+    if flavor_class is None:
+        raise ValueError(
+            f"{path} has {len(classes)} flavor classes, take one of subprocess_directories"
+        )
+    return {**data, **classes[flavor_class - 1]}
+
+
 def build(directory, log=None):
     """Compiles fks_provider in a P* directory of an aMC@NLO output whose
     libraries are built (as a fixed-order run leaves them), returns its
@@ -318,8 +367,9 @@ def build(directory, log=None):
 
 def build_libraries(directory, names, log=None):
     """Compiles the UMAMI libraries of a P* directory with these matrix elements
-    (see nlo/libraries.py), returns their paths by name. Their code is compiled
-    once for the output, in SubProcesses."""
+    (see nlo/libraries.py), a dictionary of their names in the directory, returns
+    their paths by the keys. Their code is compiled once for the output, in
+    SubProcesses."""
     root = os.path.dirname(os.path.realpath(directory))
     sources = os.path.join(root, LIBRARY_DIRECTORY)
     os.makedirs(sources, exist_ok=True)
@@ -327,9 +377,9 @@ def build_libraries(directory, names, log=None):
     make(sources, "makefile_provider_libraries", "all", log)
     template = os.path.join(root, "libfks_library.so")
     paths = {}
-    for name in names:
+    for key, name in names.items():
         # a library is a copy, since links to one file are one library when loaded
-        paths[name] = path = os.path.join(directory, f"libfks_{name}.so")
+        paths[key] = path = os.path.join(directory, f"libfks_{name}.so")
         if not os.path.isfile(path) or not filecmp.cmp(template, path, shallow=False):
             shutil.copyfile(template, path + ".new")
             os.replace(path + ".new", path)
@@ -448,13 +498,18 @@ class FortranProvider:
 
     def __init__(self, directory, rebuild=True, log=None):
         self.directory = os.path.realpath(directory)
+        self.flavor_class = flavor_class_of(directory)
         self.log = log or os.path.join(self.directory, "fks_provider.log")
         executable = os.path.join(self.directory, "fks_provider")
         if rebuild or not os.path.isfile(executable):
             executable = build(self.directory, self.log)
-        with open(os.path.join(self.directory, "fks_configurations.json")) as f:
-            self.fks_configurations = json.load(f)
+        self.fks_configurations = read_configurations(directory)
         self.configurations = self.fks_configurations["configurations"]
+        # their numbers in the Fortran, where those of the other flavor classes
+        # of the directory are in between
+        self.fortran_configurations = [
+            c.get("index", k + 1) for k, c in enumerate(self.configurations)
+        ]
         requests, child_in = os.pipe()
         child_out, answers = os.pipe()
         with open(self.log, "a") as out:
@@ -533,8 +588,8 @@ class FortranProvider:
             self.split_order_count,
             qcd_pos,
             qed_pos,
-            self.configuration_count,
-            self.channel_count,
+            self.fortran_configuration_count,
+            self.fortran_channel_count,
         ) = (int(v) for v in sizes)
         self.qcd_pos, self.qed_pos = qcd_pos - 1, qed_pos - 1
         k = self.split_order_count
@@ -542,8 +597,21 @@ class FortranProvider:
         self.positions = [tuple(int(v) for v in row) for row in table[: self.size]]
         self.born_orders = tuple(int(v) for v in table[self.size])
         self.nlo_orders = tuple(int(v) for v in table[self.size + 1])
-        if self.configuration_count != len(self.configurations):
-            raise ValueError("fks_configurations.json and the Fortran differ")
+        self.configuration_count = len(self.configurations)
+        if self.flavor_class is None:
+            if self.fortran_configuration_count != self.configuration_count:
+                raise ValueError("fks_configurations.json and the Fortran differ")
+        else:
+            self._request(CLASS, 0, self.fortran_configurations[0])
+        # the Born configurations with a diagram of the flavors
+        channels = self._fortran_channels()
+        diagrams = self.fks_configurations.get("born_diagrams")
+        self.channel_indices = [
+            k
+            for k, channel in enumerate(channels)
+            if diagrams is None or channel["diagram"] in diagrams
+        ]
+        self.channel_count = len(self.channel_indices)
 
     def _momenta(self, momenta, legs):
         momenta = np.ascontiguousarray(momenta, dtype=float)
@@ -583,7 +651,8 @@ class FortranProvider:
 
         def evaluate(points, c):
             with self._timed("real", len(points)):
-                self._request(REAL, len(points), c + 1, momenta[points])
+                index = self.fortran_configurations[c]
+                self._request(REAL, len(points), index, momenta[points])
                 out = self._read(FLOAT, len(points) * self.size)
             return out.reshape(-1, self.size)
 
@@ -598,18 +667,20 @@ class FortranProvider:
         momenta = self._momenta(momenta, self.particle_count - 1)
         k = self.split_order_count
         counterterm = 4 * self.size * k
-        width = self.size + counterterm + self.channel_count
+        width = self.size + counterterm + self.fortran_channel_count
 
         def evaluate(points, c):
             with self._timed("born", len(points)):
-                self._request(BORN, len(points), c + 1, momenta[points])
+                index = self.fortran_configurations[c]
+                self._request(BORN, len(points), index, momenta[points])
                 out = self._read(FLOAT, len(points) * width)
             return out.reshape(-1, width)
 
         out = self._by_configuration(fks_index, evaluate)
         parts = out[:, self.size : self.size + counterterm].copy()
         parts = parts.view(np.complex128).reshape(-1, k, 2, self.size)
-        return out[:, : self.size], parts, out[:, self.size + counterterm :]
+        amp2 = out[:, self.size + counterterm :][:, self.channel_indices]
+        return out[:, : self.size], parts, amp2
 
     def color_flows(self, momenta):
         """The weights of the colour flows of the Born at Born kinematics
@@ -617,7 +688,7 @@ class FortranProvider:
         MC@NLO picks the colour flow of the Born, at g = 1."""
         momenta = self._momenta(momenta, self.particle_count - 1)
         with self._timed("born", len(momenta)):
-            self._request(FLOWS, len(momenta), 1, momenta)
+            self._request(FLOWS, len(momenta), 0, momenta)
             count = int(self._read(INT, 1)[0])
             out = self._read(FLOAT, len(momenta) * count)
         return out.reshape(len(momenta), count)
@@ -639,8 +710,12 @@ class FortranProvider:
         channels = np.ascontiguousarray(channels, dtype=INT).reshape(-1)
         if len(channels) != len(momenta):
             raise ValueError("one channel per point expected")
-        nfks = 0 if configuration is None else configuration + 1
-        self._request(MC_SCALE, len(momenta), nfks, momenta, channels)
+        # the numbers of the channels and of the configuration in the Fortran
+        channels = np.append(0, self.channel_indices)[channels] + 1
+        nfks = 0
+        if configuration is not None:
+            nfks = self.fortran_configurations[configuration]
+        self._request(MC_SCALE, len(momenta), nfks, momenta, channels.astype(INT))
         return self._read(FLOAT, len(momenta))
 
     def real_channels(self, configuration):
@@ -649,11 +724,12 @@ class FortranProvider:
         channels its real configuration (from 1, real_from_born_conf of
         MadFKS), along which MadFKS clusters the H events of the Born
         channel."""
-        self._request(REAL_CHANNELS, 0, configuration + 1)
+        self._request(REAL_CHANNELS, 0, self.fortran_configurations[configuration])
         count, branches = (int(v) for v in self._read(INT, 2))
         rows = self._read(INT, count * (1 + 4 * branches)).reshape(count, -1)
         born_count = int(self._read(INT, 1)[0])
         real_from_born = [int(v) for v in self._read(INT, born_count)]
+        real_from_born = [real_from_born[k] for k in self.channel_indices]
         props = self._read(FLOAT, 2 * branches * count).reshape(count, branches, 2)
         channels = [
             dict(
@@ -685,7 +761,8 @@ class FortranProvider:
             if self.configurations[c].get("extra_cnt_index", -1) < 0:
                 return np.zeros((len(points), width))
             with self._timed("born", len(points)):
-                self._request(EXTRA, len(points), c + 1, momenta[points])
+                index = self.fortran_configurations[c]
+                self._request(EXTRA, len(points), index, momenta[points])
                 out = self._read(FLOAT, len(points) * width)
             return out.reshape(-1, width)
 
@@ -766,7 +843,7 @@ class FortranProvider:
                 LINKS,
                 count,
                 len(pairs),
-                np.array([configuration + 1], INT),
+                np.array([self.fortran_configurations[configuration]], INT),
                 pairs,
                 momenta,
             )
@@ -893,7 +970,22 @@ class FortranProvider:
         """The Born configurations of MadFKS (born_conf.inc), per
         configuration its Born diagram, its forest (per propagator, from -1,
         the propagator, its two daughters, sprop and tprid) and the masses
-        and widths of the propagators."""
+        and widths of the propagators. With merged flavors those with a diagram
+        of the flavors of the subprocess."""
+        channels = self._fortran_channels()
+        channels = [channels[k] for k in self.channel_indices]
+        # the Fortran has the codes of merged particles
+        propagators = self.fks_configurations.get("born_propagators", {})
+        for channel in channels:
+            pdgs = propagators.get(str(channel["diagram"]), {})
+            for branch in channel["forest"]:
+                pdg = pdgs.get(str(branch[0]))
+                if pdg is not None:
+                    branch[3:] = [pdg if code else 0 for code in branch[3:]]
+        return channels
+
+    def _fortran_channels(self):
+        """channels for all Born configurations of the Fortran."""
         self._request(CHANNELS, 0, 0)
         count, branches = (int(v) for v in self._read(INT, 2))
         rows = self._read(INT, count * (1 + 4 * branches)).reshape(count, -1)
@@ -1224,22 +1316,28 @@ def fks_blocks(
 
 
 def subprocess_directories(output):
-    """The paths of the P* directories of an aMC@NLO output, sorted. An output with
-    C++ matrix elements has the directories PMM_* of their libraries beside them."""
+    """The paths of the P* directories of an aMC@NLO output, sorted, with merged
+    flavors a Subprocess for each of their flavor classes. An output with C++ matrix
+    elements has the directories PMM_* of their libraries beside them."""
     root = os.path.join(output, "SubProcesses")
-    return [
-        os.path.join(root, d)
-        for d in sorted(os.listdir(root))
-        if re.match(r"P\d", d) and os.path.isdir(os.path.join(root, d))
-    ]
+    result = []
+    for d in sorted(os.listdir(root)):
+        path = os.path.join(root, d)
+        if not re.match(r"P\d", d) or not os.path.isdir(path):
+            continue
+        with open(os.path.join(path, "fks_configurations.json")) as f:
+            count = len(json.load(f).get("flavor_classes", []))
+        if count == 0:
+            result.append(path)
+        result += [Subprocess(path, k + 1, count) for k in range(count)]
+    return result
 
 
 def providers(output, rebuild=True):
-    """A FortranProvider per subprocess of an aMC@NLO output, by the name of
-    its P* directory."""
+    """A FortranProvider per subprocess of an aMC@NLO output, by its name."""
     if shutil.which("make") is None:
         raise RuntimeError("make is needed to build fks_provider")
     return {
-        os.path.basename(directory): FortranProvider(directory, rebuild)
+        subprocess_name(directory): FortranProvider(directory, rebuild)
         for directory in subprocess_directories(output)
     }

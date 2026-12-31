@@ -131,7 +131,7 @@ import os
 
 import numpy as np
 
-from madgraph.mg7.nlo.provider import FortranProvider
+from madgraph.mg7.nlo.provider import FortranProvider, subprocess_name
 from madgraph.mg7.nlo.core import (
     LEPTON_POWER,
     NLORun,
@@ -396,7 +396,7 @@ class CSBornIntegrand(CSGeneratorIntegrand):
         ms = madspace()
         from madspace.nlo import nlo_scale
 
-        self.name = os.path.basename(os.path.normpath(directory))
+        self.name = subprocess_name(directory)
         self.directory = directory
         self.context = context
         check_dressed(directory, run_card)
@@ -853,7 +853,14 @@ class CSRealIntegrand(CSGeneratorIntegrand):
         with open(path) as stream:
             structure = json.load(stream)
         real_me = configurations["configurations"][self.configuration]["real_me"]
-        for c, diagram in enumerate(structure["reals"][real_me - 1]["diagrams"]):
+        if "real_matrix_elements" in configurations:
+            # those of the flavors of the subprocess
+            entry = configurations["real_matrix_elements"][real_me - 1]
+            real = structure["reals"][entry["matrix_element"] - 1]
+            diagrams = [real["diagrams"][number - 1] for number in entry["diagrams"]]
+        else:
+            diagrams = structure["reals"][real_me - 1]["diagrams"]
+        for c, diagram in enumerate(diagrams):
             mapping = ms.PhaseSpaceMapping(
                 real_topology(diagram, self.masses, self.incoming),
                 self.energy,
@@ -950,6 +957,7 @@ class CSRealIntegrand(CSGeneratorIntegrand):
             apis["reals"][real_me - 1],
             [element.momenta_in, element.alpha_s_in, element.g_ew_in],
             [element.squared_orders_out],
+            **source._libraries.real_options[real_me - 1],
         )
         reference = None
         if source.user_scale:

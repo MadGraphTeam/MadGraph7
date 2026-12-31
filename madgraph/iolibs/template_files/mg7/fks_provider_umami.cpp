@@ -45,7 +45,8 @@ constexpr double worst_accuracy = 0.05;
 
 using Momentum = std::array<double, 4>;
 
-// the numbers of fks_provider_libraries.dat by name, see ProviderLibraries
+// the numbers of a file fks_provider_libraries*.dat by name, see
+// ProviderLibraries
 class Tables {
 public:
     explicit Tables(const std::string& content) {
@@ -64,7 +65,7 @@ public:
     const std::vector<double>& numbers(const std::string& name) const {
         auto found = _values.find(name);
         if (found == _values.end()) {
-            throw std::runtime_error("fks_provider_libraries.dat has no " + name);
+            throw std::runtime_error("the tables of fks_provider have no " + name);
         }
         return found->second;
     }
@@ -78,7 +79,7 @@ private:
     std::map<std::string, std::vector<double>> _values;
 };
 
-// The calls of the blocks of a directory since the library was loaded, for
+// The calls of the blocks of a subprocess since the library was loaded, for
 // fks_provider_statistics
 struct Statistics {
     enum Name { real, born, links, loop, ew_sudakov, name_count };
@@ -88,11 +89,11 @@ struct Statistics {
     double loop_status[4] = {};
 };
 
-Statistics& statistics(const std::string& directory) {
+Statistics& statistics(const std::string& tables) {
     static std::mutex mutex;
     static std::map<std::string, std::unique_ptr<Statistics>> all;
     std::lock_guard<std::mutex> lock(mutex);
-    auto& entry = all[directory];
+    auto& entry = all[tables];
     if (!entry) {
         entry = std::make_unique<Statistics>();
     }
@@ -198,18 +199,26 @@ struct Request {
     std::vector<int> pairs = {};
 };
 
-// What the workers of a directory at one param_card have in common
+// What the workers of a subprocess at one param_card have in common: of a
+// directory, or with merged flavors of one of its flavor classes
 struct Process {
-    std::string directory, card;
+    std::string directory, tables_path, card;
     Tables tables;
+    // an FKS configuration of the subprocess, for the blocks that depend on none
+    int first_configuration;
     int real_legs, incoming, positions, split_orders, channels, flows;
 
     Process(
-        const std::string& directory, const std::string& tables, const std::string& card
+        const std::string& directory,
+        const std::string& tables_path,
+        const std::string& tables,
+        const std::string& card
     ) :
         directory(directory),
+        tables_path(tables_path),
         card(card),
         tables(tables),
+        first_configuration(this->tables.integer("first_configuration")),
         real_legs(this->tables.integer("particles")),
         incoming(this->tables.integer("incoming")),
         positions(this->tables.integer("positions")),
@@ -286,6 +295,7 @@ public:
         ),
         _process(process),
         _header(reinterpret_cast<FksWorkerHeader*>(control())) {
+        _header->first_configuration = process.first_configuration;
         std::lock_guard<std::mutex> lock(process.mutex);
         if (process.points.empty()) {
             process.points = fixed_points();
@@ -380,7 +390,8 @@ private:
             if (!_process.virtual_ready) {
                 lock.lock();
             }
-            const bool done = warm_up_block(FKS_BORN, 1) && warm_up_block(block, 0);
+            const bool done = warm_up_block(FKS_BORN, _process.first_configuration) &&
+                warm_up_block(block, 0);
             if (done) {
                 _process.virtual_ready = true;
             }
@@ -450,9 +461,12 @@ void collect_exited_workers();
 class Pool {
 public:
     explicit Pool(
-        const std::string& directory, const std::string& tables, const std::string& card
+        const std::string& directory,
+        const std::string& tables_path,
+        const std::string& tables,
+        const std::string& card
     ) :
-        process(directory, tables, card) {}
+        process(directory, tables_path, tables, card) {}
 
     // function(worker) with a worker that nobody else uses meanwhile
     template <typename Function>
@@ -547,21 +561,24 @@ void collect_exited_workers() {
     }
 }
 
-// The pool of a directory for a param_card, with the instances that use it
-std::shared_ptr<Pool>
-find_pool(const std::string& directory, const std::string& card_path) {
-    const std::string tables = read_file(directory + "/fks_provider_libraries.dat");
+// The pool of a subprocess for a param_card, with the instances that use it
+std::shared_ptr<Pool> find_pool(
+    const std::string& directory,
+    const std::string& tables_path,
+    const std::string& card_path
+) {
+    const std::string tables = read_file(tables_path);
     const std::string card = read_file(card_path);
     // another run can have compiled the Fortran again
     struct stat info = {};
     stat((directory + "/fks_provider").c_str(), &info);
-    const std::string key = directory + '\n' + std::to_string(info.st_ino) + '\n' +
+    const std::string key = tables_path + '\n' + std::to_string(info.st_ino) + '\n' +
         std::to_string(info.st_mtime) + '\n' + tables + '\n' + card;
     Pools& all = all_pools();
     std::lock_guard<std::mutex> lock(all.mutex);
     std::shared_ptr<Pool> pool = all.pools[key].lock();
     if (!pool) {
-        pool = std::make_shared<Pool>(directory, tables, card);
+        pool = std::make_shared<Pool>(directory, tables_path, tables, card);
         all.pools[key] = pool;
     }
     return pool;
@@ -584,7 +601,7 @@ using OutputKeys = std::array<bool, UMAMI_OUTPUT_KEY_COUNT>;
 
 // The matrix element of a library
 struct Element {
-    std::string directory, name;
+    std::string directory, name, tables_path;
     Kind kind = Kind::born;
     // the real matrix element or the extra counterterm
     int index = 0;
@@ -601,12 +618,22 @@ struct Instance {
     std::shared_ptr<Pool> pool;
 };
 
+// The matrix element of a library, whose name begins with class<k>_ for a
+// flavor class of a directory with merged flavors (ProviderLibraries)
 std::unique_ptr<Element>
-make_element(const std::string& directory, const std::string& name) {
-    const Tables tables(read_file(directory + "/fks_provider_libraries.dat"));
+make_element(const std::string& directory, const std::string& library_name) {
     auto element = std::make_unique<Element>();
     element->directory = directory;
+    std::string name = library_name, flavor_class;
+    if (name.rfind("class", 0) == 0) {
+        const std::size_t end = name.find('_');
+        flavor_class = "_" + name.substr(0, end);
+        name = name.substr(end + 1);
+    }
     element->name = name;
+    element->tables_path =
+        directory + "/fks_provider_libraries" + flavor_class + ".dat";
+    const Tables tables(read_file(element->tables_path));
     const std::size_t underscore = name.rfind('_');
     const std::string base = name.substr(0, underscore);
     const bool numbered = base == "real" || base == "extra";
@@ -631,7 +658,7 @@ make_element(const std::string& directory, const std::string& name) {
     }
     if (name == "born" || name == "born_plain" || name == "born_mcatnlo") {
         element->color_representations = tables.integers("color_representations");
-        counts[UMAMI_META_DIAGRAM_COUNT] = tables.integer("channels");
+        counts[UMAMI_META_DIAGRAM_COUNT] = tables.numbers("channel_indices").size();
         counts[UMAMI_META_SQUARED_ORDER_COUNT] =
             tables.numbers("born_positions").size();
         outputs = {UMAMI_OUT_SQUARED_ORDERS, UMAMI_OUT_DIAGRAM_AMP2};
@@ -750,9 +777,11 @@ public:
             born();
             break;
         case Kind::color_flows:
-            evaluate({FKS_BORN, 1}, all(), [&](std::size_t point, const double* row) {
-                color_flows(point, row);
-            });
+            evaluate(
+                {FKS_BORN, _process.first_configuration},
+                all(),
+                [&](std::size_t point, const double* row) { color_flows(point, row); }
+            );
             break;
         case Kind::real:
             real();
@@ -875,7 +904,7 @@ private:
         });
         const std::chrono::duration<double> seconds =
             std::chrono::steady_clock::now() - start;
-        Statistics& all = statistics(_element.directory);
+        Statistics& all = statistics(_element.tables_path);
         std::lock_guard<std::mutex> lock(all.mutex);
         auto add = [&](Statistics::Name name, double evaluations, double time) {
             double* entry = all.calls[name];
@@ -963,6 +992,7 @@ private:
 
     void born() {
         const std::vector<int> positions = _tables.integers("born_positions");
+        const std::vector<int> channel_indices = _tables.integers("channel_indices");
         const std::vector<int> powers = e_powers("born");
         const std::size_t orders = positions.size();
         const std::vector<int> spin_leg = spin_legs();
@@ -1061,9 +1091,9 @@ private:
                         }
                     }
                     if (_call.wants(UMAMI_OUT_DIAGRAM_AMP2)) {
-                        for (int i = 0; i < _process.channels; ++i) {
+                        for (std::size_t i = 0; i < channel_indices.size(); ++i) {
                             _call.output(UMAMI_OUT_DIAGRAM_AMP2, i, point) =
-                                row[_process.amp2_offset() + i];
+                                row[_process.amp2_offset() + channel_indices[i]];
                         }
                     }
                     if (_call.wants(UMAMI_OUT_COLOR_FLOW_WEIGHTS)) {
@@ -1157,7 +1187,7 @@ private:
             }
             ++counts[status];
         });
-        Statistics& all_calls = statistics(_element.directory);
+        Statistics& all_calls = statistics(_element.tables_path);
         std::lock_guard<std::mutex> lock(all_calls.mutex);
         for (int i = 0; i < 4; ++i) {
             all_calls.loop_status[i] += counts[i];
@@ -1214,7 +1244,8 @@ private:
         const std::size_t t_out = std::max<std::size_t>(t, 1);
         // the blocks of the Born, whose identical-particle factor is that of their base
         // amplitude, at the first configuration
-        evaluate({FKS_EW_SUDAKOV, 1}, all(), [&](std::size_t point, const double* row) {
+        const Request request{FKS_EW_SUDAKOV, _process.first_configuration};
+        evaluate(request, all(), [&](std::size_t point, const double* row) {
             for (std::size_t i = 0; i < h; ++i) {
                 const double* values = row + 8 * i;
                 if (_call.wants(UMAMI_OUT_EW_SUDAKOV_DIAGONAL)) {
@@ -1315,7 +1346,9 @@ UmamiStatus
 initialize(void* element, UmamiHandle* handle, char const* param_card_path) {
     return guarded(title, [&] {
         const Element& self = *static_cast<Element*>(element);
-        *handle = new Instance{self, find_pool(self.directory, param_card_path)};
+        *handle = new Instance{
+            self, find_pool(self.directory, self.tables_path, param_card_path)
+        };
         return UMAMI_SUCCESS;
     });
 }
@@ -1393,13 +1426,15 @@ const FksProviderApi* fks_provider_api() {
     return &api;
 }
 
-// The requests, points, evaluations (points times pairs for the links) and seconds,
-// summed over the threads, of the blocks of a P* directory since the library was
-// loaded: of the reals, the Borns, their links, the virtual and the Sudakov
-// approximation, then the points of the virtual that were stable, stable at higher
-// precision only, of an accuracy not established or not reached, and failed
-void fks_provider_statistics(const char* directory, double* values) {
-    Statistics& all = statistics(directory);
+// The requests, points, evaluations (points times pairs for the links) and
+// seconds, summed over the threads, of the blocks of a subprocess, named by the
+// path of its tables (fks_provider_libraries.dat of a P* directory), since the
+// library was loaded: of the reals, the Borns, their links, the virtual and the
+// Sudakov approximation, then the points of the virtual that were stable,
+// stable at higher precision only, of an accuracy not established or not
+// reached, and failed
+void fks_provider_statistics(const char* tables, double* values) {
+    Statistics& all = statistics(tables);
     std::lock_guard<std::mutex> lock(all.mutex);
     for (const auto& calls : all.calls) {
         values = std::copy(std::begin(calls), std::end(calls), values);
@@ -1407,11 +1442,11 @@ void fks_provider_statistics(const char* directory, double* values) {
     std::copy(std::begin(all.loop_status), std::end(all.loop_status), values);
 }
 
-// End the worker processes of a P* directory that are not in use. A later call starts
-// others, which give the same values.
-void fks_provider_end_workers(const char* directory) {
+// End the worker processes of a subprocess that are not in use. A later call
+// starts others, which give the same values.
+void fks_provider_end_workers(const char* tables) {
     for (const auto& pool : open_pools()) {
-        if (pool->process.directory == directory) {
+        if (pool->process.tables_path == tables) {
             pool->end_idle();
         }
     }

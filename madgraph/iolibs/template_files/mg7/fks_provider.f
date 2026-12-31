@@ -18,7 +18,7 @@ c   counterterm parts amp_split_cnt(:,1:2,:) and amp2 of the Born
 c   diagrams of the channels (mapconfig(:,0)).
 c - LINKS: sborn_sf_frame for the given pairs of legs of the real
 c   process of one configuration, amp_split_soft per position.
-c - VIRTUAL: sloopmatrix_thres of MadLoop at the Born with mu_R given,
+c - VIRTUAL: sloopmatrixhel_thres of MadLoop at the Born with mu_R given,
 c   the finite part, the poles and the accuracy per position, for the
 c   orders of the NLO, with the return code of MadLoop, and with tagged
 c   photons and QED corrections the change between alpha(0) and G_mu of
@@ -63,6 +63,10 @@ c   configuration (iforest, sprop, tprid, pmass and pwidth of
 c   c_configurations, as fill_configurations_common sets them), in the
 c   layout of CHANNELS, then real_from_born_conf of the configuration,
 c   the real configuration of each Born configuration.
+c - CLASS (17): the FKS configuration of the blocks that depend on none
+c   (1 without it). With merged flavors (nlo_flavor_grouping) the
+c   configurations are those of several Borns, the flavor classes of
+c   fks_configurations.json, and a server serves one of them.
 c A request is three integers (command, number of points, argument)
 c then its data, an answer is a status (0 for success) then its data,
 c all in the native byte order. Command 0 stops the server, 1 gives
@@ -71,6 +75,7 @@ c the sizes and the orders of the split-order positions.
       use iso_c_binding
       implicit none
       integer(c_int) fd_in,fd_out
+      integer :: first_configuration=1
       interface
          function c_read(fd,buf,n) bind(C,name='read')
          import c_int,c_ptr,c_size_t,c_long
@@ -190,6 +195,9 @@ c does not return
             call provider_mc_scale(header(2),header(3))
          case (15)
             call provider_real_channels(header(3))
+         case (17)
+            call provider_first_configuration(header(3))
+            call write_status(0)
          case default
             call write_status(1)
          end select
@@ -239,11 +247,26 @@ c order, with g = 1.
 
 c The configuration of the FKS integrand, as sigint sets it for the
 c n+1-body contributions.
+c The FKS configuration nfks, or for nfks=0 that of the blocks that
+c depend on none, which provider_first_configuration sets.
       subroutine provider_configuration(nfks)
+      use fks_provider_io, only: first_configuration
       implicit none
       integer nfks,dum
-      call update_fks_dir(nfks)
+      if (nfks.gt.0) then
+         call update_fks_dir(nfks)
+      else
+         call update_fks_dir(first_configuration)
+      endif
       call init_process_module_n1body_wrapper(dum)
+      end
+
+
+      subroutine provider_first_configuration(nfks)
+      use fks_provider_io, only: first_configuration
+      implicit none
+      integer nfks
+      first_configuration=nfks
       end
 
 
@@ -444,7 +467,7 @@ c for the n+1-body kinematics of its H events.
       allocate(p(0:3,next,count),configs(count),out(count))
       call read_reals(4*next*count,p)
       call read_ints(count,configs)
-      call provider_configuration(max(nfks,1))
+      call provider_configuration(nfks)
       do k=1,count
          this_config=configs(k)
          if (nfks.gt.0) then
@@ -503,7 +526,7 @@ c contributions with tagged photons for count powers of e.
       parameter (pi=3.1415926535897932385d0)
       allocate(powers(count),out(count+1))
       call read_ints(count,powers)
-      call provider_configuration(1)
+      call provider_configuration(0)
       ntag(1)=get_n_tagged_photons()
       out(1)=abs(gal(1))**2/(4d0*pi)
       do k=1,count
@@ -714,10 +737,8 @@ c provider_worker_record).
       call read_reals(count,scales)
       call read_reals(4*(nexternal-1)*count,p)
       random=-1d0
-      if (sampled.eq.1) then
-         call read_reals(count,random)
-         call provider_configuration(1)
-      endif
+      if (sampled.eq.1) call read_reals(count,random)
+      call provider_configuration(0)
       call provider_virtual_recording(.true.,recording)
       if (recording) then
          do k=1,count
@@ -828,9 +849,9 @@ c probability, good=0 and probability=1 where there is none.
 c The independent helicities hel(1:hel(0)) of the virtual and how many
 c each stands for, from the filter that MadLoop writes at its first
 c points, as BinothLHA reads it (integers, or T and F of the loop output
-c that is not optimized). None if there is no such file. Its name has a
-c number where MadLoop has one filter per flavor, which is found from the
-c files, as fks_info.inc of older outputs does not tell it.
+c that is not optimized). None if there is no such file. Its name has the
+c number of the flavor where MadLoop has one filter per flavor, which is
+c found from the files, as fks_info.inc of older outputs does not tell it.
       subroutine provider_helicity_filter(hel,multiplicity)
       implicit none
       include 'nexternal.inc'
@@ -838,11 +859,15 @@ c files, as fks_info.inc of older outputs does not tell it.
       integer hel(0:max_bhel),multiplicity(max_bhel),i,ios
       integer value(max_bhel)
       character*1 flags(max_bhel)
+      character*50 path
+      integer provider_loop_flavor
+      external provider_loop_flavor
       hel(0)=0
+      write (path,'(a,i0,a)') './MadLoop5_resources/HelFilter_'
+     $     ,provider_loop_flavor(),'.dat'
       open (unit=67,file='./MadLoop5_resources/HelFilter.dat',
      $     status='old',action='read',iostat=ios)
-      if (ios.ne.0) open (unit=67,
-     $     file='./MadLoop5_resources/HelFilter_1.dat',
+      if (ios.ne.0) open (unit=67,file=trim(path),
      $     status='old',action='read',iostat=ios)
       if (ios.ne.0) return
       read (67,*,iostat=ios) value
@@ -897,7 +922,6 @@ c split orders of MadLoop.
       if (firsttime) then
          firsttime=.false.
 c the tagged photons of the Born, those of every configuration
-         call provider_configuration(1)
          ntagph=get_n_tagged_photons()
          call set_forbid_hel_doublecheck(.true.)
          call get_nsqso_loop(nsqso)
@@ -925,7 +949,7 @@ c the couplings of the loops as well, as BinothLHA updates them
       updateloop=.false.
       call boost_to_me_frame(p,nexternal-1,ids,pf)
       call provider_pick_helicity(pf,random,ihel,weight)
-      call sloopmatrixhel_thres(pf,ihel,virt_wgts
+      call provider_loop(pf,ihel,virt_wgts
      $     ,PrecisionVirtualAtRunTime,accuracies,ret_code)
       accuracy=accuracies(0)
       do i=1,nsqso
@@ -977,7 +1001,7 @@ c   the configuration, or for nfks = 0 of the Born.
       subroutine provider_worker_prepare(nfks)
       implicit none
       integer nfks
-      call provider_configuration(max(nfks,1))
+      call provider_configuration(nfks)
       end
 
 

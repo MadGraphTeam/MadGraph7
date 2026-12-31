@@ -3781,7 +3781,8 @@ PYBIND11_MODULE(_madspace_py, m) {
                 bool,
                 const std::vector<me_int_t>&,
                 const std::vector<me_int_t>&,
-                const std::vector<me_int_t>&>(),
+                const std::vector<me_int_t>&,
+                me_int_t>(),
             py::arg("matrix_element_index"),
             py::arg("particle_count"),
             // C++ defaults are {momenta_in} / {matrix_element_out}; required in Python
@@ -3802,6 +3803,7 @@ PYBIND11_MODULE(_madspace_py, m) {
             py::arg("flip_legs") = std::vector<me_int_t>{},
             py::arg("flip_references") = std::vector<me_int_t>{},
             py::arg("diagrams") = std::vector<me_int_t>{},
+            py::arg("flavor") = -1,
             pydoc::doc("MatrixElement::MatrixElement")
         )
         .def(
@@ -3813,7 +3815,8 @@ PYBIND11_MODULE(_madspace_py, m) {
                 const std::vector<me_int_t>&,
                 std::size_t,
                 me_int_t,
-                const std::vector<me_int_t>&>(),
+                const std::vector<me_int_t>&,
+                me_int_t>(),
             py::arg("matrix_element_api"),
             py::arg("inputs"),
             py::arg("outputs"),
@@ -3822,6 +3825,7 @@ PYBIND11_MODULE(_madspace_py, m) {
             py::arg("incoming_count") = 2,
             py::arg("channel") = -1,
             py::arg("diagrams") = std::vector<me_int_t>{},
+            py::arg("flavor") = -1,
             pydoc::doc("MatrixElement::MatrixElement#2")
         )
         .def(

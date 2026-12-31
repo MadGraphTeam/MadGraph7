@@ -81,7 +81,7 @@ import time
 import numpy as np
 
 from madgraph.mg7.nlo import grids
-from madgraph.mg7.nlo.provider import subprocess_directories
+from madgraph.mg7.nlo.provider import read_configurations, subprocess_directories
 
 logger = logging.getLogger("madgraph.mg7.nlo.core")
 
@@ -739,8 +739,7 @@ def check_dressed(directory, run_card):
     incoming particles (the QED corrections of their initial state)."""
     if beam_kind(run_card) != "dressed":
         return
-    with open(os.path.join(directory, "fks_configurations.json")) as stream:
-        configurations = json.load(stream)
+    configurations = read_configurations(directory)
     if configurations["nincoming"] != 2:
         return
     leptons = [DRESSED_LEPTONS[integer(run_card[f"lpp{k}"])] for k in (1, 2)]
