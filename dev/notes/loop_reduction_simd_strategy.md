@@ -192,8 +192,8 @@ If the GPU is a goal, the C++ side is the better investment, and the Rust lanes 
 
 ## 8. Times of the standalone C++ virtual (stage 1)
 
-`output standalone` of three processes, measured by its own check program (`./check_sa.exe perf --energy-max 2000 --repeat 5`): one thread on a Xeon Silver 4214 of manneback (job 12561722, a shared node), gcc 13.3, backend `simd_512`
-(8 events in a vector), points between 1 and 2 TeV, no unstable point. **Library 6 is Ninja 1.2.1, library 8 is NinjaRS (`vendor/ninjars` of this branch)**; one binary, the library chosen in `MadLoopParams.dat`. CutTools and COLLIER were never needed.
+`output standalone` of three processes, measured by its own check program (`./check_sa.exe perf --energy-max 2000 --repeat 5`): one thread on a Xeon Silver 4214 of manneback (job 12561722; pinned to a core, other jobs on the node), gcc 13.3, backend `simd_512`
+(8 events in a vector), points between 1 and 2 TeV, no unstable point. **The library is Ninja 1.2.1 (6 in `MLReductionLib`) or NinjaRS (8, `vendor/ninjars` of this branch), named on each line**; the binary is the same. An output uses NinjaRS only if it is installed. CutTools and COLLIER were never needed.
 
 Microseconds per event, median of 5 (spread below 2 %). **One helicity per event**, as in MC@NLO:
 
@@ -222,9 +222,9 @@ Microseconds per event, median of 5 (spread below 2 %). **One helicity per event
 What it says:
 
 - **The numerator always costs a whole vector.** One event per call takes the time of eight, so its cost per event falls as 1/n up to 8. There is nothing to gain beyond 8.
-- **One helicity, `g g > t t~ g`, NinjaRS: 11.5 to 6.9 ms from 1 to 8 events, x1.65** (Ninja x1.24). Nearly all of it is the numerator; the reduction gains 6 %. This is what stage 2 can win at most for this process on this CPU.
-- **NinjaRS instead of Ninja, 8 events: x1.33, x2.0 and x2.5** on the whole virtual of the three processes, for one helicity. In `d d~ > e+ e- g` and `u u~ > t t~` its reduction needs full calls (x1.5 and x1.4 from 1 to 8 events); in `g g > t t~ g` one event already fills its batches.
-- **With the reduction by NinjaRS and full vectors**, one helicity of `g g > t t~ g` is 8 % numerator, 79 % reduction, 13 % glue. The sum over the helicities is 71 % numerator: its 32 helicities are 32 numerators for one reduction.
+- **One helicity, `g g > t t~ g`, NinjaRS: 11.5 to 6.9 ms from 1 to 8 events, x1.65** (Ninja x1.24). The numerator is 84 % of that gain; the reduction itself is 6 % faster. This is what stage 2 can win at most for this process on this CPU.
+- **NinjaRS instead of Ninja, 8 events: x1.33, x2.0 and x2.5** on the whole virtual of the three processes, for one helicity. In `d d~ > e+ e- g` and `u u~ > t t~` its reduction needs full calls (x1.5 and x1.4 from 1 to 8 events); in `g g > t t~ g` one event is already nearly enough (x1.06).
+- **With the reduction by NinjaRS and full vectors**, one helicity of `g g > t t~ g` is 8 % numerator, 79 % reduction, 13 % glue. The sum over the helicities is 71 % numerator: one numerator per helicity, but one reduction for all.
 - Points at one energy share scalar integrals: at 1 TeV only (job 12561576) NinjaRS is 6 to 9 % faster in `u u~ > t t~`, and nothing else moves by more than 1.5 %. So measure with `--energy-max`.
 
 Ninja and NinjaRS agree on 200 points of each process within their accuracy (largest difference 1.6e-7, at a point of accuracy 6e-5).

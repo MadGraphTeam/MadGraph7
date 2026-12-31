@@ -20,7 +20,12 @@ Results against MadLoop (Mac, Ninja, COLLIER, CutTools; 200 RAMBO points at 1 Te
 - The double pole of `g g > t t~ g` is off from -9 by 6e-8 in both codes: the top width of the card. With width 0 it is -9.00000000000002.
 - An NLO output (`p p > e+ e- j [QCD]`) is the same file by file before and after the split, except the templates changed on purpose (with a fixed `PYTHONHASHSEED`: `HelAmps` orders its lines by hash).
 
-The timing is in `dev/notes/loop_reduction_simd_strategy.md`.
+- On Linux (gcc 13.3, `simd_512`) with NinjaRS installed, the unit tests and `test_standalone_cpp_virtual` pass; Ninja and NinjaRS agree within their accuracy on 200 points of each process.
+
+`CTModeRun` 0 and 4 to 6 (quadruple precision only) are refused by the C++ virtual, as before. `MLStabThres` 0 sends every point to quadruple precision (and declares it unstable). `--threshold` does so only for points with an accuracy above 0:
+NinjaRS finds exactly 0 for `d d~ > e+ e-`.
+
+The timing is in section 8 of `dev/notes/loop_reduction_simd_strategy.md`.
 
 ## 1. What `output standalone` does for existing scripts
 
