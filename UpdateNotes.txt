@@ -4,6 +4,8 @@
    OM: include the fixes of MG5aMC 3.8.2. New: NLO+PS events for decays of a colour-neutral
        particle (z > j j [QCD]), without MC@NLO-Delta or FxFx, and the MadSpin option
        pure_interference_full (all the interference between polarisations).
+   OM: NLO: 'launch -n NAME' with the name of an existing run deleted that run and stopped. A run
+       with a name is now also in the results table (crossx.html) under that name.
    OM: crossx.html: the results table was shifted after each run that stopped before producing
        events. Such a run now has its own line with its banner.
    OM: MadMatrix: the constant parameters that a process does not use are no longer written in
