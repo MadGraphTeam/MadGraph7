@@ -13288,6 +13288,9 @@ class TestMatrixElementParamCard(unittest.TestCase):
         class Gen(object):
             refresh_me_param_cards = \
                 madspin.decay_all_events_onshell.refresh_me_param_cards
+            _decaying_pdgs = madspin.decay_all_events_onshell._decaying_pdgs
+            widen_narrow_resonances = \
+                madspin.decay_all_events_onshell.widen_narrow_resonances
         gen = Gen()
         gen.path_me = self.tmpdir
 
@@ -13314,6 +13317,38 @@ class TestMatrixElementParamCard(unittest.TestCase):
         kinematics MadSpin itself produced."""
         self._refresh()
         self.assertEqual(self._initialised_with('decay'), self.RUN_CARD)
+
+    def test_very_narrow_resonances_are_widened(self):
+        """z > ta+ ta-, ta- > vt e- ve~: with M Gamma = 4e-12 GeV^2 the tau
+        propagator, hence the weight, was the rounding of the momenta (with the
+        events of mg7: 1700 trials per event, 4% of overweight events)."""
+        card = ('Block mass\n'
+                '   15 1.777000e+00 # MTA\n'
+                '   23 9.118760e+01 # MZ\n'
+                '   25 1.250000e+02 # MH\n'
+                'DECAY  15 2.267000e-12 # WTau\n'
+                '#  BR  NDA ID1 ID2\n'
+                '   1.000000e+00 2 16 -211\n'
+                'DECAY  23 2.495200e+00 # WZ\n'
+                'DECAY  25 0.000000e+00 # WH\n')
+        source = pjoin(self.tmpdir, 'param_card.dat')
+        with open(source, 'w') as fsock:
+            fsock.write(card)
+        widened = card.replace('2.267000e-12', '1.777000e-06')
+        self._refresh()
+        for side in ('prod', 'decay'):
+            self.assertEqual(self._initialised_with(side), widened)
+        # the card of the run keeps the physical width
+        self.assertEqual(open(source).read(), card)
+
+        # a tau decayed by MadSpin itself: the propagator of the production
+        # with its decays is divided out with the physical width
+        gen = self._generator()
+        gen.mscmd.list_branches = {'ta-': []}
+        gen.mscmd._label_to_abs_pdgs = lambda label: {'ta-': set([15])}[label]
+        gen.refresh_me_param_cards()
+        self.assertEqual(self._initialised_with('prod'), card)
+        self.assertEqual(self._initialised_with('decay'), widened)
 
     def test_the_process_directory_card_is_never_read(self):
         """``path_me`` is the process directory when MadSpin runs under

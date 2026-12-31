@@ -12829,7 +12829,8 @@ class MadSpinInterface(extended_cmd.Cmd):
         banner of the input event file (as overridden by ``import model <MODEL>
         <CARD>``), written out on every run. ``decay_all_events_onshell
         .refresh_me_param_cards`` copies it into each ME directory's ``Cards/``
-        at compile time, so ``<folder>/Cards/param_card.dat`` is that same card;
+        at compile time (with a minimal width, see ``widen_narrow_resonances``),
+        so ``<folder>/Cards/param_card.dat`` is that same card;
         it is preferred only because it is the file sitting next to the code
         that reads it, and it is what an archived run keeps.
 
