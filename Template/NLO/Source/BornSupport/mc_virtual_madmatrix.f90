@@ -107,7 +107,7 @@ module mc_virtual_madmatrix
   real(8), save :: t_library = 0d0
 
   public :: mmv_load, mmv_evaluate, mmv_option, mmv_nsqso, mmv_answer_dimension, &
-       mmv_power, mmv_code_library, mmv_record, mmv_begin, mmv_report, mmv_set_running
+       mmv_lanes, mmv_power, mmv_code_library, mmv_record, mmv_begin, mmv_report, mmv_set_running
 
 contains
 
@@ -501,6 +501,23 @@ contains
        call fail('unknown option '//name)
     end select
   end subroutine mmv_option
+
+  ! The events of a page of the library (LoopKernelPage.h, pageLanes): the
+  ! doubles of a vector of its backend. Any events can share a page, each
+  ! lane has its own flavour, helicity and couplings.
+  integer function mmv_lanes()
+    character(len=:), allocatable :: reason
+    select case (mmb_backend(reason))
+    case ('simd_128')
+       mmv_lanes = 2
+    case ('simd_256', 'avx512y')
+       mmv_lanes = 4
+    case ('simd_512')
+       mmv_lanes = 8
+    case default
+       mmv_lanes = 1
+    end select
+  end function mmv_lanes
 
   integer function mmv_nsqso()
     mmv_nsqso = nsqso

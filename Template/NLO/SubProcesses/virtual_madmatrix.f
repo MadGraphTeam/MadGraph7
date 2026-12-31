@@ -6,12 +6,13 @@ c written with the output, names the library. nlo_virtual.mk links this
 c file instead of libMadLoop.a.
 
       subroutine virtual_madmatrix_load()
-      use mc_virtual_madmatrix, only: mmv_load
+      use mc_virtual_madmatrix, only: mmv_load, mmv_lanes
       implicit none
       include 'nlo_virtual.inc'
       call mmv_load(NLO_VIRTUAL_LIBRARY, NLO_VIRTUAL_MODEL,
      $     NLO_VIRTUAL_FINGERPRINT, NLO_VIRTUAL_SPLIT_ORDERS,
      $     NLO_VIRTUAL_NSQSO_BORN, NLO_VIRTUAL_FILTER_PREFIX)
+      call virtual_note_lanes(mmv_lanes())
       end
 
 c MadLoop's helicity of the following calls, USERHEL: -1 sums them. A

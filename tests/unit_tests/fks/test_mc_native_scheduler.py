@@ -34,6 +34,14 @@ class TestNativeScheduler(unittest.TestCase):
         Borns recorded, no virtual."""
         self.check('stage-novirtual', MG7_MC_VIRTUAL_PREFETCH='0')
 
+    def test_virtuals_are_chosen_together_in_each_channel(self):
+        """The draws that get a virtual are chosen once all the uniforms are
+        drawn, together in each integration channel, whatever is prefetched
+        afterwards."""
+        self.check('pages')
+        self.check('pages-novirtual', MG7_MC_VIRTUAL_PREFETCH='0')
+        self.check('pages-off', MG7_MC_BORN_PREFETCH='0')
+
     def test_borns_can_be_left_out_of_the_prepare_stage(self):
         """MG7_MC_BORN_PREFETCH=0, and an output whose Borns have no library:
         the groups are chosen as before, nothing is recorded. The uniforms of
@@ -158,19 +166,53 @@ contains
   end subroutine
 end module
 
+! The Born library and the stage routines of driver_mintMC.f write a trace
+module mc_born_support
+  implicit none
+  character(400) :: trace=''
+  logical :: available=.true.,recording=.false.,pages=.false.
+contains
+  subroutine note(text)
+    character(*),intent(in) :: text
+    trace=trim(trace)//' '//text
+  end subroutine
+  logical function born_prefetch_available()
+    born_prefetch_available=available
+  end function
+  subroutine born_prefetch_begin()
+    call note('begin')
+  end subroutine
+  subroutine born_prefetch_recording(on)
+    logical,intent(in) :: on
+    recording=on
+  end subroutine
+  subroutine born_prefetch_dispatch()
+    if (.not.recording) error stop 'Nothing was recorded'
+    recording=.false.
+    call note('dispatch')
+  end subroutine
+end module
+
 module mint_module
   use iso_fortran_env, only: int64
   implicit none
   integer :: imode=2,surplus=0,virtual_lane=0
   type mint_draw
      integer(int64) :: id
-     integer :: ifl=0,config=1
+     integer :: ifl=0,config=1,channel=1
      logical :: complete=.false.
      integer :: order=0
      real(8) :: coordinates(3)=0d0,volume=1d0,integrals(2)=0d0
   end type
   integer :: drawn=0,channel=0,order=0
 contains
+  subroutine choose_virtual_lanes(lanes,kchan)
+    use mc_born_support, only: note
+    integer,intent(in) :: lanes(:),kchan
+    character(20) :: text
+    write(text,'(a,i0,a,*(i0))') 'c',kchan,':',lanes
+    call note(trim(text))
+  end subroutine
   subroutine activate_mint_draw(draw)
     type(mint_draw) :: draw
     drawn=int(draw%id)
@@ -200,33 +242,6 @@ module mc_event_records
      integer(int64) :: draw_id
      integer,allocatable :: colours(:)
   end type
-end module
-
-! The Born library and the stage routines of driver_mintMC.f write a trace
-module mc_born_support
-  implicit none
-  character(400) :: trace=''
-  logical :: available=.true.,recording=.false.
-contains
-  subroutine note(text)
-    character(*),intent(in) :: text
-    trace=trim(trace)//' '//text
-  end subroutine
-  logical function born_prefetch_available()
-    born_prefetch_available=available
-  end function
-  subroutine born_prefetch_begin()
-    call note('begin')
-  end subroutine
-  subroutine born_prefetch_recording(on)
-    logical,intent(in) :: on
-    recording=on
-  end subroutine
-  subroutine born_prefetch_dispatch()
-    if (.not.recording) error stop 'Nothing was recorded'
-    recording=.false.
-    call note('dispatch')
-  end subroutine
 end module
 
 subroutine choose_native_group(sample,sector)
@@ -305,6 +320,11 @@ logical function native_virtual_prefetch_on()
   native_virtual_prefetch_on=value/='0'.and.value/='off'
 end function
 
+logical function native_virtual_by_pages()
+  use mc_born_support, only: pages
+  native_virtual_by_pages=pages
+end function
+
 subroutine record_native_virtual(x,outer)
   use mc_native_points, only: outer_fixture
   use mc_born_support, only: note,recording
@@ -377,11 +397,15 @@ program check
   use mc_event_records
   use mint_module
   use mc_decision_ledger, only: current_draw
-  use mc_born_support, only: trace,available
+  use mc_born_support, only: trace,available,pages
   use mc_gathered_reals, only: gathering,dispatches,evaluated
   implicit none
   type(mint_draw) :: draws(3)
   type(mint_draw) :: many(5)
+  character(*),parameter :: drawn_all=' g1 o1 v1 g2 o2 v2 g3 o3 v3 g4 o4 v4 g5 o5 v5'
+  character(*),parameter :: borns=' begin s10/1 b1 b5 u17 m1 m5 s20/1 b2 b4 s10/2 b3 u17 m3 dispatch'
+  character(*),parameter :: choice=' c1:1245 c2:3'
+  character(*),parameter :: virtuals=' u10 r1 r3 r5 u20 r2 r4'
   character(20) :: mode
   type(event_queue) :: queues(4)
   type(native_event_record),allocatable :: event
@@ -409,7 +433,9 @@ program check
         many(i)%id=i
         many(i)%coordinates=i
         many(i)%config=merge(2,1,i==3)
+        many(i)%channel=many(i)%config
      enddo
+     pages=mode(:5)=='pages'
      call prepare(many)
      if (mode=='stage') then
         if (trim(trace)/=' g1 o1 v1 g2 o2 v2 g3 o3 v3 g4 o4 v4 g5 o5 v5 begin s10/1 b1 b5 u17 m1 m5 s20/1 b2 b4 s10/2 b3 '// &
@@ -417,6 +443,12 @@ program check
            print *,trim(trace)
            error stop 'Wrong prepare stage'
         endif
+     else if (mode=='pages') then
+        call expect(drawn_all//choice//borns//virtuals)
+     else if (mode=='pages-novirtual') then
+        call expect(drawn_all//choice//borns)
+     else if (mode=='pages-off') then
+        call expect(drawn_all//choice)
      else if (mode=='stage-novirtual') then
         if (trim(trace)/=' g1 o1 v1 g2 o2 v2 g3 o3 v3 g4 o4 v4 g5 o5 v5 begin s10/1 b1 b5 u17 m1 m5 s20/1 b2 b4 s10/2 b3 '// &
              'u17 m3 dispatch') then
@@ -464,6 +496,12 @@ program check
   call discard_surplus(queues)
   if (current_draw/=3.or.surplus/=1.or.queues(1)%surplus/=1) error stop 'Unaccounted terminal event'
 contains
+  subroutine expect(wanted)
+    character(*),intent(in) :: wanted
+    if (trim(trace)==wanted) return
+    print *,trim(trace)
+    error stop 'Wrong prepare stage'
+  end subroutine
   subroutine prepare(cohort)
     type(mint_draw) :: cohort(:)
     imode=1
