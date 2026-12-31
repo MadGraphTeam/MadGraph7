@@ -902,15 +902,15 @@ class ALOHAWriterForFortran(WriteALOHA):
         # a merged multiple coupling routine has one matrix coupling per Lorentz
         # structure (MCOUP1, MCOUP2, ...). They all belong to the same vertex
         # (same particles) so they share the flavour pairing, but a given
-        # flavour can be missing from some of them (vanishing coupling). The
-        # first coupling defines the flavour mapping of the routine, the others
-        # only contribute when they agree with it.
+        # flavour can be missing from any of them, the first one included
+        # (vanishing coupling). The first coupling that has the flavour of the
+        # input defines the pairing, and only the couplings that agree with it
+        # contribute.
         couplings = [name for ftype, name in self.declaration
                                                        if name.startswith('COUP')]
         couplings.sort(key=lambda x: int(x[4:]) if x[4:] else 0)
         if not couplings:
             couplings = ['COUP']
-        main = couplings[0]
 
         if self.outgoing == 0  or self.particles[self.outgoing-1] not in ['F']:
             if not self.outgoing:
@@ -926,7 +926,7 @@ class ALOHAWriterForFortran(WriteALOHA):
                                                         for name in couplings), fail))
             # the flavour of the outgoing particle is fixed by the incoming ones
             for name in couplings:
-                if name == main:
+                if len(couplings) == 1:
                     out.write(' %s = M%s %% VAL(flv_index1) %% p \n' % (name, name))
                 else:
                     out.write(' %s = (0d0,0d0)\n' % name)
@@ -943,13 +943,16 @@ class ALOHAWriterForFortran(WriteALOHA):
         out.write('   flv_index%i = F%i %%flv_index\n' % (incoming, incoming))
         out.write('   if(flv_index%i.eq.0)then\n' %(incoming))
         out.write('        F%i %% W(:) = (0d0,0d0)\n F%i %% flv_index = 0 \n return\n endif\n' %(outgoing, outgoing))
-        out.write('   flv_index%i = M%s %% %s(FLV_INDEX%i)\n' % (out_index, main, partner, incoming))
+        out.write('   flv_index%i = M%s %% %s(FLV_INDEX%i)\n' % (out_index, couplings[0], partner, incoming))
+        for name in couplings[1:]:
+            out.write('   if(flv_index%i.eq.0) flv_index%i = M%s %% %s(FLV_INDEX%i)\n'
+                      % (out_index, out_index, name, partner, incoming))
         out.write('   if(flv_index%i.eq.0)then\n' % out_index)
         out.write('        F%i %% W(:) = (0d0,0d0)\n F%i %% flv_index = 0 \n return\n endif\n' %(outgoing, outgoing))
         out.write('   F%i %% FLV_INDEX = FLV_INDEX%i\n' % (outgoing, out_index))
 
         for name in couplings:
-            if name == main:
+            if len(couplings) == 1:
                 out.write(' %s = M%s %% VAL(flv_index1) %% p \n' % (name, name))
             else:
                 out.write(' %s = (0d0,0d0)\n' % name)
@@ -1573,6 +1576,10 @@ class ALOHAWriterForFortran(WriteALOHA):
                     routine.write("        %(main)s %%W(i) = %(main)s%%W(i) + %(tmp)s%%W(i)\n" %\
                                {'main': main, 'tmp': data['out']})
                     routine.write(' enddo\n')
+                    if prefix and self.particles[self.outgoing-1] == 'F':
+                        # a flavour missing in the previous structures
+                        routine.write(' if(%(main)s%%flv_index.eq.0) %(main)s%%flv_index = %(tmp)s%%flv_index\n' %
+                                      {'main': main, 'tmp': data['out']})
                     self.declaration.add(('int','i'))
 
         self.declaration.discard(('complex','COUP'))
@@ -3452,6 +3459,10 @@ class ALOHAWriterForPython(WriteALOHA):
                     size = self.type_to_size[self.particles[offshell -1]] - 2
                     text.write("    for i in range(%s):\n" % size)
                     text.write("        %(main)s.W[i] += tmp.W[i]\n" % {'main': main})
+                    if 'M' in self.tag and self.particles[offshell-1] == 'F':
+                        # a flavour missing in the previous structures (0)
+                        text.write("    if not %(main)s.flavor:\n" % {'main': main})
+                        text.write("        %(main)s.flavor = tmp.flavor\n" % {'main': main})
         
         text.write(self.get_foot_txt(combine=True))
 
