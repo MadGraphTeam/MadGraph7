@@ -35,6 +35,25 @@ AVX-512 where the CPU has it, which was 1.4 to 1.7 times slower on Xeon Silver
 all calls of MadLoop's Fortran do; a batch is for a caller that has several
 phase-space points or several loops of the same size at hand.
 
+The bridge reduces a batch in vectors of four integrals (`src/lanes`): not only
+the numerator but the whole reduction, except for the master integrals, runs on
+four integrals at a time. The integrals of a vector have the same massless
+lines. The engine is NinjaRS's `crates/ninjars/src/fast` for rank <= n+1
+rewritten operation by operation, without fused multiply-add, so every integral
+has the bits of NinjaRS's own engine. That engine keeps the calls with one
+numerator, rank n+2, an integral left alone in its vector and those that a
+vector does not finish, such as one that fails a stability test:
+it alone decides that an integral is unstable. The vectors need AVX2, found at
+run time; other CPUs use NinjaRS's engine for everything.
+
+`src/lanes` depends on the internals of the pinned revision. When the pin
+moves, `tools/generate_lanes.py <checkout>` rewrites `subs.rs` and `jets.rs`
+from NinjaRS's sources (`--check` tells whether they changed), and a change in
+`geometry.rs`, `tensor.rs` or `engine.rs` has to be carried over to
+`engine.rs` by hand. `src/lanes/tests.rs` compares the bits of the two engines
+on MadLoop's recorded calls and on random loops, so a change that was
+forgotten shows there.
+
 The double-precision calls keep the master integrals they get from oneloopmaster
 in a cache by exact arguments (`src/cache.rs`): the loops of an event share
 many. A value from the cache has the bits of its evaluation, so the cache needs
