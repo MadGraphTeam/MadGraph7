@@ -5503,6 +5503,17 @@ This implies that with decay chains:
         self._process_lines = lines
         self._generate_info = generate_info
 
+    def leave_automatic_gauge_for_loop(self):
+        """Back to the unitary gauge, from the gauge chosen automatically for
+        previous tree-level processes, for a loop process. The loop interfaces
+        have loaded the model for it, in general without flavour grouping
+        (LoopInterface.validate_model): the reload in the other gauge keeps
+        that."""
+
+        with misc.TMP_variable(self.options, 'apply_flavor_grouping',
+                               bool(self._curr_model.merged_particles)):
+            self.switch_gauge_and_regenerate('unitary')
+
     # appended to the process lines of the history (the proc_card) that the
     # automatic choice generates in the FD gauge
     AUTO_LINE_OPTION = ' --gauge=FD'
@@ -7882,7 +7893,7 @@ This implies that with decay chains:
             # FD lines chosen automatically next to a loop process: the loop
             # outputs have one gauge, the unitary one
             self.refuse_automatic_gauge_change('a loop process')
-            self.switch_gauge_and_regenerate('unitary')
+            self.leave_automatic_gauge_for_loop()
         if LoopOption != 'tree' and self.options['gauge'] in ['FD','axial']:
             if self.options['gauge'] == 'FD' and self.automatic_fd_gauge_in_use():
                 # ours, for a previous tree-level process: step aside
@@ -7890,7 +7901,7 @@ This implies that with decay chains:
                 logger.info('Loop process: back to the unitary gauge (the FD '
                             'gauge, chosen automatically for a previous process, '
                             'is only supported for tree-level amplitudes).')
-                self.switch_gauge_and_regenerate('unitary')
+                self.leave_automatic_gauge_for_loop()
             else:
                 raise Exception('Gauge %s is only supported/validated for tree level amplitude'% self.options['gauge'])
 

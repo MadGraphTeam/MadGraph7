@@ -10,6 +10,8 @@
        AttributeError. It is the same as ON.
    OM: reweighting of NLO samples: without 'change mode' in the reweight_card the weights were
        not the NLO ones that this default promises. It is now the same as 'change mode NLO'.
+   OM: NLO or loop process after an LO one for which the FD gauge was chosen automatically: the
+       model was used with flavour grouping, which gave wrong orders and a crash at the output.
    OM: crossx.html: the results table was shifted after each run that stopped before producing
        events. Such a run now has its own line with its banner.
    OM: MadMatrix: the constant parameters that a process does not use are no longer written in
