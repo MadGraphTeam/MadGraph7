@@ -1474,5 +1474,23 @@ KERNELSPEC void kernel_fks_counter_event_det(
     det_out = where((e != 0.) & soft_ok & collinear_ok, d, FVal<T>(0.));
 }
 
+// The momenta that the table of its configuration picks for each event, in the
+// order of the table.
+template <typename T>
+KERNELSPEC void kernel_fks_pick_momenta(
+    FIn<T, 2> momenta, ISIn<T, 2> rows, IIn<T, 0> index, FOut<T, 2> picked
+) {
+    for_each_value(IVal<T>(index), [&](std::size_t c, BVal<T> lanes) {
+        auto positions = rows[c];
+        for (std::size_t k = 0; k < picked.size(); ++k) {
+            auto source = momenta[single_index(positions[k])];
+            auto target = picked[k];
+            for (std::size_t mu = 0; mu < 4; ++mu) {
+                masked_store(target[mu], lanes, FVal<T>(source[mu]));
+            }
+        }
+    });
+}
+
 } // namespace kernels
 } // namespace madspace

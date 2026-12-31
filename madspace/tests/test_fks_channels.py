@@ -273,3 +273,32 @@ def test_invalid_configurations():
         with_condition, [(4, 0), (4, 2)], sqrt_s_hat_floor=400.0
     )
     assert mapping.sqrt_s_hat_floor() == 400.0
+
+
+@pytest.mark.parametrize("index", ["blocks", "random", "single"])
+@pytest.mark.parametrize("batch", [1, 7, 300])
+def test_pick_momenta(index, batch):
+    """fks_pick_momenta takes the rows of the table of the configuration of each
+    event, for configurations in blocks (as the MC@NLO integrand has them), in any
+    order, and for momenta that are the same for all events."""
+    rng = np.random.default_rng(7)
+    table = [[4, 0, 2], [1, 1, 3], [0, 4, 4], [2, 3, 0]]
+    picks = {
+        "blocks": np.sort(rng.integers(0, len(table), batch)),
+        "random": rng.integers(0, len(table), batch),
+        "single": rng.integers(0, len(table), batch),
+    }[index].astype(np.int32)
+    momenta = rng.normal(size=(1 if index == "single" else batch, 5, 4))
+    fb = ms.FunctionBuilder(
+        ms.NamedTypes(
+            [("momenta", ms.batch_four_vec_array(5)), ("index", ms.batch_int)]
+        ),
+        ms.NamedTypes([("picked", ms.batch_four_vec_array(3))]),
+    )
+    rows = ms.Value(np.array(table).flatten(order="F").tolist(), [4, 3])
+    fb.output(0, fb.fks_pick_momenta(fb.input(0), rows, fb.input(1)))
+    runtime = ms.FunctionRuntime(fb.function(), default_context())
+    (picked,) = runtime.call([to_torch(momenta), to_torch(picks)])
+    events = np.broadcast_to(momenta, (batch, 5, 4))
+    expected = events[np.arange(batch)[:, None], np.array(table)[picks]]
+    np.testing.assert_array_equal(to_numpy(picked), expected)

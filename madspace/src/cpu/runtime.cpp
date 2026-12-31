@@ -761,6 +761,62 @@ void op_batch_gather(
     }
 }
 
+// kernel_fks_pick_momenta one column after the other for the runs of events of the
+// same configuration: the memory of all momenta of an event at once is more than the
+// processor prefetches
+template <typename D>
+void op_fks_pick_momenta(
+    const CpuRuntime::Instruction& instruction, TensorVec& locals, const D& device
+) {
+    auto& momenta = locals[instruction.input_indices[0]];
+    auto& rows = locals[instruction.input_indices[1]];
+    auto& index = locals[instruction.input_indices[2]];
+    std::size_t batch_size = locals[instruction.batch_size_index].size(0);
+    std::size_t count_picked = rows.size(2);
+    Tensor picked(DataType::dt_float64, {batch_size, count_picked, 4}, device);
+    std::size_t momenta_step = momenta.size(0) == 1 ? 0 : 1;
+    std::size_t index_step = index.size(0) == 1 ? 0 : 1;
+    device.foreach (
+        batch_size,
+        [=,
+         momenta_flat = momenta.flat_view<double, 3>(0),
+         rows_flat = rows.flat_view<me_int_t, 3>(0),
+         index_flat = index.flat_view<me_int_t, 1>(0),
+         picked_flat = picked.flat_view<double, 3>(0)](
+            std::size_t count, std::size_t offset
+        ) mutable {
+            TensorView<double, 3> from(momenta_flat), to(picked_flat);
+            TensorView<me_int_t, 3> positions(rows_flat);
+            TensorView<me_int_t, 1> configurations(index_flat);
+            std::size_t from_stride = momenta_step * from.stride()[0];
+            std::size_t end = offset + count;
+            for (std::size_t first = offset, last; first < end; first = last) {
+                me_int_t configuration = configurations[index_step * first];
+                for (last = first + 1; last < end &&
+                     me_int_t(configurations[index_step * last]) == configuration;
+                     ++last)
+                    ;
+                for (std::size_t k = 0; k < count_picked; ++k) {
+                    me_int_t position = positions.get(0, configuration, k);
+                    for (std::size_t mu = 0; mu < 4; ++mu) {
+                        double* source =
+                            from.get(0, position, mu).data() + from_stride * first;
+                        double* target = to.get(first, k, mu).data();
+                        if (from_stride == 1 && last - first > 16) {
+                            std::copy_n(source, last - first, target);
+                        } else {
+                            for (std::size_t i = 0; i < last - first; ++i) {
+                                target[i] = source[from_stride * i];
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    );
+    locals[instruction.output_indices[0]] = picked;
+}
+
 template <auto kernel, int dim, typename T, typename D>
 void batch_scatter_impl_body(
     Tensor& indices, Tensor& source, Tensor& output, const D& device

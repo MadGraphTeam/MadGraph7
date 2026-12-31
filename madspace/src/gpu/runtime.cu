@@ -865,6 +865,16 @@ void batch_scatter_dispatch(
     }
 }
 
+void op_fks_pick_momenta(
+    const GpuRuntime::Instruction& instruction,
+    TensorVec& locals,
+    const AsyncGpuDevice& device
+) {
+    batch_foreach<tensor_foreach<kernel_fks_pick_momenta<GpuTypes>, 3, 1, 1>, 3, 1>(
+        instruction, locals, device
+    );
+}
+
 void op_batch_scatter(
     const GpuRuntime::Instruction& instruction,
     TensorVec& locals,

@@ -486,12 +486,16 @@ public:
     enum EmitterKind { incoming, massless_final, massive_final };
 
 private:
-    // the emission of every kind of emitter the configurations have, in the
-    // layout of the Born momenta with i appended, in the Born c.m. frame, and
-    // the weight of the Born it radiates off
+    // the emission of a kind of emitter in the Born c.m. frame, and the weight of
+    // the Born it radiates off. The momenta are in the layout of the Born momenta
+    // with i appended, or to be put into it by _emission_into_place. The emission
+    // of every event has them stacked in the layout instead.
     struct Emission {
-        Value momenta, x1, x2, xi, y, xi_max, det_xi, rat, p_i_hat;
+        ValueVec momenta;
+        bool in_layout;
+        Value x1, x2, xi, y, xi_max, det_xi, rat, p_i_hat;
         Value born_det = Value(1.);
+        Value layout = Value();
     };
     // the final state and the weight of a Born of lepton beams
     struct FixedBorn {
@@ -600,6 +604,11 @@ private:
     Value pick_rows(
         FunctionBuilder& fb, const ValueVec& by_kind, std::size_t rows, Value fks_index
     ) const;
+    // the layout of an emission, stacked
+    Value emission_layout(
+        FunctionBuilder& fb, const Emission& emission, Value fks_index
+    ) const;
+    // per event the emission of the kind of its emitter
     Emission pick_emission(
         FunctionBuilder& fb,
         const std::vector<Emission>& by_kind,
@@ -635,17 +644,16 @@ private:
     std::vector<double> _radiation_s_hat_min;
     std::vector<double> _beam_signs;
     std::vector<double> _collinear_exists;
-    // permutations per configuration (output[k] = input[table[c][k]]): the Born
-    // emitter first (Born order, n); the emitter and i into place ([Born order,
-    // j, i] -> layout, n + 2); the Born emitter into place ([Born order,
-    // jbar] -> Born order, n + 1); the layout into the order of the real
-    // process and back (n + 1); the emitter first in the layout (n + 1)
-    nested_vector2<me_int_t> _emitter_first;
+    // positions of momenta per configuration (output[k] = input[table[c][k]]):
+    // the Born emitter in the Born order, that is j in the layout; the emitter and
+    // i into place ([Born order, j, i] -> layout, n + 1); the Born emitter into
+    // place ([Born order, jbar] -> Born order, n); the layout into the order of
+    // the real process and back (n + 1)
+    nested_vector2<me_int_t> _emitter;
     nested_vector2<me_int_t> _emission_into_place;
     nested_vector2<me_int_t> _jbar_into_place;
     nested_vector2<me_int_t> _real_order;
     nested_vector2<me_int_t> _layout_order;
-    nested_vector2<me_int_t> _layout_emitter_first;
     // the resonances, and per configuration and permutation (row
     // configuration * permutations + permutation) 1 for their members, 0 for
     // the other particles: in the order of the Born, in the layout, and in the

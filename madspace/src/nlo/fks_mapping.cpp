@@ -745,29 +745,21 @@ FKSConfigurationMapping::FKSConfigurationMapping(
         _collinear_exists.push_back(kind == massive_final ? 0. : 1.);
 
         auto born_index = [&](std::size_t r) { return r < i_fks ? r : r - 1; };
-        // the Born emitter (final-state emitters) first; any order else
+        // the Born emitter (final-state emitters), any momentum else
         std::size_t jb = j_fks < _incoming ? 0 : born_index(j_fks);
-        std::vector<me_int_t> emitter_first{static_cast<me_int_t>(jb)};
-        for (std::size_t b = 0; b < n; ++b) {
-            if (b != jb) {
-                emitter_first.push_back(b);
-            }
-        }
-        _emitter_first.push_back(emitter_first);
-        // [Born order, j, i] -> [Born order with j at jbar, i, (jbar)]
+        _emitter.push_back({static_cast<me_int_t>(jb)});
+        // [Born order, j, i] -> [Born order with j at jbar, i]
         std::vector<me_int_t> emission_into_place;
         for (std::size_t b = 0; b < n; ++b) {
             emission_into_place.push_back(b == jb ? n : b);
         }
         emission_into_place.push_back(n + 1);
-        emission_into_place.push_back(jb);
         _emission_into_place.push_back(emission_into_place);
-        // [Born order, jbar] -> [Born order with jbar in place, (j)]
+        // [Born order, jbar] -> [Born order with jbar in place]
         std::vector<me_int_t> jbar_into_place;
         for (std::size_t b = 0; b < n; ++b) {
             jbar_into_place.push_back(b == jb ? n : b);
         }
-        jbar_into_place.push_back(jb);
         _jbar_into_place.push_back(jbar_into_place);
         // the layout (Born order, i last) -> the real process, and back
         std::vector<me_int_t> real_order, layout_order;
@@ -780,14 +772,6 @@ FKSConfigurationMapping::FKSConfigurationMapping(
         layout_order.push_back(i_fks);
         _real_order.push_back(real_order);
         _layout_order.push_back(layout_order);
-        // the emitter j first in the layout
-        std::vector<me_int_t> layout_emitter_first{static_cast<me_int_t>(jb)};
-        for (std::size_t b = 0; b < n + 1; ++b) {
-            if (b != jb) {
-                layout_emitter_first.push_back(b);
-            }
-        }
-        _layout_emitter_first.push_back(layout_emitter_first);
     }
     for (auto kind : {incoming, massless_final, massive_final}) {
         if (std::find(kind_of.begin(), kind_of.end(), kind) != kind_of.end()) {
@@ -912,8 +896,7 @@ Value FKSConfigurationMapping::pick_rows(
     if (by_kind.size() == 1) {
         return by_kind.at(0);
     }
-    // the rows of all kinds one after the other, those of the kind of the
-    // configuration first
+    // the rows of all kinds one after the other
     ValueVec all;
     for (const auto& momenta : by_kind) {
         auto unstacked = fb.unstack(momenta);
@@ -921,19 +904,22 @@ Value FKSConfigurationMapping::pick_rows(
     }
     nested_vector2<me_int_t> table;
     for (auto slot : _kind_slots) {
-        std::vector<me_int_t> order;
+        std::vector<me_int_t> positions;
         for (std::size_t r = 0; r < rows; ++r) {
-            order.push_back(slot * rows + r);
+            positions.push_back(slot * rows + r);
         }
-        for (std::size_t k = 0; k < all.size(); ++k) {
-            if (k / rows != static_cast<std::size_t>(slot)) {
-                order.push_back(k);
-            }
-        }
-        table.push_back(order);
+        table.push_back(positions);
     }
-    auto picked = fb.unstack(fb.permute_momenta(fb.stack(all), table, fks_index));
-    return fb.stack(ValueVec(picked.begin(), picked.begin() + rows));
+    return fb.fks_pick_momenta(fb.stack(all), table, fks_index);
+}
+
+Value FKSConfigurationMapping::emission_layout(
+    FunctionBuilder& fb, const Emission& emission, Value fks_index
+) const {
+    Value momenta = fb.stack(emission.momenta);
+    return emission.in_layout
+        ? momenta
+        : fb.fks_pick_momenta(momenta, _emission_into_place, fks_index);
 }
 
 FKSConfigurationMapping::Emission FKSConfigurationMapping::pick_emission(
@@ -942,6 +928,39 @@ FKSConfigurationMapping::Emission FKSConfigurationMapping::pick_emission(
     Value slot,
     Value fks_index
 ) const {
+    // the momenta of all kinds one after the other, each once (the incoming ones
+    // of a final-state emitter are those of the Born), and for each configuration
+    // the positions of its layout
+    ValueVec all;
+    nested_vector2<me_int_t> positions;
+    for (const auto& emission : by_kind) {
+        std::vector<me_int_t> kind_positions;
+        for (const auto& momentum : emission.momenta) {
+            auto found = std::find_if(all.begin(), all.end(), [&](const Value& other) {
+                return momentum.local_index >= 0 &&
+                    momentum.local_index == other.local_index;
+            });
+            kind_positions.push_back(found - all.begin());
+            if (found == all.end()) {
+                all.push_back(momentum);
+            }
+        }
+        positions.push_back(kind_positions);
+    }
+    nested_vector2<me_int_t> table;
+    for (std::size_t c = 0; c < _configurations.size(); ++c) {
+        auto own = _kind_slots.at(c);
+        std::vector<me_int_t> order;
+        for (std::size_t k = 0; k < _layout_masses.size(); ++k) {
+            order.push_back(positions.at(own).at(
+                by_kind.at(own).in_layout ? k : _emission_into_place.at(c).at(k)
+            ));
+        }
+        table.push_back(order);
+    }
+    Value layout = by_kind.size() == 1
+        ? emission_layout(fb, by_kind.at(0), fks_index)
+        : fb.fks_pick_momenta(fb.stack(all), table, fks_index);
     auto field = [&](Value Emission::* member) {
         ValueVec values;
         for (const auto& emission : by_kind) {
@@ -954,7 +973,8 @@ FKSConfigurationMapping::Emission FKSConfigurationMapping::pick_emission(
         p_i_hat.push_back(fb.stack({value}));
     }
     return {
-        pick_rows(fb, field(&Emission::momenta), _born_masses.size() + 1, fks_index),
+        {},
+        true,
         pick(fb, field(&Emission::x1), slot),
         pick(fb, field(&Emission::x2), slot),
         pick(fb, field(&Emission::xi), slot),
@@ -964,6 +984,7 @@ FKSConfigurationMapping::Emission FKSConfigurationMapping::pick_emission(
         pick(fb, field(&Emission::rat), slot),
         fb.unstack(pick_rows(fb, p_i_hat, 1, fks_index)).at(0),
         pick(fb, field(&Emission::born_det), slot),
+        layout,
     };
 }
 
@@ -991,7 +1012,8 @@ FKSConfigurationMapping::Emission FKSConfigurationMapping::build_fixed_emission(
     layout.insert(layout.end(), boosted.begin(), boosted.end());
     layout.push_back(p_i);
     return {
-        fb.stack(layout),
+        layout,
+        true,
         c.x1,
         c.x2,
         xi,
@@ -1044,7 +1066,8 @@ FKSConfigurationMapping::Emission FKSConfigurationMapping::build_emission(
         layout.insert(layout.end(), boosted.begin(), boosted.end());
         layout.push_back(p_i);
         return {
-            fb.stack(layout),
+            layout,
+            true,
             x1_real,
             x2_real,
             xi,
@@ -1088,11 +1111,9 @@ FKSConfigurationMapping::Emission FKSConfigurationMapping::build_emission(
     rows.insert(rows.end(), boosted.begin(), boosted.end());
     rows.push_back(p_j);
     rows.push_back(p_i);
-    auto placed = fb.unstack(
-        fb.permute_momenta(fb.stack(rows), _emission_into_place, c.fks_index)
-    );
-    auto layout = fb.stack(ValueVec(placed.begin(), placed.end() - 1));
-    return {layout, c.x1, c.x2, xi, y_var, xi_max, det_xi, rat, p_i_hat, c.born_det};
+    return {
+        rows, false, c.x1, c.x2, xi, y_var, xi_max, det_xi, rat, p_i_hat, c.born_det
+    };
 }
 
 NamedVector<Value> FKSConfigurationMapping::build_events(
@@ -1163,8 +1184,7 @@ NamedVector<Value> FKSConfigurationMapping::build_events(
     c.r_phi = r.at(n_before + 2);
     c.born_det = det_born;
     if (has(massless_final) || has(massive_final)) {
-        c.p_jbar =
-            fb.unstack(fb.permute_momenta(born_cm, _emitter_first, fks_index)).at(0);
+        c.p_jbar = fb.unstack(fb.fks_pick_momenta(born_cm, _emitter, fks_index)).at(0);
     }
     if (has(massive_final)) {
         c.emitter_mass = fb.gather(fks_index, _emitter_masses);
@@ -1193,8 +1213,7 @@ NamedVector<Value> FKSConfigurationMapping::build_events(
         cr.incoming = ValueVec(p_f.begin(), p_f.begin() + _incoming);
         cr.final_state = ValueVec(p_f.begin() + _incoming, p_f.end());
         cr.sqrt_s = sqrt_s_k;
-        cr.p_jbar =
-            fb.unstack(fb.permute_momenta(p_frame, _emitter_first, fks_index)).at(0);
+        cr.p_jbar = fb.unstack(fb.fks_pick_momenta(p_frame, _emitter, fks_index)).at(0);
         k_res = k;
         emission_mask = fb.gather_vector(row, _resonance_emission_masks);
     }
@@ -1202,7 +1221,7 @@ NamedVector<Value> FKSConfigurationMapping::build_events(
     // the Born c.m. frame, the other particles as in the Born (the rows of the
     // members are not read)
     auto from_resonance = [&](Emission emission) {
-        auto rows = fb.unstack(emission.momenta);
+        auto rows = fb.unstack(emission_layout(fb, emission, fks_index));
         rows.push_back(emission.p_i_hat);
         ValueVec others(p_born);
         others.push_back(p_born.at(0));
@@ -1212,7 +1231,8 @@ NamedVector<Value> FKSConfigurationMapping::build_events(
         ));
         emission.p_i_hat = back.back();
         back.pop_back();
-        emission.momenta = fb.stack(back);
+        emission.momenta = back;
+        emission.in_layout = true;
         return emission;
     };
 
@@ -1301,14 +1321,14 @@ NamedVector<Value> FKSConfigurationMapping::build_events(
             Value det,
             NamedVector<Value>& out) {
             auto momenta =
-                fks_standard_orientation(fb, _born, emission.momenta, conditions);
+                fks_standard_orientation(fb, _born, emission.layout, conditions);
             if (boosted) {
                 momenta = fb.boost_beam_light_cone(
                     momenta, Value(_layout_masses), plus, minus
                 );
             }
             out.push_back(
-                prefix + "momenta", fb.permute_momenta(momenta, _real_order, fks_index)
+                prefix + "momenta", fb.fks_pick_momenta(momenta, _real_order, fks_index)
             );
             out.push_back(prefix + "x1", emission.x1);
             out.push_back(prefix + "x2", emission.x2);
@@ -1403,10 +1423,9 @@ NamedVector<Value> FKSConfigurationMapping::build_events(
         Value collinear_born = born_lab;
         if (fixed) {
             // the candidates in the c.m. frame one after the other, j from
-            // the first beam, from the second, and the Born, and per
-            // configuration its own first
+            // the first beam, from the second, and the Born
             std::size_t n = _born_masses.size();
-            auto rows = fb.unstack(collinear_event->momenta);
+            auto rows = fb.unstack(collinear_event->layout);
             auto p_i = rows.back();
             ValueVec finals(rows.begin() + _incoming, rows.end() - 1);
             ValueVec all{fb.sub(rows.at(0), p_i), rows.at(1)};
@@ -1422,17 +1441,10 @@ NamedVector<Value> FKSConfigurationMapping::build_events(
                 for (std::size_t k = 0; k < n; ++k) {
                     order.push_back(first + k);
                 }
-                for (std::size_t k = 0; k < all.size(); ++k) {
-                    if (k < first || k >= first + n) {
-                        order.push_back(k);
-                    }
-                }
                 table.push_back(order);
             }
-            auto picked =
-                fb.unstack(fb.permute_momenta(fb.stack(all), table, fks_index));
             collinear_born = fb.boost_beam_light_cone(
-                fb.stack(ValueVec(picked.begin(), picked.begin() + n)),
+                fb.fks_pick_momenta(fb.stack(all), table, fks_index),
                 Value(_born_masses),
                 plus,
                 minus
@@ -1492,7 +1504,7 @@ Mapping::Result FKSConfigurationMapping::build_inverse_impl(
     bool boosted = lepton || !fixed_fractions(_born) || _born.beam_rapidity() != 0.;
     std::size_t n = _born_masses.size();
     auto fks_index = conditions.at("fks_index");
-    auto layout = fb.permute_momenta(inputs.at("momenta"), _layout_order, fks_index);
+    auto layout = fb.fks_pick_momenta(inputs.at("momenta"), _layout_order, fks_index);
     auto x1 = inputs.at("x1"), x2 = inputs.at("x2");
     Value slot;
     if (_kinds.size() > 1) {
@@ -1708,10 +1720,8 @@ FKSConfigurationMapping::build_final_cluster(
     ValueVec rows(p.begin(), p.begin() + _incoming);
     rows.insert(rows.end(), boosted_final.begin(), boosted_final.end());
     rows.push_back(p_jbar);
-    auto placed =
-        fb.unstack(fb.permute_momenta(fb.stack(rows), _jbar_into_place, fks_index));
     return {
-        fb.stack(ValueVec(placed.begin(), placed.end() - 1)),
+        fb.fks_pick_momenta(fb.stack(rows), _jbar_into_place, fks_index),
         r_xi,
         r_y,
         r_phi,
@@ -1730,9 +1740,7 @@ FKSConfigurationMapping::resonance_frame(
     ResonanceFrame frame{fb.unstack(real_cm), Value(), sqrt_s};
     bool resonant = _any_resonance && (has(massless_final) || has(massive_final));
     if (has(massless_final) || has(massive_final)) {
-        frame.p_j =
-            fb.unstack(fb.permute_momenta(real_cm, _layout_emitter_first, fks_index))
-                .at(0);
+        frame.p_j = fb.unstack(fb.fks_pick_momenta(real_cm, _emitter, fks_index)).at(0);
     }
     if (!resonant) {
         return {frame, [](Value born) { return born; }};
@@ -1745,8 +1753,7 @@ FKSConfigurationMapping::resonance_frame(
         real_cm, fb.gather_vector(row, _resonance_layout_masks), sqrt_s
     );
     frame.p = fb.unstack(p_frame);
-    frame.p_j =
-        fb.unstack(fb.permute_momenta(p_frame, _layout_emitter_first, fks_index)).at(0);
+    frame.p_j = fb.unstack(fb.fks_pick_momenta(p_frame, _emitter, fks_index)).at(0);
     frame.sqrt_s = sqrt_s_k;
     auto real = fb.unstack(real_cm);
     auto others = fb.stack(ValueVec(real.begin(), real.end() - 1));
