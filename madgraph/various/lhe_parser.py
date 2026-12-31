@@ -2701,8 +2701,8 @@ class AmbiguousDecays(Exception):
         return ("two different matrix-element have the same initial/final "
                 "state. Leading to an ambiguity: this event does not have the "
                 "lines of the decaying particles, and its particles can come "
-                "from different decays. If your events are ALWAYS written in "
-                "the correct-order (look at the numbering in the Feynman "
+                "from different decays. For the reweighting: if your events "
+                "are ALWAYS written in the correct-order (look at the numbering in the Feynman "
                 "Diagram). Then you can add inside your reweight_card the line "
                 "'change keep_ordering True'.\n%s" % self.args[0])
 
