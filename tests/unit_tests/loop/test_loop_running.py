@@ -234,6 +234,9 @@ contains
   integer function mmv_answer_dimension()
     mmv_answer_dimension = 1
   end function
+  integer function mmv_lanes()
+    mmv_lanes = 1
+  end function
   integer function mmv_nsqso()
     mmv_nsqso = 1
   end function
