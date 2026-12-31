@@ -16206,6 +16206,36 @@ class TestUnitWeightPool(unittest.TestCase):
         # 5000/4 = 1250 +- 31
         self.assertTrue(1100 < count[6] < 1400, count[6])
 
+    def _assert_untouched(self, events):
+        paths = self._pool(events)
+        with open(paths[0]) as fsock:
+            before = fsock.read()
+        nb = interface_madspin.MadSpinInterface._unit_weight_pool(paths)
+        self.assertEqual(nb, len(events))
+        with open(paths[0]) as fsock:
+            self.assertEqual(before, fsock.read())
+
+    def test_heavy_event_of_a_rare_decay(self):
+        """h > 4 fermions: one heavy event in a decay with few events is a
+        fluctuation. It removed 40% of the pool (or 90% for the second one)"""
+        self._assert_untouched([(6, 1.)] * 5000 + [(5, 1.)] * 2 + [(5, 3.)])
+        self._assert_untouched([(6, 1.)] * 5000 + [(5, 10.)])
+
+    def test_very_rare_decay_does_not_cost_the_pool(self):
+        """b b~ lacks 0.04% of the width: not worth 3/4 of the t t~ events"""
+        self._assert_untouched([(6, 1.)] * 100000 + [(5, 4.)] * 12)
+
+    def test_few_heavy_events_do_not_cost_the_pool(self):
+        """5 events with 2% of the width: only 244 events of 50005 were kept"""
+        self._assert_untouched([(6, 1.)] * 50000 + [(6, 200.)] * 5)
+
+    def test_rare_decay_too_short_with_a_heavy_event(self):
+        """the heavy event of another decay does not change the correction"""
+        count, _, _ = self._run([(6, 1.)] * 5000 + [(5, 4.)] * 10 + [(4, 50.)])
+        self.assertEqual(count[5], 10)
+        self.assertEqual(count[4], 1)
+        self.assertTrue(1100 < count[6] < 1400, count[6])
+
     def test_pool_with_unit_weights_is_untouched(self):
         """also with the few overweight events of any integration"""
         events = [(6, 1.)] * 5000 + [(6, 3.)] * 10 + [(5, 1.)] * 300

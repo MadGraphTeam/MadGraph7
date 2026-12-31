@@ -4110,9 +4110,14 @@ class MadSpinInterface(extended_cmd.Cmd):
         return seed
 
     # _unit_weight_pool: fraction of the partial width that may be carried by the
-    # part of the event weights above the common weight, and difference allowed
-    # between the fraction of a decay and its share of the partial width
+    # part of the event weights above the common weight, and relative difference
+    # allowed between the corrections of two decays
     pool_weight_tolerance = 0.01
+    # a decay is corrected only if it lacks more than this fraction of the width
+    pool_decay_tolerance = 1e-3
+    # and a shortage is corrected only if it is seen in that many overweight
+    # events: with fewer, it is the fluctuation of a few heavy events
+    pool_min_overweight = 8
 
     @classmethod
     def _unit_weight_pool(cls, paths):
@@ -4129,9 +4134,19 @@ class MadSpinInterface(extended_cmd.Cmd):
         - then per decay (set of final-state particles), so that each one has
           its share of the total weight. The first step does not ensure this for
           a rare decay.
+        This removes events of all the other decays, so it is done only for a
+        real shortage: one carried by at least pool_min_overweight events and,
+        for a decay, above pool_decay_tolerance of the total. Otherwise one
+        heavy event of a rare decay would cost most of the pool.
         A pool that is within the tolerance is left untouched."""
 
         tol = cls.pool_weight_tolerance
+
+        def is_measured(excess, excess2):
+            """is the truncated weight carried by enough events? excess and
+            excess2 are the sums of (weight - unit) and of its square; the ratio
+            is the number of events if they all have the same weight"""
+            return excess**2 >= (1 - 1e-6) * cls.pool_min_overweight * excess2
 
         def scan(path):
             """(raw event, its weight, its final state, header) of each event"""
@@ -4159,18 +4174,29 @@ class MadSpinInterface(extended_cmd.Cmd):
             return nb_event
 
         # smallest weight above which at most tol*total is truncated
-        unit, above = all_wgt[-1], 0.
+        unit, above, above2 = all_wgt[-1], 0., 0.
         for nb, wgt in enumerate(reversed(all_wgt)):
-            if above - nb * wgt > tol * total:
+            excess = above - nb * wgt
+            if excess > tol * total and \
+                    is_measured(excess, above2 - 2 * wgt * above + nb * wgt**2):
                 break
             unit = wgt
             above += wgt
+            above2 += wgt**2
         # weight / number of events, per decay, once unweighted to unit
-        excess = dict((key, sum(ws) / sum(min(1., w / unit) for w in ws))
-                      for key, ws in weights.items() if sum(ws))
-        largest = max(excess.values())
+        ratio, largest = {}, 0.
+        for key, ws in weights.items():
+            if not sum(ws):
+                continue
+            ratio[key] = sum(ws) / sum(min(1., w / unit) for w in ws)
+            over = [w - unit for w in ws if w > unit]
+            if sum(over) > cls.pool_decay_tolerance * total and \
+                    is_measured(sum(over), sum(w**2 for w in over)):
+                largest = max(largest, ratio[key])
+        # without any short decay, the first step is enough
+        largest = max(largest, min(ratio.values()))
         if all_wgt[0] >= (1 - tol) * unit and \
-                min(excess.values()) >= (1 - tol) * largest:
+                min(ratio.values()) >= (1 - tol) * largest:
             return nb_event
 
         nb_keep = 0
@@ -4185,7 +4211,7 @@ class MadSpinInterface(extended_cmd.Cmd):
                 out.write(banner)
                 for raw, wgt, key, meta in scan(path):
                     if not wgt or random.random() * unit * largest >= \
-                                                  min(wgt, unit) * excess[key]:
+                                                  min(wgt, unit) * ratio[key]:
                         continue
                     nb_keep += 1
                     out.write(lhe_parser.EventFile._rewrite_raw_event_weight(
