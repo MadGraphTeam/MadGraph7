@@ -1,8 +1,8 @@
 """The matrix elements of the Fortran provider of a subprocess (nlo/provider.py)
-as UMAMI libraries with the provisional NLO keys of umami.h, until MadMatrix or
-pyAmpliCol give them. The C++ NLO integrands take their matrix elements through
-MatrixElement from these libraries, which the libraries of MadMatrix or
-pyAmpliCol then replace.
+as UMAMI libraries with the provisional NLO keys of umami.h. The C++ NLO integrands
+take their matrix elements through MatrixElement from these libraries. In an output
+with C++ matrix elements (--me_exporter=mg7) the Born and the reals are the libraries
+of MadMatrix instead (nlo/madmatrix.py).
 
 The libraries are C++ (fks_provider_umami.cpp of template_files/mg7) and run
 the Fortran in worker processes, as MadLoop runs for the loop-induced
@@ -84,6 +84,7 @@ import os
 
 import numpy as np
 
+from madgraph.mg7.nlo.madmatrix import madmatrix_libraries
 from madgraph.mg7.nlo.provider import build_libraries, write_if_changed
 
 # the coupling of the blocks at g_s = 1
@@ -93,6 +94,8 @@ ALPHA_S = 1 / (4 * math.pi)
 STATISTICS = ("real", "born", "links", "virtual", "ew_sudakov")
 COUNTS = ("requests", "points", "evaluations", "seconds")
 LOOP_STATUS = ("stable", "rescued", "uncertain", "failed")
+# the libraries of the provider that the Born of MadMatrix replaces
+BORNS = ("born", "born_plain", "born_mcatnlo", "color_flows")
 
 
 class ProviderLibraries:
@@ -157,6 +160,16 @@ class ProviderLibraries:
         if self.ew_sudakov is not None:
             self.names.append("ew_sudakov")
         self._functions = None
+        # the libraries of MadMatrix in their place, and the arguments of the
+        # MatrixElement of the Born for its diagrams and vector bosons
+        self._madmatrix = madmatrix_libraries(provider, self.name)
+        self._madmatrix_apis = {}
+        self.born_options = {}
+        if "born" in self._madmatrix:
+            self.born_options = dict(
+                incoming_count=provider.incoming,
+                diagrams=[c["diagram"] - 1 for c in provider.channels()],
+            )
 
     def real_indices(self):
         """Per FKS configuration its real matrix element, an index of
@@ -199,7 +212,11 @@ class ProviderLibraries:
         write_if_changed(
             os.path.join(directory, "fks_provider_libraries.dat"), self._table_text()
         )
-        paths = build_libraries(directory, self.names, self.provider.log)
+        replaced = [name for name in self.names if name in self._madmatrix]
+        if "born" in self._madmatrix:
+            replaced += BORNS
+        names = [name for name in self.names if name not in replaced]
+        paths = build_libraries(directory, names, self.provider.log)
         if self._functions is None:
             self._functions = ctypes.CDLL(
                 os.path.join(os.path.dirname(directory), "libfks_provider.so")
@@ -210,6 +227,15 @@ class ProviderLibraries:
             name: context.load_matrix_element(path, card)
             for name, path in paths.items()
         }
+        self._madmatrix_apis = {
+            name: context.load_matrix_element(path, card)
+            for name, path in self._madmatrix.items()
+        }
+        apis.update(self._madmatrix_apis)
+        if "born" in self._madmatrix:
+            apis.update((name, apis["born"]) for name in BORNS)
+            if apis["born"].color_representations() != self.color_representations:
+                raise ValueError(f"{self.name}: other colors of the Born of MadMatrix")
         self._loop = apis["loop"]
         return dict(
             born=apis["born"],
@@ -269,6 +295,13 @@ class ProviderLibraries:
                 result[name][key] += float(value) if key == "seconds" else int(value)
         status = counts[len(STATISTICS) * len(COUNTS) :]
         result["virtual"]["status"] = dict(zip(LOOP_STATUS, (int(n) for n in status)))
+        for name, api in self._madmatrix_apis.items():
+            entry = result["born" if name == "born" else "real"]
+            calls, points, seconds = api.call_statistics()
+            entry["requests"] += calls
+            entry["points"] += points
+            entry["evaluations"] += points
+            entry["seconds"] += seconds
         return result
 
     def close(self):

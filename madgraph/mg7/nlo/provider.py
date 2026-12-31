@@ -80,6 +80,7 @@ import filecmp
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -97,12 +98,15 @@ WORKER_TEMPLATES = os.path.join(TEMPLATE_FILES, "loop_worker")
 # the sources and their names in the P* directory
 SOURCES = {
     "fks_provider.f": os.path.join(TEMPLATES, "fks_provider.f"),
+    "fks_provider_virtual.f": os.path.join(TEMPLATES, "fks_provider_virtual.f"),
     "fks_provider_worker.c": os.path.join(TEMPLATES, "fks_provider_worker.c"),
     "fks_provider_worker.h": os.path.join(TEMPLATES, "fks_provider_worker.h"),
     "worker_process.h": os.path.join(WORKER_TEMPLATES, "worker_process.h"),
     "makefile_provider": os.path.join(TEMPLATES, "makefile_fks_provider"),
 }
-# the same of the UMAMI libraries, in SubProcesses
+# the same of the UMAMI libraries, in a directory of their own in SubProcesses, which
+# has another umami.h for the libraries of an output with C++ matrix elements
+LIBRARY_DIRECTORY = "fks_provider_libraries"
 LIBRARY_SOURCES = {
     "fks_provider_umami.cpp": os.path.join(TEMPLATES, "fks_provider_umami.cpp"),
     "fks_provider_umami.h": os.path.join(TEMPLATES, "fks_provider_umami.h"),
@@ -314,8 +318,10 @@ def build_libraries(directory, names, log=None):
     (see nlo/libraries.py), returns their paths by name. Their code is compiled
     once for the output, in SubProcesses."""
     root = os.path.dirname(os.path.realpath(directory))
-    copy_sources(LIBRARY_SOURCES, root)
-    make(root, "makefile_provider_libraries", "all", log)
+    sources = os.path.join(root, LIBRARY_DIRECTORY)
+    os.makedirs(sources, exist_ok=True)
+    copy_sources(LIBRARY_SOURCES, sources)
+    make(sources, "makefile_provider_libraries", "all", log)
     template = os.path.join(root, "libfks_library.so")
     paths = {}
     for name in names:
@@ -1214,11 +1220,23 @@ def fks_blocks(
     return blocks
 
 
+def subprocess_directories(output):
+    """The paths of the P* directories of an aMC@NLO output, sorted. An output with
+    C++ matrix elements has the directories PMM_* of their libraries beside them."""
+    root = os.path.join(output, "SubProcesses")
+    return [
+        os.path.join(root, d)
+        for d in sorted(os.listdir(root))
+        if re.match(r"P\d", d) and os.path.isdir(os.path.join(root, d))
+    ]
+
+
 def providers(output, rebuild=True):
     """A FortranProvider per subprocess of an aMC@NLO output, by the name of
     its P* directory."""
     if shutil.which("make") is None:
         raise RuntimeError("make is needed to build fks_provider")
-    root = os.path.join(output, "SubProcesses")
-    names = sorted(d for d in os.listdir(root) if d.startswith("P"))
-    return {name: FortranProvider(os.path.join(root, name), rebuild) for name in names}
+    return {
+        os.path.basename(directory): FortranProvider(directory, rebuild)
+        for directory in subprocess_directories(output)
+    }

@@ -596,7 +596,7 @@ class CSBornIntegrand(CSGeneratorIntegrand):
             element.spin_legs_in,
             element.spin_vectors_in,
         ]
-        return element(apis["born"], inputs, outputs)
+        return element(apis["born"], inputs, outputs, **self._libraries.born_options)
 
     def channel_integrand(self, channel, context, sample_helicity=False):
         """The C++ integrand of a channel (CSBornChannelIntegrand of
@@ -616,6 +616,7 @@ class CSBornIntegrand(CSGeneratorIntegrand):
             apis["born_plain"],
             [element.momenta_in, element.alpha_s_in, element.g_ew_in],
             outputs,
+            **self._libraries.born_options,
         )
         loop = self._libraries.loop(sample_helicity)
         reference_scale = None

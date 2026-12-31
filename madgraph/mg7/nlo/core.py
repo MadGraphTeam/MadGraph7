@@ -81,6 +81,7 @@ import time
 import numpy as np
 
 from madgraph.mg7.nlo import grids
+from madgraph.mg7.nlo.provider import subprocess_directories
 
 logger = logging.getLogger("madgraph.mg7.nlo.core")
 
@@ -1207,14 +1208,8 @@ class NLORun:
         # model, so that a massless b is a jet
         if integer(self.run_card["maxjetflavor"]) < int(n_f):
             self.run_card["maxjetflavor"] = int(n_f)
-        root = os.path.join(self.output, "SubProcesses")
-        names = sorted(
-            d
-            for d in os.listdir(root)
-            if d.startswith("P") and os.path.isdir(os.path.join(root, d))
-        )
         self.integrands = self.make_integrands(
-            [os.path.join(root, name) for name in names], n_f, n_l
+            subprocess_directories(self.output), n_f, n_l
         )
         # the poles of the virtual against those of the subtraction terms, on
         # the integrands that take the virtual

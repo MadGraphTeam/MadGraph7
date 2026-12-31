@@ -15,6 +15,11 @@ ifeq ("$(wildcard ../../Source/RUNNING)","")
 PROVIDER += fks_provider_setrun.o
 endif
 
+# an output with C++ matrix elements
+ifneq ("$(wildcard virtual_madmatrix.f)","")
+PROVIDER += fks_provider_virtual.o
+endif
+
 fks_provider_setrun.f: ../../Source/setrun.f
 	sed -e '/call pdfwrap/d' -e 's/call numberPDFm(1,nmemPDF(1))/nmemPDF(1)=1/' $< > $@
 

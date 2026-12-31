@@ -63,6 +63,7 @@ the subtraction, not of the dipoles: they stay in the run card.
 import json
 import math
 import os
+import re
 
 FAMILIES = ("ff", "fi", "if", "ii", "fd")
 FINAL_KERNELS = ("qg", "gg", "gq")
@@ -369,7 +370,8 @@ def read_cs_subtraction(output, masses=None):
     its other FKS sector, one process for CS), with the dipoles of the
     splitting types of the configurations (QCD, QED)."""
     root = os.path.join(output, "SubProcesses")
-    names = sorted(d for d in os.listdir(root) if d.startswith("P"))
+    # (an output with C++ matrix elements has directories PMM_* beside them)
+    names = sorted(d for d in os.listdir(root) if re.match(r"P\d", d))
     borns, reals, seen, nincoming = [], [], set(), None
     groups = set()
     for name in names:

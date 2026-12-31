@@ -274,13 +274,20 @@ class NLOFunctions:
         if libraries.has_color:
             born_outputs.append(element.color_correlated_out)
 
-        def function(api, inputs, outputs):
-            return Function(element(api, inputs, outputs), self.context, couplings)
+        def function(api, inputs, outputs, **options):
+            return Function(
+                element(api, inputs, outputs, **options), self.context, couplings
+            )
 
         blocks = dict(
-            born=function(apis["born_plain"], plain, born_outputs),
+            born=function(
+                apis["born_plain"], plain, born_outputs, **libraries.born_options
+            ),
             born_spin=function(
-                apis["born"], spin, born_outputs + [element.spin_correlated_out]
+                apis["born"],
+                spin,
+                born_outputs + [element.spin_correlated_out],
+                **libraries.born_options,
             ),
             reals=[
                 function(api, plain, [element.squared_orders_out])

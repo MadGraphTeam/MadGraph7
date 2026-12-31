@@ -364,6 +364,7 @@ class SubprocessIntegrand:
                 element.spin_vectors_in,
             ],
             born_outputs,
+            **self._libraries.born_options,
         )
         reals = [
             element(
