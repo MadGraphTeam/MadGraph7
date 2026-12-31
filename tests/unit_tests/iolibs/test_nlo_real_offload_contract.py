@@ -258,7 +258,7 @@ int main() {
             with open(path) as stream:
                 header = stream.read()
             self.assertRegex(
-                header, r'#define\s+UMAMI_MINOR_VERSION\s+5\b')
+                header, r'#define\s+UMAMI_MINOR_VERSION\s+6\b')
             for symbol in required:
                 self.assertIn(symbol, header)
 
@@ -277,7 +277,36 @@ _Static_assert(UMAMI_OUT_FLAVOR_INDEX==13,"released flavour output");
 _Static_assert(UMAMI_OUT_SQUARED_ORDERS==14,"NLO output");
 _Static_assert(UMAMI_IN_G_EW==18,"optional EW coupling");
 _Static_assert(UMAMI_META_SQUARED_ORDER_POWERS==10,"coupling powers");
-_Static_assert(UMAMI_MINOR_VERSION==5,"additive ABI");
+_Static_assert(UMAMI_MINOR_VERSION==6,"additive ABI");
+_Static_assert(UMAMI_META_SQUARED_ORDER_SELECTED==17,"released 1.5 metadata");
+_Static_assert(UMAMI_META_EW_SUDAKOV_INTERFERENCE_COUNT==18,"madspace-fks metadata");
+_Static_assert(UMAMI_IN_SPIN_LEGS==19,"madspace-fks inputs");
+_Static_assert(UMAMI_IN_SPIN_VECTORS==20,"madspace-fks inputs");
+_Static_assert(UMAMI_OUT_COLOR_CORRELATED==15,"madspace-fks outputs");
+_Static_assert(UMAMI_OUT_SPIN_CORRELATED==16,"madspace-fks outputs");
+_Static_assert(UMAMI_OUT_LOOP==17,"madspace-fks outputs");
+_Static_assert(UMAMI_OUT_EW_SUDAKOV_DIAGONAL==18,"madspace-fks outputs");
+_Static_assert(UMAMI_OUT_EW_SUDAKOV_LO2==19,"madspace-fks outputs");
+_Static_assert(UMAMI_OUT_EW_SUDAKOV_DERIVATIVES==20,"madspace-fks outputs");
+_Static_assert(UMAMI_OUT_EW_SUDAKOV_INTERFERENCE==21,"madspace-fks outputs");
+_Static_assert(UMAMI_OUT_COLOR_FLOW_WEIGHTS==22,"madspace-fks outputs");
+_Static_assert(UMAMI_META_AMPLITUDE_ORDER_COUNT==19,"1.6 draft Born metadata");
+_Static_assert(UMAMI_META_COLOR_LINK_COUNT==23,"1.6 draft Born metadata");
+_Static_assert(UMAMI_META_COLOR_BASIS==27,"1.6 draft Born metadata");
+_Static_assert(UMAMI_META_EW_SUDAKOV_INTERFERENCES==28,"1.6 draft Sudakov metadata");
+_Static_assert(UMAMI_META_PARAMETER_DERIVATIVES==29,"1.6 draft derivative metadata");
+_Static_assert(UMAMI_IN_G_STRONG_EXTRA_SCALE==21,"running.py extra scale");
+_Static_assert(UMAMI_IN_EXTRA_SCALE==22,"running.py extra scale itself");
+_Static_assert(UMAMI_INPUT_KEY_COUNT==23,"1.6 draft inputs");
+_Static_assert(UMAMI_OUT_HELICITY_MATRIX_ELEMENTS==23,"1.6 draft Born outputs");
+_Static_assert(UMAMI_OUT_HELICITY_FLIP==24,"1.6 draft Born outputs");
+_Static_assert(UMAMI_OUT_COLOR_AMPLITUDES==25,"1.6 draft Born outputs");
+_Static_assert(UMAMI_OUT_MATRIX_ELEMENT_DERIVATIVE==26,"1.6 draft derivative outputs");
+_Static_assert(UMAMI_OUT_SQUARED_ORDERS_DERIVATIVE==27,"1.6 draft derivative outputs");
+_Static_assert(UMAMI_OUT_EW_SUDAKOV_DERIVATIVE==28,"1.6 draft Sudakov outputs");
+_Static_assert(UMAMI_OUT_LOOP_ACCURACY==29,"1.6 draft loop outputs");
+_Static_assert(UMAMI_OUT_LOOP_RETURN_CODE==30,"1.6 draft loop outputs");
+_Static_assert(UMAMI_OUTPUT_KEY_COUNT==31,"1.6 draft outputs");
 '''
         for path in self._umami_headers():
             compiled = subprocess.run(['gcc', '-std=c11', '-x', 'c',

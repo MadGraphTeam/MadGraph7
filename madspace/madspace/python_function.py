@@ -64,7 +64,7 @@ _OUTPUT_SHAPES = {
     "ew_sudakov_derivatives": (DataType.float64, ("h", 6)),
     "ew_sudakov_interference": (DataType.float64, ("h", "t", 2)),
     "color_flow_weights": (DataType.float64, ("c",)),
-    "loop_status": (DataType.int32, ()),
+    "loop_return_code": (DataType.int32, ()),
     "loop_accuracy": (DataType.float64, ("s",)),
     "helicity_flip": (DataType.float64, ("o", "k", 2)),
 }

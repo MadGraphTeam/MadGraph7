@@ -31,8 +31,17 @@ extern "C" {
  * errors, devices, metadata, inputs and outputs can be added.
  * Version 1.5 extends the released 1.3 key layout. The unreleased NLO 1.4 draft
  * used colliding key values; its generated libraries must be regenerated.
+ * Version 1.6 (DRAFT, not released: the keys marked "1.6 draft" or "provisional"
+ * may still change) first takes the provisional NLO keys of the madspace-fks
+ * branch with their names, numbers and shapes (colour-correlated and
+ * spin-correlated matrix elements, loop, EW Sudakov blocks, colour-flow
+ * weights), then appends the keys of the NLO Born of MadMatrix: per-helicity
+ * squares, helicity-flip interferences and colour amplitudes, with the metadata
+ * that gives their shapes, the input of the strong coupling at the extra
+ * scale of running parameters, and the accuracy and return code of a one-loop
+ * provider.
  */
-#define UMAMI_MINOR_VERSION 5
+#define UMAMI_MINOR_VERSION 6
 
 typedef enum {
     /** operation was executed successfully */
@@ -290,9 +299,7 @@ typedef enum {
     /** the one-loop matrix element per squared coupling order, its finite part
      * and the coefficients of 1/eps and 1/eps^2, not divided by the Born, in the
      * convention of BinothLHA (CDR, normalization (4 pi)^eps / Gamma(1 - eps)) at
-     * the renormalization scale `UMAMI_IN_SCALE`. Summed over helicities, or with
-     * `UMAMI_IN_RANDOM_HELICITY` that of one helicity divided by the probability
-     * with which the random number picks it, type: `double`, shape:
+     * the renormalization scale `UMAMI_IN_SCALE`, type: `double`, shape:
      * `(squared-order count, 3)` */
     UMAMI_OUT_LOOP,
     /* Provisional keys of the Sudakov approximation of the EW corrections
@@ -369,15 +376,10 @@ typedef enum {
      * 100 H + 10 T + U: the stability, the precision and the reduction library
      * of the answer), type: `int`, shape: `()` */
     UMAMI_OUT_LOOP_RETURN_CODE,
-    /** stability of the one-loop matrix element of `UMAMI_OUT_LOOP` at a point,
-     * the same for every provider: 0 stable, 1 stable at higher precision, 2 with an
-     * accuracy not established or worse than requested, 3 failed, with a finite part
-     * of zero (provisional), type: `int`, shape: `()` */
-    UMAMI_OUT_LOOP_STATUS,
 } UmamiOutputKey;
 
 /** Number of values in `UmamiOutputKey` */
-#define UMAMI_OUTPUT_KEY_COUNT (UMAMI_OUT_LOOP_STATUS + 1)
+#define UMAMI_OUTPUT_KEY_COUNT (UMAMI_OUT_LOOP_RETURN_CODE + 1)
 
 /** Implementation-defined pointer to a matrix element instance */
 typedef void* UmamiHandle;
@@ -483,6 +485,28 @@ UmamiStatus umami_initialize(UmamiHandle* handle, char const* param_card_path);
  */
 UmamiStatus umami_set_parameter(
     UmamiHandle handle, char const* name, double parameter_real, double parameter_imag
+);
+
+/**
+ * Sets one component of the direction of the derivatives with respect to the model
+ * parameters (1.6 draft): the outputs `UMAMI_OUT_..._DERIVATIVE` are the sum over the
+ * parameters p_i of t_i d/dp_i, at fixed momenta and fixed strong coupling, with t_i
+ * the value given here (0 for a parameter never given one). The direction is kept when
+ * the parameters change. Only libraries with `UMAMI_META_PARAMETER_DERIVATIVES` have
+ * this function.
+ *
+ * @param handle
+ *     handle of a matrix element instance
+ * @param name
+ *     name of the parameter, as for `umami_set_parameter`
+ * @param derivative
+ *     component of the direction along this parameter
+ * @return
+ *     UMAMI_SUCCESS on success, UMAMI_ERROR_UNKNOWN_PARAMETER if "name" is not
+ *     a settable parameter, error code otherwise
+ */
+UmamiStatus umami_set_parameter_derivative(
+    UmamiHandle handle, char const* name, double derivative
 );
 
 /**

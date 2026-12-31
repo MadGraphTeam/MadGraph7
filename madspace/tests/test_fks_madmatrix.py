@@ -202,7 +202,7 @@ def compare_batches(name):
             fixed = [np.full(len(points), v) for v in (ALPHA_S, integrand._libraries.e)]
             arguments = [momenta, *fixed, np.asarray(ren_scale)[points]]
             inputs = [ME.momenta_in, ME.alpha_s_in, ME.g_ew_in, ME.scale_in]
-            outputs = [ME.loop_out, ME.loop_status_out, ME.loop_accuracy_out]
+            outputs = [ME.loop_out, ME.loop_return_code_out, ME.loop_accuracy_out]
             for helicity in ([], [rng.random(len(points))]):
                 element = ME(
                     api, inputs + [ME.random_helicity_in][: len(helicity)], outputs
@@ -219,7 +219,7 @@ def compare_batches(name):
                     ]
 
                 single = evaluate(1)
-                assert (single[1] <= 1).all()
+                assert np.isin(single[1] // 100, (2, 3)).all()
                 for size in (7, len(points)):
                     for value, expected in zip(evaluate(size), single):
                         np.testing.assert_array_equal(value, expected)

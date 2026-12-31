@@ -266,7 +266,7 @@ def test_libraries_against_blocks(name, context):
                     context,
                     apis["loop"],
                     [ME.momenta_in, ME.alpha_s_in, ME.g_ew_in, ME.scale_in],
-                    [ME.loop_out, ME.loop_status_out, ME.loop_accuracy_out],
+                    [ME.loop_out, ME.loop_return_code_out, ME.loop_accuracy_out],
                     momenta,
                     np.full(len(momenta), ALPHA_S),
                     np.full(len(momenta), libraries.e),
@@ -274,12 +274,12 @@ def test_libraries_against_blocks(name, context):
                 )
 
             scale = np.asarray(ren_scale)[valid]
-            loop, status, accuracy = virtual(born, scale)
+            loop, code, accuracy = virtual(born, scale)
             loop = np.asarray(loop)
             assert loop.shape == (len(valid), libraries.nlo_orders, 3)
             assert_close(loop[..., 0], blocks["virtual"][valid], LAB_TOL)
             # stable, some at higher precision only
-            assert (np.asarray(status) <= 1).all()
+            assert np.isin(np.asarray(code) // 100, (2, 3)).all()
             assert (np.asarray(accuracy) < 1e-3).all()
             momenta, exact = in_partonic_frame(born, provider.incoming)
             assert exact.any()

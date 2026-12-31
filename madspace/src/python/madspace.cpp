@@ -666,7 +666,7 @@ PYBIND11_MODULE(_madspace_py, m) {
              {"ew_sudakov_derivatives", UMAMI_OUT_EW_SUDAKOV_DERIVATIVES},
              {"ew_sudakov_interference", UMAMI_OUT_EW_SUDAKOV_INTERFERENCE},
              {"color_flow_weights", UMAMI_OUT_COLOR_FLOW_WEIGHTS},
-             {"loop_status", UMAMI_OUT_LOOP_STATUS},
+             {"loop_return_code", UMAMI_OUT_LOOP_RETURN_CODE},
              {"loop_accuracy", UMAMI_OUT_LOOP_ACCURACY},
              {"helicity_flip", UMAMI_OUT_HELICITY_FLIP},
          }) {
@@ -3757,7 +3757,7 @@ PYBIND11_MODULE(_madspace_py, m) {
             {"ew_sudakov_derivatives_out", MatrixElement::ew_sudakov_derivatives_out},
             {"ew_sudakov_interference_out", MatrixElement::ew_sudakov_interference_out},
             {"color_flow_weights_out", MatrixElement::color_flow_weights_out},
-            {"loop_status_out", MatrixElement::loop_status_out},
+            {"loop_return_code_out", MatrixElement::loop_return_code_out},
             {"loop_accuracy_out", MatrixElement::loop_accuracy_out},
         }
     );

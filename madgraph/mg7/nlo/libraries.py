@@ -25,10 +25,10 @@ on the side of the caller.
   configurations) per NLO order (squared_orders).
 - loop: the virtual per NLO order (loop), its finite part and the
   coefficients of 1/eps and 1/eps^2 as MadLoop gives them at the
-  renormalization scale of the input scale, its status (loop_status) and the
-  accuracy MadLoop estimates (loop_accuracy). As in MadFKS the finite part of
-  an order with an accuracy worse than 5%, or that is not finite, is zero, and
-  the point has the status 3.
+  renormalization scale of the input scale, the return code of MadLoop
+  (loop_return_code, -1 for a point at which it crashed) and the accuracy it
+  estimates (loop_accuracy). As in MadFKS the finite part of an order with an
+  accuracy worse than 5%, or that is not finite, is zero.
 - extra_<e>: the Born of extra counterterm e of the mixed QCD-QED corrections
   per order of that Born (squared_orders) and its spin correlation at the
   mother of the configurations with the counterterm (spin_correlated), the
@@ -90,7 +90,8 @@ from madgraph.mg7.nlo.provider import build_libraries, write_if_changed
 # the coupling of the blocks at g_s = 1
 ALPHA_S = 1 / (4 * math.pi)
 # the blocks of the statistics of fks_provider_umami.cpp, what it counts for each,
-# and the points of the virtual by loop_status
+# and the points of the virtual by their stability: stable, stable at higher
+# precision, of an accuracy not established or not reached, failed
 STATISTICS = ("real", "born", "links", "virtual", "ew_sudakov")
 COUNTS = ("requests", "points", "evaluations", "seconds")
 LOOP_STATUS = ("stable", "rescued", "uncertain", "failed")

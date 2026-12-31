@@ -659,7 +659,7 @@ make_element(const std::string& directory, const std::string& name) {
         required.push_back(UMAMI_IN_SCALE);
         optional = {UMAMI_IN_RANDOM_HELICITY};
         counts[UMAMI_META_SQUARED_ORDER_COUNT] = tables.numbers("nlo_positions").size();
-        outputs = {UMAMI_OUT_LOOP, UMAMI_OUT_LOOP_STATUS, UMAMI_OUT_LOOP_ACCURACY};
+        outputs = {UMAMI_OUT_LOOP, UMAMI_OUT_LOOP_RETURN_CODE, UMAMI_OUT_LOOP_ACCURACY};
     } else if (base == "extra" && tables.has("extra_" + suffix)) {
         element->kind = Kind::extra;
         optional = spin;
@@ -1122,7 +1122,8 @@ private:
         double counts[4] = {};
         evaluate({FKS_VIRTUAL}, all(), [&](std::size_t point, const double* row) {
             const int code = static_cast<int>(row[0]);
-            // stable, rescued, or an accuracy not established or not reached
+            // for the statistics: stable, rescued, an accuracy not established or not
+            // reached, failed
             int status = code < 0 ? 3 : code / 100 == 2 ? 0 : code / 100 == 3 ? 1 : 2;
             for (std::size_t o = 0; o < orders; ++o) {
                 const double* values = row + 2 + 4 * positions[o];
@@ -1145,10 +1146,10 @@ private:
                     }
                 }
             }
-            if (_call.wants(UMAMI_OUT_LOOP_STATUS)) {
+            if (_call.wants(UMAMI_OUT_LOOP_RETURN_CODE)) {
                 static_cast<int*>(
-                    _call.outputs[UMAMI_OUT_LOOP_STATUS]
-                )[_call.offset + point] = status;
+                    _call.outputs[UMAMI_OUT_LOOP_RETURN_CODE]
+                )[_call.offset + point] = code;
             }
             if (_call.wants(UMAMI_OUT_LOOP_ACCURACY)) {
                 _call.output(UMAMI_OUT_LOOP_ACCURACY, 0, point) =
@@ -1395,8 +1396,8 @@ const FksProviderApi* fks_provider_api() {
 // The requests, points, evaluations (points times pairs for the links) and seconds,
 // summed over the threads, of the blocks of a P* directory since the library was
 // loaded: of the reals, the Borns, their links, the virtual and the Sudakov
-// approximation, then the points of the virtual of each status of
-// UMAMI_OUT_LOOP_STATUS
+// approximation, then the points of the virtual that were stable, stable at higher
+// precision only, of an accuracy not established or not reached, and failed
 void fks_provider_statistics(const char* directory, double* values) {
     Statistics& all = statistics(directory);
     std::lock_guard<std::mutex> lock(all.mutex);

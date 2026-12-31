@@ -67,9 +67,9 @@ namespace madspace {
  *   weight of each color flow, the squared color-flow amplitude at leading
  *   color with which MC@NLO picks the color flow of the Born (provisional
  *   UMAMI key, see umami.h).
- * - `loop_status` – `int`, shape `(batch,)` – the stability of the one-loop
- *   matrix element, 0 stable, 1 stable at higher precision, 2 accuracy not
- *   established, 3 failed; `loop_accuracy` – `float`, shape
+ * - `loop_return_code` – `int`, shape `(batch,)` – the return code of the one-loop
+ *   provider for the point, that of MadLoop with its stability, precision and
+ *   reduction library, negative if it failed; `loop_accuracy` – `float`, shape
  *   `(batch, squared_order_count + 1)` – its estimated relative accuracy for the sum
  *   over the squared coupling orders and for each of them (provisional UMAMI keys,
  *   see umami.h).
@@ -143,9 +143,9 @@ public:
         /// Weights of the color flows with which MC@NLO picks the color flow
         /// of the Born (provisional).
         color_flow_weights_out,
-        /// Stability of the one-loop matrix element: 0 stable, 1 stable at higher
-        /// precision, 2 accuracy not established, 3 failed (provisional).
-        loop_status_out,
+        /// Return code of the one-loop provider (that of MadLoop), negative if it
+        /// failed (provisional).
+        loop_return_code_out,
         /// Estimated relative accuracy of the one-loop matrix element, negative
         /// if unknown (provisional).
         loop_accuracy_out

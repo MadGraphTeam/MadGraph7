@@ -1118,7 +1118,7 @@ TypeVec MatrixElementInstruction::signature(const ValueVec& args) const {
         case UMAMI_OUT_HELICITY_INDEX:
         case UMAMI_OUT_DIAGRAM_INDEX:
         case UMAMI_OUT_FLAVOR_INDEX:
-        case UMAMI_OUT_LOOP_STATUS:
+        case UMAMI_OUT_LOOP_RETURN_CODE:
             dtype = DataType::dt_int32;
             shape = {};
             break;
