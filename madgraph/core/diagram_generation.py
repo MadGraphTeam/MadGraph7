@@ -3000,18 +3000,22 @@ class MultiProcess(base_objects.PhysicsObject):
         
         return self['process_definitions'][0]['model']
 
-    @staticmethod
-    def is_ignored_six_quark_process(legs, ignored, model):
-        """Whether at least six legs are quarks of the list ignored (absolute
-        pdg codes, option ignore_six_quark_processes).
+    @classmethod
+    def is_ignored_six_quark_process(cls, process, ignored):
+        """Whether at least six legs of the process are quarks of the list
+        ignored (absolute pdg codes, option ignore_six_quark_processes).
 
         A leg of a merged particle (flavor grouping) stands for several
         flavors: all the members of the group, or those of its 'flavor'
         restriction. It counts if all of them are in the list, or if the merged
         code itself is. If only some of them are, and the answer depends on it,
-        the process holds both flavor combinations to keep and to ignore. This
-        can not be written as a restriction of each leg, so it is refused."""
+        look at the flavor combinations that have diagrams. They can still all
+        agree (no b quark in the beams of p p > w+ b b~ b b~). If not, the
+        process holds combinations to keep and others to ignore. This can not
+        be written as a restriction of each leg, so it is refused."""
 
+        model = process.get('model')
+        legs = process.get('legs')
         merged = model.get('merged_particles')
         nb_ignored = 0
         partial = []
@@ -3031,6 +3035,16 @@ class MultiProcess(base_objects.PhysicsObject):
         if nb_ignored + len(partial) < 6:
             return False
 
+        # without any combination, the diagram generation fails by itself
+        combinations = cls.get_flavor_combinations(process)
+        if combinations is not None:
+            answers = set(sum(abs(leg.get('id')) in ignored or
+                              flavor is not None and abs(flavor) in ignored
+                              for leg, flavor in zip(legs, flavors)) >= 6
+                          for flavors in combinations)
+            if len(answers) < 2:
+                return True in answers
+
         def names(pdgs):
             return ' '.join(model.get_particle(i).get_name() for i in pdgs)
         groups = [merged[pdg] for pdg in sorted(set(partial))]
@@ -3049,6 +3063,36 @@ class MultiProcess(base_objects.PhysicsObject):
                          (model.get_merged_particle_label(leg.get('id')) or
                           model.get_particle(leg.get('id')).get_name())
                          for i, leg in enumerate(legs))))
+
+    @classmethod
+    def get_flavor_combinations(cls, process):
+        """The flavors of the external legs for which the process has diagrams:
+        a list with, for each combination, the member of the merged particle of
+        each leg (None for a leg that is not merged). None if they are not
+        known (loop diagrams).
+
+        This generates the diagrams, of a copy: the process is not changed."""
+
+        import madgraph.core.helas_objects as helas_objects
+        process = copy.copy(process)
+        process.set('legs', base_objects.LegList(
+                               [copy.copy(leg) for leg in process.get('legs')]))
+        amplitude = cls.get_amplitude_from_proc(process, loop_filter=None)
+        if 'loop_diagrams' in amplitude:
+            return None
+        opts = {'split_flavors': False} \
+               if process.get_split_merged_particles() else {}
+        try:
+            amplitude.generate_diagrams(**opts)
+        except InvalidCmd:
+            return []
+        if not amplitude.get('diagrams'):
+            return []
+        # the parts hold the restrictions on the propagators (/ $$ > A >)
+        return [flavors for part in amplitude.split_by_flavor_restrictions()
+                for flavors, _, lines in helas_objects.HelasMatrixElement(
+                              part, gen_color=False).get_propagator_flavors()
+                if lines]
 
     @classmethod
     def generate_multi_amplitudes(cls,process_definition,
@@ -3269,8 +3313,9 @@ class MultiProcess(base_objects.PhysicsObject):
 
                 # Check for six-quark processes
                 if ignore_six_quark_processes and \
-                       cls.is_ignored_six_quark_process(legs,
-                                          ignore_six_quark_processes, model):
+                       cls.is_ignored_six_quark_process(
+                               process_definition.get_process_with_legs(legs),
+                               ignore_six_quark_processes):
                     continue
                     
                 # Check if crossed process has already failed,

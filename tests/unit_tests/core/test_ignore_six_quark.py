@@ -38,15 +38,19 @@ import madgraph.interface.master_interface as MGCmd
 
 from madgraph import InvalidCmd
 
-is_ignored = diagram_generation.MultiProcess.is_ignored_six_quark_process
+
+def is_ignored(legs, ignored, model):
+    return diagram_generation.MultiProcess.is_ignored_six_quark_process(
+        base_objects.Process({'legs': legs, 'model': model}), ignored)
 
 
-def generate(line, grouping, label=None):
+def generate(line, grouping, label=None, model='sm'):
     interface = MGCmd.MasterCmd()
     for cmd in ['set apply_flavor_grouping %s' % grouping,
-                'import model sm',
+                'import model %s' % model,
                 'define quarks = u d s c u~ d~ s~ c~',
-                'define ud = u d u~ d~']:
+                'define ud = u d u~ d~',
+                'define bottoms = b b~']:
         interface.exec_cmd(cmd, printcmd=False, precmd=True)
     if label:
         interface.exec_cmd('set ignore_six_quark_processes %s' % label,
@@ -86,6 +90,19 @@ def physical_processes(interface):
                 found.add((tuple(sorted(pdgs[:nini])),
                            tuple(sorted(pdgs[nini:]))))
     return found
+
+
+def names(amplitudes):
+    """The processes of the amplitudes, recorded crossings included, those of
+    decay chains without their decays."""
+    out = []
+    for amp in amplitudes:
+        if isinstance(amp, diagram_generation.DecayChainAmplitude):
+            out.extend(names(amp.get('amplitudes')))
+        else:
+            out.extend(proc.base_string() for proc in [amp.get('process')] +
+                       [record[0] for record in amp.get('crossed_processes')])
+    return sorted(out)
 
 
 def nb_light_quarks(process):
@@ -128,6 +145,40 @@ class IgnoreSixQuarkGenerationTest(unittest.TestCase):
         for line in ['u u~ > u u~ s s~', 'p p > j j']:
             self.assertEqual(physical_processes(generate(line, True, 'ud')),
                              physical_processes(generate(line, False)))
+
+    def test_partial_label_all_kept(self):
+        """The beams of p p > w+ b b~ b b~ can not be b quarks: no process has
+        six of them, although _quark holds the b."""
+        line = 'p p > w+ b b~ b b~'
+        expected = names(generate(line, True, model='sm-no_b_mass')._curr_amps)
+        self.assertTrue(expected)
+        labelled = generate(line, True, 'bottoms', model='sm-no_b_mass')
+        self.assertTrue(labelled._curr_model.get('merged_particles'))
+        self.assertEqual(names(labelled._curr_amps), expected)
+
+    def test_partial_label_all_ignored(self):
+        """j can only be a u~: six u quarks in the only combination."""
+        line = 'u u~ > u u~ u j'
+        self.assertTrue(generate(line, True)._curr_amps)
+        for grouping in [True, False]:
+            self.assertRaises(diagram_generation.NoDiagramException,
+                              generate, line, grouping, 'ud')
+
+    def test_label_changed_after_generate(self):
+        """An output that generates the decay chains again uses the label of
+        the generation, not the current one."""
+        line = 'u u~ > z j j u u~, z > e+ e-'
+        change = 'set ignore_six_quark_processes %s'
+        everything = generate(line, True)
+        filtered = generate(line, True, 'quarks')
+        expected = [names(everything._curr_amps), names(filtered._curr_amps)]
+        self.assertLess(len(expected[1]), len(expected[0]))
+        for interface, label, processes in [
+                (everything, 'quarks', expected[0]),
+                (filtered, 'False', expected[1])]:
+            interface.exec_cmd(change % label, printcmd=False, precmd=True)
+            self.assertEqual(names(interface._regenerate_decay_chains()),
+                             processes)
 
 
 class IgnoreSixQuarkCountTest(unittest.TestCase):

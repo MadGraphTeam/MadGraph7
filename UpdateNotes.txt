@@ -4,7 +4,8 @@
    OM: 'set ignore_six_quark_processes <label>' did nothing with flavor grouping (the default),
        since the label holds u d s c and the legs the merged particle. The same processes are
        now removed with and without grouping. A label with only some of the flavors of a group
-       is refused when the generated process has both flavors to keep and to ignore.
+       is refused when the generated process has both flavors to keep and to ignore. A label
+       changed after 'generate' no longer applies to the decay chains at the output.
    OM: crossx.html: the results table was shifted after each run that stopped before producing
        events. Such a run now has its own line with its banner.
    OM: MadMatrix: the constant parameters that a process does not use are no longer written in

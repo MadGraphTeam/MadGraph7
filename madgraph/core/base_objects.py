@@ -5791,6 +5791,10 @@ class ProcessDefinition(Process):
                           process id
     """
 
+    # Quarks (absolute pdg codes) of the option ignore_six_quark_processes when
+    # the processes of this definition were generated
+    ignored_six_quarks = ()
+
     def default_setup(self):
         """Default values for all properties"""
 
