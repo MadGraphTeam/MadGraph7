@@ -6,6 +6,7 @@
        pure_interference_full (all the interference between polarisations).
    OM: NLO: 'launch -n NAME' with the name of an existing run deleted that run and stopped. A run
        with a name is now also in the results table (crossx.html) under that name.
+       A launch without a name replaced the result of the previous run of the same session.
    OM: NLO launch menu: madanalysis=HADRON (also in input/default_switch.txt) stopped with an
        AttributeError. It is the same as ON.
    OM: reweighting of NLO samples: without 'change mode' in the reweight_card the weights were

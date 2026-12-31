@@ -1778,9 +1778,9 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
         elif options['cluster']:
             self.cluster_mode = 1
         
-        if options.get('run_name'):
-            # known by the question below, which registers the run in the results
-            self.run_name = options['run_name']
+        # known by the question below, which registers the run in the results:
+        # without a name it takes a new one, not the one of the previous run
+        self.run_name = options.get('run_name') or ''
 
         if not switch:
             mode = argss[0]

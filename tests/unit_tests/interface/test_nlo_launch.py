@@ -109,6 +109,16 @@ class TestLaunchWithRunName(NLODirectoryTestCase):
         self.check(launch('LO -n w -f', 3.), {'w': 3.})
         self.check(launch('LO -n v -f', 4.), {'w': 3., 'v': 4.})
 
+    def test_launch_without_name_in_the_same_session(self):
+        """each run has its own entry: a launch without a name does not write
+        on the run launched before it"""
+
+        launch = self.session()
+        self.check(launch('LO -n w -f', 1.), {'w': 1.})
+        self.check(launch('LO -f', 2.), {'w': 1., 'run_01_LO': 2.})
+        self.check(launch('LO -f', 3.),
+                   {'w': 1., 'run_01_LO': 2., 'run_02_LO': 3.})
+
     def test_run_name_missing_in_the_results(self):
         """a directory in Events/ that the results do not know"""
 
