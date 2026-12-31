@@ -46,6 +46,10 @@ MINT step 2 (events) always evaluates its virtuals and is not changed.
 
 **Switch.** `MG7_MC_VIRTUAL_LANES=0` (or `off`) lets each draw decide alone.
 
+**Same seed on another CPU.** The choice depends on W, so a run with the same seed gives other events
+(statistically equivalent) on a CPU with another SIMD width, where `nlo_real_backend = auto` picks another
+backend. The same backend on both, or the switch, avoids it.
+
 ## Why not one decision per lane group
 
 One yes/no for W neighbouring draws is also unbiased, but it correlates the draws. If the residual
