@@ -1,24 +1,24 @@
 # `output standalone` of a one-loop process: the C++ virtual
 
-Plan of 2026-12-31, on `1a7e582757`. Stage 1 of `dev/notes/loop_reduction_simd_strategy.md`. From reading the code; nothing is built yet.
+Plan of 2026-12-31, on `1a7e582757`. Stage 1 of `dev/notes/loop_reduction_simd_strategy.md`.
 
-**Waits for the user's word** on the question of section 1.
+**Decided by the user on 2026-12-31: C++ by default**, the proposal of section 1. Also: NinjaRS stays optional in mg7 outputs (used when installed), so every timing names the library that ran.
 
-## 1. The question: what `output standalone` does for existing scripts
+## 1. What `output standalone` does for existing scripts
 
 Today the MadLoop interface reads `output standalone` as `output standalone_fortran` (`CheckLoop.check_output`, `madgraph/interface/loop_interface.py`). A script that writes a loop process this way gets MadLoop's Fortran
 directory. The task changes that, so such a script would find another directory: `check_sa.exe` and a C++ library in place of `make check`, `check_sa.f`, `PS.input`, `loop_matrix.f` and the f2py module.
 
-Who uses it today: the example of `docs/source/tirust.md`, five tests of `tests/acceptance_tests/test_cmd_madloop.py` and users' scripts. Three of the five tests are loop-induced (`g g > z z`) and would stay Fortran under the proposal below; the other two (`z > q q~ [virt=QED]`, `u u~ > z{0} z{0} [virt=QCD]`) read the Fortran files and would ask for `standalone_fortran`.
+Who uses it today: the example of `docs/source/tirust.md`, five tests of `tests/acceptance_tests/test_cmd_madloop.py` and users' scripts. Three of the five tests are loop-induced (`g g > z z`) and would stay Fortran under the rule below; the other two (`z > q q~ [virt=QED]`, `u u~ > z{0} z{0} [virt=QCD]`) read the Fortran files and would ask for `standalone_fortran`.
 
-**Proposal**, the rule of the NLO output (`docs/source/nlo_output.md`):
+**Decided**, the rule of the NLO output (`docs/source/nlo_output.md`):
 
 - `output standalone` writes the C++ virtual where MadMatrix can evaluate the process.
 - Otherwise it writes Fortran, as today, with a warning that gives the reason: loop-induced processes (`[noborn=QCD]`, `[sqrvirt=QCD]`), Majorana fermions, colour sextets, spin 3/2 or 2, polarised beams, `--density`, `loop_optimized_output False`, an OLP.
 - `output standalone_fortran`, `output` without a format, `standalone_rw` and `matchbox` do not change.
 - A script that reads the Fortran files of a process with a Born needs `output standalone_fortran`. The documentation and a line of the log say it.
 
-The alternative is an option, `output standalone --me_exporter=mg7`, with the default as it is: no script changes, but `standalone` keeps two meanings (C++ for trees, Fortran for loops).
+The alternative, not taken, was an option, `output standalone --me_exporter=mg7`, with the default as it is: no script changes, but `standalone` keeps two meanings (C++ for trees, Fortran for loops).
 
 No other new option of `output`. The check program gets options of its own (section 4).
 
