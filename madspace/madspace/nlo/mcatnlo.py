@@ -3,8 +3,8 @@ matches it, arXiv:1405.0301) on the FKS configurations of an NLO output.
 
 born_color_flows reads the color flows of the Born from the
 fks_configurations.json of a subprocess (born_color_flows, written by
-export_fks of MadGraph): per flow the color and anticolor of each Born leg
-(ICOLUP of MadFKS) and whether it is leading. mcatnlo_color_flow builds the
+iolibs/fks_configurations.py of MadGraph): per flow the color and anticolor of
+each Born leg (ICOLUP of MadFKS) and whether it is leading. mcatnlo_color_flow builds the
 MCatNLOColorFlow that picks the flow of an event among the leading ones with
 the color-flow weights of the Born (the color_flow_weights output of a
 MatrixElement), as get_born_flow of MadFKS. mcatnlo_spin_vector and

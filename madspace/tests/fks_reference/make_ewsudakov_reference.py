@@ -26,7 +26,7 @@ c.m. frame):
     process, subprocess, model, ewsudakov_functions_sha (git blob hash of
     ewsudakov_functions.f), fks_configurations (the fks_configurations.json
     of the P* directory, with the ewsudakov block, see get_ewsudakov_info of
-    export_fks.py), params (mw, mz, mh, mt, mb, gal (the QED coupling e of
+    iolibs/fks_configurations.py), params (mw, mz, mh, mt, mb, gal (the QED coupling e of
     the logarithms, gal(1)), g (the strong coupling), aewm1, ee, gf,
     scale (the renormalization scale of GET_QCD_LO2)), lo (has_lo1,
     has_lo2, lo1_pos, lo2_pos of ewsudakov_haslo.inc), modes (the mode m of

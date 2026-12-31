@@ -153,8 +153,8 @@ FLOAT = np.dtype(np.float64)
 
 def ewsudakov_calls(info):
     """fks_provider_ewsudakov_calls.f for the ewsudakov entry info of
-    fks_configurations.json (see get_ewsudakov_info of export_fks.py): the
-    calls to the base amplitudes (the Born per helicity, sborn_onehel, and
+    fks_configurations.json (get_ewsudakov_info of
+    iolibs/fks_configurations.py): the calls to the base amplitudes (the Born per helicity, sborn_onehel, and
     the Goldstone amplitudes ewsdk_gold_me_<k>), to their parameter
     renormalisation and to the interferences ewsdk_me_<t>, by number, the
     base amplitude of a helicity combination (the first Goldstone amplitude

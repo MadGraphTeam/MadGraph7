@@ -13,7 +13,7 @@ namespace madspace {
 /**
  * An amplitude of the Sudakov approximation of the EW corrections with
  * particles of the Born replaced, as get_ewsudakov_info of MadGraph's
- * export_fks.py lists them in fks_configurations.json.
+ * fks_configurations.py lists them in fks_configurations.json.
  */
 struct EWSudakovAmplitude {
     /// Kind: "goldstone" for Goldstone bosons in place of longitudinal W and

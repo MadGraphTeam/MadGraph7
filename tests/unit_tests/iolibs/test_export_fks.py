@@ -47,6 +47,7 @@ import madgraph.core.helas_objects as helas_objects
 import madgraph.iolibs.export_fks as export_fks
 import madgraph.iolibs.export_v4 as export_v4
 import madgraph.iolibs.file_writers as file_writers
+import madgraph.iolibs.fks_configurations as fks_configurations
 import madgraph.loop.loop_exporters as loop_exporters
 import madgraph.iolibs.file_writers as writers
 from madgraph import MadGraph5Error
@@ -865,7 +866,7 @@ class TestFKSConfigurationsJson(unittest.TestCase):
                       {1: [], 2: [], 3: [], 4: [], 5: [], 6: [2]},
                       flavors=[[21, 21, 2, 11, -11, -2],
                                [21, 21, 4, 11, -11, -4]])])
-        data = export_fks.get_fks_configurations(fksborn)
+        data = fks_configurations.get_fks_configurations(fksborn)
         self.assertEqual(data['nincoming'], 2)
         self.assertEqual(data['born_pdgs'], [2, 21, 2, 11, -11])
         self.assertEqual(data['born_flavors'], [[2, 21, 2, 11, -11]])
@@ -889,16 +890,15 @@ class TestFKSConfigurationsJson(unittest.TestCase):
              'real_charges': [0., 0.] + charges[2:] + [-2 / 3],
              'real_tags': [False] * 6,
              'fks_j_from_i': [[], [], [], [], [], [2]]}])
-        exporter = object.__new__(export_fks.ProcessExporterFortranFKS)
         with tempfile.TemporaryDirectory() as path:
             filename = os.path.join(path, 'fks_configurations.json')
-            exporter.write_fks_configurations_json(filename, fksborn)
+            fks_configurations.write_json(filename, fksborn)
             with open(filename) as stream:
                 self.assertEqual(json.load(stream), data)
 
     def test_no_configurations(self):
         # [LOonly]: none, not the fake configuration of fks_info.inc
-        data = export_fks.get_fks_configurations(self.fksborn([]))
+        data = fks_configurations.get_fks_configurations(self.fksborn([]))
         self.assertEqual(data['configurations'], [])
         self.assertEqual(data['real_flavors'], [])
         self.assertEqual(data['extra_counterterms'], [])
@@ -921,7 +921,7 @@ class TestFKSConfigurationsJson(unittest.TestCase):
                   'amp_split_size_born': 1,
                   'max_born_orders': {'QCD': 2, 'QED': 6},
                   'max_nlo_orders': {'QCD': 4, 'QED': 8}}
-        data = export_fks.get_fks_configurations(fksborn, orders)
+        data = fks_configurations.get_fks_configurations(fksborn, orders)
         self.assertEqual(data['extra_counterterms'],
                          [{'born_pdgs': [-11, 11, 2, -2, 22]}])
         self.assertEqual(data['orders'], {
@@ -966,7 +966,7 @@ class TestFKSConfigurationsJson(unittest.TestCase):
                  legs=[{'number': 3}], pdgs=[[251, 0], [25, 0]]),
         ]
         fksborn.ewsudakov = True
-        data = export_fks.get_fks_configurations(fksborn)
+        data = fks_configurations.get_fks_configurations(fksborn)
         self.assertEqual(data['ewsudakov'], {
             'scheme': 'gmu', 'has_lo1': True, 'has_lo2': False,
             'lo1': [0, 4], 'lo2': None, 'helicities': helicities,
@@ -983,17 +983,17 @@ class TestFKSConfigurationsJson(unittest.TestCase):
             [2, -2, 6, -6], [(4, 0), (2, 2), (0, 4)], {'QCD': 4, 'QED': 0},
             'loop_qcd_qed_sm_forSudakov', helicities)
         fksborn.sudakov_matrix_elements = []
-        data = export_fks.get_fks_configurations(fksborn)['ewsudakov']
+        data = fks_configurations.get_fks_configurations(fksborn)['ewsudakov']
         self.assertEqual(
             [data[k] for k in ['scheme', 'has_lo1', 'has_lo2', 'lo1', 'lo2']],
             ['alpha_mz', True, True, [4, 0], [2, 2]])
-        self.assertEqual(export_fks.get_ewsudakov_lo(fksborn)['lo2_pos'], 2)
+        self.assertEqual(fks_configurations.get_ewsudakov_lo(fksborn)['lo2_pos'], 2)
         # more than one coupling combination within the orders of the Born
         fksborn.born_me = self.sudakov_born(
             [2, -2, 6, -6], [(4, 0), (2, 2)], {'QCD': 4, 'QED': 2},
             'loop_qcd_qed_sm_forSudakov', helicities)
         self.assertRaises(export_fks.MadGraph5Error,
-                          export_fks.get_fks_configurations, fksborn)
+                          fks_configurations.get_fks_configurations, fksborn)
 
 
 class TestBornGscale(unittest.TestCase):
@@ -1095,7 +1095,7 @@ class TestBornColorFlows(unittest.TestCase):
                 [[[0, 0], [0, 0], [501, 0], [0, 501]]], [True]),
         }
         for pdgs, (flows, leading) in expected.items():
-            data = export_fks.get_born_color_flows(self.borns[pdgs])
+            data = fks_configurations.get_born_color_flows(self.borns[pdgs])
             self.assertEqual(data, {'flows': flows, 'leading': leading}, pdgs)
 
     def test_same_as_fortran(self):
@@ -1104,7 +1104,7 @@ class TestBornColorFlows(unittest.TestCase):
         exporter = object.__new__(export_fks.ProcessExporterFortranFKS)
         exporter.proc_characteristic = {}
         for pdgs, born_me in self.borns.items():
-            data = export_fks.get_born_color_flows(born_me)
+            data = fks_configurations.get_born_color_flows(born_me)
             with tempfile.TemporaryDirectory() as path:
                 filename = os.path.join(path, 'born_leshouche.inc')
                 exporter.write_born_leshouche_file(
@@ -1134,9 +1134,9 @@ class TestBornColorFlows(unittest.TestCase):
         born_me = self.borns[(21, 21, 6, -6)]
         fksborn = SimpleNamespace(born_me=born_me, get_fks_info_list=lambda: [],
                                   real_processes=[])
-        data = export_fks.get_fks_configurations(fksborn)
+        data = fks_configurations.get_fks_configurations(fksborn)
         self.assertEqual(data['born_color_flows'],
-                         export_fks.get_born_color_flows(born_me))
+                         fks_configurations.get_born_color_flows(born_me))
 
 
 class TestSplitOrdersInfo(unittest.TestCase):
@@ -1153,7 +1153,7 @@ class TestSplitOrdersInfo(unittest.TestCase):
         cls.matrix_element = helas.get_matrix_elements()[0]
 
     def test_orders(self):
-        info = export_fks.get_split_orders_info(self.matrix_element)
+        info = fks_configurations.get_split_orders_info(self.matrix_element)
         self.assertEqual(info['split_orders'], ['QCD', 'QED'])
         self.assertEqual((info['qcd_pos'], info['qed_pos']), (1, 2))
         born_count = info['amp_split_size_born']
@@ -1166,7 +1166,7 @@ class TestSplitOrdersInfo(unittest.TestCase):
             self.assertTrue([orders[0] - 2, orders[1]] in born
                             or [orders[0], orders[1] - 2] in born, orders)
         self.assertEqual(sorted(nlo), [[0, 6], [2, 4], [4, 2], [6, 0]])
-        data = export_fks.get_fks_configurations(self.matrix_element, info)
+        data = fks_configurations.get_fks_configurations(self.matrix_element, info)
         self.assertEqual(data['orders'], {
             'split_orders': ['QCD', 'QED'], 'born': born, 'nlo': nlo,
             'max_born': [info['max_born_orders'][o] for o in ['QCD', 'QED']],
@@ -1180,7 +1180,7 @@ class TestSplitOrdersInfo(unittest.TestCase):
             filename = os.path.join(path, 'orders.inc')
             amp_split_orders, size, size_born = exporter.write_orders_file(
                 writers.FortranWriter90(filename), self.matrix_element)
-        info = export_fks.get_split_orders_info(self.matrix_element)
+        info = fks_configurations.get_split_orders_info(self.matrix_element)
         self.assertEqual([list(o) for o in amp_split_orders],
                          info['amp_split_orders'])
         self.assertEqual(size_born, info['amp_split_size_born'])

@@ -2,7 +2,7 @@
 
 MadGraph's FKS exporter writes fks_configurations.json into each subprocess
 directory, next to fks_info.inc (see get_fks_configurations in
-madgraph/iolibs/export_fks.py):
+madgraph/iolibs/fks_configurations.py):
 
     nincoming: number of incoming particles
     born_pdgs: PDG codes of the Born, in the order of its momenta
