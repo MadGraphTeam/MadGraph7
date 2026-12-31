@@ -69,8 +69,9 @@ namespace madspace {
  *   UMAMI key, see umami.h).
  * - `loop_status` – `int`, shape `(batch,)` – the stability of the one-loop
  *   matrix element, 0 stable, 1 stable at higher precision, 2 accuracy not
- *   established, 3 failed; `loop_accuracy` – `float`, shape `(batch,)` – its
- *   estimated relative accuracy, negative if unknown (provisional UMAMI keys,
+ *   established, 3 failed; `loop_accuracy` – `float`, shape
+ *   `(batch, squared_order_count + 1)` – its estimated relative accuracy for the sum
+ *   over the squared coupling orders and for each of them (provisional UMAMI keys,
  *   see umami.h).
  *
  * **References**

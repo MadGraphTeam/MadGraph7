@@ -73,7 +73,7 @@ def expected(momenta, alpha_s, legs, vectors, scale, g_ew):
         spin_correlated=spin,
         loop=loop,
         loop_status=legs[:, 0] % 4,
-        loop_accuracy=1e-3 / scale,
+        loop_accuracy=np.arange(1, ORDERS + 2) * 1e-3 / scale[:, None],
     )
 
 

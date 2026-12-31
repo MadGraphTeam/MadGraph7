@@ -8,7 +8,7 @@
 
 #include "worker_process.h"
 
-#define FKS_WORKER_PROTOCOL 1
+#define FKS_WORKER_PROTOCOL 2
 #define FKS_WORKER_MAX_PAIRS 128
 /* 15 legs and a scale */
 #define FKS_WORKER_MAX_INPUTS 61

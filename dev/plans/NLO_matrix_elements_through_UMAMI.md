@@ -88,7 +88,8 @@ NLO needs four new outputs, besides the existing `OUT_DIAGRAM_AMP2`. A correlati
 | tree (1, 0) | `OUT_COLOR_CORRELATED` | `(orders, n_c (n_c - 1) / 2)` | none | FKS soft, CS dipoles, I, K, P | NLO |
 | tree (0, 1) | `OUT_SPIN_CORRELATED` | `(orders)` | one spin leg and vector | collinear limits of gluons and photons, MC@NLO | NLO |
 | one loop (0, 0) | `OUT_LOOP` | `(orders, 3)` | `IN_SCALE`, the renormalization scale | the virtual | NLO |
-| one loop | `OUT_LOOP_STATUS`, `OUT_LOOP_ACCURACY` | `()` | none | stability of the virtual | NLO, provisional in the prototype |
+| one loop | `OUT_LOOP_STATUS` | `()` | none | stability of the virtual | NLO, provisional in the prototype |
+| one loop | `OUT_LOOP_ACCURACY` | `(orders + 1)` | none | its accuracy, first of the sum of the orders | NLO, provisional in the prototype |
 | tree, colour flows | `OUT_COLOR_FLOW_WEIGHTS` | `(colour count)` | none | colour flow of the Born of MC@NLO | MC@NLO |
 | tree, EW Sudakov | `OUT_EW_SUDAKOV_DIAGONAL`, `OUT_EW_SUDAKOV_LO2` | `(h)` | none | the Sudakov approximation of the EW virtual | NLO EW |
 | tree, EW Sudakov | `OUT_EW_SUDAKOV_DERIVATIVES` | `(h, 6)` | none | its parameter renormalization | NLO EW |
@@ -244,7 +245,7 @@ Since 26 December the libraries of the prototype are C++ (`fks_provider_umami.cp
 8. **EW Sudakov.** The proposal is the first of the three ways, keys for the blocks of the Born that the `EWSudakov` of madspace (compute\_ewsudakov of MadFKS) takes, written out in [EW Sudakov](#ew-sudakov) and in the prototype as provisional keys. The other ways were complex helicity amplitudes of every partner process with the derivatives from calls at shifted parameters, more general but with many more calls, and the correction itself per mode computed in the library, which would put the Sudakov logic into every provider. Open: whether the keys are acceptable as they are, and whether pyAmpliCol or MadMatrix can give the Goldstone and interference amplitudes. The interference output is `(h, t, 2)` rather than the `(t, 2)` of the first draft, since the interferences are those of the base amplitude of each helicity combination.
 9. **MadLoop setup.** Which settings are cheap per call (the scale) and which only per handle (the scheme). The resources of moved and gridpack trees are found from the location of the library, as for the loop-induced processes.
 10. **Colour accuracy.** A library at leading colour, as pyAmpliCol by default, fills the same pairs, with zeros for the pairs that no colour line joins, which ones depending on the process. The caller needs to know it, for the leading-colour Casimirs of the diagonal (C\_F becomes N\_c / 2). A sparse output of only the non-zero pairs, linear rather than quadratic in n\_c, can come later as a key of its own for high multiplicities.
-11. **Loop status.** `OUT_LOOP_STATUS` is in `umami.h` as the status common to all providers (0 stable, 1 rescued, 2 accuracy not established or not reached, 3 failed), with `OUT_LOOP_ACCURACY` after it. To be confirmed with the numbering.
+11. **Loop status.** `OUT_LOOP_STATUS` is in `umami.h` as the status common to all providers (0 stable, 1 rescued, 2 accuracy not established or not reached, 3 failed), with the number 31, after the keys of the 1.6 draft of #706. `OUT_LOOP_ACCURACY` has the number and the shape of that draft. To be confirmed with the numbering.
 
 ## What changed from Theo's design
 

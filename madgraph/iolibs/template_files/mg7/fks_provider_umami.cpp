@@ -242,7 +242,7 @@ struct Process {
         case FKS_BORN:
             return link_offset() + positions * (request.pairs.size() / 2);
         case FKS_VIRTUAL:
-            return 1 + 4 * positions;
+            return 2 + 4 * positions;
         case FKS_EXTRA:
             return 4 * positions * split_orders;
         case FKS_SCALE:
@@ -1118,17 +1118,17 @@ private:
             const int code = static_cast<int>(row[0]);
             // stable, rescued, or an accuracy not established or not reached
             int status = code < 0 ? 3 : code / 100 == 2 ? 0 : code / 100 == 3 ? 1 : 2;
-            double accuracy = -1;
             for (std::size_t o = 0; o < orders; ++o) {
-                const double* values = row + 1 + 4 * positions[o];
+                const double* values = row + 2 + 4 * positions[o];
                 const bool good = std::isfinite(values[0]) &&
                     std::isfinite(values[1]) && std::isfinite(values[2]) &&
                     !(values[3] > worst_accuracy);
                 if (!good) {
                     status = 3;
                 }
-                if (code >= 0) {
-                    accuracy = std::max(accuracy, values[3]);
+                if (_call.wants(UMAMI_OUT_LOOP_ACCURACY)) {
+                    _call.output(UMAMI_OUT_LOOP_ACCURACY, o + 1, point) =
+                        code < 0 ? -1 : values[3];
                 }
                 if (_call.wants(UMAMI_OUT_LOOP)) {
                     const double factor = coupling_factor(point, powers, o);
@@ -1145,7 +1145,8 @@ private:
                 )[_call.offset + point] = status;
             }
             if (_call.wants(UMAMI_OUT_LOOP_ACCURACY)) {
-                _call.output(UMAMI_OUT_LOOP_ACCURACY, 0, point) = accuracy;
+                _call.output(UMAMI_OUT_LOOP_ACCURACY, 0, point) =
+                    code < 0 ? -1 : row[1];
             }
             ++counts[status];
         });

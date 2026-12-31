@@ -37,7 +37,7 @@ _INPUT_SHAPES = {
 }
 # output name: (data type, shape after the batch dimension); "n" is the particle
 # count, "d" the diagram count, "o" the squared-order count, "p" the number of
-# pairs of coloured legs, "h" the helicity count, "t" the number of
+# pairs of coloured legs, "s" the squared-order count and one more, "h" the helicity count, "t" the number of
 # interference amplitudes of the Sudakov approximation of the EW corrections
 # and "c" the number of colour flows
 _OUTPUT_SHAPES = {
@@ -64,7 +64,7 @@ _OUTPUT_SHAPES = {
     "ew_sudakov_interference": (DataType.float64, ("h", "t", 2)),
     "color_flow_weights": (DataType.float64, ("c",)),
     "loop_status": (DataType.int32, ()),
-    "loop_accuracy": (DataType.float64, ()),
+    "loop_accuracy": (DataType.float64, ("s",)),
 }
 
 
@@ -84,7 +84,8 @@ class PythonFunction:
     output and a tuple for several, of shape ``(batch,)``, or for
     ``diagram_amp2`` ``(batch, diagram_count)`` and for the provisional NLO outputs
     ``squared_orders`` and ``spin_correlated`` ``(batch, o)``,
-    ``color_correlated`` ``(batch, o, p)`` and ``loop`` ``(batch, o, 3)``, with
+    ``color_correlated`` ``(batch, o, p)``, ``loop`` ``(batch, o, 3)`` and
+    ``loop_accuracy`` ``(batch, o + 1)``, the first for the sum over the orders, with
     ``o`` the ``squared_order_count`` and ``p`` the number of pairs i < j of the
     coloured legs, flattened as in umami.h, and for the provisional outputs of
     the Sudakov approximation of the EW corrections ``ew_sudakov_diagonal`` and
@@ -169,6 +170,7 @@ class PythonFunction:
         sizes = dict(
             d=diagram_count,
             o=squared_order_count,
+            s=squared_order_count,
             p=color_pairs,
             h=helicity_count,
             t=interference_count,
@@ -177,6 +179,7 @@ class PythonFunction:
         names = dict(
             d="diagram_count",
             o="squared_order_count",
+            s="squared_order_count",
             p="color_representations",
             h="helicity_count",
             t="interference_count",
@@ -259,6 +262,7 @@ class PythonFunction:
             n=n,
             d=self.diagram_count,
             o=self.squared_order_count,
+            s=(self.squared_order_count or 0) + 1,
             p=self.color_pair_count,
             h=self.helicity_count,
             t=self.interference_count,

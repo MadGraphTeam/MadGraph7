@@ -703,6 +703,7 @@ c conversion of tagged photons.
       include 'nexternal.inc'
       include 'orders.inc'
       integer count,sampled,k,ret_code
+      double precision accuracy
       double precision, allocatable :: p(:,:,:),out(:,:,:),scales(:)
      $     ,random(:)
       integer(c_int32_t), allocatable :: codes(:)
@@ -717,7 +718,7 @@ c conversion of tagged photons.
       endif
       do k=1,count
          call provider_virtual_point(p(0,1,k),scales(k),random(k)
-     $        ,ret_code,out(1,1,k))
+     $        ,ret_code,accuracy,out(1,1,k))
          codes(k)=ret_code
       enddo
       call write_status(0)
@@ -851,14 +852,17 @@ c files, as fks_info.inc of older outputs does not tell it.
       end
 
 
-c One point of provider_virtual.
-      subroutine provider_virtual_point(p,ren_scale,random,ret_code,out)
+c One point of provider_virtual, with the accuracy of the sum of the
+c split orders of MadLoop.
+      subroutine provider_virtual_point(p,ren_scale,random,ret_code
+     $     ,accuracy,out)
       use FKSParams, only: PrecisionVirtualAtRunTime
       implicit none
       include 'nexternal.inc'
       include 'coupl.inc'
       include 'orders.inc'
       double precision p(0:3,nexternal-1),ren_scale,random,weight
+      double precision accuracy
       double precision out(4,amp_split_size)
       double precision qes2
       common /coupl_es/ qes2
@@ -913,6 +917,7 @@ c the couplings of the loops as well, as BinothLHA updates them
       call provider_pick_helicity(pf,random,ihel,weight)
       call sloopmatrixhel_thres(pf,ihel,virt_wgts
      $     ,PrecisionVirtualAtRunTime,accuracies,ret_code)
+      accuracy=accuracies(0)
       do i=1,nsqso
          if (.not.keep_order(i)) cycle
          do j=1,nsplitorders
@@ -998,7 +1003,7 @@ c   the configuration, or for nfks = 0 of the Born.
          enddo
       case (5)
          call provider_virtual_point(in,in(4*(nexternal-1)+1)
-     $        ,in(4*(nexternal-1)+2),ret_code,out(2))
+     $        ,in(4*(nexternal-1)+2),ret_code,out(2),out(3))
          out(1)=dble(ret_code)
       case (7)
          call provider_extra_point(in,out)

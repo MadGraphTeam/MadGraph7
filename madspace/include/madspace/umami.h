@@ -106,6 +106,45 @@ typedef enum {
      * approximation of the EW corrections, of `UMAMI_OUT_EW_SUDAKOV_INTERFERENCE`
      * (provisional) */
     UMAMI_META_EW_SUDAKOV_INTERFERENCE_COUNT,
+    /** 1.6 draft: `int`, number of amplitude orders (the amplitudes of one order
+     * share their coupling powers; 1 without split orders) */
+    UMAMI_META_AMPLITUDE_ORDER_COUNT,
+    /** 1.6 draft: int[amplitude-order count], the zero-based squared order of each
+     * amplitude order times itself */
+    UMAMI_META_AMPLITUDE_ORDER_SQUARES,
+    /** 1.6 draft: int[diagram count], the zero-based amplitude order of each diagram */
+    UMAMI_META_DIAGRAM_AMPLITUDE_ORDERS,
+    /** 1.6 draft: int[helicity count * particle count], the helicity table in the
+     * row order of the helicity outputs: helicity of particle i in row h at
+     * h * particle count + i */
+    UMAMI_META_HELICITIES,
+    /** 1.6 draft: `int`, number of pairs of legs of `UMAMI_OUT_COLOR_CORRELATED`,
+     * n_c (n_c - 1) / 2, or 0 for a library that does not return it */
+    UMAMI_META_COLOR_LINK_COUNT,
+    /** 1.6 draft: int[link count * 2], the one-based particles (m, n), m < n, of
+     * each pair of `UMAMI_OUT_COLOR_CORRELATED` in its order, pair l at 2 * l and
+     * 2 * l + 1 */
+    UMAMI_META_COLOR_LINKS,
+    /** 1.6 draft: `int`, number of particles of `UMAMI_OUT_HELICITY_FLIP` */
+    UMAMI_META_SPIN_LEG_COUNT,
+    /** 1.6 draft: int[spin-leg count], the one-based particles of
+     * `UMAMI_OUT_HELICITY_FLIP` (massless vector bosons) */
+    UMAMI_META_SPIN_LEGS,
+    /** 1.6 draft: implementation-owned null-terminated fingerprint (`char const*`)
+     * of the colour basis, of the colour matrix and of every colour-correlation
+     * matrix */
+    UMAMI_META_COLOR_BASIS,
+    /** 1.6 draft: int[interference count * 6], for interference t of
+     * `UMAMI_OUT_EW_SUDAKOV_INTERFERENCE`, at 6 * t: its type (1: C^ew, 2: I^Z once,
+     * 3: I^Z twice, 4: I^+ I^-, the non-diagonal terms of Denner and Pozzorini),
+     * its base amplitude (0: the Born, k: the k-th Goldstone amplitude) and, for up
+     * to two replaced particles, the one-based particle and its new PDG code (0, 0
+     * for none) */
+    UMAMI_META_EW_SUDAKOV_INTERFERENCES,
+    /** 1.6 draft: `int`, 1 if the library returns derivatives with respect to the
+     * parameters of the model (`UMAMI_OUT_MATRIX_ELEMENT_DERIVATIVE`), unsupported
+     * otherwise */
+    UMAMI_META_PARAMETER_DERIVATIVES,
 } UmamiMetaKey;
 
 typedef enum {
@@ -163,10 +202,32 @@ typedef enum {
      * `UMAMI_IN_SPIN_LEGS`, in the frame of the momenta, type: `double`, shape:
      * `(2, 4)` */
     UMAMI_IN_SPIN_VECTORS,
+    /** 1.6 draft: strong coupling g at the extra scale mu' of the model parameters
+     * that running.py evolves, type: `double`, shape: `()`. Supported by a library
+     * whose couplings use such parameters, and by no other. Such a library evolves them
+     * from the scale Q of their param card block, where the strong coupling is g0,
+     * as C(mu') = exp(M1 r1 + M2 r2) C(Q), r1 = (1/g - 1/g0)/beta0,
+     * r2 = log(g0/g)/beta0, beta0 = 11 - 2/3 nf, with constants that
+     * umami_set_parameter sets (and umami_get_parameter returns) under reserved
+     * names: "umami:running_flavours", nf (an integer of [0, 6] given as a double),
+     * and "umami:running_g0:<block>", g0 > 0 at the scale of the param card block
+     * <block> (lower case), for each block the parameters evolve from, which the
+     * output that generated the library lists. Without this input the parameters
+     * keep their param card values C(Q) and the constants are not needed.
+     * umami_matrix_element returns UMAMI_ERROR, with this input, while a constant
+     * is not set, or for a g that is not positive or so far from g0 that the
+     * evolution may overflow; umami_set_parameter returns UMAMI_ERROR for an
+     * invalid constant, UMAMI_ERROR_UNKNOWN_PARAMETER for another block. */
+    UMAMI_IN_G_STRONG_EXTRA_SCALE,
+    /** 1.6 draft: the extra scale mu' of running.py itself, in GeV, type: `double`,
+     * shape: `()`. Supported by a library whose couplings read it (the parameter of
+     * param card block LOOP, code 2, as the UV counterterms of SMEFTatNLO_running do
+     * in log(mu'^2/MU_R^2)), which requires it; another library may ignore it. */
+    UMAMI_IN_EXTRA_SCALE,
 } UmamiInputKey;
 
 /** Number of values in `UmamiInputKey` */
-#define UMAMI_INPUT_KEY_COUNT (UMAMI_IN_SPIN_VECTORS + 1)
+#define UMAMI_INPUT_KEY_COUNT (UMAMI_IN_EXTRA_SCALE + 1)
 
 typedef enum {
     /** value of the matrix element, type: `double`, shape: `()` */
@@ -270,19 +331,53 @@ typedef enum {
      * `UMAMI_IN_G_EW`. The caller keeps the leading colour flows (provisional),
      * type: `double`, shape: `(color count)` */
     UMAMI_OUT_COLOR_FLOW_WEIGHTS,
-    /** stability of the one-loop matrix element of `UMAMI_OUT_LOOP` at a point: 0
-     * stable, 1 stable at higher precision, 2 with an accuracy not established or
-     * worse than requested, 3 failed, with a finite part of zero (provisional),
-     * type: `int`, shape: `()` */
-    UMAMI_OUT_LOOP_STATUS,
-    /** estimated relative accuracy of the finite part of `UMAMI_OUT_LOOP` at a
-     * point, the worst of its squared coupling orders, negative if unknown
-     * (provisional), type: `double`, shape: `()` */
+    /** 1.6 draft: colour-summed square of each amplitude order alone at each row of
+     * UMAMI_META_HELICITIES, normalised as the matrix element (0 for a row that
+     * does not contribute), type: `double`, shape:
+     * `(amplitude-order count, helicity count)` */
+    UMAMI_OUT_HELICITY_MATRIX_ELEMENTS,
+    /** 1.6 draft: helicity-flip interference of each particle k of
+     * UMAMI_META_SPIN_LEGS, per squared order: the sum over the helicity rows h
+     * whose helicity of k is that of the first row, of the colour-summed
+     * interference of the amplitude at h with k's helicity reversed and the
+     * conjugate amplitude at h, normalised as the matrix element. Real and
+     * imaginary parts, type: `double`, shape:
+     * `(squared-order count, spin-leg count, 2)` */
+    UMAMI_OUT_HELICITY_FLIP,
+    /** 1.6 draft: colour amplitudes of every helicity row and amplitude order on the
+     * colour basis of UMAMI_META_COLOR_BASIS, not normalised (0 for a row that does
+     * not contribute). Real and imaginary parts, type: `double`, shape:
+     * `(helicity count, amplitude-order count, colour count, 2)` */
+    UMAMI_OUT_COLOR_AMPLITUDES,
+    /** 1.6 draft: derivative of `UMAMI_OUT_MATRIX_ELEMENT` along the direction of the
+     * model parameters that the caller has set (see
+     * `UMAMI_META_PARAMETER_DERIVATIVES`), type: `double`, shape: `()` */
+    UMAMI_OUT_MATRIX_ELEMENT_DERIVATIVE,
+    /** 1.6 draft: the same for `UMAMI_OUT_SQUARED_ORDERS`, type: `double`, shape:
+     * `(squared-order count)` */
+    UMAMI_OUT_SQUARED_ORDERS_DERIVATIVE,
+    /** 1.6 draft: the same for `UMAMI_OUT_EW_SUDAKOV_DIAGONAL`, type: `double`,
+     * shape: `(helicity count)`. One evaluation gives the combination of
+     * `UMAMI_OUT_EW_SUDAKOV_DERIVATIVES` that the parameter renormalization takes. */
+    UMAMI_OUT_EW_SUDAKOV_DERIVATIVE,
+    /** 1.6 draft: the accuracy that the one-loop provider estimates for
+     * `UMAMI_OUT_LOOP`, relative to the size of the finite part (MadLoop's
+     * PREC_FOUND), the first for the sum over the squared orders, then one per
+     * squared order, type: `double`, shape: `(squared-order count + 1)` */
     UMAMI_OUT_LOOP_ACCURACY,
+    /** 1.6 draft: the one-loop provider's return code of the event (MadLoop's
+     * 100 H + 10 T + U: the stability, the precision and the reduction library
+     * of the answer), type: `int`, shape: `()` */
+    UMAMI_OUT_LOOP_RETURN_CODE,
+    /** stability of the one-loop matrix element of `UMAMI_OUT_LOOP` at a point,
+     * the same for every provider: 0 stable, 1 stable at higher precision, 2 with an
+     * accuracy not established or worse than requested, 3 failed, with a finite part
+     * of zero (provisional), type: `int`, shape: `()` */
+    UMAMI_OUT_LOOP_STATUS,
 } UmamiOutputKey;
 
 /** Number of values in `UmamiOutputKey` */
-#define UMAMI_OUTPUT_KEY_COUNT (UMAMI_OUT_LOOP_ACCURACY + 1)
+#define UMAMI_OUTPUT_KEY_COUNT (UMAMI_OUT_LOOP_STATUS + 1)
 
 /** Implementation-defined pointer to a matrix element instance */
 typedef void* UmamiHandle;

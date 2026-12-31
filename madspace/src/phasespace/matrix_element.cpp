@@ -259,7 +259,9 @@ MatrixElement::MatrixElement(
                     ret_types.push_back("loop_status", batch_int);
                     break;
                 case loop_accuracy_out:
-                    ret_types.push_back("loop_accuracy", batch_float);
+                    ret_types.push_back(
+                        "loop_accuracy", batch_float_array(order_count() + 1)
+                    );
                     break;
                 default:
                     throw std::invalid_argument("unknown output type");
@@ -550,6 +552,7 @@ NamedVector<Value> MatrixElement::build_function_impl(
             break;
         case loop_accuracy_out:
             output_key = UMAMI_OUT_LOOP_ACCURACY;
+            size_arg = _squared_order_count + 1;
             break;
         }
         matrix_args.push_back(static_cast<me_int_t>(output_key));

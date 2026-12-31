@@ -288,7 +288,12 @@ def test_libraries_against_blocks(name, context):
             positions = [provider.position(o) for o in provider.orders["nlo"]]
             for k, part in enumerate(("finite", "single", "double")):
                 assert_close(np.asarray(loop)[..., k], theirs[part][:, positions])
-            assert_close(accuracy, theirs["accuracy"][:, positions].max(1))
+            # that of the sum of the orders first
+            accuracy = np.asarray(accuracy)
+            assert accuracy.shape == (exact.sum(), libraries.nlo_orders + 1)
+            assert_close(accuracy[:, 1:], theirs["accuracy"][:, positions])
+            if libraries.nlo_orders == 1:
+                np.testing.assert_allclose(accuracy[:, 0], accuracy[:, 1], rtol=1e-10)
 
             # g_ew = 1 gives the Born without its powers of e
             assert provider.qed_pos >= 0
