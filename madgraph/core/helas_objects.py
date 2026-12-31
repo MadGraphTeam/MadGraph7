@@ -4205,9 +4205,10 @@ class HelasMatrixElement(base_objects.PhysicsObject):
     basis and color matrix) corresponding to the Amplitude.
     """
 
-    class NoFlavorError(Exception):
+    class NoFlavorError(InvalidCmd):
         """Exception to be raised when trying to get a coupling for a
-        flavor which is not compatible with the diagram."""
+        flavor which is not compatible with the diagram. An InvalidCmd: it
+        reaches the user only if no process at all has an allowed flavor."""
         pass
 
     # Class-level policy flag controlling how external flavors are enumerated
@@ -4220,6 +4221,12 @@ class HelasMatrixElement(base_objects.PhysicsObject):
     # only genuinely unphysical diagrams (supporting no flavor at all, e.g.
     # charge-forbidden) are still trimmed.
     enumerate_all_flavors = False
+
+    # Set by the export while it builds the matrix elements of an output that
+    # integrates over the beams without mirror processes
+    # (needs_both_beam_orders of its exporter): `u d` and `d u` are then two
+    # flavors, instead of leaving the second one to the mirror process.
+    keep_beam_orders = False
 
     def default_setup(self):
         """Default values for all properties"""
@@ -4338,6 +4345,8 @@ class HelasMatrixElement(base_objects.PhysicsObject):
         # standalone/LO callers retain their existing class-level default.
         if enumerate_all_flavors is not None:
             self.enumerate_all_flavors = bool(enumerate_all_flavors)
+        # kept in case the flavors are enumerated again after the generation
+        self.keep_beam_orders = type(self).keep_beam_orders
 
         if amplitude != None:
             if isinstance(amplitude, diagram_generation.Amplitude):
@@ -6131,7 +6140,8 @@ class HelasMatrixElement(base_objects.PhysicsObject):
         and apply the per-leg restriction; callers layer their own dedup and
         validity checking on top of the signature.
         """
-        symmetry = self.get('processes')[0].get_leg_symmetry()
+        symmetry = self.get('processes')[0].get_leg_symmetry(
+                                    mirror_beams=not self.keep_beam_orders)
         for one_flavor, one_flavor_pdg in zip(
             itertools.product(*[to_map.get(abs(id), [1]) for id in pdgs]),
             itertools.product(*[to_map.get(abs(id), [abs(id)]) for id in pdgs]),
@@ -6472,7 +6482,8 @@ class HelasMatrixElement(base_objects.PhysicsObject):
                              enumerate(to_map.get(abs(pdg), [1])))
                         for pdg in pdgs]
             valid = {flavor for flavors in diag_flavors for flavor in flavors}
-            symmetry = self.get('processes')[0].get_leg_symmetry()
+            symmetry = self.get('processes')[0].get_leg_symmetry(
+                                    mirror_beams=not self.keep_beam_orders)
             for one_flavor in sorted(valid,
                     key=lambda f: [pos[v] for pos, v in zip(position, f)]):
                 one_flavor_pdg = tuple(value if abs(pdg) in to_map else abs(pdg)
@@ -8220,8 +8231,16 @@ class HelasDecayChainProcess(base_objects.PhysicsObject):
         while dc_amplitude.get('decay_chains'):
             # Pop the amplitude to save memory space
             decay_chain = dc_amplitude.get('decay_chains').pop(0)
-            self['decay_chains'].append(HelasDecayChainProcess(\
-                decay_chain))
+            try:
+                self['decay_chains'].append(HelasDecayChainProcess(\
+                    decay_chain))
+            except HelasMatrixElement.NoFlavorError:
+                # Not a NoFlavorError: that one means that this process can be
+                # left out, which would also lose the other decays given for
+                # the same particle.
+                raise InvalidCmd("The decay %s has no allowed flavor." %
+                    decay_chain.get('amplitudes')[0].get('process').
+                                 nice_string().replace('Process: ', ''))
             
 
     @staticmethod
@@ -8731,7 +8750,17 @@ class HelasMultiProcess(base_objects.PhysicsObject):
         for amplitude in amplitudes:
             if isinstance(amplitude, diagram_generation.DecayChainAmplitude):
                 # Might get multiple matrix elements from this amplitude
-                tmp_matrix_element_list = HelasDecayChainProcess(amplitude).\
+                try:
+                    decay_chain_process = HelasDecayChainProcess(amplitude)
+                except HelasMatrixElement.NoFlavorError as error:
+                    # no flavor for the production: this is a full definition
+                    # of the user, so tell it
+                    logger.warning("No allowed flavor for %s: left out" %
+                        amplitude.get('amplitudes')[0].get('process').
+                            nice_string().replace('Process: ', 'process '))
+                    no_flavor_error = error
+                    continue
+                tmp_matrix_element_list = decay_chain_process.\
                                           combine_decay_chain_processes(combine)
                 # Use IdentifyMETag to check if matrix elements present
                 matrix_element_list = []
@@ -8878,7 +8907,10 @@ class HelasMultiProcess(base_objects.PhysicsObject):
 
         if not matrix_elements:
             if no_flavor_error:
-                raise no_flavor_error
+                raise HelasMatrixElement.NoFlavorError(
+                    "No subprocess left: no choice of flavors for the "
+                    "multiparticles is allowed. Please check the particles "
+                    "and the coupling orders of the process.")
             raise InvalidCmd("No matrix elements generated, check overall coupling orders")
 
         return matrix_elements
