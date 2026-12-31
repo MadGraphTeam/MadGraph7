@@ -16,7 +16,7 @@ Two reasons: NinjaRS already evaluates its numerators in vectors over the integr
 
 **Recommendation, in order:**
 
-1. Use NinjaRS in the runs. All the MC@NLO profiles of this branch were made with Ninja, one integral at a time. NinjaRS takes 30 to 45 % off the virtual.
+1. Install NinjaRS for the runs that need speed; it stays optional (the user, 2026-12-31). All the MC@NLO profiles of this branch were made with Ninja, one integral at a time. NinjaRS takes 30 to 45 % off the virtual.
 2. A standalone C++ virtual (the user, 2026-12-31): speed up the virtual alone first, then move to MC@NLO.
 3. Full vectors of virtuals from the integrator (its own session since 2026-12-31).
 4. The scalar integrals: a list known at generation time instead of a cache.
@@ -167,7 +167,8 @@ After the first step, all the SIMD work together brings at most 6 to 8 % of an M
 
 Each stage can be stopped at, and has a test that decides on the next.
 
-0. **NinjaRS in the runs.** It is optional today (decision 26 of the reactivation plan). Question for the user: should an `mg7` NLO output install it, or say that it is missing? Repeat the profiles of section 2 with it.
+0. **NinjaRS in the runs.** It stays optional (the user, 2026-12-31, as in decision 26 of the reactivation plan): an output uses it when it is installed. So timings and profiles must say which library ran,
+   and the other stages are measured with both. Ninja takes one integral at a time: stages 3 to 5 bring nothing to a run without NinjaRS, unless the engine of stage 5 is our own.
 1. **Standalone C++ virtual.** `output standalone` is C++ for trees only; the C++ virtual runs in a test harness (`tests/input_files/loop_virtual_harness.py`). Make it an output, checked against MadLoop. Always time it with 1, 2 and 4 events per call beside
    full pages, or we tune a case that MC@NLO does not reach.
 2. **Full vectors from the integrator.** Draw the number of virtuals per cohort in multiples of the vector, with the same probability for each event. In a toy with 8 lanes and 64 events (`lane_trick.py`) one decision for a whole vector is unbiased,
