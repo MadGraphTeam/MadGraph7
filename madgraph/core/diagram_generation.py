@@ -3763,6 +3763,38 @@ class MultiProcess(base_objects.PhysicsObject):
         return {coupling: max_order_now}
 
     @staticmethod
+    def find_minimal_decay_order(process_definition, diagram_filter=False):
+        """The minimal WEIGHTED order for which one of the processes of a decay
+        (1 > N) has diagrams: find_optimal_process_orders does not do it for a
+        decay, since it uses crossings and removes the final state gluons.
+        If no order gives a diagram (a loop-induced decay, a process which does
+        not exist), return the starting guess of get_minimum_WEIGHTED."""
+
+        # this guess can be too high with required s-channels: h > w+ w- > ...
+        any_channel = copy.copy(process_definition)
+        any_channel.set('required_s_channels', [])
+        start = any_channel.get_minimum_WEIGHTED()[0]
+        max_order = (len(process_definition['legs']) - 2) * \
+                    int(process_definition.get('model').get_max_WEIGHTED())
+
+        oldloglevel = logger.level
+        logger.setLevel(logging.WARNING)
+        try:
+            for order in range(start, max_order + 1):
+                for process in process_definition:
+                    process.set('orders', {'WEIGHTED': order})
+                    amplitude = Amplitude({'process': process})
+                    try:
+                        amplitude.generate_diagrams(diagram_filter=diagram_filter)
+                    except InvalidCmd:
+                        continue
+                    if amplitude.get('diagrams'):
+                        return order
+        finally:
+            logger.setLevel(oldloglevel)
+        return process_definition.get_minimum_WEIGHTED()[0]
+
+    @staticmethod
     def crossing_flavor_pairing(base_legs, crossed_legs, model):
         """How the legs of a process recorded as a crossing of a base pair up
         (merge_crossing='record'): (base_perm, crossed_perm), 1-based leg
