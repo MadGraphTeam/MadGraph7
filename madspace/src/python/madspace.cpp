@@ -437,6 +437,21 @@ PYBIND11_MODULE(_madspace_py, m) {
             &MatrixElementApi::helicity_count,
             pydoc::doc("MatrixElementApi::helicity_count")
         )
+        .def(
+            "helicity_flip_legs",
+            &MatrixElementApi::helicity_flip_legs,
+            pydoc::doc("MatrixElementApi::helicity_flip_legs")
+        )
+        .def(
+            "helicity_flip_references",
+            &MatrixElementApi::helicity_flip_references,
+            pydoc::doc("MatrixElementApi::helicity_flip_references")
+        )
+        .def(
+            "call_statistics",
+            &MatrixElementApi::call_statistics,
+            pydoc::doc("MatrixElementApi::call_statistics")
+        )
         .def("index", &MatrixElementApi::index, pydoc::doc("MatrixElementApi::index"))
         .def("file_name", &MatrixElementApi::file_name)
         .def("supported_inputs", &MatrixElementApi::supported_inputs)
@@ -653,6 +668,7 @@ PYBIND11_MODULE(_madspace_py, m) {
              {"color_flow_weights", UMAMI_OUT_COLOR_FLOW_WEIGHTS},
              {"loop_status", UMAMI_OUT_LOOP_STATUS},
              {"loop_accuracy", UMAMI_OUT_LOOP_ACCURACY},
+             {"helicity_flip", UMAMI_OUT_HELICITY_FLIP},
          }) {
         umami_output_keys[name] = key;
     }
@@ -668,6 +684,9 @@ PYBIND11_MODULE(_madspace_py, m) {
              {"color_count", UMAMI_META_COLOR_COUNT},
              {"ew_sudakov_interference_count",
               UMAMI_META_EW_SUDAKOV_INTERFERENCE_COUNT},
+             {"spin_leg_count", UMAMI_META_SPIN_LEG_COUNT},
+             {"spin_legs", UMAMI_META_SPIN_LEGS},
+             {"helicities", UMAMI_META_HELICITIES},
          }) {
         umami_meta_keys[name] = key;
     }
@@ -3758,7 +3777,11 @@ PYBIND11_MODULE(_madspace_py, m) {
                 std::size_t,
                 std::size_t,
                 std::size_t,
-                std::size_t>(),
+                std::size_t,
+                bool,
+                const std::vector<me_int_t>&,
+                const std::vector<me_int_t>&,
+                const std::vector<me_int_t>&>(),
             py::arg("matrix_element_index"),
             py::arg("particle_count"),
             // C++ defaults are {momenta_in} / {matrix_element_out}; required in Python
@@ -3775,6 +3798,10 @@ PYBIND11_MODULE(_madspace_py, m) {
             py::arg("helicity_count") = 0,
             py::arg("interference_count") = 0,
             py::arg("color_flow_count") = 0,
+            py::arg("spin_from_flips") = false,
+            py::arg("flip_legs") = std::vector<me_int_t>{},
+            py::arg("flip_references") = std::vector<me_int_t>{},
+            py::arg("diagrams") = std::vector<me_int_t>{},
             pydoc::doc("MatrixElement::MatrixElement")
         )
         .def(
@@ -3785,7 +3812,8 @@ PYBIND11_MODULE(_madspace_py, m) {
                 bool,
                 const std::vector<me_int_t>&,
                 std::size_t,
-                me_int_t>(),
+                me_int_t,
+                const std::vector<me_int_t>&>(),
             py::arg("matrix_element_api"),
             py::arg("inputs"),
             py::arg("outputs"),
@@ -3793,6 +3821,7 @@ PYBIND11_MODULE(_madspace_py, m) {
             py::arg("me_frame") = std::vector<me_int_t>{},
             py::arg("incoming_count") = 2,
             py::arg("channel") = -1,
+            py::arg("diagrams") = std::vector<me_int_t>{},
             pydoc::doc("MatrixElement::MatrixElement#2")
         )
         .def(

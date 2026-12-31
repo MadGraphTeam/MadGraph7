@@ -467,6 +467,7 @@ set(
     src/kernels/nlo/cuts.hpp
     src/kernels/nlo/histograms.hpp
     src/kernels/nlo/scale.hpp
+    src/kernels/nlo/spin_correlation.hpp
     src/kernels/nlo/virtual.hpp
     src/kernels/nlo/common.hpp
     src/kernels/nlo/luminosity.hpp

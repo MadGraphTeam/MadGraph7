@@ -1,10 +1,13 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <type_traits>
 #include <typeindex>
 #include <unordered_map>
@@ -148,6 +151,35 @@ public:
         check_umami_status(_functions.get_meta(UMAMI_META_COLOR_COUNT, &count));
         return count;
     }
+    /// The legs (from zero) with a helicity-flip interference, the massless vector
+    /// bosons, in the order of `UMAMI_OUT_HELICITY_FLIP`, empty for a library
+    /// without it.
+    std::vector<me_int_t> helicity_flip_legs() const {
+        int count = 0;
+        auto status = _functions.get_meta(UMAMI_META_SPIN_LEG_COUNT, &count);
+        if (status == UMAMI_ERROR_UNSUPPORTED_META) {
+            return {};
+        }
+        check_umami_status(status);
+        std::vector<int> legs(count);
+        check_umami_status(_functions.get_meta(UMAMI_META_SPIN_LEGS, legs.data()));
+        std::vector<me_int_t> result;
+        for (int leg : legs) {
+            result.push_back(leg - 1);
+        }
+        return result;
+    }
+    /// The helicity of each leg of @ref helicity_flip_legs in the first row of the
+    /// helicity table, that of the conjugate amplitude of its interference.
+    std::vector<me_int_t> helicity_flip_references() const {
+        std::vector<int> table(helicity_count() * particle_count());
+        check_umami_status(_functions.get_meta(UMAMI_META_HELICITIES, table.data()));
+        std::vector<me_int_t> result;
+        for (auto leg : helicity_flip_legs()) {
+            result.push_back(table.at(leg));
+        }
+        return result;
+    }
     /// Number of helicity configurations.
     std::size_t helicity_count() const {
         int count;
@@ -217,7 +249,8 @@ public:
         UmamiOutputKey const* output_keys,
         void* const* outputs
     ) const {
-        check_umami_status(_functions.matrix_element(
+        const auto start = std::chrono::steady_clock::now();
+        const auto status = _functions.matrix_element(
             handle,
             count,
             stride,
@@ -228,7 +261,21 @@ public:
             output_count,
             output_keys,
             outputs
-        ));
+        );
+        const auto end = std::chrono::steady_clock::now();
+        _counts->calls.fetch_add(1, std::memory_order_relaxed);
+        _counts->points.fetch_add(count, std::memory_order_relaxed);
+        _counts->nanoseconds.fetch_add(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count(),
+            std::memory_order_relaxed
+        );
+        check_umami_status(status);
+    }
+    /// The number of calls so far, of their points and their duration in seconds,
+    /// summed over the threads. On a GPU a call only submits the work, so that its
+    /// duration is not that of the evaluation.
+    std::tuple<std::size_t, std::size_t, double> call_statistics() const {
+        return {_counts->calls, _counts->points, 1e-9 * _counts->nanoseconds};
     }
 
     /// Opaque per-thread UMAMI process handle, initialized on first use.
@@ -290,6 +337,10 @@ private:
     std::string _file_name;
     std::size_t _index;
     DevicePtr _device;
+    struct Counts {
+        std::atomic<std::size_t> calls = 0, points = 0, nanoseconds = 0;
+    };
+    std::unique_ptr<Counts> _counts = std::make_unique<Counts>();
 
     friend class Context;
 };

@@ -89,20 +89,35 @@ const MatrixElementApi& add_python_function(
         if (key != UMAMI_META_PARTICLE_COUNT && key != UMAMI_META_DIAGRAM_COUNT &&
             key != UMAMI_META_HELICITY_COUNT && key != UMAMI_META_COLOR_COUNT &&
             key != UMAMI_META_SQUARED_ORDER_COUNT &&
-            key != UMAMI_META_EW_SUDAKOV_INTERFERENCE_COUNT) {
+            key != UMAMI_META_EW_SUDAKOV_INTERFERENCE_COUNT &&
+            key != UMAMI_META_SPIN_LEG_COUNT) {
             throw std::invalid_argument("not an integer UMAMI metadata key");
         }
     }
     state->integer_meta = integer_meta;
     for (auto& [key, values] : integer_array_meta) {
-        if (key != UMAMI_META_COLOR_REPRESENTATIONS) {
+        auto count = [&](int count_key) {
+            auto found = integer_meta.find(count_key);
+            return found == integer_meta.end() ? -1 : found->second;
+        };
+        int size = 0;
+        switch (key) {
+        case UMAMI_META_COLOR_REPRESENTATIONS:
+            size = count(UMAMI_META_PARTICLE_COUNT);
+            break;
+        case UMAMI_META_SPIN_LEGS:
+            size = count(UMAMI_META_SPIN_LEG_COUNT);
+            break;
+        case UMAMI_META_HELICITIES:
+            size = count(UMAMI_META_HELICITY_COUNT) * count(UMAMI_META_PARTICLE_COUNT);
+            break;
+        default:
             throw std::invalid_argument("not an integer-array UMAMI metadata key");
         }
-        auto particle_count = integer_meta.find(UMAMI_META_PARTICLE_COUNT);
-        if (particle_count == integer_meta.end() ||
-            static_cast<int>(values.size()) != particle_count->second) {
+        if (static_cast<int>(values.size()) != size) {
             throw std::invalid_argument(
-                "an integer-array UMAMI metadata key needs one value per particle"
+                "an integer-array UMAMI metadata key has not the number of values that "
+                "its count and the particle count give"
             );
         }
     }

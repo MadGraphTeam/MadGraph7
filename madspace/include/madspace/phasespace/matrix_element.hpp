@@ -183,6 +183,15 @@ public:
      *                               `ew_sudakov_interference_out`.
      * @param color_flow_count       Number of color flows of
      *                               `color_flow_weights_out`.
+     * @param spin_from_flips        Whether `spin_correlated_out` comes from the
+     *                               helicity-flip interferences of the library
+     *                               (`UMAMI_OUT_HELICITY_FLIP`), for the first leg of
+     *                               `spin_legs_in` at each point, zero for a leg
+     *                               without one.
+     * @param flip_legs              The legs of these interferences, from zero.
+     * @param flip_references        Their helicity in the conjugate amplitude.
+     * @param diagrams               The diagrams of `diagram_amp2_out`, from zero, all
+     *                               if empty.
      * @throws std::invalid_argument for `spin_vectors_in` with @p me_frame, as
      *         the vectors would need the boost of the momenta, for an output
      *         per squared order without squared orders, for
@@ -205,7 +214,11 @@ public:
         std::size_t color_pair_count = 0,
         std::size_t helicity_count = 0,
         std::size_t interference_count = 0,
-        std::size_t color_flow_count = 0
+        std::size_t color_flow_count = 0,
+        bool spin_from_flips = false,
+        const std::vector<me_int_t>& flip_legs = {},
+        const std::vector<me_int_t>& flip_references = {},
+        const std::vector<me_int_t>& diagrams = {}
     );
     /**
      * Take @p matrix_element_index, @p particle_count, @p diagram_count (only
@@ -215,7 +228,10 @@ public:
      * representations of the legs), @p helicity_count (only with the outputs
      * of the EW Sudakov approximation), @p interference_count (only with
      * `ew_sudakov_interference_out`) and @p color_flow_count (only with
-     * `color_flow_weights_out`) from an already-loaded matrix element.
+     * `color_flow_weights_out`) from an already-loaded matrix element. For a
+     * library with helicity-flip interferences and no spin correlation, as the Born of
+     * MadMatrix, @p spin_from_flips, @p flip_legs and @p flip_references are those of
+     * the library.
      * @param matrix_element_api    The loaded matrix element.
      * @param inputs                Quantities to pass in.
      * @param outputs               Quantities to return.
@@ -223,6 +239,7 @@ public:
      * @param me_frame              See the other constructor.
      * @param incoming_count        See the other constructor.
      * @param channel               See the other constructor.
+     * @param diagrams              See the other constructor.
      */
     MatrixElement(
         const MatrixElementApi& matrix_element_api,
@@ -231,7 +248,8 @@ public:
         bool sample_random_inputs = false,
         const std::vector<me_int_t>& me_frame = {},
         std::size_t incoming_count = 2,
-        me_int_t channel = -1
+        me_int_t channel = -1,
+        const std::vector<me_int_t>& diagrams = {}
     ) :
         MatrixElement(
             matrix_element_api.index(),
@@ -258,8 +276,28 @@ public:
             std::find(outputs.begin(), outputs.end(), color_flow_weights_out) !=
                     outputs.end()
                 ? matrix_element_api.color_count()
-                : 0
+                : 0,
+            needs_flips(matrix_element_api, outputs),
+            needs_flips(matrix_element_api, outputs)
+                ? matrix_element_api.helicity_flip_legs()
+                : std::vector<me_int_t>{},
+            needs_flips(matrix_element_api, outputs)
+                ? matrix_element_api.helicity_flip_references()
+                : std::vector<me_int_t>{},
+            diagrams
         ) {};
+    /// Whether the spin correlation of the outputs has to come from the helicity-flip
+    /// interferences of the library.
+    static bool needs_flips(
+        const MatrixElementApi& matrix_element_api,
+        const std::vector<MatrixElementOutput>& outputs
+    ) {
+        auto supported = matrix_element_api.supported_outputs();
+        return std::find(outputs.begin(), outputs.end(), spin_correlated_out) !=
+            outputs.end() &&
+            !supported.at(UMAMI_OUT_SPIN_CORRELATED) &&
+            supported.at(UMAMI_OUT_HELICITY_FLIP);
+    }
     /// Whether the outputs ask for an output per squared coupling order.
     static bool has_order_output(const std::vector<MatrixElementOutput>& outputs) {
         return std::any_of(outputs.begin(), outputs.end(), [](auto output) {
@@ -277,7 +315,7 @@ public:
     }
     /// Index of the matrix element in the plugin.
     std::size_t matrix_element_index() const { return _matrix_element_index; }
-    /// Number of Feynman diagrams.
+    /// Number of Feynman diagrams of `diagram_amp2_out`.
     std::size_t diagram_count() const { return _diagram_count; }
     /// Configured squared-order output extent.
     std::size_t squared_order_count() const { return _squared_order_count; }
@@ -330,11 +368,16 @@ private:
     std::size_t _matrix_element_index;
     std::size_t _particle_count;
     std::size_t _diagram_count;
+    std::size_t _library_diagram_count;
     std::size_t _squared_order_count;
     std::size_t _color_pair_count;
     std::size_t _helicity_count;
     std::size_t _interference_count;
     std::size_t _color_flow_count;
+    bool _spin_from_flips;
+    std::vector<me_int_t> _flip_legs;
+    std::vector<me_int_t> _flip_signs;
+    std::vector<me_int_t> _diagrams;
     std::vector<MatrixElementInput> _inputs;
     std::vector<MatrixElementOutput> _outputs;
     bool _sample_random_inputs;

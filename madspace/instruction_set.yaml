@@ -4930,6 +4930,35 @@ cs_final_decay_dipole:
       desc: "k_t of the kernel, unused by a quark emitter"
   desc: "Catani-Seymour dipole of a final-state emitter j with the decaying particle a as the spectator, q -> q g, g -> g g or g -> q q~: the kernel of @ref cs_final_final_dipole with the recoil system K = p_a - p_i - p_j of mass sqrt(K^2) as the spectator, plus the soft terms of the decaying particle, so that each soft limit is the eikonal of the emitter of the soft parton and a with both mass terms (the decaying particle emits no collinear parton, the dipoles of arXiv:1507.04676 combine its terms with those of j as well): 2 m_j^2 / (p_a.p_i p_i.p_j) - m_a^2 / (p_a.p_i)^2 for q -> q g, -m_a^2 / (p_a.p_i)^2 - m_a^2 / (p_a.p_j)^2 for the two soft gluons of g -> g g, none for g -> q q~. It vanishes for y >= alpha y_+ (with alpha of the final-final family), over the invariant p_i.p_j. See @ref CSDipoles."
 
+helicity_flip_correlation:
+  inputs:
+    - name: momenta
+      type: [float, n, 4]
+      desc: "momenta of the matrix element, in the frame it was evaluated in"
+    - name: spin_leg
+      type: [int]
+      desc: "the massless vector boson whose polarization is replaced, an index of the momenta, -1 for none"
+    - name: spin_vector
+      type: [float, 4]
+      desc: "the real vector v that replaces it, orthogonal to the momentum of the leg"
+    - name: squared_orders
+      type: [float, o]
+      desc: "the matrix element per squared coupling order"
+    - name: helicity_flip
+      type: [float, o, k, 2]
+      desc: "real and imaginary part of the interference of the amplitude with the helicity of leg k reversed and the conjugate amplitude, summed over the helicities of the others, at the reference helicity of leg k"
+    - name: flip_legs
+      type: [int, single, k]
+      desc: "the legs k, indices of the momenta"
+    - name: flip_signs
+      type: [int, single, k]
+      desc: "their reference helicity, times -1 for an incoming leg"
+  outputs:
+    - name: spin_correlated
+      type: [float, o]
+      desc: "the matrix element with the polarization of the leg replaced by v, zero without a leg"
+  desc: "The spin-correlated matrix element of a massless vector boson from its helicity-flip interference (UMAMI_OUT_HELICITY_FLIP of MadMatrix). With the polarization vectors eps_h of HELAS, conjugated for an outgoing leg, v = c_+ eps_+ + c_- eps_- up to a multiple of the momentum, so that |v.M|^2 = |c_+|^2 |M_+|^2 + |c_-|^2 |M_-|^2 + 2 Re(c_+ c_-^* M_+ M_-^*), with |c_+| = |c_-|. See @ref MatrixElement."
+
 virtual_approximation:
   inputs:
     - name: momenta

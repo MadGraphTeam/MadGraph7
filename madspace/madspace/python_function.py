@@ -37,7 +37,8 @@ _INPUT_SHAPES = {
 }
 # output name: (data type, shape after the batch dimension); "n" is the particle
 # count, "d" the diagram count, "o" the squared-order count, "p" the number of
-# pairs of coloured legs, "s" the squared-order count and one more, "h" the helicity count, "t" the number of
+# pairs of coloured legs, "s" the squared-order count and one more, "k" the number of
+# helicity-flip legs, "h" the helicity count, "t" the number of
 # interference amplitudes of the Sudakov approximation of the EW corrections
 # and "c" the number of colour flows
 _OUTPUT_SHAPES = {
@@ -65,6 +66,7 @@ _OUTPUT_SHAPES = {
     "color_flow_weights": (DataType.float64, ("c",)),
     "loop_status": (DataType.int32, ()),
     "loop_accuracy": (DataType.float64, ("s",)),
+    "helicity_flip": (DataType.float64, ("o", "k", 2)),
 }
 
 
@@ -122,6 +124,11 @@ class PythonFunction:
             ``ew_sudakov_interference``, also reported as metadata.
         color_count: The number of colour flows of ``color_flow_weights``,
             also reported as metadata.
+        helicity_flip_legs: The legs (from zero) of ``helicity_flip`` ``(batch, o,
+            k, 2)``, also reported as metadata.
+        helicities: The helicity of each leg per helicity combination, reported
+            as metadata. The first one is the reference of ``helicity_flip``. Needs
+            ``helicity_count`` and ``particle_count``.
         parameters: Names and default values of parameters set through
             ``umami_set_parameter``, e.g. the ``parameters`` argument of
             ``Context.add_matrix_element``. With parameters, ``function`` gets a
@@ -143,6 +150,8 @@ class PythonFunction:
         helicity_count=None,
         interference_count=None,
         color_count=None,
+        helicity_flip_legs=None,
+        helicities=None,
     ):
         if framework not in ("numpy", "torch"):
             raise ValueError(f"framework must be 'numpy' or 'torch', not {framework!r}")
@@ -175,6 +184,7 @@ class PythonFunction:
             h=helicity_count,
             t=interference_count,
             c=color_count,
+            k=None if helicity_flip_legs is None else len(helicity_flip_legs),
         )
         names = dict(
             d="diagram_count",
@@ -184,6 +194,7 @@ class PythonFunction:
             h="helicity_count",
             t="interference_count",
             c="color_count",
+            k="helicity_flip_legs",
         )
         for key in outputs:
             for size in _OUTPUT_SHAPES[key][1]:
@@ -203,6 +214,7 @@ class PythonFunction:
         self.helicity_count = helicity_count
         self.interference_count = interference_count
         self.color_count = color_count
+        self.helicity_flip_legs = helicity_flip_legs
         self.name = name or getattr(function, "__name__", "python_function")
         self.parameters = (
             None
@@ -223,14 +235,36 @@ class PythonFunction:
                 ("helicity_count", helicity_count),
                 ("ew_sudakov_interference_count", interference_count),
                 ("color_count", color_count),
+                (
+                    "spin_leg_count",
+                    None if helicity_flip_legs is None else len(helicity_flip_legs),
+                ),
             )
             if value is not None
         }
-        self._array_meta = (
-            {}
-            if color_representations is None
-            else {_UMAMI_META_KEYS["color_representations"]: color_representations}
-        )
+        self._array_meta = {
+            _UMAMI_META_KEYS[key]: values
+            for key, values in (
+                ("color_representations", color_representations),
+                (
+                    "spin_legs",
+                    (
+                        None
+                        if helicity_flip_legs is None
+                        else [leg + 1 for leg in helicity_flip_legs]
+                    ),
+                ),
+                (
+                    "helicities",
+                    (
+                        None
+                        if helicities is None
+                        else [h for row in helicities for h in row]
+                    ),
+                ),
+            )
+            if values is not None
+        }
         if self._needs_particle_count and particle_count is None:
             # read from the particle_count input, even if the function does not take it
             self._input_keys.append(_UMAMI_INPUT_KEYS["particle_count"])
@@ -267,6 +301,7 @@ class PythonFunction:
             h=self.helicity_count,
             t=self.interference_count,
             c=self.color_count,
+            k=len(self.helicity_flip_legs or []),
         )
         return [sizes.get(size, size) for size in _OUTPUT_SHAPES[key][1]]
 

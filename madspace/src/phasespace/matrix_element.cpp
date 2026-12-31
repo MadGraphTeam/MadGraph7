@@ -47,7 +47,11 @@ MatrixElement::MatrixElement(
     std::size_t color_pair_count,
     std::size_t helicity_count,
     std::size_t interference_count,
-    std::size_t color_flow_count
+    std::size_t color_flow_count,
+    bool spin_from_flips,
+    const std::vector<me_int_t>& flip_legs,
+    const std::vector<me_int_t>& flip_references,
+    const std::vector<me_int_t>& diagrams
 ) :
     FunctionGenerator(
         "MatrixElement",
@@ -161,7 +165,10 @@ MatrixElement::MatrixElement(
                     break;
                 case diagram_amp2_out:
                     ret_types.push_back(
-                        "diagram_amp2", batch_float_array(diagram_count)
+                        "diagram_amp2",
+                        batch_float_array(
+                            diagrams.empty() ? diagram_count : diagrams.size()
+                        )
                     );
                     break;
                 case color_index_out:
@@ -272,12 +279,16 @@ MatrixElement::MatrixElement(
     ),
     _matrix_element_index(matrix_element_index),
     _particle_count(particle_count),
-    _diagram_count(diagram_count),
+    _diagram_count(diagrams.empty() ? diagram_count : diagrams.size()),
+    _library_diagram_count(diagram_count),
     _squared_order_count(squared_order_count),
     _color_pair_count(color_pair_count),
     _helicity_count(helicity_count),
     _interference_count(interference_count),
     _color_flow_count(color_flow_count),
+    _spin_from_flips(spin_from_flips),
+    _flip_legs(flip_legs),
+    _diagrams(diagrams),
     _inputs(inputs),
     _outputs(outputs),
     _sample_random_inputs(sample_random_inputs),
@@ -339,6 +350,36 @@ MatrixElement::MatrixElement(
     if (has_output(color_flow_weights_out) && color_flow_count == 0) {
         throw std::invalid_argument("the colour-flow weights need colour flows");
     }
+    for (auto diagram : diagrams) {
+        if (diagram < 0 || std::cmp_greater_equal(diagram, diagram_count)) {
+            throw std::invalid_argument(std::format("no diagram {}", diagram));
+        }
+    }
+    if (flip_legs.size() != flip_references.size()) {
+        throw std::invalid_argument("a reference helicity per helicity-flip leg");
+    }
+    if (spin_from_flips) {
+        for (auto input : {momenta_in, spin_legs_in, spin_vectors_in}) {
+            if (std::find(inputs.begin(), inputs.end(), input) == inputs.end()) {
+                throw std::invalid_argument(
+                    "the spin correlation from helicity flips needs the momenta, "
+                    "spin_legs and spin_vectors"
+                );
+            }
+        }
+    }
+    for (std::size_t k = 0; k < flip_legs.size(); ++k) {
+        auto leg = flip_legs.at(k), helicity = flip_references.at(k);
+        if (leg < 0 || std::cmp_greater_equal(leg, particle_count) ||
+            (helicity != 1 && helicity != -1)) {
+            throw std::invalid_argument(
+                "helicity-flip legs are particles with the helicities 1 and -1"
+            );
+        }
+        _flip_signs.push_back(
+            std::cmp_less(leg, incoming_count) ? -helicity : helicity
+        );
+    }
     if (!_frame_mask.empty() &&
         std::find(inputs.begin(), inputs.end(), spin_vectors_in) != inputs.end()) {
         throw std::invalid_argument(
@@ -356,10 +397,24 @@ MatrixElement::MatrixElement(
 NamedVector<Value> MatrixElement::build_function_impl(
     FunctionBuilder& fb, const NamedVector<Value>& args
 ) const {
+    // with the spin correlation from helicity flips the library gives those and the
+    // squared orders, and does not take the legs and vectors
+    std::vector<MatrixElementOutput> outputs = _outputs;
+    std::size_t input_count = _inputs.size();
+    if (_spin_from_flips) {
+        input_count -= 2;
+        if (_flip_legs.empty()) {
+            std::erase(outputs, spin_correlated_out);
+        }
+        if (std::find(outputs.begin(), outputs.end(), squared_orders_out) ==
+            outputs.end()) {
+            outputs.push_back(squared_orders_out);
+        }
+    }
     ValueVec matrix_args{
         static_cast<me_int_t>(_matrix_element_index),
-        static_cast<me_int_t>(_inputs.size()),
-        static_cast<me_int_t>(_outputs.size())
+        static_cast<me_int_t>(input_count),
+        static_cast<me_int_t>(outputs.size())
     };
     ValueVec random;
     if (_sample_random_inputs) {
@@ -440,6 +495,10 @@ NamedVector<Value> MatrixElement::build_function_impl(
             input_key = UMAMI_IN_SPIN_VECTORS;
             break;
         }
+        if (_spin_from_flips && (input == spin_legs_in || input == spin_vectors_in)) {
+            ++arg_index;
+            continue;
+        }
         matrix_args.push_back(static_cast<me_int_t>(input_key));
         if (_sample_random_inputs && is_random_input(input)) {
             matrix_args.push_back(random.at(random_index));
@@ -467,7 +526,7 @@ NamedVector<Value> MatrixElement::build_function_impl(
         }
     }
 
-    for (auto output : _outputs) {
+    for (auto output : outputs) {
         UmamiOutputKey output_key;
         me_int_t size_arg = 0;
         switch (output) {
@@ -480,7 +539,7 @@ NamedVector<Value> MatrixElement::build_function_impl(
             break;
         case diagram_amp2_out:
             output_key = UMAMI_OUT_DIAGRAM_AMP2;
-            size_arg = _diagram_count;
+            size_arg = _library_diagram_count;
             break;
         case color_index_out:
             output_key = UMAMI_OUT_COLOR_INDEX;
@@ -520,7 +579,8 @@ NamedVector<Value> MatrixElement::build_function_impl(
             size_arg = _squared_order_count;
             break;
         case spin_correlated_out:
-            output_key = UMAMI_OUT_SPIN_CORRELATED;
+            output_key =
+                _spin_from_flips ? UMAMI_OUT_HELICITY_FLIP : UMAMI_OUT_SPIN_CORRELATED;
             size_arg = _squared_order_count;
             break;
         case loop_out:
@@ -568,7 +628,44 @@ NamedVector<Value> MatrixElement::build_function_impl(
         _outputs.end()) {
         matrix_args.push_back(static_cast<me_int_t>(_interference_count));
     }
-    return {return_types().keys(), fb.matrix_element(matrix_args)};
+    if (_spin_from_flips && !_flip_legs.empty()) {
+        matrix_args.push_back(static_cast<me_int_t>(_flip_legs.size()));
+    }
+    ValueVec library_results = fb.matrix_element(matrix_args), results;
+    auto result = [&](MatrixElementOutput output) {
+        auto position = std::find(outputs.begin(), outputs.end(), output);
+        return library_results.at(position - outputs.begin());
+    };
+    for (auto output : _outputs) {
+        if (output == spin_correlated_out && _spin_from_flips) {
+            results.push_back(
+                _flip_legs.empty()
+                    ? fb.full(
+                          {0.,
+                           fb.batch_size(args.values()),
+                           static_cast<me_int_t>(_squared_order_count)}
+                      )
+                    : fb.helicity_flip_correlation(
+                          args.at("momenta"),
+                          fb.unstack(args.at("spin_legs")).at(0),
+                          fb.unstack(args.at("spin_vectors")).at(0),
+                          result(squared_orders_out),
+                          result(spin_correlated_out),
+                          _flip_legs,
+                          _flip_signs
+                      )
+            );
+        } else if (output == diagram_amp2_out && !_diagrams.empty()) {
+            ValueVec all = fb.unstack(result(diagram_amp2_out)), selected;
+            for (auto diagram : _diagrams) {
+                selected.push_back(all.at(diagram));
+            }
+            results.push_back(fb.stack(selected));
+        } else {
+            results.push_back(result(output));
+        }
+    }
+    return {return_types().keys(), results};
 }
 
 std::vector<MatrixElement::MatrixElementInput> MatrixElement::external_inputs() const {

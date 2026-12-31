@@ -903,15 +903,18 @@ TypeVec MatrixElementInstruction::signature(const ValueVec& args) const {
     std::size_t expected_arg_count = 3 + 2 * input_count + 2 * output_count;
     // the colour-correlated output takes the number of its colour pairs as one
     // more argument after all the others, and then the interference output of
-    // the Sudakov approximation the number of its interferences
-    std::optional<std::size_t> color_pairs_index, interference_count_index;
-    bool color_output = false, interference_output = false;
+    // the Sudakov approximation the number of its interferences, then the
+    // helicity flips the number of their legs
+    std::optional<std::size_t> color_pairs_index, interference_count_index,
+        flip_count_index;
+    bool color_output = false, interference_output = false, flip_output = false;
     if (arg_count >= expected_arg_count) {
         for (std::size_t i = 0; i < output_count; ++i) {
             std::size_t key_index = 3 + 2 * input_count + 2 * i;
             auto key = int_literal_arg(args, key_index);
             color_output |= key == UMAMI_OUT_COLOR_CORRELATED;
             interference_output |= key == UMAMI_OUT_EW_SUDAKOV_INTERFERENCE;
+            flip_output |= key == UMAMI_OUT_HELICITY_FLIP;
         }
     }
     if (color_output) {
@@ -919,6 +922,9 @@ TypeVec MatrixElementInstruction::signature(const ValueVec& args) const {
     }
     if (interference_output) {
         interference_count_index = expected_arg_count++;
+    }
+    if (flip_output) {
+        flip_count_index = expected_arg_count++;
     }
     if (arg_count != expected_arg_count) {
         throw std::invalid_argument(
@@ -1074,6 +1080,14 @@ TypeVec MatrixElementInstruction::signature(const ValueVec& args) const {
             shape = {
                 output_size,
                 static_cast<int>(int_literal_arg(args, *color_pairs_index, true))
+            };
+            break;
+        case UMAMI_OUT_HELICITY_FLIP:
+            dtype = DataType::dt_float64;
+            shape = {
+                output_size,
+                static_cast<int>(int_literal_arg(args, *flip_count_index, true)),
+                2
             };
             break;
         case UMAMI_OUT_LOOP:
