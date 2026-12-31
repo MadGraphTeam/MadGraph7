@@ -14,8 +14,9 @@ endif
 
 # Set the default FPTYPE (floating point type) choice
 ifeq ($(FPTYPE),)
-  # default denom64, consistent with precision='denom64' in run_card.toml
-  override FPTYPE = v
+  # default denom64, consistent with precision='denom64' in run_card.toml; the C++ virtuals
+  # (LoopNumerator.h, LoopBuild.mk: see below) exist in double precision only
+  override FPTYPE = $(if $(wildcard LoopNumerator.h LoopBuild.mk),d,v)
 endif
 
 # Set the default HELINL (inline helicities?) choice

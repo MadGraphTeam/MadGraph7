@@ -26,7 +26,8 @@ import re
 import sys
 
 import madgraph
-from madgraph import MG4DIR, MG5DIR, MadGraph5Error, FlavorGroupingError
+from madgraph import MG4DIR, MG5DIR, MadGraph5Error, FlavorGroupingError, \
+                     MadMatrixRefusal
 import madgraph.interface.madgraph_interface as mg_interface
 import madgraph.interface.extended_cmd as cmd
 import madgraph.interface.launch_ext_program as launch_ext
@@ -100,18 +101,13 @@ class CheckLoop(mg_interface.CheckValidForCmd):
         """ Check the arguments of the output command in the context
         of the Loop interface."""
 
-        # Elsewhere `standalone` names the MadMatrix (C++/CUDA) export, which
-        # MadLoop does not support. Here it is accepted as an alias for
-        # `standalone_fortran`, the MadLoop standalone output, so that
-        # `output standalone` keeps working in the ML5 interface. Without this
-        # the generic check_output would not recognise it as a format and would
-        # silently use it as the output *path*.
-        if args and args[0] == 'standalone':
-            args[0] = 'standalone_fortran'
-
+        # `standalone` is the C++ virtual of MadMatrix where it can evaluate the
+        # processes, and otherwise `standalone_fortran`, the Fortran of MadLoop
+        # (LoopInterface.do_output).
         mg_interface.MadGraphCmd.check_output(self,args, default=default)
 
-        if self._export_format not in self.supported_ML_format:
+        if self._export_format != 'standalone' and \
+                self._export_format not in self.supported_ML_format:
             raise self.InvalidCmd("not supported format %s" % self._export_format)
 
         
@@ -593,7 +589,7 @@ class LoopInterface(CheckLoop, CompleteLoop, HelpLoop, CommonLoopInterface):
         self._curr_amps = diagram_generation.AmplitudeList()
         self._curr_matrix_elements = helas_objects.HelasMultiProcess()
         self._v4_export_formats = []
-        self._export_formats = [ 'matrix', 'standalone_fortran' ]
+        self._export_formats = [ 'matrix', 'standalone_fortran', 'standalone' ]
         self._nlo_modes_for_completion = ['virt']
         self.validate_model()
         # Set where to look for CutTools installation.
@@ -640,6 +636,13 @@ class LoopInterface(CheckLoop, CompleteLoop, HelpLoop, CommonLoopInterface):
         force = '-f' in args 
         nojpeg = '-nojpeg' in args
         line_options = dict(arg[2:].split('=') for arg in args if arg.startswith('--') and '=' in arg)
+
+        if self._export_format == 'standalone':
+            if self.output_madmatrix(args, line_options, noclean):
+                return
+            # the directory, if it exists, is to be replaced (output_madmatrix)
+            force = force or not noclean
+            self._export_format = 'standalone_fortran'
 
         # Whatever the format we always output the quadruple precision routines
         # to allow for curing possible unstable points.
@@ -704,6 +707,86 @@ class LoopInterface(CheckLoop, CompleteLoop, HelpLoop, CommonLoopInterface):
         # Put aloha back in its original mode.
         aloha.mp_precision = aloha_original_quad_mode
 
+
+    def output_madmatrix(self, args, line_options, noclean):
+        """`output standalone` with the C++ virtual of MadMatrix
+        (madmatrix.output.ProcessExporterMadMatrixLoopStandalone). Returns
+        False, with a warning that gives the reason, when MadMatrix cannot
+        evaluate one of the processes: the output is then that of
+        standalone_fortran. An existing directory is removed in both cases,
+        once the user agrees, unless noclean."""
+        from madmatrix import output as madmatrix_output
+        exporter_class = madmatrix_output.MadMatrixExporterFactory.\
+            get_exporter_class('loop_standalone')
+
+        exists = os.path.isdir(self._export_dir)
+        if exists and not noclean and \
+                (os.path.realpath(os.getcwd()) + os.sep).startswith(self._export_dir + os.sep):
+            raise self.InvalidCmd('The output cannot replace the current directory (%s).'
+                                  % self._export_dir)
+        if exists and '-f' not in args and not noclean:
+            logger.info('INFO: directory %s already exists.' % self._export_dir)
+            logger.info('If you continue this directory will be cleaned')
+            if self.ask('Do you want to continue?', 'y', ['y','n']) != 'y':
+                raise self.InvalidCmd('Stopped by user request')
+
+        options = dict((arg[2:], True) for arg in args
+                       if arg.startswith('--') and '=' not in arg)
+        options.update(line_options)
+        reasons = ((amp.get('process'), exporter_class.fortran_reason(
+            amp.get('process'), self.options, options)) for amp in self._curr_amps)
+        process, reason = next(((p, r) for p, r in reasons if r), (None, None))
+        if reason:
+            reason = 'The C++ virtual cannot replace the Fortran one for %s: %s.' % (
+                process.nice_string(print_weighted=False, prefix=False), reason)
+        elif noclean and exists:
+            reason = 'The C++ virtual cannot be added to an existing directory (-noclean).'
+        else:
+            # not the matrix elements of a previous output, which its exporter
+            # may have changed, nor these for a next one
+            self._curr_matrix_elements = helas_objects.HelasMultiProcess()
+            cwd = os.getcwd()
+            try:
+                self.write_madmatrix(exporter_class, options)
+            except MadMatrixRefusal as error:
+                reason = str(error)
+            finally:
+                os.chdir(cwd)
+                self._curr_matrix_elements = helas_objects.HelasMultiProcess()
+        if reason:
+            if os.path.isdir(self._export_dir) and not (exists and noclean):
+                shutil.rmtree(self._export_dir)
+            logger.warning('MadMatrix (C++) cannot evaluate this output: it has '
+                'the Fortran matrix elements of MadLoop, as "output '
+                'standalone_fortran" writes. The reason: %s' % reason)
+            return False
+        logger.info('Output to directory %s done, with the C++ virtual of MadMatrix '
+                    '("output standalone_fortran" writes the Fortran of MadLoop).'
+                    % self._export_dir)
+        self._done_export = (self._export_dir, self._export_format)
+        # so that a next output does not overwrite it by mistake
+        self._export_dir = None
+        return True
+
+    def write_madmatrix(self, exporter_class, line_options):
+        """Write the output directory with the C++ virtual (output_madmatrix)."""
+        loop_exporter = export_v4.ExportV4Factory(self, False,
+            output_type='madloop', group_subprocesses=False, cmd_options=line_options)
+        exporter_options = dict(self.options)
+        exporter_options['output_options'] = line_options
+        exporter = exporter_class(self._export_dir, exporter_options, loop_exporter)
+        exporter.pass_information_from_cmd(self)
+        matrix_elements = self.generate_loop_matrix_elements()
+        self._done_export = False
+        if os.path.isdir(self._export_dir):
+            shutil.rmtree(self._export_dir)
+        os.makedirs(self._export_dir)
+        # the exporters change the model
+        model = copy.deepcopy(self._curr_model)
+        exporter.copy_template(model)
+        for matrix_element in matrix_elements:
+            exporter.generate_subprocess_directory(matrix_element)
+        exporter.finalize(self._curr_model, self.history)
 
     def install_reduction_library(self, force=False):
         """Code to install the reduction library if needed"""
@@ -816,6 +899,26 @@ own and set the path to its library in the MadGraph7 option '%(p)s'.""" % {'p': 
         
         
     
+    def generate_loop_matrix_elements(self):
+        """Generate the matrix elements of the processes, each with an id of
+        its own"""
+
+        # Sort amplitudes according to number of diagrams,
+        # to get most efficient multichannel output
+        self._curr_amps.sort(key=lambda x: x.get_number_of_diagrams())
+        self._curr_matrix_elements = \
+            loop_helas_objects.LoopHelasProcess(self._curr_amps,
+            optimized_output = self.options['loop_optimized_output'])
+        matrix_elements = self._curr_matrix_elements.get_matrix_elements()
+        # assign a unique id number to all process
+        for uid, me in enumerate(matrix_elements, 1):
+            me.get('processes')[0].set('uid', uid)
+        # the id needs also to be different to ensure that all the
+        # prefix are different which allows to have a unique library
+        loop_exporters.LoopProcessExporterFortranSA.\
+            set_unique_process_ids(matrix_elements)
+        return matrix_elements
+
     # Export a matrix element
     def ML5export(self, nojpeg=False):
         """Export a generated amplitude to file"""
@@ -823,41 +926,13 @@ own and set the path to its library in the MadGraph7 option '%(p)s'.""" % {'p': 
         # Always use a new writer: the one of a previous output caches calls
         # formatted for that exporter (e.g. fk_ widths of madevent/standalone_rw)
         self._curr_helas_model = helas_call_writers.FortranUFOHelasCallWriter(self._curr_model)
-        def generate_matrix_elements(self):
-            """Helper function to generate the matrix elements before exporting"""
-
-            # Sort amplitudes according to number of diagrams,
-            # to get most efficient multichannel output
-            self._curr_amps.sort(key=lambda x: x.get_number_of_diagrams())
-                
-
-
-            cpu_time1 = time.time()
-            ndiags = 0
-            if not self._curr_matrix_elements.get_matrix_elements():
-                self._curr_matrix_elements = \
-                    loop_helas_objects.LoopHelasProcess(self._curr_amps,
-                    optimized_output = self.options['loop_optimized_output'])
-                ndiags = sum([len(me.get('diagrams')) for \
-                              me in self._curr_matrix_elements.\
-                              get_matrix_elements()])
-                
-                # assign a unique id number to all process
-                uid = 0
-                for me in self._curr_matrix_elements.get_matrix_elements():
-                    uid += 1 # update the identification number
-                    me.get('processes')[0].set('uid', uid)
-                # the id needs also to be different to ensure that all the
-                # prefix are different which allows to have a unique library
-                loop_exporters.LoopProcessExporterFortranSA.\
-                    set_unique_process_ids(
-                        self._curr_matrix_elements.get_matrix_elements())
-
-            cpu_time2 = time.time()
-            return ndiags, cpu_time2 - cpu_time1
-
         # Start of the actual routine
-        ndiags, cpu_time = generate_matrix_elements(self)
+        cpu_time = time.time()
+        ndiags = 0
+        if not self._curr_matrix_elements.get_matrix_elements():
+            ndiags = sum(len(me.get('diagrams'))
+                         for me in self.generate_loop_matrix_elements())
+        cpu_time = time.time() - cpu_time
 
         calls = 0
 
@@ -983,8 +1058,10 @@ own and set the path to its library in the MadGraph7 option '%(p)s'.""" % {'p': 
         options = options.__dict__
         # args is now MODE PATH
         
-        ext_program = launch_ext.MadLoopLauncher(self, args[1], \
-                                                options=self.options, **options)
+        # the C++ virtual of `output standalone`, or the Fortran of MadLoop
+        launcher = launch_ext.MadMatrixLauncher if args[0] == 'standalone' else \
+            launch_ext.MadLoopLauncher
+        ext_program = launcher(self, args[1], options=self.options, **options)
         ext_program.run()
         os.chdir(start_cwd) #ensure to go to the initial path
         

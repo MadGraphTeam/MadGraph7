@@ -13,7 +13,7 @@ Start `./bin/madgraph` from the MadGraph checkout and enter:
 install tirust --jobs=4
 import model loop_sm
 generate u u~ > z [virt=QCD]
-output standalone tirust_z
+output standalone_fortran tirust_z
 ```
 
 The qualified development environment uses GNU Fortran 15.2 on Linux and Rust

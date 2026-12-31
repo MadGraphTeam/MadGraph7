@@ -937,6 +937,16 @@ jobs:
             cd $GITHUB_WORKSPACE
             ./tests/test_manager.py test_ML_gauge_invariance_epem_ttx_all_modes -pA -t0 -l INFO
 
+      # ---- acceptancetest_standalone_cpp_virtual ----
+      # `output standalone` of a one-loop process: which matrix elements it
+      # writes, and the values of the C++ virtual against MadLoop's.
+      - name: "acceptancetest_standalone_cpp_virtual: test the C++ virtual of output standalone"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py tests.unit_tests.loop.test_loop_standalone_output -t0
+            ./tests/test_manager.py test_standalone_cpp_virtual -pA -t0 -l INFO
+
       # ---- acceptancetest_polarised_rotation_at_rest ----
       # MadLoop's rotation stability test must stay a symmetry when a polarised
       # particle is exactly at rest: HELAS pins its spin axis to the frame z, so

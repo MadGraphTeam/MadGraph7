@@ -2505,10 +2505,11 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
 
         return context
 
-    def loop_optimized_additional_template_setup(self):
-        """ Perform additional actions specific for this class when setting
-        up the template with the copy_template function."""
-        
+    def link_reduction_libraries(self):
+        """Link the reduction libraries of all_tir that are available to the
+        lib directory of the output. Returns the words of their link line, the
+        libraries and the include words, for the makefiles."""
+
         # We must link the TIR to the Library folder of the active Template
         link_tir_libs=[]
         tir_libs=[]
@@ -2593,6 +2594,14 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
                 else :
                     link_tir_libs.append('-l%s'%tir)
                     tir_libs.append('$(LIBDIR)lib%s.$(libext)'%tir)
+
+        return link_tir_libs, tir_libs, tir_include
+
+    def loop_optimized_additional_template_setup(self):
+        """ Perform additional actions specific for this class when setting
+        up the template with the copy_template function."""
+
+        link_tir_libs, tir_libs, tir_include = self.link_reduction_libraries()
 
         MadLoop_makefile_definitions = pjoin(self.dir_path,'SubProcesses',
                                                  'MadLoop_makefile_definitions')

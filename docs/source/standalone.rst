@@ -224,6 +224,65 @@ process see the same points. Per-event files (``--dump-me``, ``--dump-momenta``,
 or write one raw ``double`` (or ``int``) per event; ``./check_sa.exe --help``
 lists them. ``MG_DUMP_GOODHEL=1`` in the environment prints the good helicities of the warm-up probe build (``HRPROBE=1``).
 
+One-loop processes
+------------------
+
+For a virtual correction, ``output standalone`` writes the C++ virtual of MadMatrix,
+the one of an NLO output with ``--me_exporter=mg7``::
+
+    generate g g > t t~ g [virt=QCD]
+    output standalone my_ttxg_loop
+
+``output standalone_fortran``, and ``output`` without a format, write the Fortran of
+MadLoop. ``output standalone`` writes it too, with a warning that gives the reason, when
+MadMatrix cannot evaluate one of the processes: a loop-induced process (no Born),
+polarised beams, a particle of spin 3/2 or 2, ``--density``, ``loop_optimized_output
+False``, ``loop_color_flows True``, ``-noclean`` on an existing directory. A script that
+reads the Fortran files should ask for ``standalone_fortran``.
+
+Each process has a directory ``SubProcesses/P0_*`` with the generated numerator
+(``LoopNumerator.h``) and couplings (``LoopCouplings.h``); ``PMM_V`` holds what the
+processes share. ``make`` in ``P0_*``, or in ``SubProcesses`` for all of them, builds the
+library and ``check_sa.exe``. The virtual exists for the CPU backends in double precision
+(``FPTYPE=d``, the default here); the points that are unstable in double precision are
+evaluated again in quadruple precision.
+
+The integrand reductions are the libraries that MadLoop would use (CutTools, Ninja,
+COLLIER, and NinjaRS or TIRust when they are installed), and
+``Cards/MadLoopParams.dat`` selects them (``MLReductionLib``) and sets the stability
+threshold (``MLStabThres``), as for the Fortran. It is read when the program starts:
+nothing has to be compiled again.
+
+``check_sa.exe`` evaluates by default one RAMBO point, the one of a tree-level output at
+the same energy, for each flavour of the process::
+
+    ./check_sa.exe                 # 1000 GeV
+    ./check_sa.exe matrix 500
+
+It prints the Born, the finite part and the single and double poles, their ratios to the
+Born times :math:`\alpha_s/(2\pi)`, the relative accuracy, and the return code of MadLoop
+(:doc:`madloop_return_codes`) with the reduction library that gave the answer. The
+renormalisation scale is the centre-of-mass energy (``--scale`` changes it).
+
+``perf`` measures the time per event on one thread, for several numbers of events per
+call, for the sum over the helicities and for one helicity::
+
+    ./check_sa.exe perf --events-per-call 1,2,4,8 --repeat 5
+
+The columns are the total, the numerator and the Born (``kernel``), the reduction
+libraries with their scalar integrals (``reduction``), the points in quadruple precision
+(``rescue``) and the rest (``glue``). ``--momenta <file>`` reads the points and
+``--dump <file>`` writes the results; ``./check_sa.exe --help`` lists the options and the
+formats.
+
+The ``check`` program of the Fortran output prints the result at another point. To compare
+the two, write the momenta in its ``PS.input`` and set ``READPS`` in ``check_sa.f``.
+
+The library has the UMAMI interface of the tree-level ones (``umami.h``). A call of
+``umami_matrix_element`` takes the momenta and the renormalisation scale of each event,
+and returns the Born, the finite part, the poles, the accuracy and the return code;
+``backend/common/LoopUmami.h`` lists its inputs, outputs and parameters.
+
 Calling ``standalone_fortran`` from Python
 ------------------------------------------
 
