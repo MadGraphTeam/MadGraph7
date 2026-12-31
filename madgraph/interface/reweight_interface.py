@@ -259,6 +259,36 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
             logger.info("Extracting the banner ...")
             self.do_import(event_path, allow_madspin=allow_madspin)
 
+    @staticmethod
+    def is_lo_sample(path):
+        """True if the events of an aMC@NLO process directory were generated at
+        LO (launch aMC@LO): all their contributions are of type 2 (Born). The
+        NLO reweighting puts the change of the virtual on those, which an LO
+        sample does not have. An NLO sample has the other types from its first
+        events on: only an LO file is read to its end."""
+
+        events = lhe_parser.EventFile(path)
+        events.parsing = False
+        born = False
+        try:
+            for event in events:
+                text = ''.join(event)
+                start, stop = text.find('<mgrwgt>'), text.find('</mgrwgt>')
+                if start == -1 or stop == -1:
+                    continue
+                text = lhe_parser._fortran_reals(text[start + 8:stop])
+                for line in text.split('\n'):
+                    # the other lines are the momenta (4 numbers)
+                    if len(line.split()) > 16:
+                        contribution = lhe_parser.OneNLOWeight(line).type
+                        # 20 and above: EW Sudakov, on LO events as well
+                        if contribution != 2 and contribution < 20:
+                            return False
+                        born = True
+        finally:
+            events.close()
+        return born
+
     def do_import(self, inputfile, allow_madspin=False):
         """import the event file"""
 
@@ -335,6 +365,10 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
             if not self.banner.get_detail('run_card', 'store_rwgt_info'):
                 logger.warning("The information to perform a proper NLO reweighting is not present in the event file.")
                 logger.warning("       We will perform a LO reweighting instead. This does not guarantee NLO precision.")
+                self.rwgt_mode = 'LO'
+            elif self.is_lo_sample(self.lhe_input.name):
+                logger.info('Events generated at LO (Born contributions only): '
+                            'LO reweighting by default.')
                 self.rwgt_mode = 'LO'
 
             if self.mother and 'OLP' in self.mother.options:

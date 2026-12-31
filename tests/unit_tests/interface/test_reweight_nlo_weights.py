@@ -23,7 +23,8 @@
   ReweightInterface.get_amcatnlo_param_card restores the card it really used.
 * The reweighting runs in several processes that all rewrite the same
   rw_me/Cards/param_card.dat: ReweightInterface.write_card_atomically.
-* Without 'change mode' in the card, an NLO sample gets the NLO weight.
+* Without 'change mode' in the card, an NLO sample gets the NLO weight, and
+  events generated at LO (aMC@LO) the LO one.
 """
 
 from __future__ import absolute_import
@@ -306,10 +307,6 @@ class TestVirtualScale(unittest.TestCase):
             shutil.rmtree(tmpdir)
 
 
-if __name__ == '__main__':
-    unittest.main()
-
-
 class TestModeOfTheWeights(unittest.TestCase):
     """The weights computed with each 'change mode' of the reweight_card"""
 
@@ -341,3 +338,44 @@ class TestModeOfTheWeights(unittest.TestCase):
         self.assertEqual(self.weights('NLO'), (['_nlo'], True))
         self.assertEqual(self.weights('LO+NLO'), (['_lo', '_nlo'], True))
         self.assertEqual(self.weights('LO'), ([''], False))
+
+    def default_mode(self, only_born):
+        """the mode after reading a few events of the sample, `only_born` with
+        their Born contributions only, as the ones of aMC@LO"""
+
+        lhe = lhe_parser.EventFile(pjoin(_input, 'ttbar_nlo.lhe.gz'))
+        lhe.parsing = False
+        with tempfile.TemporaryDirectory(prefix='mg7_rwgt_mode_') as tmpdir:
+            path = pjoin(tmpdir, 'events.lhe')
+            nb_event = 0
+            with open(path, 'w') as fsock:
+                fsock.write(lhe.banner)
+                for event in lhe:
+                    lines = [line for line in event if len(line.split()) <= 16
+                             or not only_born
+                             or lhe_parser.OneNLOWeight(
+                                 lhe_parser._fortran_reals(line)).type == 2]
+                    if not any(len(line.split()) > 16 for line in lines):
+                        continue # no Born contribution
+                    fsock.write(''.join(lines))
+                    nb_event += 1
+                    if nb_event == 5:
+                        break
+                fsock.write('</LesHouchesEvents>\n')
+            lhe.close()
+            self.assertEqual(nb_event, 5)
+            rw = reweight_interface.ReweightInterface(path)
+            rw.exitted = True
+            rw.lhe_input.close()
+            return rw.rwgt_mode
+
+    def test_events_generated_at_lo(self):
+        """the change of the virtual is not for the events of aMC@LO, although
+        their process is an NLO one"""
+
+        self.assertEqual(self.default_mode(only_born=False), '')
+        self.assertEqual(self.default_mode(only_born=True), 'LO')
+
+
+if __name__ == '__main__':
+    unittest.main()
