@@ -8,6 +8,8 @@
 void CPPProcess::initProc(string param_card_name) {
 // Set parameters that stay fixed during run
     SLHAReader slha(param_card_name);
+    model_pars = std::make_shared<Parameters_%(model_name)s>();
+    Parameters_%(model_name)s& pars = *model_pars;
     pars.resetParameterOverrides();
     pars.setIndependentParameters(slha);
     pars.setIndependentCouplings();

@@ -2,6 +2,8 @@
 # 1 "<built-in>"
 # 1 "<command-line>"
 # 1 "/Users/omatt/Downloads/cpp_process_class.inc"
+#include <memory>
+
 //==========================================================================
 // A class for calculating the matrix elements for
 %(process_lines)s
@@ -43,8 +45,10 @@ public:
 
    private:
 
-  // The model parameters
-  Parameters_%(model_name)s pars;
+  // The model parameters, created by initProc. The coupling tables of the
+  // merged flavors point to couplings of the same object: the copies of a
+  // process share it (a copy of the object would point to the original).
+  std::shared_ptr<Parameters_%(model_name)s> model_pars;
 
   // vector with external particle masses
   vector<double> mME;

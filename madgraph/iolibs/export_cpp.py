@@ -631,6 +631,12 @@ class UFOModelConverterCPP(object):
                 if not line:
                     continue
                 template_file_string += line.strip() + '\n'
+            if any(p.get('spin') in (4, 5) for p in self.model.get('particles')):
+                # the routines write the 16 components of a spin 3/2 or spin 2
+                # particle in the common type of the wavefunctions
+                template_file_string = re.sub(
+                    r'(static const int nw = )\d+;', r'\g<1>16;',
+                    template_file_string)
             template_files.append(template_file_string)
 
         return template_files
@@ -2360,6 +2366,8 @@ class OneProcessExporterMatchbox(OneProcessExporterCPP):
             ret_lines.append(\
                 "void %s::calculate_wavefunctions(const int perm[], const int hel[], const int flavor[]){" % \
                 class_name)
+            ret_lines.append("Parameters_%s& pars = *model_pars;" % \
+                             self.model_name)
             ret_lines.append("// Calculate wavefunctions for all processes")
             ret_lines.append(self.get_calculate_wavefunctions(\
                 self.wavefunctions, self.amplitudes))

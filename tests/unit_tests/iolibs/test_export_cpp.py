@@ -46,6 +46,7 @@ import madgraph.core.helas_objects as helas_objects
 import madgraph.core.diagram_generation as diagram_generation
 
 import madgraph.various.misc as misc
+import madgraph.models.check_param_card as check_param_card
 
 from madgraph import MG5DIR
 
@@ -981,21 +982,33 @@ class TestMergedFlavorCPP(unittest.TestCase):
                     for pdgs, value in re.findall(
                         r'PDG([-\d ]+)\n\s*Matrix element = (\S+)', output))
 
-    def matchbox_values(self, matrix_element, name, flavors):
+    def matchbox_values(self, matrix_element, name, flavors, copied=False):
         """Sum over the helicities of |jamp|^2 (first color flow) for each
-        entry of flavors, evaluated through the interface of matchbox_cpp"""
+        entry of flavors, evaluated through the interface of matchbox_cpp.
+        copied: evaluate the copy of a process which is then initialized again
+        with an electromagnetic coupling 100 times smaller."""
 
         directory = self.export(export_cpp.ProcessExporterMatchbox,
                                 matrix_element, name)
         helicities = export_cpp.OneProcessExporterMatchbox.get_helicity_matrix(
             None, matrix_element)
+        init = 'process.initProc("../../Cards/param_card.dat");'
+        if copied:
+            card = check_param_card.ParamCard(
+                pjoin(self.tmpdir, name, 'Cards', 'param_card.dat'))
+            card['sminputs'].get((1,)).value *= 100.
+            card.write(pjoin(directory, 'other_card.dat'))
+            init = '''CPPProcess original;
+  original.initProc("../../Cards/param_card.dat");
+  process = original;
+  original.initProc("other_card.dat");'''
         with open(pjoin(directory, 'driver.cc'), 'w') as driver:
             driver.write('''#include "CPPProcess.h"
 #include "rambo.h"
 #include <cstdio>
 int main() {
   CPPProcess process;
-  process.initProc("../../Cards/param_card.dat");
+  %(init)s
   const int ncomb = %(ncomb)d, nexternal = %(nexternal)d;
   %(helicities)s
   const int flavors[%(nflavor)d][nexternal] = {%(flavors)s};
@@ -1015,7 +1028,8 @@ int main() {
     printf("JAMP2 %%.12e\\n", total);
   }
 }
-''' % {'ncomb': matrix_element.get_helicity_combinations(),
+''' % {'init': init,
+       'ncomb': matrix_element.get_helicity_combinations(),
        'nexternal': len(flavors[0]), 'nflavor': len(flavors),
        'helicities': helicities,
        'flavors': ', '.join('{%s}' % ', '.join(str(i) for i in f)
@@ -1093,6 +1107,18 @@ int main() {
                 'alone%d' % pdg, [(0, 0, 0, 0)])
             self.assertClose(value, alone[0])
 
+    def test_matchbox_cpp_copied_process(self):
+        """the copy of a process does not depend on what happens to the
+        original (its coupling tables pointed to the original)"""
+
+        matrix_element = self.matrix_element([21, 81, 23, 81], True)
+        flavors = [(0, 0, 0, 0), (0, 1, 0, 1)]
+        reference = self.matchbox_values(matrix_element, 'direct', flavors)
+        copied = self.matchbox_values(matrix_element, 'copied', flavors,
+                                      copied=True)
+        for value, expected in zip(copied, reference):
+            self.assertClose(value, expected)
+
     def test_matchbox_cpp_merged_combined_routines(self):
         """g b > t w- in FD gauge: the W and its goldstone are summed by a
         routine which calls the ones of the merged flavors (FFV2M, FFS3M) with
@@ -1105,6 +1131,74 @@ int main() {
             self.matrix_element([21, 5, 6, -24], False, gauge=3), 'alone',
             [(0, 0, 0, 0)])
         self.assertClose(merged[0], alone[0])
+
+    def test_cpp_wavefunction_of_a_tensor(self):
+        """the wavefunction of a model with a spin 2 particle holds the 16
+        components written by its routines, with and without a coupling for
+        the flavors (they were written over the next wavefunction)"""
+
+        model = import_ufo.import_model('sm')
+        converter = export_cpp.UFOModelConverterCPP(model, self.tmpdir)
+        for ext, size in (('h', 4), ('fd_h', 5)):
+            self.assertIn('static const int nw = %d;' % size,
+                          '\n'.join(converter.read_aloha_template_files(ext)))
+        tensor_model = base_objects.Model({'particles': base_objects.ParticleList(
+            list(model.get('particles')) + [base_objects.Particle(
+                {'name': 'gr', 'antiname': 'gr', 'spin': 5, 'pdg_code': 39})])})
+        converter.model = tensor_model
+        self.assertIn('static const int nw = 16;',
+                      '\n'.join(converter.read_aloha_template_files('fd_h')))
+        # (the compiler options are stripped from the template files)
+        source = ['#include <cmath>\n#include <complex>\n#include <cstdio>\n'
+                  '#include <iostream>\nusing namespace std;']
+        source.extend(converter.read_aloha_template_files('h'))
+        source.append('''
+struct FLV_COUPLING { int partner[4]; int partner2[4];
+                      std::complex<double>* val[4]; };''')
+
+        aloha.unitary_gauge = 1
+        aloha_model = create_aloha.AbstractALOHAModel.from_model(
+            model, explicit_combine=True)
+        aloha_model.add_Lorentz_object(model.get('lorentz'))
+        vertex = copy.copy(model.get('lorentz')[0])
+        vertex.name, vertex.spins = 'FFT1', [2, 2, 5]
+        vertex.structure = 'P(2003,1)*Gamma(1003,2,1)'
+        aloha_model.add_Lorentz_object([vertex])
+        aloha_model.compute_subset([(('FFT1',), ('M',), 3)])
+        for routine in aloha_model.values():
+            source.extend(routine.write(output_dir=None, language='CPP',
+                                        mode='no_include'))
+        source.append('''
+int main() {
+  std::complex<double> g(1., 0.);
+  FLV_COUPLING c = {{-1, 1, -1, -1}, {-1, 1, -1, -1}, {0, &g, 0, 0}};
+  for (int flavor = 0; flavor < 2; flavor++) {
+    ALOHAOBJ w[4];
+    for (int k = 0; k < 4; k++) {
+      for (int i = 0; i < 4; i++) w[k].p[i] = 10. + i;
+      for (int i = 0; i < ALOHAOBJ::nw; i++) w[k].W[i] = 5.;
+    }
+    w[0].flv_index = 1;
+    w[1].flv_index = flavor;    // the coupling only has 1 -> 1
+    FFT1M_3(w[0], w[1], c, 0., 0., w[2]);
+    int zero = 0, changed = 0;
+    for (int i = 0; i < 16; i++) zero += (w[2].W[i] == 0.);
+    for (int i = 0; i < 4; i++) changed += (w[3].p[i] != 10. + i);
+    for (int i = 0; i < 4; i++) changed += (w[3].W[i] != 5.);
+    printf("%d %d ", zero, changed);
+  }
+}
+''')
+        with open(pjoin(self.tmpdir, 'tensor.cc'), 'w') as stream:
+            stream.write('\n'.join(source))
+        self.run_command(['g++', '-O0', 'tensor.cc', '-o', 'tensor'],
+                         self.tmpdir)
+        output = self.run_command(['./tensor'], self.tmpdir).split()
+        # all the components are zero without coupling, not with one, and the
+        # next wavefunction never changes
+        self.assertEqual(output[0], '16')
+        self.assertLess(int(output[2]), 16)
+        self.assertEqual((output[1], output[3]), ('0', '0'))
 
     def test_cpp_merged_couplings_off_diagonal(self):
         """two couplings in one routine, for a vertex changing the flavor (a
