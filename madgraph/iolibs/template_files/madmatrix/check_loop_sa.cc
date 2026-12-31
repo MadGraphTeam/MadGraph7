@@ -48,6 +48,7 @@ namespace
   {
     bool perf = false, verbose = false, per_call_given = false;
     double energy = 1000.;
+    double energy_max = -1.; // the points are spread up to this energy, if it is larger
     double scale = -1.;     // the renormalisation scale, the energy of the point if not positive
     double threshold = -1.; // the stability threshold, the card's if not positive
     int flavour = -1;       // all of them (matrix), the first one (perf)
@@ -70,6 +71,8 @@ namespace
       << "\n"
       << "Options:\n"
       << "  --energy <GeV>         the centre-of-mass energy, as <energy>\n"
+      << "  --energy-max <GeV>     spread the energies of the points from <energy> to this one: points at\n"
+      << "                         one energy share scalar integrals, which NinjaRS and TIRust keep\n"
       << "  --scale <GeV>          the renormalisation scale (default: the energy of the point)\n"
       << "  --threshold <x>        the largest accuracy of a stable point, which else goes to the\n"
       << "                         quadruple precision (default: MLStabThres of MadLoopParams.dat)\n"
@@ -125,6 +128,8 @@ namespace
         o.verbose = true;
       else if( a == "--energy" )
         o.energy = number( a, next() );
+      else if( a == "--energy-max" )
+        o.energy_max = number( a, next() );
       else if( a == "--scale" )
         o.scale = number( a, next() );
       else if( a == "--threshold" )
@@ -273,7 +278,7 @@ namespace
 
   // The first n points of the classic RAMBO: the first one is that of check_sa.cc and of the first
   // evaluation of the 'check' program of the Fortran output
-  std::vector<Point> generate( const int n, double energy, const std::vector<double>& masses )
+  std::vector<Point> generate( const int n, double energy, const double energy_max, const std::vector<double>& masses )
   {
     double total = 0;
     for( const double m: masses ) total += m;
@@ -302,10 +307,14 @@ namespace
       while( r <= 1e-16 ) r = random.ranmar();
       return r;
     };
-    for( Point& point: points )
+    const double spread = ninitial == 1 ? 0. : std::max( 0., energy_max - energy );
+    for( int e = 0; e < n; e++ )
     {
+      Point& point = points[e];
       double weight = 0;
-      const std::vector<std::vector<double>> p = rambo::get_momenta( ninitial, energy, masses, weight, draw );
+      // the energies are even over the interval, and those of neighbours far from each other
+      const double sqrts = energy + spread * std::fmod( e * 0.6180339887498949, 1. );
+      const std::vector<std::vector<double>> p = rambo::get_momenta( ninitial, sqrts, masses, weight, draw );
       for( int i = 0; i < nexternal; i++ )
         for( int k = 0; k < 4; k++ ) point[i][k] = p[i][k];
     }
@@ -387,7 +396,7 @@ namespace
   int matrix( const Options& o )
   {
     Library lib( o );
-    const std::vector<Point> points = o.momenta.empty() ? generate( std::max( 1, o.events ), o.energy, lib.masses ) : read( o.momenta );
+    const std::vector<Point> points = o.momenta.empty() ? generate( std::max( 1, o.events ), o.energy, o.energy_max, lib.masses ) : read( o.momenta );
     std::vector<double> momenta, scales;
     layout( points, points.size(), o.scale, momenta, scales );
     if( !o.dump_momenta.empty() ) create( o.dump_momenta ).write( reinterpret_cast<const char*>( points.data() ), points.size() * sizeof( Point ) );
@@ -510,7 +519,7 @@ namespace
   {
     Library lib( o );
     const int flavour = std::max( 0, o.flavour );
-    std::vector<Point> points = o.momenta.empty() ? generate( std::max( 256, o.events ), o.energy, lib.masses ) : read( o.momenta );
+    std::vector<Point> points = o.momenta.empty() ? generate( std::max( 256, o.events ), o.energy, o.energy_max, lib.masses ) : read( o.momenta );
     if( !o.dump_momenta.empty() ) create( o.dump_momenta ).write( reinterpret_cast<const char*>( points.data() ), points.size() * sizeof( Point ) );
     std::vector<double> momenta, scales;
     Library::Results r;

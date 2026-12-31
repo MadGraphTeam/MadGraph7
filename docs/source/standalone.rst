@@ -271,7 +271,9 @@ call, for the sum over the helicities and for one helicity::
 
 The columns are the total, the numerator and the Born (``kernel``), the reduction
 libraries with their scalar integrals (``reduction``), the points in quadruple precision
-(``rescue``) and the rest (``glue``). ``--momenta <file>`` reads the points and
+(``rescue``) and the rest (``glue``). NinjaRS and TIRust keep scalar integrals, which
+events at one energy share: ``--energy-max <GeV>`` spreads the energies, as in a run with
+parton densities. ``--momenta <file>`` reads the points and
 ``--dump <file>`` writes the results; ``./check_sa.exe --help`` lists the options and the
 formats.
 
