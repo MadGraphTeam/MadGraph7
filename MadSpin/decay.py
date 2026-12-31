@@ -5695,7 +5695,7 @@ class decay_all_events_onshell(decay_all_events):
         
 
         # 4. compute the full matrix element -----------------------------------
-        if self.mode == "onshell" or (self.mode == "density" and self.options['density_debug']):
+        if self.mode == "onshell" or (self.mode == "density" and self.density_check()):
             commandline += self.get_full_matrix_command(processes)
             #misc.sprint(commandline)
             logger.debug("Full ME calculation") 
@@ -5839,30 +5839,48 @@ class decay_all_events_onshell(decay_all_events):
                 return self.all_me
             clean()
             logger.info(commandline_production)
-            mgcmd.exec_cmd(commandline_production, precmd=True)
-            # same t-channel widths as madevent (zerowidth_tchannel)
-            self.output_density_me(pjoin(path_me, ms_me_subdir), backend, 'p',
-                                   '--zerowidth_tchannel=True --zerowidth_decay=%s'
-                                   % zero_width,
-                                   generation=commandline_production)
+            # density_debug: the matrix element with the decays has the width of
+            # every internal line, so keep those that zerowidth_external drops
+            # in the production (the internal w of p p > w+ z j) and in the
+            # decays (the one of h > w+ e- ve~)
+            zerowidth_external = mgcmd.options['zerowidth_external']
+            if self.density_check():
+                mgcmd.options['zerowidth_external'] = False
+            try:
+                mgcmd.exec_cmd(commandline_production, precmd=True)
+                # same t-channel widths as madevent (zerowidth_tchannel)
+                self.output_density_me(pjoin(path_me, ms_me_subdir), backend, 'p',
+                                       '--zerowidth_tchannel=True --zerowidth_decay=%s'
+                                       % zero_width,
+                                       generation=commandline_production)
 
-            # store information about the production matrix elements
-            fill_all_me(self, "production")
+                # store information about the production matrix elements
+                fill_all_me(self, "production")
 
-            logger.info(commandline_decay)
-            mgcmd.exec_cmd(commandline_decay, precmd=True)
-            self.output_density_me(pjoin(path_me, ms_me_decay_subdir),
-                                   decay_backend, 'd',
-                                   '--zerowidth_decay=%s' % bool(zero_width))
+                logger.info(commandline_decay)
+                mgcmd.exec_cmd(commandline_decay, precmd=True)
+                self.output_density_me(pjoin(path_me, ms_me_decay_subdir),
+                                       decay_backend, 'd',
+                                       '--zerowidth_decay=%s' % bool(zero_width))
 
-            # store information about the decay matrix elements
-            fill_all_me(self, "decay")
+                # store information about the decay matrix elements
+                fill_all_me(self, "decay")
+            finally:
+                mgcmd.options['zerowidth_external'] = zerowidth_external
             # written once compile() has built them
             self._me_cache_pending = cache_key
 
         logger.info('Done %.4g' % (time.time()-start))
 
         return self.all_me
+
+    def density_check(self):
+        """Whether this run compares the density matrices with the full matrix
+        element: density_debug, unless the unweighting ignores it."""
+        if not self.options['density_debug']:
+            return False
+        active = getattr(self.mscmd, '_density_debug_active', None)
+        return active() if active else True
 
     def polarised_beams(self):
         """Whether the beams are polarised (beampol, madevent convention)."""
