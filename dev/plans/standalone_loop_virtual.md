@@ -9,7 +9,7 @@ Plan of 2026-12-31, on `1a7e582757`. Stage 1 of `dev/notes/loop_reduction_simd_s
 Today the MadLoop interface reads `output standalone` as `output standalone_fortran` (`CheckLoop.check_output`, `madgraph/interface/loop_interface.py`). A script that writes a loop process this way gets MadLoop's Fortran
 directory. The task changes that, so such a script would find another directory: `check_sa.exe` and a C++ library in place of `make check`, `check_sa.f`, `PS.input`, `loop_matrix.f` and the f2py module.
 
-Who uses it today: the example of `docs/source/tirust.md`, four tests in `tests/acceptance_tests/test_cmd_madloop.py`, `test_cmd.py` and users' scripts.
+Who uses it today: the example of `docs/source/tirust.md`, five tests of `tests/acceptance_tests/test_cmd_madloop.py` and users' scripts. Three of the five tests are loop-induced (`g g > z z`) and would stay Fortran under the proposal below; the other two (`z > q q~ [virt=QED]`, `u u~ > z{0} z{0} [virt=QCD]`) read the Fortran files and would ask for `standalone_fortran`.
 
 **Proposal**, the rule of the NLO output (`docs/source/nlo_output.md`):
 
