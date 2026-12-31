@@ -11421,14 +11421,23 @@ class MadSpinInterface(extended_cmd.Cmd):
         A bin has at most 1/nb_bin of the virtualities. It is closed earlier if
         it covers 1/nb_bin of the window (tails of the Breit-Wigner), and the
         first ones are smaller, since Z_k rises fast just above a threshold.
+
+        With several channels in the pool (S > t t~ and S > b b~) Z_k is not
+        zero below the threshold of the heavy one but the share of the light
+        one, and it jumps there by orders of magnitude if that share is small. A
+        bin across the threshold would give the light channel far too many
+        events just below it. The highest virtuality with a zero sample is the
+        highest threshold: no bin crosses it, and the bins are small on both
+        sides. A lower threshold has no edge of its own.
         """
-        draws = []          # virtuality, number of samples, sum of the samples
+        # virtuality, number of samples, sum of the samples, any zero sample
+        draws = []
         for mass, value in samples:
-            if draws and draws[-1][0] == mass:
-                draws[-1][1] += 1
-                draws[-1][2] += value
-            else:
-                draws.append([mass, 1, value])
+            if not draws or draws[-1][0] != mass:
+                draws.append([mass, 0, 0.0, False])
+            draws[-1][1] += 1
+            draws[-1][2] += value
+            draws[-1][3] = draws[-1][3] or not value > 0
         first = 0
         while first < len(draws) and not draws[first][2] > 0:
             first += 1
@@ -11439,22 +11448,35 @@ class MadSpinInterface(extended_cmd.Cmd):
 
         largest = max(min_per_bin, len(draws) // nb_bin)
         width = (draws[-1][0] - draws[0][0]) / float(nb_bin)
-        size = min_per_bin
-        masses, values = [], []
-        start = 0
-        for stop in range(1, len(draws) + 1):
-            if stop < len(draws):
-                nb = stop - start
-                if nb < min_per_bin or len(draws) - stop < min_per_bin:
-                    continue
-                if nb < size and draws[stop][0] - draws[start][0] < width:
-                    continue
-            count = sum(draw[1] for draw in draws[start:stop])
-            masses.append(sum(draw[0] * draw[1]
-                              for draw in draws[start:stop]) / count)
-            values.append(sum(draw[2] for draw in draws[start:stop]) / count)
-            start = stop
-            size = min(2 * size, largest)
+
+        def average(part):
+            """The (virtuality, mean) points of ``part``, small bins first."""
+            points = []
+            size = min_per_bin
+            start = 0
+            for stop in range(1, len(part) + 1):
+                if stop < len(part):
+                    nb = stop - start
+                    if nb < min_per_bin or len(part) - stop < min_per_bin:
+                        continue
+                    if nb < size and \
+                            abs(part[stop][0] - part[start][0]) < width:
+                        continue
+                count = sum(draw[1] for draw in part[start:stop])
+                points.append((sum(draw[0] * draw[1]
+                                   for draw in part[start:stop]) / count,
+                               sum(draw[2] for draw in part[start:stop]) / count))
+                start = stop
+                size = min(2 * size, largest)
+            return points
+
+        edge = max([i + 1 for i, draw in enumerate(draws) if draw[3]] or [0])
+        if min(edge, len(draws) - edge) < min_per_bin:
+            edge = 0        # too few virtualities on one side for a bin
+        # away from the threshold on both sides
+        points = average(draws[:edge][::-1])[::-1] + average(draws[edge:])
+        masses = [mass for mass, _ in points]
+        values = [value for _, value in points]
         return zero_below, masses, values
 
     def _build_z_tables(self, z_samples, nb_bin=20, min_per_bin=20,

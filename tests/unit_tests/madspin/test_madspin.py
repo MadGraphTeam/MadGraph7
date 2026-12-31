@@ -9850,6 +9850,35 @@ class TestDecayThresholdInMassWindow(unittest.TestCase):
             self.assertLess(abs(stub._zhat('25_0', mass) / truth(mass) - 1),
                             0.15, 'Z(%s)' % mass)
 
+    def test_rare_light_channel_has_no_peak_below_the_threshold(self):
+        """S > b b~ is 1% of the decays: below 2 mt Z_k is this 1%, just above
+        it rises to 1. A bin across the threshold gave ten times too many b b~
+        just below it. The probe draws again after a zero, at most 20 times."""
+        rng = random.Random(8)
+        share = 0.01
+        r_low, r_high = [math.atan((m ** 2 - self.POLE ** 2)
+                                   / (self.POLE * self.WIDTH))
+                         for m in (25., 775.)]
+        samples = []
+        for _ in range(30000):
+            r = rng.uniform(r_low, r_high)
+            mass = math.sqrt(self.POLE ** 2
+                             + self.POLE * self.WIDTH * math.tan(r))
+            for _ in range(20):
+                value = 1.0 if rng.random() < share else self._jac_dec(mass)
+                samples.append((mass, value))
+                if value > 0:
+                    break
+        stub = self._stub('sequential')
+        stub._z_tables = stub._build_z_tables({'25_0': samples})
+        below = [stub._zhat('25_0', 336. + 0.1 * i) for i in range(100)]
+        self.assertLess(abs(sum(below) / len(below) / share - 1), 0.5)
+        for mass, error in ((350., 0.15), (360., 0.03), (400., 0.02),
+                            (500., 0.02)):
+            truth = share + (1 - share) * self._jac_dec(mass)
+            self.assertLess(abs(stub._zhat('25_0', mass) / truth - 1), error,
+                            'Z(%s)' % mass)
+
     def test_smooth_rate_factor_keeps_the_fit(self):
         """Without threshold nothing changes: the table is the quadratic, with
         the noise of a many-body decay and without any (W and Z decays)."""

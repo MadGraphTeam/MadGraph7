@@ -858,6 +858,15 @@ the table is a linear interpolation between up to about 70 bin means
 on the virtualities, not on the samples, and are smaller just above the
 threshold. The last virtuality below the first possible decay is `zero_below`.
 
+With several channels in the pool, `Z_k` below the threshold of the heavy one is
+the share of the light one, and it jumps at the threshold. No bin crosses the
+highest virtuality with a zero sample, and the bins are small on both sides of
+it. A bin across it (18 GeV wide here) gave a false peak of the light channel
+just below the threshold: with `h > t t~` and `h > b b~`, 0.5% of the decays in
+`b b~`, 10 to 25 times too many events between 340 and 346 GeV and a `b b~` rate
+8 to 17% too high (now within 1%). Only the highest threshold is treated this
+way.
+
 Measured with `e+ e- > z h` at 1 TeV, `h > t t~`, MH = 400 GeV, WH = 25 GeV,
 20000 events; chi2 of the `t t~` mass against `joint`, 20 bins of equal
 probability (19 degrees of freedom):
