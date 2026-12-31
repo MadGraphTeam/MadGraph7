@@ -15921,3 +15921,83 @@ class TestDensityLibtag(unittest.TestCase):
             self.assertIn('LIBTAG=_ms2p', str(error))
         else:
             self.fail('no library, yet a LIBTAG was found')
+
+
+class TestUnitWeightPool(unittest.TestCase):
+    """MadSpin draws the events of a decay pool without looking at their weight,
+    while madevent writes the channels that have too few events with a larger
+    weight: _unit_weight_pool has to give each decay its share of the width."""
+
+    _banner = '<LesHouchesEvents version="3.0">\n<header>\n</header>\n<init>\n' \
+              '25 0 4.0e+02 0.0e+00 0 0 0 0 -4 1\n' \
+              '3.0e+00 1.0e-03 3.0e+00 1\n</init>\n'
+
+    def _pool(self, events, nb_file=1, ext='.lhe'):
+        """write events [(pdg, weight)] of h > pdg pdg~ round-robin in nb_file files"""
+        import tempfile
+        tmp = tempfile.mkdtemp(prefix='ms_pool_')
+        self.addCleanup(shutil.rmtree, tmp, True)
+        paths = lhe_parser.EventFile.unweight_output_paths(
+            pjoin(tmp, 'unweighted_events' + ext), nb_file)
+        for i, path in enumerate(paths):
+            out = lhe_parser.EventFile(path, 'w')
+            out.write(self._banner)
+            for pdg, wgt in events[i::nb_file]:
+                out.write('<event>\n 3 1 %+13.7e 4.0e+02 7.8e-03 1.0e-01\n' % wgt)
+                for pid, status in ((25, -1), (pdg, 1), (-pdg, 1)):
+                    out.write(' %i %i 0 0 0 0 0. 0. 0. 4.0e+02 4.0e+02 0. 9.\n'
+                              % (pid, status))
+                out.write('</event>\n')
+            out.write('</LesHouchesEvents>\n')
+            out.close()
+        return paths
+
+    def _read(self, paths):
+        """number of events per decay, and the set of weights"""
+        count, weights = collections.defaultdict(int), set()
+        for path in paths:
+            for event in lhe_parser.EventFile(path):
+                count[event[1].pid] += 1
+                weights.add(event.wgt)
+        return count, weights
+
+    def _run(self, events, **opts):
+        random.seed(3)
+        paths = self._pool(events, **opts)
+        nb = interface_madspin.MadSpinInterface._unit_weight_pool(paths)
+        count, weights = self._read(paths)
+        self.assertEqual(nb, sum(count.values()))
+        return count, weights, paths
+
+    def test_dominant_decay_too_short(self):
+        """1 job of 13 of the t t~ events: b b~ was 7% of the pool, not 0.58%"""
+        events = [(6, 13.)] * 5000 + [(5, 1.)] * 380
+        for opts in ({}, {'nb_file': 3}, {'ext': '.lhe.gz'}):
+            count, weights, paths = self._run(events, **opts)
+            self.assertEqual(count[6], 5000)
+            # 380/13 = 29 +- 5
+            self.assertTrue(5 < count[5] < 55, count[5])
+            self.assertEqual(len(weights), 1)
+            # the partial width is read from the banner
+            self.assertAlmostEqual(lhe_parser.EventFile(paths[0]).cross, 3.)
+
+    def test_rare_decay_too_short(self):
+        """the truncated weight is only 0.6% of the width, but b b~ would be 4
+        times too rare"""
+        count, _, _ = self._run([(6, 1.)] * 5000 + [(5, 4.)] * 10)
+        self.assertEqual(count[5], 10)
+        # 5000/4 = 1250 +- 31
+        self.assertTrue(1100 < count[6] < 1400, count[6])
+
+    def test_pool_with_unit_weights_is_untouched(self):
+        """also with the few overweight events of any integration"""
+        events = [(6, 1.)] * 5000 + [(6, 3.)] * 10 + [(5, 1.)] * 300
+        paths = self._pool(events)
+        with open(paths[0]) as fsock:
+            before = fsock.read()
+        state = random.getstate()
+        nb = interface_madspin.MadSpinInterface._unit_weight_pool(paths)
+        self.assertEqual(nb, len(events))
+        self.assertEqual(state, random.getstate())
+        with open(paths[0]) as fsock:
+            self.assertEqual(before, fsock.read())
