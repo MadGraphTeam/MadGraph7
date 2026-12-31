@@ -1,0 +1,73 @@
+# `output standalone` of a one-loop process: the C++ virtual
+
+Plan of 2026-12-31, on `1a7e582757`. Stage 1 of `dev/notes/loop_reduction_simd_strategy.md`. From reading the code; nothing is built yet.
+
+**Waits for the user's word** on the question of section 1.
+
+## 1. The question: what `output standalone` does for existing scripts
+
+Today the MadLoop interface reads `output standalone` as `output standalone_fortran` (`CheckLoop.check_output`, `madgraph/interface/loop_interface.py`). A script that writes a loop process this way gets MadLoop's Fortran
+directory. The task changes that, so such a script would find another directory: `check_sa.exe` and a C++ library in place of `make check`, `check_sa.f`, `PS.input`, `loop_matrix.f` and the f2py module.
+
+Who uses it today: the example of `docs/source/tirust.md`, four tests in `tests/acceptance_tests/test_cmd_madloop.py`, `test_cmd.py` and users' scripts.
+
+**Proposal**, the rule of the NLO output (`docs/source/nlo_output.md`):
+
+- `output standalone` writes the C++ virtual where MadMatrix can evaluate the process.
+- Otherwise it writes Fortran, as today, with a warning that gives the reason: loop-induced processes (`[noborn=QCD]`, `[sqrvirt=QCD]`), Majorana fermions, colour sextets, spin 3/2 or 2, polarised beams, `--density`, `loop_optimized_output False`, an OLP.
+- `output standalone_fortran`, `output` without a format, `standalone_rw` and `matchbox` do not change.
+- A script that reads the Fortran files of a process with a Born needs `output standalone_fortran`. The documentation and a line of the log say it.
+
+The alternative is an option, `output standalone --me_exporter=mg7`, with the default as it is: no script changes, but `standalone` keeps two meanings (C++ for trees, Fortran for loops).
+
+No other new option of `output`. The check program gets options of its own (section 4).
+
+## 2. What the NLO output has already
+
+| Piece | Where | In a standalone output |
+|---|---|---|
+| UMAMI library of the virtual: finite part and poles per squared order, accuracy, return code, Born | `LoopUmami.h`, `LoopUmami.cc` | as it is |
+| Kernel, couplings, rescue library, export lists | `ProcessExporterMadMatrixNLOReal.generate_virtual_process` | the first half as it is; the second half (`nlo_virtual.inc`, `.mk`, `.f`) is the Fortran bridge, not needed |
+| Loop routines, common directory `PMM_V`, reductions | `finalize_nlo_virtuals`, `_write_virtual_common` | as they are |
+| Tree routines and model library | `finalize_nlo_model` | the model pass only |
+| Build | `madmatrix.mk`, when it finds `LoopNumerator.h` | as it is, plus a rule for the check program |
+| Which reductions | the `LINKLIBS` that the loop exporter writes in `makefile_loop` | the same choice, without writing MadLoop |
+| `MadLoopParams.dat`, `MadLoop5_resources` | `write_madloop_resources` | as it is |
+| Check program | none: the harness drives a MadLoop output | **new** |
+| Timers in the virtual | none | **new**, off by default |
+
+So most of the work is the exporter's order of calls, the check program and the tests.
+
+## 3. The output
+
+    my_ttxg/
+      Cards/param_card.dat, MadLoopParams.dat
+      src/, backend/, lib/
+      SubProcesses/PMM_V/            the reductions and loop routines, shared
+      SubProcesses/P1_gg_ttxg/       LoopNumerator.h, LoopCouplings.h, LoopUmami.cc, LoopRescue.cc,
+                                     check_loop_sa.cc, makefile, MadLoop5_resources/
+
+1. Split `generate_virtual_process` in the library (shared) and the Fortran bridge (NLO only). An NLO output must stay the same, file by file.
+2. A standalone exporter for loops, which the MadLoop interface calls in place of the Fortran one. The checks that send a process to Fortran run before anything is written.
+3. `make` in a P directory builds `PMM_V`, the library, its rescue and `check_sa.exe`.
+4. `launch` recognises the directory as `standalone`; the MadLoop interface must then use the launcher of the C++ standalone, with `MadLoopParams.dat` among the cards.
+
+## 4. The check program
+
+It calls the library through UMAMI only, as another caller would.
+
+- `matrix [energy]` (default): one RAMBO point, the one of MadLoop's `check`. It prints the momenta, the Born, the finite part and the poles per squared order, the accuracy and the return code.
+- `perf`: time per event for 1, 2, 4, 8, ... events per call (`--events-per-call`), for one helicity and for the sum, median of several repetitions. The calls that set up the helicity and loop filters are not timed.
+- `--momenta <file>` and `--dump <file>`: raw doubles, as the tree program.
+- The parts (numerator, reduction, scalar integrals, glue): timers around the kernel and the calls of the reduction, behind a compile-time macro, so that the NLO library pays nothing. The scalar integrals are inside the reduction libraries:
+  a timer there needs their sources, so this part comes from `perf` samples unless a library reports it.
+
+## 5. Validation
+
+- `u u~ > t t~`, `d d~ > e+ e- g`, `g g > t t~ g`: the C++ and the `standalone_fortran` output on the same momenta, per point, with the criteria of the harness (same return code away from the threshold; answers within max(1e-9, MadLoop's accuracy)).
+- The rescue: the same with a low `MLStabThres`, which sends points to quadruple precision, and points close to a soft or collinear limit.
+- Results do not depend on the number of events per call.
+- Unit tests: what is written for a process with a Born, the processes that stay Fortran and their reason, `standalone_fortran` unchanged, the NLO output unchanged by the split, a small build with its check against MadLoop.
+- Timing on manneback, with Ninja and with NinjaRS, added to `loop_reduction_simd_strategy.md`.
+
+Not in this work: new SIMD code, the integrator, GPU builds (refused with a message).
