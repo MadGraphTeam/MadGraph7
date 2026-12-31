@@ -1571,7 +1571,7 @@ class AskRunNLO(cmd.ControlSwitch):
             return True
         value = value.lower()
         if value == 'hadron':
-            return 'ON' if 'ON' in self.get_allowed_madanalysis5 else False
+            return 'ON' if 'ON' in self.get_allowed_madanalysis() else False
         else:
             return False
         
