@@ -116,6 +116,35 @@ def ren_scale2(event):
     return (get_ren_scale() if get_ren_scale else event.scale) ** 2
 
 
+def alphas_pdf(run_card):
+    """The PDF from which update_dependent takes alpha_s(MZ), as a string
+    ('nn23lo1', 'lhapdf 247000'), or None if alpha_s stays the one of the
+    param_card. This is the case without a hadron beam, or for a PDF which is
+    not LHAPDF nor one of its built-in sets."""
+    builtin = ('cteq6_m', 'cteq6_d', 'cteq6_l', 'cteq6l1', 'nn23lo', 'nn23lo1',
+               'nn23nlo', 'ct14q00', 'ct14q07', 'ct14q14', 'ct14q21')
+    try:
+        if run_card['lpp1'] == 0 and run_card['lpp2'] == 0:
+            return None
+        pdlabel = run_card['pdlabel']
+        if pdlabel == 'mixed':
+            pdlabel = run_card['pdlabel1']
+        if pdlabel == 'lhapdf':
+            lhaid = run_card['lhaid']
+            if isinstance(lhaid, (list, tuple)):
+                lhaid = lhaid[0]
+            return 'lhapdf %s' % lhaid
+    except (KeyError, TypeError, IndexError):
+        return None
+    return pdlabel if pdlabel in builtin else None
+
+
+class InfeasibleDecayReshuffle(madspin.MadSpinError):
+    """Raised when a drawn set of decay masses cannot be reshuffled into a
+    kinematically consistent set of momenta.
+    """
+    pass
+
 
 class MadSpinDegenerateWeight(madspin.MadSpinError):
     """The accept/reject cannot ever accept: every trial weight is structurally
@@ -344,6 +373,13 @@ class MadSpinOptions(banner.ConfigFile):
                        "leg). The sample then has zero total cross-section by construction, and "
                        "its event weights are SIGNED; see decay_output for their "
                        "value and dev/notes/madspin_sequential_plan.md section 13.")
+        self.add_param('pure_interference_full', False,
+                       comment="pure_interference: sum every off-diagonal helicity "
+                       "block instead of only the doubly off-diagonal (I,I) one, "
+                       "i.e. the complete unpolarised minus polarised "
+                       "interference. Needs a pure_interference entry whose two "
+                       "sides partition the whole helicity basis of each named "
+                       "particle, as 0 and T do for a vector boson.")
         self.add_param('keep_weight_for_polarization_vector', [], typelist=str,
                        comment="density spin modes only. Polarisations (0, +, -, T; "
                        "L/R accepted as aliases of -/+) offered to each decaying "
@@ -3535,6 +3571,30 @@ class MadSpinInterface(extended_cmd.Cmd):
     VERSION_STAMP = 'ms_version.dat'
     MS_DIR_FORMAT = 1
 
+    # First line of that copy: the PDF that sets alpha_s(MZ), if any.
+    PDF_STAMP = '# alpha_s(MZ) from the PDF: '
+
+    def _alphas_pdf_of_run(self):
+        """The PDF that sets alpha_s(MZ) in this run, None if there is none."""
+        if 'mgruncard' not in self.banner:
+            return None
+        try:
+            if not hasattr(self.banner, 'run_card'):
+                self.banner.charge_card('run_card')
+            return alphas_pdf(self.banner.run_card)
+        except Exception as error:
+            logger.debug('could not read the run_card of the banner (%s); '
+                         'alpha_s is compared', error)
+            return None
+
+    def _alphas_pdf_of_stamp(self, stamp):
+        """The PDF recorded in ``stamp``, None if there is none."""
+        with open(stamp) as fsock:
+            line = fsock.readline()
+        if line.startswith(self.PDF_STAMP):
+            return line[len(self.PDF_STAMP):].strip()
+        return None
+
     def _reused_directory(self):
         """The directory whose already-built content this run would reuse, or
         None when everything is generated from scratch.
@@ -3692,6 +3752,26 @@ class MadSpinInterface(extended_cmd.Cmd):
                 logger.debug('%s carries no parameters; not checking the '
                              'reused ones', stamp)
                 return
+            # alpha_s(MZ) (SMINPUTS 3) can move without any change by the user:
+            # update_dependent writes the value of the PDF into the param_card.
+            # This is accepted only for the PDF the directory was built with:
+            # another PDF is another alpha_s for everything cached here.
+            pdf = self._alphas_pdf_of_run()
+            if pdf and pdf == self._alphas_pdf_of_stamp(stamp):
+                try:
+                    old = previous['sminputs'].get((3,))
+                    new_value = current['sminputs'].get((3,)).value
+                except (KeyError, AttributeError):
+                    pass
+                else:
+                    if old.value != new_value:
+                        logger.warning(
+                            "%s was built with alpha_s(MZ) = %s, and this run "
+                            "uses %s, from the same PDF (%s). The directory is "
+                            "reused. If the decays depend on alpha_s, use a "
+                            "fresh directory instead.",
+                            directory, old.value, new_value, pdf)
+                        old.value = new_value
             # Only blocks both cards have: a block that exists on one side only
             # is a change of *model*, which the proc_card of the banner and
             # 'import model' already police, and flagging it here would stop
@@ -3755,6 +3835,12 @@ class MadSpinInterface(extended_cmd.Cmd):
             if not os.path.isdir(directory):
                 os.makedirs(directory)
             current.write(stamp)
+            pdf = self._alphas_pdf_of_run()
+            if pdf:
+                with open(stamp) as fsock:
+                    text = fsock.read()
+                with open(stamp, 'w') as fsock:
+                    fsock.write('%s%s\n%s' % (self.PDF_STAMP, pdf, text))
         except (IOError, OSError) as error:
             logger.debug('could not record the parameters of %s: %s',
                          directory, error)
@@ -4762,7 +4848,8 @@ class MadSpinInterface(extended_cmd.Cmd):
         nb_read = nb_event
         # nb_event for the decay-pool refill sizing is the banner-declared count
         # (historical behaviour), not the physical number of events on disk.
-        nb_event = orig_lhe.get_banner().run_card['nevents']
+        nb_event = max(int(orig_lhe.get_banner().run_card['nevents']), nb_event)
+
 
         nb_core = self._resolve_nb_core()
         nb_core = max(1, min(nb_core, int(nb_read) if nb_read else 1))
@@ -4852,21 +4939,18 @@ class MadSpinInterface(extended_cmd.Cmd):
                 return n
         return 1
 
-    def _gridpack_env(self):
+    def _gridpack_env(self, shim):
         """Environment for run.sh / gridrun subprocesses. The gridpack scripts
         start with ``#!/usr/bin/env python3``, which otherwise resolves via PATH
         to whatever ``python3`` comes first -- often NOT the interpreter running
         MadSpin. Guarantee the same interpreter by putting a ``python3`` ->
-        sys.executable shim first on PATH."""
+        sys.executable shim first on PATH, in the directory ``shim`` (made and
+        removed by the caller)."""
         env = os.environ.copy()
         # python3 shim so `env python3` == the MadSpin interpreter, regardless
         # of whether dirname(sys.executable) even contains a bare `python3`.
-        if not getattr(self, '_py3_shim_dir', None):
-            import tempfile
-            import atexit
-            shim = tempfile.mkdtemp(prefix='ms_py3shim_')
-            atexit.register(shutil.rmtree, shim, ignore_errors=True)
-            link = pjoin(shim, 'python3')
+        link = pjoin(shim, 'python3')
+        if not os.path.exists(link):
             target = os.path.abspath(sys.executable)
             try:
                 os.symlink(target, link)
@@ -4874,8 +4958,7 @@ class MadSpinInterface(extended_cmd.Cmd):
                 with open(link, 'w') as f:
                     f.write('#!/bin/sh\nexec "%s" "$@"\n' % target)
                 os.chmod(link, 0o755)
-            self._py3_shim_dir = shim
-        env['PATH'] = self._py3_shim_dir + os.pathsep + env.get('PATH', '')
+        env['PATH'] = shim + os.pathsep + env.get('PATH', '')
         return env
 
     def _run_gridpack(self, cmd, cwd):
@@ -4884,16 +4967,22 @@ class MadSpinInterface(extended_cmd.Cmd):
         opaque missing-file error. The output is only echoed at DEBUG level, so
         the (very verbose) per-job gridrun progress does not spam the log."""
         import subprocess
+        import tempfile
         import collections as _collections
-        proc = subprocess.Popen(cmd, cwd=cwd, env=self._gridpack_env(),
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                bufsize=1, universal_newlines=True)
-        tail = _collections.deque(maxlen=80)
-        for line in proc.stdout:
-            line = line.rstrip('\n')
-            tail.append(line)
-            logger.debug("[gridpack] %s", line)
-        proc.wait()
+        shim = tempfile.mkdtemp(prefix='ms_py3shim_')
+        try:
+            proc = subprocess.Popen(cmd, cwd=cwd, env=self._gridpack_env(shim),
+                                    stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT,
+                                    bufsize=1, universal_newlines=True)
+            tail = _collections.deque(maxlen=80)
+            for line in proc.stdout:
+                line = line.rstrip('\n')
+                tail.append(line)
+                logger.debug("[gridpack] %s", line)
+            proc.wait()
+        finally:
+            shutil.rmtree(shim, ignore_errors=True)
         return proc.returncode, '\n'.join(tail)
 
     def _decay_pool_split(self):
@@ -6338,12 +6427,29 @@ class MadSpinInterface(extended_cmd.Cmd):
                     # production (_hoisted_production)
                     prod_trial._ms_hoist_source = production
 
-                if prod_density_cached is None or not density_pole_approximation:
-                    full_evt, wgt, prod_density_cached = self.get_onshell_evt_and_wgt(
-                        prod_trial, decays, decay_dict, build_event=build_event)
-                else:
-                    full_evt, wgt, _ = self.get_onshell_evt_and_wgt(
-                        prod_trial, decays, decay_dict, prod_density_cached, build_event=build_event)
+                # Cache the production density to save time.
+                try:
+                    if prod_density_cached is None or not density_pole_approximation:
+                        full_evt, wgt, prod_density_cached = self.get_onshell_evt_and_wgt(
+                            prod_trial, decays, decay_dict, build_event=build_event)
+                    else:
+                        full_evt, wgt, _ = self.get_onshell_evt_and_wgt(
+                            prod_trial, decays, decay_dict, prod_density_cached, build_event=build_event)
+                except InfeasibleDecayReshuffle: # decay configuration kinematically impossible for this prod event
+                    # Unweighted events: reject trial and redraw decay event
+                    # event weight is kept track of by nb_try which is already incremented.
+                    if not no_joint_test:
+                        continue
+                    # Pure interference / weighted events
+                    # Spyros: I guess we should break ?
+                    # also do something with dead_trials? 
+                    # for the moment I throw an exception until it is implemented properly
+                    else:
+                        raise madspin.MadSpinError(
+                            "Decay configuration kinematically impossible."
+                            "Solution not yet implemented for weighted events."
+                        )
+
                 jac = 1
                 if (density_needs_reshuffle and not offshell_density
                         and self.options['density_keep_jacobian']):
@@ -6454,6 +6560,23 @@ class MadSpinInterface(extended_cmd.Cmd):
                         full_evt = production.copy()
                         full_evt = full_evt.add_decays(decays)
                         jac = full_evt.reshuffle_production()
+                        if jac <= 0:
+                            # The production or the decays cannot be reshuffled
+                            # onto the drawn masses: full_evt is only half
+                            # updated and must not be written as it is.
+                            if not no_joint_test:
+                                # redraw, as for any rejected trial
+                                carry = 1.0
+                                continue
+                            # one draw per production event: a dead trial,
+                            # exactly as a jacobian <= 0 with
+                            # density_keep_jacobian = True
+                            nb_pi_dead += 1
+                            carry = 1.0
+                            if pi_unweighted:
+                                pi_rejected = True
+                                break
+                            pi_factor = 0.0
                     elif full_evt is None:
                         # No-reshuffle density mode still needs a concrete event to write out.
                         if density_method and density_pole_approximation:
@@ -7157,14 +7280,14 @@ class MadSpinInterface(extended_cmd.Cmd):
             note = [
                 '#  Pure-interference sample: it keeps ONLY the interference between',
                 '#  the polarisations listed below, so its total cross-section is zero',
-                '#  by construction and <init> is written with XSECUP = 0. That also',
+                '#  by construction and its init block has XSECUP = 0. That also',
                 '#  zeroes XERRUP/XMAXUP, so the file cannot be showered as-is.',
                 '#',
                 '#  The event weights are SIGNED and unweighted UP TO A SIGN -- the',
                 '#  file holds exactly two weight magnitudes:',
                 '#      w = +- sigma_ref * BR * <|W|> / c',
                 '#  with W the signed production/decay convolution, <|W|> its',
-                '#  decay-phase-space mean absolute value and c = <W> the',
+                '#  decay-phase-space mean absolute value and c = mean(W) the',
                 '#  unrestricted decay-side constant, both below. One decay draw was',
                 '#  made per production event and kept with probability |W|/max|W|,',
                 '#  so the file holds FEWER events than were read and the local size',
@@ -7183,13 +7306,13 @@ class MadSpinInterface(extended_cmd.Cmd):
             note = [
                 '#  Pure-interference sample: it keeps ONLY the interference between',
                 '#  the polarisations listed below, so its total cross-section is zero',
-                '#  by construction and <init> is written with XSECUP = 0. That also',
+                '#  by construction and its init block has XSECUP = 0. That also',
                 '#  zeroes XERRUP/XMAXUP, so the file cannot be showered as-is.',
                 '#',
                 '#  The event weights are SIGNED and fully weighted:',
                 '#      w = sigma_ref * BR * W / c',
                 '#  with W the signed production/decay convolution of this event and',
-                '#  c = <W> the decay-side constant below. MG5 writes LHE with',
+                '#  c = mean(W) the decay-side constant below. MG5 writes LHE with',
                 '#  IDWTUP = -4, i.e. the cross-section is the MEAN of the weights,',
                 '#  so this sample is self-normalising: mean(w) = 0 (its rate) and',
                 '#  sum_bin(w) / N_read is the interference contribution to that',
@@ -7198,13 +7321,15 @@ class MadSpinInterface(extended_cmd.Cmd):
         for pdg, (prod, dec) in sorted(self._pure_interference().items()):
             note.append('#  interference  pdg %-6s : production %s  x  decay %s'
                         % (pdg, list(prod), list(dec)))
+        if self.options['pure_interference_full']:
+            note.append('#  full interference: ALL off-diagonal helicity blocks')
         note += [
             '#  Reference normalisation (pb) : %+.8e' % reference,
             '#     (the parent sample cross-section times the branching ratio,',
-            '#      i.e. what <init> would have carried without this mode)',
+            '#      i.e. what the init block would have carried without this mode)',
             '#  Normalisation constant     c : %+.8e  +- %.4f%%' % (
                 c_value, (100 * c_err / abs(c_value)) if c_value else 0.0),
-            '#     (c = <W>, the decay-side mean of the UNRESTRICTED convolution,',
+            '#     (c = mean(W), the decay-side mean of the UNRESTRICTED convolution,',
             '#      measured by the maximum-weight scan over %d trials)' % n_c,
             '#  Analytic candidate for c     : %+.8e  (ratio %.6f)' % (
                 analytic_c, (c_value / analytic_c) if analytic_c else 0.0),
@@ -7377,9 +7502,9 @@ class MadSpinInterface(extended_cmd.Cmd):
             '#  production event and kept, carrying',
             '#      w = w_prod * BR * W / c',
             '#  with W that trial\'s production/decay density convolution and',
-            '#  c = <W> its decay-phase-space mean (a constant, below). MG5',
+            '#  c = mean(W) its decay-phase-space mean (a constant, below). MG5',
             '#  writes LHE with IDWTUP = -4, i.e. the cross-section is the MEAN',
-            '#  of the event weights, so <init> is the ordinary sigma*BR and',
+            '#  of the event weights, so the init block keeps the ordinary sigma*BR and',
             '#  sum_bin(w) / N_file is that bin in pb -- but the per-event',
             '#  weights are NOT constant. Any consumer that assumes unit-weight',
             '#  MadSpin output (counting events, unweighted histograms) is',
@@ -7895,6 +8020,8 @@ class MadSpinInterface(extended_cmd.Cmd):
                         dst.write(line)
                         continue
                 if note and lstripped.startswith('</header'):
+                    # no block tag in the notes: the banner reader finds one
+                    # anywhere on a line and starts that block there
                     dst.write('<%s>\n' % note_tag)
                     for entry in note:
                         dst.write('%s\n' % entry)
@@ -8454,15 +8581,18 @@ class MadSpinInterface(extended_cmd.Cmd):
 
     def _write_pi_c_cache(self, path):
         """Persist the c and <|W|> measurements beside ``max_wgt`` in
-        ``ms_dir``. Five fields; a three-field file is one written before
-        <|W|> existed and is rejected by the reader when the run needs it."""
+        ``ms_dir``. Six fields; a three-field file is one written before
+        <|W|> existed and a five-field one before pure_interference_full, both
+        rejected by the reader when they do not describe this run."""
         try:
             with open(path, 'w') as fsock:
-                fsock.write('%r %r %r %r %r\n' % (
+                fsock.write('%r %r %r %r %r %r\n' % (
                     self._pi_c, self._pi_c_err,
                     getattr(self, '_pi_analytic_c', 0.0) or 0.0,
                     getattr(self, '_pi_absw', 0.0) or 0.0,
-                    getattr(self, '_pi_absw_err', 0.0) or 0.0))
+                    getattr(self, '_pi_absw_err', 0.0) or 0.0,
+                    int(bool(getattr(self, 'options', {}).get(
+                        'pure_interference_full')))))
         except Exception as exc:
             logger.warning('MadSpin: could not cache the pure-interference '
                            'constant c in %s (%s)', path, exc)
@@ -8472,6 +8602,15 @@ class MadSpinInterface(extended_cmd.Cmd):
         cache predates ``<|W|>`` and this run needs it, so the caller can fall
         through to a fresh scan rather than run on a missing normalisation."""
         values = open(path).read().split()
+        # a cache without the field predates the option, i.e. full mode off
+        cached_full = bool(int(values[5])) if len(values) > 5 else False
+        if cached_full != bool(getattr(self, 'options', {}).get(
+                'pure_interference_full')):
+            logger.info("MadSpin pure_interference: the cached constants in %s "
+                        "were measured with pure_interference_full = %s; "
+                        "re-running the maximum-weight scan.",
+                        path, cached_full)
+            return False
         self._pi_c = float(values[0])
         self._pi_c_err = float(values[1]) if len(values) > 1 else 0.0
         if len(values) > 2 and float(values[2]):
@@ -8681,21 +8820,34 @@ class MadSpinInterface(extended_cmd.Cmd):
                 # first draw near sqrt(shat) put a whole production event at 172x
                 # the mean weight. Evaluated per draw, the bound is the true one,
                 # which a soft recoil leaves unbounded unless offshell_min_recoil (opt-in) cuts it.
-                if density_matrix_prod is None or offshell_density:
-                    _, wgt, density_matrix_prod = self.get_onshell_evt_and_wgt(
-                        prod_draw, decays, decay_dict, build_event=False)
-                    # This first trial populated production._ms_density_static,
-                    # which says what to boost by and which helicities to ask
-                    # for; the remaining trials then go in as one batch.
-                    if can_batch:
-                        decay_densities = self.batch_decay_densities(
-                            base_event, all_decays[j+1:])
-                else:
-                    wgt = self.get_onshell_evt_and_wgt(
-                        prod_draw, decays, decay_dict, density_matrix_prod,
-                        build_event=False,
-                        decay_densities=decay_densities[j-1] if decay_densities
-                                        else None)[1]
+                try:
+                    if density_matrix_prod is None or offshell_density:
+                        _, wgt, density_matrix_prod = self.get_onshell_evt_and_wgt(
+                            prod_draw, decays, decay_dict, build_event=False)
+                        # This first trial populated production._ms_density_static,
+                        # which says what to boost by and which helicities to ask
+                        # for; the remaining trials then go in as one batch.
+                        if can_batch:
+                            decay_densities = self.batch_decay_densities(
+                                base_event, all_decays[j+1:])
+                    else:
+                        wgt = self.get_onshell_evt_and_wgt(
+                            prod_draw, decays, decay_dict, density_matrix_prod,
+                            build_event=False,
+                            decay_densities=decay_densities[j-1] if decay_densities
+                                            else None)[1]
+                except InfeasibleDecayReshuffle:
+                    # For pure interference or weighted output count failed reshuffles as
+                    # zero-weight draws, so they enter the c and <|W|> averages correctly.
+                    if probe_c:
+                        pi_c_n += 1
+                        pi_absw_n += 1
+                        ev_absw_n += 1
+                        self._pi_unrestricted_wgt = None
+                        self._pi_unrestricted_me = None
+                    # For unweighted output, a failed reshuffled carries 0 weight and is rejected
+                    # so it contributes to the max-weight scan as a zero-weight draw.
+                    continue
                 jac = 1
                 if (density_needs_reshuffle and not offshell_density
                         and self.options['density_keep_jacobian']):
@@ -9445,8 +9597,43 @@ class MadSpinInterface(extended_cmd.Cmd):
 
         allowed_hel_pairs, allowed_hel = self.get_allowed_hel(helicities)
 
+        # Full-interference mode: W_offdiag = W_full - sum(W_diagonal).
+        # The diagonal blocks are the cartesian product, over decaying
+        # slots, of the two helicity groups the pure_interference card
+        # names. A slot the card does not name keeps the restriction its
+        # production brace imposes, and a slot with two identical sides
+        # keeps that one block instead of counting it twice. This needs no
+        # per-leg label, so it works for identical particles.
+        pi_diagonals = None
+        if getattr(self, 'options', {}).get('pure_interference_full'):
+            pure = self._pure_interference()
+            # the restriction an ordinary run contracts over: the production
+            # braces, with the cross entries taken back out
+            trace = hel_restriction_trace or (None,) * len(decaying_pdg)
+            slots = []
+            for k, pdg in enumerate(decaying_pdg):
+                spec = pure.get(pdg)
+                if spec is None:
+                    slots.append([trace[k]])
+                    continue
+                prod, dec = spec
+                if set(prod) | set(dec) != set(helicities[k]):
+                    raise self.InvalidCmd(
+                        "MadSpin: pure_interference_full needs the two sides "
+                        "of the pure_interference entry for particle %s to "
+                        "cover its whole helicity basis %s; %s and %s do not. "
+                        "Use 'z = 0 T' for a vector boson."
+                        % (pdg, sorted(helicities[k]), list(prod), list(dec)))
+                slots.append(sorted({tuple(prod), tuple(dec)}))
+            pi_diagonals = []
+            for combo in itertools.product(*slots):
+                r = madspin.DensityMatrix.normalize_hel_restriction(combo)
+                if r is not None:
+                    pi_diagonals.append(r)
+
         return {
             'decays_key': decays_key,
+            'pi_full_diagonals': pi_diagonals,
             'iden_p': iden_p,
             'sym_factor_prod_ident': sym_factor_prod_ident,
             'init_part': init_part,
@@ -9924,6 +10111,11 @@ class MadSpinInterface(extended_cmd.Cmd):
         """Card-level checks for the pure-interference mode, run once at launch
         rather than on the first event inside a worker process."""
         pure = self._pure_interference()
+        if getattr(self, 'options', {}).get('pure_interference_full') and not pure:
+            raise self.InvalidCmd(
+                "MadSpin: pure_interference_full needs a pure_interference "
+                "entry. The two sides of that entry define the helicity "
+                "groups whose off-diagonal blocks are summed.")
         if not pure:
             return
         if not self._density_spinmode():
@@ -9932,6 +10124,25 @@ class MadSpinInterface(extended_cmd.Cmd):
                 "modes (madspin/full/PA/onshell); spinmode=%s builds no "
                 "spin-density matrix to restrict."
                 % self.options['spinmode'])
+
+        # full mode needs the two sides to partition each named particle's
+        # helicity basis, otherwise W_full minus the diagonal blocks is not the
+        # off-diagonal remainder. Checked here, at launch, so a bad card fails
+        # before the output file has been opened and partly written.
+        if getattr(self, 'options', {}).get('pure_interference_full'):
+            hel_dict = {1: [0], 2: [1, -1], 3: [-1, 0, 1]}
+            for pdg, (prod, dec) in sorted(pure.items()):
+                try:
+                    basis = hel_dict[self.model.get_particle(pdg).get('spin')]
+                except (AttributeError, KeyError, TypeError):
+                    continue
+                if set(prod) | set(dec) != set(basis):
+                    raise self.InvalidCmd(
+                        "MadSpin: pure_interference_full needs the two sides of "
+                        "the pure_interference entry for particle %s to cover "
+                        "its whole helicity basis %s; %s and %s do not. Use "
+                        "'z = 0 T' for a vector boson."
+                        % (pdg, basis, list(prod), list(dec)))
 
         # keep_weight_for_polarization_*: refused, not repaired.
         #
@@ -10112,6 +10323,26 @@ class MadSpinInterface(extended_cmd.Cmd):
             return density_dec.scalar_multiplication(density_prod)
         finally:
             density_prod.hel_restriction = saved
+
+    def _pi_full_interference_contraction(self, density_prod, density_dec,
+                                          diagonals):
+        """``W_full - sum(W_diagonal)``, the complete off-diagonal helicity
+        remainder.
+
+        ``diagonals`` are the per-particle symmetric restrictions
+        ``_density_basis`` builds for the topology. Subtracting their
+        contractions from the unrestricted one needs no mask that names a leg,
+        which is what makes the result reachable for identical particles.
+        """
+        full = self._pi_unrestricted_contraction(density_prod, density_dec)
+        saved = density_prod.hel_restriction
+        try:
+            for diag in diagonals:
+                density_prod.hel_restriction = diag
+                full -= density_dec.scalar_multiplication(density_prod)
+        finally:
+            density_prod.hel_restriction = saved
+        return full
 
     # ------------------------------------------------------------------
     # keep_weight_for_polarization_vector / _fermion:
@@ -12597,7 +12828,8 @@ class MadSpinInterface(extended_cmd.Cmd):
         self.pdg2prefix[i] = {}
         for j, pdg in enumerate(all_pdg[i]):
             pdg = tuple([x for x in pdg if x != 0])
-            self.pdg2prefix[i][pdg] = (str(all_prefix[i][j].decode()).strip(), j)
+            prefix = str(bytes(all_prefix[i][j]).decode(errors='ignore').strip())
+            self.pdg2prefix[i][pdg] = (prefix, j)
         
 
         if self.model_init_prod and prod_or_decay == 'prod':
@@ -12772,8 +13004,13 @@ class MadSpinInterface(extended_cmd.Cmd):
                 for key in decays:
                     for dec in decays[key]:
                         jac *= dec.reshuffle_decayevt()
-                if jac == 0:
-                    raise Exception
+                        if jac == 0:
+                            # Zero Jacobian means the reshuffling failed to find a kinematically
+                            # consistent set of momenta for the drawn masses.
+                            # Raise dedicated exception to signal this, so that new masses are
+                            # drawn and the production is reshuffled again (not just the decays,
+                            # which would be inconsistent).
+                            raise InfeasibleDecayReshuffle()
                 # hand the reshuffling jacobian back to the caller (folded into
                 # the accept/reject weight) instead of discarding it.
                 jac_reshuffle = jac
@@ -12910,6 +13147,9 @@ class MadSpinInterface(extended_cmd.Cmd):
         # Contract production and decay density matrices
         # ------------------------------------------------------------------
         me = density_dec.scalar_multiplication(density_prod)
+        if prod_static.get('pi_full_diagonals'):
+            me = self._pi_full_interference_contraction(
+                density_prod, density_dec, prod_static['pi_full_diagonals'])
         # keep_weight_for_polarization_*: the same contraction with a tighter
         # row mask, once per combination. Done here, on the matrices that are
         # still alive, and stashed on self rather than added to the return tuple
@@ -13835,7 +14075,8 @@ class MadSpinInterface(extended_cmd.Cmd):
                 self.pdg2prefix = {}
                 for i, pdg in enumerate(all_pdg):
                     pdg = tuple([x for x in pdg if x != 0])
-                    self.pdg2prefix[tuple(pdg)] = (str(all_prefix[i].decode()).strip(), i)
+                    prefix = str(bytes(all_prefix[i]).decode(errors='ignore').strip())
+                    self.pdg2prefix[tuple(pdg)] = (prefix, i)
 
                 if self.model_init:
                     self.model_init = False

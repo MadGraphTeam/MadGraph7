@@ -791,7 +791,7 @@ jobs:
         run: |
             cd $GITHUB_WORKSPACE
             gfortran --version
-            ./tests/test_manager.py test_gamma_upc -t0
+            ./tests/test_manager.py test_gamma_upc test_gamma_upc_geometry -t0
 
       # Leave /tmp empty for the next job on this self-hosted machine.
       - if: always()

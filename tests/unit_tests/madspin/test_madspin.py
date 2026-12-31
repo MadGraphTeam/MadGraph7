@@ -24,6 +24,7 @@ import shutil
 pjoin = os.path.join
 
 from subprocess import Popen, PIPE, STDOUT
+from unittest import mock
 
 root_path = os.path.split(os.path.dirname(os.path.realpath( __file__ )))[0]
 sys.path.insert(0, os.path.join(root_path,'..','..'))
@@ -36,6 +37,7 @@ import copy
 import array
 import collections
 import inspect
+import itertools
 import math
 import random
 
@@ -3773,6 +3775,92 @@ class TestPureInterferenceRestriction(unittest.TestCase):
                         None if spec == [None] else spec[0]])))
 
 
+    # -- pure_interference_full: the complete off-diagonal remainder -------
+
+    def test_the_event_loop_helper_subtracts_the_diagonal_blocks(self):
+        """Exercise the method the event loop calls, not only the identity, so
+        a regression that dropped the subtraction would fail here."""
+        import numpy as np
+        import itertools
+        hels = [self.VECTOR, self.VECTOR]
+        dim = len(hels[0]) * len(hels[1])
+        allowed_hel = [h for combo in itertools.product(*hels) for h in combo]
+        prod = madspin.DensityMatrix(self._packed(list(range(dim)), 171),
+                                     2, allowed_hel, dim)
+        dec = self._density(hels[0], 172).tensor_product(
+              self._density(hels[1], 173))
+
+        diagonals = [
+            madspin.DensityMatrix.normalize_hel_restriction([ga, gb])
+            for ga in ((0,), (-1, 1)) for gb in ((0,), (-1, 1))]
+
+        interface = interface_madspin.MadSpinInterface
+
+        class _Self(object):
+            _pi_unrestricted_contraction = staticmethod(
+                interface._pi_unrestricted_contraction)
+
+        got = interface._pi_full_interference_contraction(
+            _Self(), prod, dec, diagonals)
+
+        expected = 0j
+        table = {tuple(int(x) for x in lab): complex(val)
+                 for lab, val in zip(prod.helicities, prod.values)}
+        for lab, val in zip(dec.helicities, dec.values):
+            lab = tuple(int(x) for x in lab)
+            if any((lab[2 * k] == 0) != (lab[2 * k + 1] == 0)
+                   for k in range(2)):
+                expected += complex(val) * table[lab]
+        self.assertTrue(np.allclose(complex(got), expected, atol=1e-4))
+
+    def test_full_offdiagonal_equals_unrestricted_minus_diagonals(self):
+        """W_offdiag = W_full - sum(W_diag) selects exactly the rows where at
+        least one particle has bra and ket in different helicity groups. This
+        is the identity the identical-particle fix relies on."""
+        import numpy as np
+        import itertools
+        hels = [self.VECTOR, self.VECTOR]
+        dim = len(hels[0]) * len(hels[1])
+        allowed_hel = [h for combo in itertools.product(*hels) for h in combo]
+        prod = madspin.DensityMatrix(self._packed(list(range(dim)), 161),
+                                     2, allowed_hel, dim)
+        dec = self._density(hels[0], 162).tensor_product(
+              self._density(hels[1], 163))
+
+        groups_a, groups_b = ((0,), (-1, 1)), ((0,), (-1, 1))
+        diagonals = []
+        for ga, gb in itertools.product(groups_a, groups_b):
+            diagonals.append(madspin.DensityMatrix.normalize_hel_restriction(
+                [ga, gb]))
+
+        saved = prod.hel_restriction
+        try:
+            prod.hel_restriction = None
+            full = dec.scalar_multiplication(prod)
+            diag_sum = 0j
+            for diag in diagonals:
+                prod.hel_restriction = diag
+                diag_sum += dec.scalar_multiplication(prod)
+            remainder = full - diag_sum
+        finally:
+            prod.hel_restriction = saved
+
+        # Independent brute force: a row survives iff at least one particle's
+        # (bra, ket) crosses the 0 / T boundary.
+        expected = 0j
+        table = {tuple(int(x) for x in lab): complex(val)
+                 for lab, val in zip(prod.helicities, prod.values)}
+        for lab, val in zip(dec.helicities, dec.values):
+            lab = tuple(int(x) for x in lab)
+            cross = any(((lab[2 * k] == 0) != (lab[2 * k + 1] == 0))
+                        for k in range(2))
+            if cross:
+                expected += complex(val) * table[lab]
+        self.assertTrue(np.allclose(complex(remainder), expected, atol=1e-4))
+        self.assertLess(abs(complex(remainder).imag),
+                        1e-4 * max(abs(complex(remainder).real), 1e-6))
+
+
 class TestPureInterferenceMode(unittest.TestCase):
     """The mode itself: card syntax, validation, and the two restrictions it
     hands the density matrices."""
@@ -4693,6 +4781,45 @@ class TestUnweightRangeWeightPaths(unittest.TestCase):
                                 nb_events=4)
         self.assertEqual([round(w, 9) for w in wgts], [2.0, 0.0, 2.0, 0.0])
         self.assertEqual(stats['nb_pi_dead'], 2)
+
+    def _run_failing_reshuffle(self, stub, ctx, jacobians, nb_events=4):
+        """density_keep_jacobian = False, with the given jacobians (cycled) for
+        the reshuffle made after the acceptance. A failed one leaves the event
+        half updated, which the marker weight shows if it is written."""
+        jacs = itertools.cycle(jacobians)
+
+        def reshuffle(event, _allow_retry=True):
+            jac = next(jacs)
+            if jac <= 0:
+                event.wgt = 1e6
+            return jac
+        with mock.patch.object(lhe_parser.Event, 'reshuffle_production',
+                               reshuffle):
+            return self._run(stub, dict(ctx, density_needs_reshuffle=True),
+                             nb_events=nb_events)
+
+    def test_a_reshuffle_failing_after_the_acceptance_is_redrawn(self):
+        random.seed(7)
+        stub = self._Stub([1.0])
+        wgts, stats = self._run_failing_reshuffle(stub, self._ctx(),
+                                                  [1.0, 0, -1])
+        self.assertEqual([round(w, 9) for w in wgts], [2.0] * 4)
+        self.assertGreater(stats['nb_try'], 4)
+
+    def test_a_reshuffle_failing_after_the_only_draw_has_no_weight(self):
+        """No redraw in these modes: weight 0, or nothing written."""
+        random.seed(7)
+        stub = self._Stub([0.5])
+        wgts, stats = self._run_failing_reshuffle(
+            stub, self._ctx(weighted_decay=True), [1.0, 0])
+        self.assertEqual([round(w, 9) for w in wgts], [2.0, 0.0, 2.0, 0.0])
+        self.assertEqual(stats['nb_pi_dead'], 2)
+        stub = self._Stub([1.0, -1.0], pure_interference='w+ = 0 T')
+        wgts, stats = self._run_failing_reshuffle(
+            stub, self._ctx(pure_interference_unweighted=True), [1.0, 1.0, 0])
+        self.assertEqual(len(wgts), 3)
+        self.assertEqual(stats['nb_pi_reject'], 1)
+        self.assertEqual(set(abs(round(w, 9)) for w in wgts), {1.0})
 
     def test_the_unweighted_interference_path_does_not_test_twice(self):
         """THE regression. Every trial here has |W| = maxwgt, so the |W| test
@@ -13401,6 +13528,9 @@ class TestReusedMsDirParameters(unittest.TestCase):
             _reused_directory = interface._reused_directory
             _holds_cached_material = interface._holds_cached_material
             _check_reused_param_card = interface._check_reused_param_card
+            PDF_STAMP = interface.PDF_STAMP
+            _alphas_pdf_of_run = interface._alphas_pdf_of_run
+            _alphas_pdf_of_stamp = interface._alphas_pdf_of_stamp
         stub = Stub()
         stub.options = {'ms_dir': ms_dir, 'use_old_dir': use_old_dir,
                         'curr_dir': curr_dir}
@@ -13454,6 +13584,51 @@ class TestReusedMsDirParameters(unittest.TestCase):
         stub = self._stub(ms_dir=self.tmpdir,
                           card=self.CARD.replace('1 0.000000e+00 # ctg',
                                                  '1 -1.000000e+00 # ctg'))
+        self.assertRaises(interface_madspin.MadSpinStaleParameters,
+                          stub._check_reused_param_card)
+
+    def _stub_pdf(self, alphas, **run_card):
+        """A run with this alpha_s(MZ) and these entries of the run_card."""
+        card = 'BLOCK SMINPUTS\n   3 %e # aS\n' % alphas + self.CARD
+        stub = self._stub(ms_dir=self.tmpdir, card=card)
+        settings = {'lpp1': 1, 'lpp2': 1, 'pdlabel': 'nn23lo1', 'lhaid': 230000}
+        settings.update(run_card)
+        stub.banner['mgruncard'] = ''.join('  %s = %s\n' % (value, name)
+                                           for name, value in settings.items())
+        return stub
+
+    def test_alpha_s_updated_from_the_same_pdf_is_allowed(self):
+        """update_dependent writes the alpha_s of the PDF in the param_card."""
+        self._stub_pdf(0.1184)._check_reused_param_card()
+        self._stub_pdf(0.130)._check_reused_param_card()
+        lhapdf = {'pdlabel': 'lhapdf', 'lhaid': 247000}
+        shutil.rmtree(self.tmpdir)
+        self._stub_pdf(0.1184, **lhapdf)._check_reused_param_card()
+        self._stub_pdf(0.119, **lhapdf)._check_reused_param_card()
+
+    def test_alpha_s_of_another_pdf_stops_the_run(self):
+        """The cached decays and maximum weights have the alpha_s of the first
+        PDF (h > g g: 20% on the cross-section)."""
+        for first, second in [
+                ({'pdlabel': 'nn23lo1'}, {'pdlabel': 'cteq6_l'}),
+                ({'pdlabel': 'lhapdf', 'lhaid': 247000},
+                 {'pdlabel': 'lhapdf', 'lhaid': 331900}),
+                ({'lpp1': 0, 'lpp2': 0}, {'pdlabel': 'nn23lo1'})]:
+            shutil.rmtree(self.tmpdir)
+            self._stub_pdf(0.130, **first)._check_reused_param_card()
+            self.assertRaises(
+                interface_madspin.MadSpinStaleParameters,
+                self._stub_pdf(0.118, **second)._check_reused_param_card)
+
+    def test_another_pdf_with_the_same_alpha_s_is_allowed(self):
+        self._stub_pdf(0.118, pdlabel='cteq6_l')._check_reused_param_card()
+        self._stub_pdf(0.118, pdlabel='ct14q00')._check_reused_param_card()
+
+    def test_the_same_pdf_does_not_hide_a_changed_mass(self):
+        self._stub_pdf(0.1184)._check_reused_param_card()
+        stub = self._stub_pdf(0.130)
+        stub.banner['slha'] = stub.banner['slha'].replace('1.727600e+02',
+                                                          '1.500000e+02')
         self.assertRaises(interface_madspin.MadSpinStaleParameters,
                           stub._check_reused_param_card)
 
@@ -15514,3 +15689,23 @@ class TestDensityLibtag(unittest.TestCase):
             self.assertIn('LIBTAG=_ms2p', str(error))
         else:
             self.fail('no library, yet a LIBTAG was found')
+
+
+class TestPureInterferenceFullOption(unittest.TestCase):
+    """The new option exists, defaults off, and is refused without a card."""
+
+    def test_option_defaults_to_false(self):
+        opts = interface_madspin.MadSpinOptions()
+        self.assertIn('pure_interference_full', opts)
+        self.assertFalse(opts['pure_interference_full'])
+
+    def test_bool_spelling_is_parsed(self):
+        opts = interface_madspin.MadSpinOptions()
+        opts['pure_interference_full'] = 'True'
+        self.assertIs(opts['pure_interference_full'], True)
+
+    def test_guard_refuses_full_without_an_entry(self):
+        stub = TestPureInterferenceMode._Stub('z = 0 T', branches=('z',))
+        stub.options['pure_interference_full'] = True
+        stub.options['pure_interference'] = ''
+        self.assertRaises(stub.InvalidCmd, stub._validate_pure_interference)

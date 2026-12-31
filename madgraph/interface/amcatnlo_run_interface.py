@@ -1153,7 +1153,12 @@ class AskRunNLO(cmd.ControlSwitch):
 #    
     def get_allowed_fixed_order(self):
         """ """
-        if self.proc_characteristics['ninitial'] == 1 or self.qed_ps_restricted:
+        # A colour-neutral decay (ninitial==1, e.g. z > j j) has no
+        # initial-state singularity and can be generated as events
+        # (fixed_order=OFF -> noshower) just like e+ e- collisions.
+        # Coloured-initial decays are caught by the Fortran guard in
+        # genps_fks.f (incoming j_fks with fixed shat is not allowed).
+        if self.qed_ps_restricted:
             return ['ON']
         return ['ON', 'OFF']
         
@@ -2025,8 +2030,13 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
             return
 
         elif mode in ['aMC@NLO','aMC@LO','noshower','noshowerLO']:
-            if self.ninitial == 1:
-                raise aMCatNLOError('Decay processes can only be run at fixed order.')
+            if self.ninitial == 1 and mode in ['aMC@NLO', 'aMC@LO']:
+                # A decay has no beams to recoil against, so the MC@NLO shower
+                # interface cannot shower it. Writing the (unshowered) events is
+                # still fine: 'noshower' events are meant to be fed to MadSpin.
+                raise aMCatNLOError('Decay processes cannot be matched to a parton shower. '
+                                    'Use fixed_order=OFF with shower=OFF to write events '
+                                    '(e.g. for MadSpin).')
             mode_dict = {'aMC@NLO': 'all', 'aMC@LO': 'born',\
                          'noshower': 'all', 'noshowerLO': 'born'}
             shower = self.run_card['parton_shower'].upper()
@@ -6943,6 +6953,9 @@ if '__main__' == __name__:
                     cmd_line.error_handling(error, line)
                     sys.exit(1)
                 cmd_line.run_cmd('quit')
+                # a failed command gives a non-zero exit code, so that the parent process sees it
+                if getattr(cmd_line, 'last_error', None) is not None and getattr(cmd_line, 'options', {}).get('crash_on_error') != 'never':
+                    sys.exit(1)
 
     except KeyboardInterrupt:
         print('quit on KeyboardInterrupt')
