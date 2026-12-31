@@ -16236,6 +16236,15 @@ class TestUnitWeightPool(unittest.TestCase):
         self.assertEqual(count[4], 1)
         self.assertTrue(1100 < count[6] < 1400, count[6])
 
+    def test_heavy_event_does_not_hide_a_shortage(self):
+        """100 events of weight 4 are a real shortage of b b~, whatever the
+        weight of one more event: it left b b~ 4 times too rare, or more"""
+        for heavy in ([], [(5, 200.)], [(5, 2000.)], [(6, 2000.)]):
+            count, _, _ = self._run([(6, 1.)] * 50000 + [(5, 4.)] * 100 + heavy)
+            self.assertGreaterEqual(count[5], 100)
+            # at least the 400/50400 of the events of weight 4
+            self.assertGreater(count[5] / (count[5] + count[6]), 0.007)
+
     def test_pool_with_unit_weights_is_untouched(self):
         """also with the few overweight events of any integration"""
         events = [(6, 1.)] * 5000 + [(6, 3.)] * 10 + [(5, 1.)] * 300

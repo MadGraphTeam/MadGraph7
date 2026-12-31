@@ -4137,16 +4137,21 @@ class MadSpinInterface(extended_cmd.Cmd):
         This removes events of all the other decays, so it is done only for a
         real shortage: one carried by at least pool_min_overweight events and,
         for a decay, above pool_decay_tolerance of the total. Otherwise one
-        heavy event of a rare decay would cost most of the pool.
+        heavy event of a rare decay would cost most of the pool. To decide this
+        the heaviest events, one less than that number, count as the next one:
+        they can neither make a shortage nor hide the one of the other events.
         A pool that is within the tolerance is left untouched."""
 
         tol = cls.pool_weight_tolerance
 
-        def is_measured(excess, excess2):
-            """is the truncated weight carried by enough events? excess and
-            excess2 are the sums of (weight - unit) and of its square; the ratio
-            is the number of events if they all have the same weight"""
-            return excess**2 >= (1 - 1e-6) * cls.pool_min_overweight * excess2
+        nb_heavy = cls.pool_min_overweight - 1
+
+        def outliers(wgts):
+            """by how much the nb_heavy heaviest events exceed the next one
+            (wgts: decreasing)"""
+            if len(wgts) <= nb_heavy:
+                return sum(wgts)
+            return sum(wgts[:nb_heavy]) - nb_heavy * wgts[nb_heavy]
 
         def scan(path):
             """(raw event, its weight, its final state, header) of each event"""
@@ -4167,35 +4172,32 @@ class MadSpinInterface(extended_cmd.Cmd):
         for path in paths:
             for _, wgt, key, _ in scan(path):
                 weights[key].append(wgt)
-        all_wgt = sorted(w for ws in weights.values() for w in ws)
+        all_wgt = sorted((w for ws in weights.values() for w in ws), reverse=True)
         nb_event = len(all_wgt)
         total = sum(all_wgt)
         if not total:
             return nb_event
 
         # smallest weight above which at most tol*total is truncated
-        unit, above, above2 = all_wgt[-1], 0., 0.
-        for nb, wgt in enumerate(reversed(all_wgt)):
-            excess = above - nb * wgt
-            if excess > tol * total and \
-                    is_measured(excess, above2 - 2 * wgt * above + nb * wgt**2):
+        unit, above, heavy = all_wgt[0], 0., outliers(all_wgt)
+        for nb, wgt in enumerate(all_wgt):
+            if nb > nb_heavy and \
+                    above - nb * wgt - heavy > tol * total:
                 break
             unit = wgt
             above += wgt
-            above2 += wgt**2
         # weight / number of events, per decay, once unweighted to unit
         ratio, largest = {}, 0.
         for key, ws in weights.items():
             if not sum(ws):
                 continue
             ratio[key] = sum(ws) / sum(min(1., w / unit) for w in ws)
-            over = [w - unit for w in ws if w > unit]
-            if sum(over) > cls.pool_decay_tolerance * total and \
-                    is_measured(sum(over), sum(w**2 for w in over)):
+            over = sorted((w - unit for w in ws if w > unit), reverse=True)
+            if sum(over) - outliers(over) > cls.pool_decay_tolerance * total:
                 largest = max(largest, ratio[key])
         # without any short decay, the first step is enough
         largest = max(largest, min(ratio.values()))
-        if all_wgt[0] >= (1 - tol) * unit and \
+        if all_wgt[-1] >= (1 - tol) * unit and \
                 min(ratio.values()) >= (1 - tol) * largest:
             return nb_event
 
