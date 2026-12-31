@@ -3543,9 +3543,11 @@ class MadSpinInterface(extended_cmd.Cmd):
     # meaning without the MadGraph version changing: 1 = density matrices
     # from madmatrix, offshell max-weight scan evaluated per draw,
     # offshell_min_recoil; 2 = the quarks of a decay in the production are no
-    # longer exchanged with the jets (the maximum weights could be wrong).
+    # longer exchanged with the jets (the maximum weights could be wrong);
+    # 3 = the compiled driver of madspin_v1 no longer exchanges the momenta of
+    # two equal particles that decay to different flavours.
     VERSION_STAMP = 'ms_version.dat'
-    MS_DIR_FORMAT = 2
+    MS_DIR_FORMAT = 3
 
     def _reused_directory(self):
         """The directory whose already-built content this run would reuse, or
