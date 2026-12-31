@@ -20,7 +20,7 @@ Two reasons: NinjaRS already evaluates its numerators in vectors over the integr
 2. A standalone C++ virtual (the user, 2026-12-31): speed up the virtual alone first, then move to MC@NLO.
 3. Full vectors of virtuals from the integrator (its own session since 2026-12-31).
 4. The scalar integrals: a list known at generation time instead of a cache.
-5. The lanes of this note in the reduction. Before that, decide where the GPU code will live, since it settles in which language they are written.
+5. The lanes of this note in the reduction: in the standalone virtual of `g g > t t~ g` they give x1.2 to x1.3 on Zen 4 (section 9). Before that, decide where the GPU code will live, since it settles in which language they are written.
 
 ## 1. Who does what
 
@@ -148,7 +148,7 @@ The algebra gains a factor 1.7 with 4 lanes, the numerator 1.3. The scalar integ
 **Agreement.** The same bits and statuses as today's code in every integral of `t t~`, `t t~ g` and `t t~ g g`, for 1, 2, 4, 8 and 16 events per call, at 4 and 8 lanes. The same on two samples of events kept because they
 failed the stability test: 61,740 integrals of `t t~ g` and 664,320 of `t t~ g g`. The bridge's 42 tests pass (7 are ignored).
 
-**Not tested:** the prototype inside the C++ virtual or a run, Zen 4 and 5, ARM, processes with other masses than the top.
+**Not tested:** the prototype in a run (inside the C++ virtual and on Zen 4: section 9), Zen 5, ARM, processes with other masses than the top.
 
 ## 6. What it would bring to `t t~ j`
 
@@ -176,7 +176,7 @@ Each stage can be stopped at, and has a test that decides on the next.
 4. **A list of scalar integrals per process.** The generator knows which external legs and masses every triangle and box has. It can number the distinct ones (about 120 boxes and 100 triangles per `t t~ g` event for both loop directions), evaluate them by kind over all
    events, and let the reduction read them by number. No hash, no tolerance of 1e-12, no copies of keys. The two loop directions keep separate lists, or the stability test no longer sees their errors.
    Test: at least the 0.5 to 0.6 µs of the lookups, with the same accuracy against quadruple precision.
-5. **The engine with one integral per lane.** Test: x1.2 on the whole C++ virtual of `g g > t t~ g`, or stop.
+5. **The engine with one integral per lane.** Test: x1.2 on the whole C++ virtual of `g g > t t~ g`, or stop. **Passed by the prototype on Zen 4, and on a Xeon Silver 4214 only with the AVX2 backend (section 9).**
 6. **GPU.** The same engine with one integral per thread, the numerator before it, flagged events collected and sent to the CPU for the rescue.
 
 **Decision needed before stage 5: where the engine lives.**
@@ -229,9 +229,40 @@ What it says:
 
 Ninja and NinjaRS agree on 200 points of each process within their accuracy (largest difference 1.6e-7, at a point of accuracy 6e-5).
 
+## 9. The prototype in the standalone C++ virtual
+
+`lanes.patch` linked into the outputs of section 8, 4 lanes unless said, the bridge built for AVX2, NinjaRS first in `MLReductionLib`. Whole virtual, one helicity per event, points between 1 and 2 TeV, one thread; microseconds per event of
+today's NinjaRS, then the factor of the prototype. Median of three rounds with the variants in turn on one core (range of the rounds up to 4 % on the Xeon and 6 % on Zen 4, both busy nodes; up to 9 % for 8 lanes).
+
+| Process | CPU, C++ backend | 1 event per call | 2 | 4 | 8 | 8 lanes, 8 events |
+|---|---|---|---|---|---|---|
+| `g g > t t~ g` | EPYC 9534 (Zen 4), `simd_512` | 5290, **x1.20** | 4280, x1.26 | 3810, x1.27 | 3580, **x1.32** | x1.30 |
+| | EPYC 9534, `simd_256` | 4510, x1.23 | 3980, x1.30 | 3640, x1.31 | 3630, x1.31 | x1.31 |
+| | Xeon Silver 4214, `simd_256` | 8710, x1.22 | 7570, x1.28 | 6930, x1.31 | 6930, x1.31 | |
+| | Xeon Silver 4214, `simd_512` | 11530, x1.04 | 9040, x1.02 | 7680, x1.02 | 6990, **x1.00** | x0.94 |
+| `d d~ > e+ e- g` | EPYC 9534, `simd_512` | 187, x1.15 | 134, x1.30 | 104, x1.39 | 90, x1.37 | x1.49 |
+| | Xeon Silver 4214, `simd_512` | 481, x1.11 | 352, x1.26 | 270, x1.32 | 205, x1.16 | x1.19 |
+| `u u~ > t t~` | EPYC 9534, `simd_512` | 81, x1.06 | 62, x1.31 | 52, x1.50 | 47, x1.48 | x1.52 |
+| | Xeon Silver 4214, `simd_512` | 208, x0.99 | 162, x1.27 | 138, x1.44 | 119, x1.35 | x1.38 |
+
+- **It passes the test of stage 5** (x1.2 on `g g > t t~ g`) on Zen 4, just so with one event per call, and on the Xeon with an AVX2 C++ side. The reduction alone gains x1.31 to x1.39 on Zen 4.
+- **Building the bridge for AVX2, without lanes,** is x1.08 of it on Zen 4 (x1.05 on the Xeon). The lanes themselves are x1.11 (one event, Zen 4) to x1.24 (8 events, Xeon).
+- **It gains nothing on the Xeon next to AVX-512 code.** The profile shows NinjaRS's own work about 25 % cheaper, and the code around it (glue, `hypot`, scalar integrals), which does the same work, slower by as much. The clock is part of it: 1.99 GHz without the
+  lanes and 1.79 with them, 36 and 60 % of the cycles at the lowest level (`core_power.lvl2_turbo_license`), against 2.35 GHz in the replay, which has no AVX-512 code and gains x1.25 on the same node. The rest is not explained.
+  The top width of the card, which an NLO run sets to 0, changes nothing.
+- **On this Xeon the AVX2 backend is the better one with NinjaRS even without lanes:** 8710 against 11530 us with one event per call, 6930 against 6990 with 8, and 19100 against 21500 for the sum over the helicities. On Zen 4 `simd_512` is better for the sum (9110 against 10080) and equal for one helicity
+  with 8 events. The outputs choose `simd_512` on both.
+- **Sum over the helicities** (`g g > t t~ g`, 8 events): x1.09 on Zen 4, x1.10 on the Xeon with AVX2, x1.00 with AVX-512: the numerator dominates there.
+- **Same bits** as today's NinjaRS in every variant, on both CPUs: 20000 points of `u u~ > t t~`, 10000 of `d d~ > e+ e- g`, 1000 of `g g > t t~ g`. None needed a rescue.
+
+Jobs 12562802, 12562863, 12562868, 12562883 and 12562925 on manneback (mb-cas210), 8483123 on lemaitre4.
+
 ## Reproducing
 
 Section 8: `loop_reduction_simd/standalone_times.sbatch`, with the archive of this branch; the logs are in `/globalscratch/ucl/cp3/omatt/loopsa`.
+
+Section 9: `standalone_lanes.sbatch` builds and times (`standalone_lanes.sh`), `standalone_lanes_avx2.sbatch` builds the AVX2 C++ side, `standalone_lanes_one.sbatch` times one process, `standalone_lanes_zen4.sbatch` times the
+copied binaries on lemaitre4, `standalone_lanes_clock.sbatch` counts the clock, `standalone_lanes_table.py` makes the table.
 
 In `loop_reduction_simd/`; the jobs, logs and libraries are in `/globalscratch/ucl/cp3/omatt/looplanes` on manneback.
 
