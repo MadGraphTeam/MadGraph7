@@ -721,7 +721,8 @@ class LoopInterface(CheckLoop, CompleteLoop, HelpLoop, CommonLoopInterface):
 
         exists = os.path.isdir(self._export_dir)
         if exists and not noclean and \
-                (os.path.realpath(os.getcwd()) + os.sep).startswith(self._export_dir + os.sep):
+                (os.path.realpath(os.getcwd()) + os.sep).startswith(
+                    os.path.realpath(self._export_dir) + os.sep):
             raise self.InvalidCmd('The output cannot replace the current directory (%s).'
                                   % self._export_dir)
         if exists and '-f' not in args and not noclean:

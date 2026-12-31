@@ -61,6 +61,7 @@
 #include "umami.h"
 
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -346,10 +347,13 @@ namespace madmatrix
       }
 
       // the masses of the external legs of the instance last made or modified, for
-      // UMAMI_META_MASSES, which takes no handle (as in the tree libraries)
-      static std::vector<double>& externalMasses()
+      // UMAMI_META_MASSES, which takes no handle (as in the tree libraries): negative without one.
+      // Atomic: the threads of a run may make their instances at the same time
+      static std::array<std::atomic<double>, Kernel::nexternal>& externalMasses()
       {
-        static std::vector<double> masses;
+        static std::array<std::atomic<double>, Kernel::nexternal> masses;
+        static const bool unset = [] { for( auto& mass: masses ) mass = -1.; return true; }();
+        (void)unset;
         return masses;
       }
 
@@ -379,8 +383,7 @@ namespace madmatrix
         m_model->event( g, as, mur, mur, c.data(), m_parameters.data() );
         m_model->eventQuad( g, as, mur, mur, cq.data(), m_dd_parameters.data() );
         m_fparameters.assign( m_parameters.begin(), m_parameters.end() );
-        std::vector<double>& masses = externalMasses();
-        masses.resize( Kernel::nexternal );
+        auto& masses = externalMasses();
         for( int i = 0; i < Kernel::nexternal; i++ )
           masses[i] = Kernel::external_masses[i] < 0 ? 0. : m_parameters[Kernel::external_masses[i]];
         m_last_known = false;
@@ -698,9 +701,9 @@ namespace madmatrix
           break;
         case UMAMI_META_MASSES:
         {
-          const std::vector<double>& masses = UmamiLoop<Kernel>::externalMasses();
-          if( masses.empty() ) return UMAMI_ERROR_UNINITIALIZED_META;
-          std::copy( masses.begin(), masses.end(), static_cast<double*>( result ) );
+          const auto& masses = UmamiLoop<Kernel>::externalMasses();
+          if( masses[0] < 0 ) return UMAMI_ERROR_UNINITIALIZED_META;
+          for( int i = 0; i < Kernel::nexternal; i++ ) static_cast<double*>( result )[i] = masses[i];
           break;
         }
         case UMAMI_META_ABI_MAJOR_VERSION: *static_cast<int*>( result ) = UMAMI_MAJOR_VERSION; break;
