@@ -300,10 +300,12 @@ public:
         const MatrixElementApi& matrix_element_api,
         const std::vector<MatrixElementOutput>& outputs
     ) {
+        if (std::find(outputs.begin(), outputs.end(), spin_correlated_out) ==
+            outputs.end()) {
+            return false;
+        }
         auto supported = matrix_element_api.supported_outputs();
-        return std::find(outputs.begin(), outputs.end(), spin_correlated_out) !=
-            outputs.end() &&
-            !supported.at(UMAMI_OUT_SPIN_CORRELATED) &&
+        return !supported.at(UMAMI_OUT_SPIN_CORRELATED) &&
             supported.at(UMAMI_OUT_HELICITY_FLIP);
     }
     /// Whether the outputs ask for an output per squared coupling order.
