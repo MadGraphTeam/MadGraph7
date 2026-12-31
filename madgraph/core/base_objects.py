@@ -4392,22 +4392,25 @@ class LegSymmetry(object):
                        for done in res for new in exchanges]
             return res
 
-    def __init__(self, process):
+    def __init__(self, process, mirror_beams=True):
+        """mirror_beams=False: for an output without mirror processes, u d and
+        d u never have the same signature."""
         self.nexternal = len(process.get_legs_with_decays())
         positions = iter(range(self.nexternal))
         self.initial = self.Node([(leg, None) for leg in process.get('legs')
                                   if not leg.get('state')], positions)
         self.final = self.Node(process.get_final_state_tree(), positions)
-        self.mirror_beams = process.has_same_initial_multiparticle()
+        self.mirror_beams = mirror_beams and \
+                                    process.has_same_initial_multiparticle()
 
     def signature(self, values):
         """Hashable, equal for two lists of flavours of the external legs if an
         exchange of legs turns one into the other.
 
         The beams are not only names: u d and d u are two contributions. They
-        have one signature if the outputs add the second from the first
-        (Process.has_same_initial_multiparticle), as for 'q q', and not for
-        'q u' with a q that can be a u."""
+        have one signature if the output adds the second from the first
+        (mirror_beams, and Process.has_same_initial_multiparticle), as for
+        'q q', and not for 'q u' with a q that can be a u."""
         if self.mirror_beams:
             initial = self.initial.signature(values)
         else:
@@ -5496,10 +5499,10 @@ class Process(PhysicsObject):
         walk(self.get_final_state_tree(), ())
         return polarizations
 
-    def get_leg_symmetry(self):
+    def get_leg_symmetry(self, mirror_beams=True):
         """See LegSymmetry"""
 
-        return LegSymmetry(self)
+        return LegSymmetry(self, mirror_beams)
 
     def get_beam_key(self, mirror=False):
         """What tells apart two processes of one definition when the outputs

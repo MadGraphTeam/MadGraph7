@@ -13787,6 +13787,17 @@ class MadSpinInterface(extended_cmd.Cmd):
         return event.get_all_momenta(orig_order,
                                      **mapping_options(orig_order, self._revert_merged))
 
+    def _get_me_info(self, event, tag):
+        """The entry of all_me for event. If processes with one tag have their
+        legs in different orders (madspin.add_me_info), the resonances of the
+        event tell which one it is."""
+        info = self.all_me[tag]
+        if 'alternatives' in info:
+            for one in [info] + info['alternatives']:
+                if event.has_decays(one['order'], self._revert_merged or None):
+                    return one
+        return info
+
     def get_pdir(self,event):
         # Use the merged-PDG tag (same as calculate_matrix_element). MadSpin's
         # all_me is keyed by the merged-particle representation when
@@ -13805,7 +13816,7 @@ class MadSpinInterface(extended_cmd.Cmd):
         except KeyError:
             pass
         try:
-            orig_order = self.all_me[tag]['order']
+            info = self._get_me_info(event, tag)
         except Exception:
             # try to pass to full anti-particles for 1->N
             init, final = tag
@@ -13814,8 +13825,8 @@ class MadSpinInterface(extended_cmd.Cmd):
             init = (-init[0],)
             final = tuple(-i for i in final)
             tag = (init, final)
-            orig_order = self.all_me[tag]['order']
-        pdir = self.all_me[tag]['pdir']
+            info = self._get_me_info(event, tag)
+        orig_order, pdir = info['order'], info['pdir']
 
         if self.all_me[tag]['type'] == 'production':
             pdg2prefix = self.pdg2prefix[0]
@@ -13828,14 +13839,16 @@ class MadSpinInterface(extended_cmd.Cmd):
         # (the iden of that slot cancels in the density normalisation, see
         # _density_basis); its density and |M|^2 come from its own pdg codes
         key = tuple(list(orig_order[0]) + list(orig_order[1]))
-        if key not in pdg2prefix and 'base_order' in self.all_me[tag]:
-            base_order = self.all_me[tag]['base_order']
+        if key not in pdg2prefix and 'base_order' in info:
+            base_order = info['base_order']
             key = tuple(list(base_order[0]) + list(base_order[1]))
         prefix, pos = pdg2prefix[key]
         #misc.sprint(f"get_pdir: pdir = {pdir} , orig_order = {orig_order} , prefix = {prefix}")
         # Cache under the tag we were asked about, not the anti-particle tag the
         # fallback above may have rewritten it to.
-        self._pdir_cache[event_tag] = (pdir, orig_order, prefix, pos, tag)
+        # With alternatives the answer depends on the event.
+        if 'alternatives' not in self.all_me[tag]:
+            self._pdir_cache[event_tag] = (pdir, orig_order, prefix, pos, tag)
         return pdir,orig_order, prefix, pos, tag
 
     # no run_card in the banner: the partons may be anywhere, keep projecting
@@ -13868,7 +13881,7 @@ class MadSpinInterface(extended_cmd.Cmd):
 
         tag, order = event.get_tag_and_order(self._revert_merged or None)
         try:
-            orig_order = self.all_me[tag]['order']
+            info = self._get_me_info(event, tag)
         except Exception:
             # try to pass to full anti-particles for 1->N
             init, final = tag
@@ -13877,8 +13890,8 @@ class MadSpinInterface(extended_cmd.Cmd):
             init = (-init[0],)
             final = tuple(-i for i in final)
             tag = (init, final)
-            orig_order = self.all_me[tag]['order']
-        pdir = self.all_me[tag]['pdir']
+            info = self._get_me_info(event, tag)
+        orig_order, pdir = info['order'], info['pdir']
         if pdir in self.all_f2py:
             if permute:
                 all_p = self._all_momenta(event, orig_order)

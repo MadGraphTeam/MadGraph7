@@ -29,6 +29,9 @@
        p.pid==23), and gave wrong momenta if the selected particles were at rest already.
        A single selected particle is now exactly at rest after the boost: with helicity
        reweighting, the weights depended on the rounding of its momentum.
+   OM: flavour grouping: output madevent and standalone_fortran stopped with "No diagram left after
+       trimming for flavor" when one group of subprocesses has no allowed flavour (g g l- vl~ in
+       u u~ > j j l- vl~), or one of several definitions with decays. It is now left out.
    OM: an 'add process' refused as a duplicate no longer leaves its first subprocesses in the
        process list (they were written by the next output).
    OM: LO flavour grouping (the default), madevent output: some resonances written in the event
@@ -49,6 +52,8 @@
        - two processes that differ by which leg has which quark were taken for the same one
          (e+ e- > z q q~, z > q q~; q q > z q{L} q{R}; beams with some flavours in common only);
        - two decays with the same grouped legs but other diagrams were counted twice (MSSM).
+   OM: LO flavour grouping, madevent output with 'set group_subprocesses False': one order of the
+       beams was missing (d u without u d in q q > q q QCD=0), hence a too low rate.
    OM: polarised processes: a process that reuses the diagrams of another one kept its polarisations
        (e+ e- > w+{0} w-{T}), and which polarised particle has which decay was ignored.
    OM: output madevent/standalone_fortran of two definitions with the same particles
@@ -87,6 +92,9 @@
        of the production with its decays, needs 'set unweighting joint') works again: it stopped
        with "No module named 'all_matrix2py'". A warning says when the check is ignored by the
        sequential unweighting.
+   OM: madevent output with crossing symmetry (the default since v0.4.0) and sde_strategy=1: some
+       resonances of crossed subprocesses were never written in the events (the Z of u u~ > g u u~,
+       taken from u u > g u u). The cross-section and the momenta were right.
        
 - 1.0.0 (16/12/26)
    MG7: First release of MG7

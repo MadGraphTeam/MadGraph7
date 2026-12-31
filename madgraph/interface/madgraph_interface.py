@@ -15271,8 +15271,14 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                                   group_subprocs.DecayChainSubProcessGroup.\
                                   group_amplitudes(dc_amps, grouping_criteria,
                                       matrix_elements_opts=matrix_elements_opts)
-                        subproc_groups.extend(dc_subproc_group.\
+                        try:
+                            subproc_groups.extend(dc_subproc_group.\
                                     generate_helas_decay_chain_subproc_groups())
+                        except helas_objects.HelasMatrixElement.NoFlavorError:
+                            # none of the decay chains has a flavor: the
+                            # processes without decays can still have one
+                            if not subproc_groups:
+                                raise
 
                     subproc_groups.remove_groups_without_flavor()
                     ndiags = sum([len(m.get('diagrams')) for m in \
@@ -15353,6 +15359,11 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         # duplicate diagrams then keep a valid flavor and are not trimmed, while
         # genuinely unphysical diagrams (no flavor at all) are still removed.
         enumerate_all = not getattr(self._curr_exporter, 'use_flavor_mask', True)
+        # Likewise for the two orders of the beams, of which one is left to the
+        # mirror process: an output without mirror processes needs both.
+        keep_beam_orders = getattr(self._curr_exporter,
+                                   'needs_both_beam_orders', False)
+        flavor_policy = (enumerate_all, keep_beam_orders)
         # An output replaces self._curr_amps by the base amplitudes of its
         # matrix elements (end of export), which only have the diagrams that
         # output kept: with merged flavors, those its --mask trimmed are gone,
@@ -15360,17 +15371,17 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         # q q > w+ w- q q QCD=0, q = u d, 183 diagrams of 294 and 3 of its 6
         # flavors wrong). self._trimmed_amps keeps, for an output that
         # trimmed, [those base amplitudes, the amplitudes they were made
-        # from, the --mask of its matrix elements]. Matrix elements kept from
-        # an output with the other --mask are made again (`output
+        # from, the flavor_policy of its matrix elements]. Matrix elements
+        # kept from an output with another policy are made again (`output
         # standalone_fortran A` then `output standalone B --mask=False` used
         # to write B from A's flavors and diagrams), and whenever they are
         # made, from the amplitudes as generated (the base amplitudes of that
         # output may sit in self._curr_amps with processes added since).
         trimmed = getattr(self, '_trimmed_amps', None)
         if trimmed is not None:
-            base_amps, generated_amps, trimmed_all = trimmed
+            base_amps, generated_amps, trimmed_policy = trimmed
             if self._curr_matrix_elements.get_matrix_elements() and \
-                    trimmed_all != enumerate_all:
+                    trimmed_policy != flavor_policy:
                 self._curr_matrix_elements = helas_objects.HelasMultiProcess()
             if not self._curr_matrix_elements.get_matrix_elements() and base_amps:
                 base_ids = set(id(amp) for amp in base_amps)
@@ -15382,13 +15393,15 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
 
         made = not self._curr_matrix_elements.get_matrix_elements()
         generated_amps = self._curr_amps
-        ndiags, cpu_time = generate_matrix_elements(self,group_processes)
+        with misc.TMP_variable(helas_objects.HelasMatrixElement,
+                               'keep_beam_orders', keep_beam_orders):
+            ndiags, cpu_time = generate_matrix_elements(self,group_processes)
         if made:
             self._trimmed_amps = None
             if any(getattr(me, '_flavor_allow_trimming', False) for me in
                    self._curr_matrix_elements.get_matrix_elements()):
                 # the base amplitudes are known at the end of export
-                self._trimmed_amps = [None, generated_amps, enumerate_all]
+                self._trimmed_amps = [None, generated_amps, flavor_policy]
 
         # zerowidth_external: an external (initial/final) particle is an on-shell
         # asymptotic state, so an internal propagator of the same field must not
