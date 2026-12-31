@@ -23,6 +23,7 @@
   ReweightInterface.get_amcatnlo_param_card restores the card it really used.
 * The reweighting runs in several processes that all rewrite the same
   rw_me/Cards/param_card.dat: ReweightInterface.write_card_atomically.
+* Without 'change mode' in the card, an NLO sample gets the NLO weight.
 """
 
 from __future__ import absolute_import
@@ -34,6 +35,7 @@ import shutil
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 import madgraph
 import madgraph.various.lhe_parser as lhe_parser
@@ -306,3 +308,36 @@ class TestVirtualScale(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestModeOfTheWeights(unittest.TestCase):
+    """The weights computed with each 'change mode' of the reweight_card"""
+
+    def weights(self, mode, nlo_sample=True):
+        """(names of the weights, whether the virtual is generated)"""
+
+        rw = reweight_interface.ReweightInterface.__new__(reweight_interface.ReweightInterface)
+        rw.exitted = True # no summary when the object is deleted
+        rw.multicore = False
+        rw.inc_sudakov = False
+        rw.dedicated_path = {}
+        rw.second_model = rw.second_process = None
+        rw.has_nlo = False
+        rw.rwgt_mode = mode
+        with mock.patch.multiple(rw,
+                load_interface_model=mock.Mock(return_value=(None, {}, None)),
+                create_standalone_tree_directory=mock.Mock(return_value=nlo_sample),
+                create_standalone_virt_directory=mock.DEFAULT) as mocks:
+            rw.create_standalone_directory()
+        self.assertEqual(rw.has_nlo, nlo_sample)
+        return (rw.get_weight_names(),
+                mocks['create_standalone_virt_directory'].called)
+
+    def test_modes(self):
+        """the default ('') is NLO for an NLO sample"""
+
+        self.assertEqual(self.weights(''), (['_nlo'], True))
+        self.assertEqual(self.weights('', nlo_sample=False), ([''], False))
+        self.assertEqual(self.weights('NLO'), (['_nlo'], True))
+        self.assertEqual(self.weights('LO+NLO'), (['_lo', '_nlo'], True))
+        self.assertEqual(self.weights('LO'), ([''], False))

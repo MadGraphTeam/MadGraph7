@@ -3728,7 +3728,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                     )
 
         if has_nlo and not self.rwgt_mode:
-            self.rwgt_mode = ['NLO']
+            self.rwgt_mode = 'NLO'
 
         # 5. create the virtual for NLO reweighting  ---------------------------
         if second and 'virtual_path' in self.dedicated_path:
