@@ -240,13 +240,13 @@ class CrossingTable(object):
         """Every assignment of every record, in record order."""
         return [a for r in self.records for a in r.assignments]
 
-    def recorded_flavors(self, base_entries, model):
-        """{K: [flav, ...]} of the base flavors (base_entries, see build_table)
-        that each recorded row evaluates for a physical process of a record, or
-        for its beam-swapped partner. A row is there for the flavors of some
-        record: with the others it can evaluate a process nobody asked for (in
-        ub p > z ub j, ub = u b), which a consumer that looks a process up by
-        its flavors must not find."""
+    def recorded_entries(self, base_entries, model):
+        """{K: [(flav, crossed pdgs), ...]} of the base flavors (base_entries,
+        see build_table) that each recorded row evaluates for a physical process
+        of a record, or for its beam-swapped partner. A row is there for the
+        flavors of some record: with the others it can evaluate a process nobody
+        asked for (in ub p > z ub j, ub = u b), which a consumer that looks a
+        process up by its flavors must not find."""
         anti = make_anti(model)
         keys = set()
         for a in self.assignments():
@@ -254,10 +254,18 @@ class CrossingTable(object):
             keys.add(physical_key(pdgs, self.ninitial))
             if self.ninitial == 2:
                 keys.add(physical_key((pdgs[1], pdgs[0]) + pdgs[2:], 2))
-        return dict((K, sorted(set(
-                        flav for flav, row in base_entries if physical_key(
-                            self[K].crossed(row, anti), self.ninitial) in keys)))
-                    for K in self.recorded_rows())
+        entries = {}
+        for K in self.recorded_rows():
+            crossed = [(flav, tuple(self[K].crossed(row, anti)))
+                       for flav, row in base_entries]
+            entries[K] = [(flav, pdgs) for flav, pdgs in crossed
+                          if physical_key(pdgs, self.ninitial) in keys]
+        return entries
+
+    def recorded_flavors(self, base_entries, model):
+        """{K: [flav, ...]}, the flavors of recorded_entries"""
+        return dict((K, sorted(set(flav for flav, _ in entries))) for K, entries
+                    in self.recorded_entries(base_entries, model).items())
 
     def demo_ids(self, nflav, one_based=False):
         """One extended flavor index per recorded crossed process -- its first
