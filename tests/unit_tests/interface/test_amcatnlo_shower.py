@@ -283,7 +283,7 @@ class TestEventCompression(unittest.TestCase):
         cmd.run_name, cmd.run_tag = 'run_01', 'tag_1'
         cmd.run_card = {'reweight_scale': [False], 'reweight_PDF': [False],
                         'dynamical_scale_choice': [-1], 'lhaid': [1],
-                        'store_rwgt_info': False, 'mc_overweight_limit': 0.07}
+                        'store_rwgt_info': False}
         cmd.proc_characteristics = {}
         cmd.results = mock.Mock()
         cmd.update_status = mock.Mock()

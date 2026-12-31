@@ -70,7 +70,7 @@ class TestEventWeights(unittest.TestCase):
         first = self.write('GF1_1', [(2, 1, 1.), (2, -1, 5.), (1, 1, 3.)])
         second = self.write('GF1_2', [(2, 1, 1.), (2, 1, 1.), (1, -1, 1.)])
         other = self.write('GF2', [(2, 1, 1.), (2, 1, 1.)])
-        report = mcatnlo_weights.set_event_weights([first, second, other], 1.)
+        report = mcatnlo_weights.set_event_weights([first, second, other])
         self.assertTrue(report.applied)
         # stream 2 of GF1: the mean of (1, 5, 1, 1) is 2; stream 1: that of (3, 1)
         self.assertWeights(first, [10., -50., 30.])
@@ -91,30 +91,36 @@ class TestEventWeights(unittest.TestCase):
             original = stream.read()
         for _ in range(2):
             # twice: the second time from a file that has its true weights
-            mcatnlo_weights.set_event_weights([path], 1.)
+            mcatnlo_weights.set_event_weights([path])
             self.assertWeights(path, [12., -36., 12.])
         with open(path) as stream:
             changed = stream.read()
         self.assertEqual([line for line in changed.split('\n') if ' 100 ' not in line],
                          [line for line in original.split('\n') if ' 100 ' not in line])
-        report = mcatnlo_weights.set_event_weights([path], 0.)
+        report = mcatnlo_weights.set_event_weights([path], equal_weights=True)
         self.assertFalse(report.applied)
         with open(path) as stream:
             self.assertEqual(stream.read(), original)
 
-    def test_criterion(self):
-        """true weights up to a given share of the weight above the bound"""
+    def test_equal_weights(self):
         path = self.write('GF1', [(2, 1, 1.)]*98 + [(2, 1, 2.)]*2)
-        # 2 of 102
-        self.assertTrue(mcatnlo_weights.set_event_weights([path], 0.02).applied)
-        report = mcatnlo_weights.set_event_weights([path], 0.019)
+        report = mcatnlo_weights.set_event_weights([path], equal_weights=True)
         self.assertFalse(report.applied)
+        self.assertAlmostEqual(report.lost, 2./102)
         self.assertIn('Estimated bias', report.summary())
         self.assertWeights(path, [20.]*100)
 
+    def test_a_large_share_above_the_bound(self):
+        """as with a narrow peak: there is no limit"""
+        path = self.write('GF1', [(2, 1, 1.)]*9 + [(2, 1, 91.)])
+        report = mcatnlo_weights.set_event_weights([path])
+        self.assertTrue(report.applied)
+        self.assertAlmostEqual(report.lost, 0.9)
+        self.assertWeights(path, [2.]*9 + [182.])
+
     def test_nothing_above_the_bound(self):
         path = self.write('GF1', [(2, 1, 1.), (1, -1, 1.)])
-        report = mcatnlo_weights.set_event_weights([path], 0.07)
+        report = mcatnlo_weights.set_event_weights([path])
         self.assertFalse(report.applied)
         self.assertEqual(report.summary(), 'Events above the upper bound: none')
         self.assertWeights(path, [20., -20.])
@@ -132,7 +138,7 @@ class TestEventWeights(unittest.TestCase):
                 with open(weights, 'w') as stream:
                     stream.write(content)
             self.assertRaises(mcatnlo_weights.EventWeightError,
-                              mcatnlo_weights.set_event_weights, [good, bad], 1.)
+                              mcatnlo_weights.set_event_weights, [good, bad])
             self.assertWeights(good, [20., 20.])
 
     def test_sum_of_the_events_is_unbiased(self):
@@ -148,7 +154,7 @@ class TestEventWeights(unittest.TestCase):
         path = self.write('GF1', events, weight=1.)
         equal = sum(self.read(path))/len(events)
         self.assertGreater(equal, true + 0.5)
-        mcatnlo_weights.set_event_weights([path], 1.)
+        mcatnlo_weights.set_event_weights([path])
         weights = self.read(path)
         self.assertAlmostEqual(sum(map(abs, weights))/len(events), 1., places=5)
         self.assertAlmostEqual(sum(weights)/len(events), true, delta=0.02)

@@ -91,10 +91,9 @@
        for e+ e- > j j, +4.6% for the real emission of p p > e+ e- j j, negative with a narrow
        peak), in all releases. The part of a point above the upper bound of the event generation
        was lost. Such events now have their true weight: the events are no longer all of the
-       same absolute weight, and a few can be heavy (see the summary of the run). If more than
-       7% of the rate is above the bounds (narrow peaks, hidden run_card parameter
-       mc_overweight_limit), or for event_norm=sum, the weights stay equal and a warning gives
-       the estimated bias. The cross sections printed by the code were right.
+       same absolute weight, and a few can be heavy, in particular with a narrow peak (see the
+       summary of the run). For event_norm=sum the weights stay equal, and a warning gives the
+       estimated bias. The cross sections printed by the code were right.
        
 - 1.0.0 (16/12/26)
    MG7: First release of MG7

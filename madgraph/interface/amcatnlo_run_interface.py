@@ -2212,7 +2212,6 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
         integration, generation = self.native_mint_widths()
         digests = {}
         operational = {'iseed', 'nevents', 'nevt_job', 'run_tag', 'req_acc',
-                       'mc_overweight_limit',
                        'req_acc_fo', 'npoints_fo_grid', 'niters_fo_grid', 'npoints_fo',
                        'niters_fo', 'fo_lhe_weight_ratio', 'fo_lhe_postprocessing',
                        'vector_size', 'nlo_gen_vector_size', 'nlo_real_backend'}
@@ -4187,12 +4186,11 @@ RESTART = %(mint_mode)s
         with open(pjoin(self.me_dir, 'SubProcesses', 'nevents_unweighted')) as file:
             lines = [line.split() for line in file if line.strip()]
         paths = [pjoin(self.me_dir, 'SubProcesses', line[0]) for line in lines if line[1] != '0']
-        limit = self.run_card['mc_overweight_limit']
         # Here the event file declares equal weights (IDWTUP=-3), and showers
         # only use their sign
         equal_weights = event_norm.lower() not in ('average', 'bias')
         try:
-            report = mcatnlo_weights.set_event_weights(paths, 0. if equal_weights else limit)
+            report = mcatnlo_weights.set_event_weights(paths, equal_weights)
         except mcatnlo_weights.EventWeightError as error:
             logger.warning('The weights above the upper bound of the event generation are not '
                            'included: %s\nThe sum of the event weights can differ from the '
@@ -4203,23 +4201,14 @@ RESTART = %(mint_mode)s
             if report.efficiency < 0.5:
                 logger.warning('A few events have a large weight: the largest is %.2g%% of the '
                                'absolute sum, and the sample is worth %.2g%% of its number of '
-                               'events. Generate more events, or set mc_overweight_limit to 0 in '
-                               'the run_card for equal weights (the sum of the weights then '
-                               'changes by %s).' % (100*report.heaviest, 100*report.efficiency,
-                                                    report.bias_text()))
+                               'events. Its statistical errors are larger than for equal weights.'
+                               % (100*report.heaviest, 100*report.efficiency))
         elif report.above:
-            if equal_weights:
-                advice = "Use 'average' for event_norm to include it"
-            else:
-                advice = ('This is more than mc_overweight_limit (%s), usually because of a narrow '
-                          'peak. With a larger value in the run_card it is included, but the '
-                          'sample is then worth %.2g%% of its number of events'
-                          % (limit, 100*report.efficiency))
-            level = logging.WARNING if limit > 0 else logging.INFO
-            logger.log(level, 'The events do not include the %.2g%% of the absolute cross section '
-                       'above the upper bound of the event generation. The estimated effect on the '
-                       'sum of the event weights is %s; the integrated cross section is not '
-                       'affected. %s.' % (100*report.lost, report.bias_text(), advice))
+            logger.warning('The events do not include the %.2g%% of the absolute cross section '
+                           'above the upper bound of the event generation. The estimated effect on '
+                           'the sum of the event weights is %s; the integrated cross section is '
+                           "not affected. Use 'average' for event_norm to include it."
+                           % (100*report.lost, report.bias_text()))
         return report
 
 

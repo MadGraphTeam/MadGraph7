@@ -156,13 +156,12 @@ class _EventFile(object):
                 content[offset:offset + 14] = format_weight(sign * weight)
 
 
-def set_event_weights(paths, limit):
+def set_event_weights(paths, equal_weights=False):
     """Put the final weights in the event files 'paths' (events.lhe of every
     job of the run) and return a Report.
 
-    The events above the bound get their true weights if at most the share
-    'limit' of the absolute weight is above the bound. Otherwise a few events
-    would dominate the sample, and all events get equal weights.
+    The events above the bound get their true weights, unless equal_weights is
+    set. The Report then gives the bias of the sum of the event weights.
     """
     files = [_EventFile(path) for path in paths]
 
@@ -197,7 +196,7 @@ def set_event_weights(paths, limit):
 
     lost /= total
     report = Report(
-        applied=bool(above) and lost <= limit, nevents=nevents, above=above / nevents,
+        applied=bool(above) and not equal_weights, nevents=nevents, above=above / nevents,
         lost=lost, largest=largest, heaviest=heaviest / total,
         efficiency=equal_squares / squares,
         bias=(equal_sum - true_sum) / abs(true_sum) if true_sum else math.inf,
