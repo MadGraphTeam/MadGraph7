@@ -4,6 +4,24 @@ Plan of 2026-12-31, on `1a7e582757`. Stage 1 of `dev/notes/loop_reduction_simd_s
 
 **Decided by the user on 2026-12-31: C++ by default**, the proposal of section 1. Also: NinjaRS stays optional in mg7 outputs (used when installed), so every timing names the library that ran.
 
+**Done on 2026-12-31.** What differs from the plan below:
+
+- The timers are switched on at run time (`umami:loop_timers`), not by a macro: without them no clock is read, and one build does both.
+- The default point is the first RAMBO point, that of the tree-level `check_sa.exe`, not the one MadLoop's `check` prints. `check` prints its fourth point, and from the second one on every particle has `px = 0`: `RAMBO` in
+  `check_sa.inc` keeps `IBEGIN` between calls but not `TWOPI`, so the azimuth is lost (gfortran 16.2; undefined, so another compiler may differ). To compare, give both programs the same momenta (`PS.input`).
+- The return code of the first events has tens digit 3 or 4 (set-up of the filters), and MadLoop returns 130 there without a stability test.
+
+Results against MadLoop (Mac, Ninja, COLLIER, CutTools; 200 RAMBO points at 1 TeV for each of `u u~ > t t~`, `d d~ > e+ e- g`, `g g > t t~ g`):
+
+- Born within 2e-12, finite part and poles within 7e-12, same return codes except on MadLoop's four set-up points.
+- `g g > t t~ g` with `MLStabThres` 1e-9 on the 34 least accurate of 12000 points: within 2e-10, 12 points in quadruple precision in both. One point within a factor 10 of the threshold is rescued in the C++ only.
+- 36 soft or collinear points of `g g > t t~ g` (gluon energy or angle down to 1e-7) at the default threshold: same codes, 6 rescued and 8 unstable in both. Three stable points differ by 1.6 to 3.3 times MadLoop's accuracy (at 1e-8 to 1e-6).
+- The answers do not depend on the number of events per call (1, 2, 3, 8, 1024: same bytes, from the same filter files).
+- The double pole of `g g > t t~ g` is off from -9 by 6e-8 in both codes: the top width of the card. With width 0 it is -9.00000000000002.
+- An NLO output (`p p > e+ e- j [QCD]`) is the same file by file before and after the split, except the templates changed on purpose (with a fixed `PYTHONHASHSEED`: `HelAmps` orders its lines by hash).
+
+The timing is in `dev/notes/loop_reduction_simd_strategy.md`.
+
 ## 1. What `output standalone` does for existing scripts
 
 Today the MadLoop interface reads `output standalone` as `output standalone_fortran` (`CheckLoop.check_output`, `madgraph/interface/loop_interface.py`). A script that writes a loop process this way gets MadLoop's Fortran
