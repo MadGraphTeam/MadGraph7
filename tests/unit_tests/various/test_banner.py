@@ -1964,6 +1964,28 @@ c
         with self.assertRaises(Exception):
             run_card.set('mlm_shower_start', 'softest_scale', user=True, raiseerror=True)
 
+    def test_blocks_of_each_run_card_class(self):
+        """The blocks of a run_card do not depend on the type of the run_card
+        which is built first."""
+
+        classes = [bannermod.RunCardLO, bannermod.RunCardNLO]
+        for order in (classes, classes[::-1]):
+            with self.subTest(first=order[0].__name__):
+                # as in a new session
+                for cls in order:
+                    if 'parameter_in_block' in cls.__dict__:
+                        self.addCleanup(setattr, cls, 'parameter_in_block',
+                                        cls.parameter_in_block)
+                        del cls.parameter_in_block
+                self.assertEqual(bannermod.RunCard.parameter_in_block, {})
+                for cls in order:
+                    card = cls()
+                    self.assertEqual(
+                        set(card.parameter_in_block),
+                        set(name for block in cls.blocks for name in block.fields))
+                self.assertIn('pdlabel', classes[0].parameter_in_block)
+                self.assertNotIn('pdlabel', classes[1].parameter_in_block)
+
     def test_fixed_fac_scale_block(self):
 
         run_card = bannermod.RunCardLO()
@@ -3618,6 +3640,19 @@ class TestPhotonPDFDefault(unittest.TestCase):
         pc['splitting_types'] = list(splitting_types)
         rc.create_default_for_process(pc, '', [self.process(initial, nlo=True)])
         return rc
+
+    def test_no_fxfx_merging_for_a_decay(self):
+        """p p > z + 0,1 jet is merged by default, z > j j + 0,1 jet is not:
+        the event generation of a decay stops for FxFx"""
+        for initial, ickkw in ([2, -2], 3), ([23], 0):
+            rc = bannermod.RunCardNLO()
+            pc = bannermod.ProcCharacteristic()
+            pc['ninitial'] = len(initial)
+            pc['splitting_types'] = ['QCD']
+            rc.create_default_for_process(pc, '', [
+                self.process(initial, final, nlo=True)
+                for final in ((2, -2), (2, -2, 21))])
+            self.assertEqual(rc['ickkw'], ickkw)
 
     def test_lo(self):
         self.assertEqual(self.lo_card([2, -2])['lhaid'], 331900)

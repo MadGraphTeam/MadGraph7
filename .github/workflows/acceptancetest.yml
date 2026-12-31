@@ -1408,12 +1408,13 @@ jobs:
             ./tests/test_manager.py test_gen_evt_onlygen test_generate_events_lo_hw6_stdhep test_generate_events_lo_py6_stdhep -pA -t0 -l INFO
 
       # from mg5 3.8.2: z > j j [QCD] events (one incoming particle) against
-      # the jet spectrum of e+ e- > z > j j [QCD] in the Z rest frame
+      # the jet spectrum of e+ e- > z > j j [QCD] in the Z rest frame, and the
+      # event record of h > e+ e- u u~ [QCD]
       - name: "aMC@NLO event generation of a decay"
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py test_decay_NLO_zjj_matches_production -pA -t0 -l INFO
+            ./tests/test_manager.py test_decay_NLO_zjj_matches_production test_decay_NLO_resonances -pA -t0 -l INFO
 
       # Leave /tmp empty for the next job on this self-hosted machine.
       - if: always()

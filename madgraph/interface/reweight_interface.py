@@ -3573,9 +3573,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         # 1. prepare the interface----------------------------------------------
         mgcmd = self.mg5cmd
         complex_mass = False  
-        ew_scheme = None 
         has_cms = re.compile(r'''set\s+complex_mass_scheme\s*(True|T|1|true|$|;)''')
-        has_ew = re.compile(r'''set\s+EWscheme\s*=?\s*(\w+)''', re.I)
         for line in self.banner.proc_card:
             # 'set gauge X' is run: the matrix elements must be the ones of
             # the sample; the automatic choice stays off (auto_gauge False)
@@ -3593,8 +3591,6 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                     continue
                 if has_cms.search(line):
                     complex_mass = True
-                if has_ew.search(line):
-                    ew_scheme = has_ew.search(line).group(1)
             elif line.startswith('define'):
                 try:
                     mgcmd.exec_cmd(line, printcmd=False, precmd=False, postcmd=False)
@@ -3610,9 +3606,17 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         elif data['model_name']:
             # the EW scheme of the process card belongs to the original model; a second model
             # (change model) keeps its own scheme
-            if second and self.second_model:
-                ew_scheme = None
+            asked_scheme = ew_scheme = maybe_lost = None
+            if not (second and self.second_model):
+                asked_scheme, ew_scheme, maybe_lost = self.get_ew_scheme(self.banner.proc_card)
             self.load_model(data['model_name'], data['mg_names'], complex_mass, ew_scheme)
+            if ew_scheme and self.lost_ew_scheme(maybe_lost):
+                ew_scheme = None
+                self.load_model(data['model_name'], data['mg_names'], complex_mass)
+            if asked_scheme != ew_scheme:
+                logger.warning('The sample does not have the EW scheme of `set EWscheme %s`: the'
+                               ' generation loaded the model again after that line. The'
+                               ' reweighting uses the scheme of the sample.', asked_scheme)
             modelpath = self.model.get('modelpath')
             if os.path.basename(modelpath) != mgcmd._curr_model['name']:
                 name, restrict = mgcmd._curr_model['name'].rsplit('-',1)
@@ -3624,8 +3628,9 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                 commandline += ' -modelname '
             mgcmd.exec_cmd(commandline)
             # `import model` restores the default EW scheme of the model, and the `set EWscheme`
-            # of the process card above ran before the model was loaded. Apply it again, so
-            # that the reweight matrix elements are built in the scheme of the generation.
+            # of the process card above ran before the model was loaded. Apply it again (if it
+            # comes after the last `import model` of the card and if the sample has it), so that
+            # the reweight matrix elements are built in the scheme of the generation.
             if ew_scheme:
                 mgcmd.exec_cmd('set EWscheme %s' % ew_scheme, printcmd=False, precmd=False, postcmd=False)
             
@@ -3636,6 +3641,58 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                 except madgraph.InvalidCmd:
                     pass
         return path_me, data, mgcmd
+
+    @staticmethod
+    def get_ew_scheme(proc_card):
+        """The scheme of the last `set EWscheme` of the proc card, the one that
+        the model still has at the end of it (None: the default one), and True
+        if this is not sure.
+        A model which is loaded has its default scheme: with `import model`, but
+        also when the gauge (`set gauge FD` is written for the automatic choice)
+        or the complex mass scheme changes, and maybe for a [QCD] process. The
+        proc card has such a lost `set EWscheme` only if it was written before
+        MadGraphCmd.forget_EWscheme existed."""
+
+        # not `set EWscheme XXX`, a refused command which stays in the history
+        has_ew = re.compile(r'''set\s+EWscheme\s*=?\s*(external|MZ_MW_alpha)\b''', re.I)
+        asked, scheme, maybe_lost = None, None, False
+        options = {'gauge': 'unitary', 'complex_mass_scheme': 'False'}
+        for line in proc_card:
+            words = line.replace(';', ' ').split()
+            if words[:2] == ['import', 'model']:
+                asked, scheme = None, None
+            elif has_ew.match(line):
+                asked = scheme = has_ew.match(line).group(1)
+                maybe_lost = False
+            elif words[:1] == ['set'] and len(words) > 2 and \
+                     options.get(words[1], words[2]).lower() != words[2].lower():
+                options[words[1]] = words[2]
+                scheme = None
+            elif re.match(r'(generate|add\s+process)\b', line) and '[' in line:
+                maybe_lost = True
+        return asked, scheme, maybe_lost
+
+    def lost_ew_scheme(self, maybe_lost):
+        """True if the param_card of the sample shows that its model did not
+        have the scheme just applied to self.model. The scheme makes the W mass
+        and sw2 inputs of the model: they have to be in the card. If the scheme
+        is maybe_lost, the W mass should also not be written as a dependent one
+        (which is no proof: the user can give the card of another output)."""
+
+        if 'slha' not in self.banner:
+            return False
+        card = banner.Banner(self.banner).charge_card('slha')
+        for param in self.model.get('parameters')[('external',)]:
+            block, code = param.lhablock.lower(), tuple(param.lhacode)
+            if (block, code) in [('mass', (24,)), ('sminputs', (4,))]:
+                try:
+                    comment = card[block].get(code).comment
+                except KeyError:
+                    return True
+                if maybe_lost and ' : ' in comment:
+                    # a dependent mass: '# w+ : cmath.sqrt(MZ__exp__2/2. ...'
+                    return True
+        return False
 
     @staticmethod
     def keep_tchannel_width(event_banner):

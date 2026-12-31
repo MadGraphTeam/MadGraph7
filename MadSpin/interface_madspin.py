@@ -17,6 +17,7 @@ from __future__ import division
 from __future__ import absolute_import
 import collections
 import contextlib
+import copy
 import itertools
 import json
 import logging
@@ -120,15 +121,30 @@ def alphas_pdf(run_card):
     """The PDF from which update_dependent takes alpha_s(MZ), as a string
     ('nn23lo1', 'lhapdf 247000'), or None if alpha_s stays the one of the
     param_card. This is the case without a hadron beam, or for a PDF which is
-    not LHAPDF nor one of its built-in sets."""
+    not LHAPDF nor one of its built-in sets. The run_card is not modified."""
     builtin = ('cteq6_m', 'cteq6_d', 'cteq6_l', 'cteq6l1', 'nn23lo', 'nn23lo1',
                'nn23nlo', 'ct14q00', 'ct14q07', 'ct14q14', 'ct14q21')
     try:
         if run_card['lpp1'] == 0 and run_card['lpp2'] == 0:
             return None
+        block = getattr(run_card, 'parameter_in_block', {}).get('pdlabel')
+        if block:
+            # like update_dependent: a card with pdlabel1/pdlabel2 does not
+            # set pdlabel, which has its default until this check
+            run_card = copy.copy(run_card)
+            block.check_validity(run_card)
         pdlabel = run_card['pdlabel']
         if pdlabel == 'mixed':
             pdlabel = run_card['pdlabel1']
+        lpps = [abs(run_card['lpp1']), abs(run_card['lpp2'])]
+        if block and lpps != [1, 1]:
+            # the launch replaces the label of a photon or lepton beam by a
+            # photon flux or a lepton density: only a proton beam has a PDF
+            if 1 not in lpps:
+                return None
+            pdlabel = run_card['pdlabel%d' % (lpps.index(1) + 1)]
+            if pdlabel != 'lhapdf' and 0 not in lpps:
+                return None
         if pdlabel == 'lhapdf':
             lhaid = run_card['lhaid']
             if isinstance(lhaid, (list, tuple)):
@@ -6347,7 +6363,10 @@ class MadSpinInterface(extended_cmd.Cmd):
                     # the decays already carry their sampled virtualities; this
                     # is the single production reshuffling of the chain, which
                     # sequential_accept_reject has already checked is possible
-                    full_evt.reshuffle_production()
+                    if full_evt.reshuffle_production() <= 0:
+                        raise madspin.MadSpinError(
+                            'The event cannot be reshuffled onto the masses '
+                            'accepted for its decays. Please report this bug.')
                 self.efficiency = float(curr_event + 1) / nb_try if nb_try else 1.0
                 br = self.branching_ratio
                 # what this event would have been written with had the excess
@@ -6477,12 +6496,10 @@ class MadSpinInterface(extended_cmd.Cmd):
                         # mass set the production could not be reshuffled onto.
                         # The accept/reject treats that as a rejection and
                         # redraws. There is no redraw here, and the event that
-                        # would be written carries the FAILED reshuffle's
-                        # kinematics -- so it is written with weight 0 (which
-                        # is also what that region contributes to the integral)
-                        # and counted, rather than given the negative weight
-                        # that would make the bookkeeping add up on an
-                        # unphysical event.
+                        # would be written is the one before the failed
+                        # reshuffle, with the masses on shell -- so it is
+                        # written with weight 0 (which is also what that region
+                        # contributes to the integral) and counted.
                         dead = True
                     if dead:
                         nb_pi_dead += 1
@@ -6565,8 +6582,8 @@ class MadSpinInterface(extended_cmd.Cmd):
                         jac = full_evt.reshuffle_production()
                         if jac <= 0:
                             # The production or the decays cannot be reshuffled
-                            # onto the drawn masses: full_evt is only half
-                            # updated and must not be written as it is.
+                            # onto the drawn masses: full_evt still has the
+                            # masses on shell and is not an accepted event.
                             if not no_joint_test:
                                 # redraw, as for any rejected trial
                                 carry = 1.0
@@ -12975,8 +12992,10 @@ class MadSpinInterface(extended_cmd.Cmd):
                     min_recoil=self._offshell_min_recoil(),
                     recoil_massless=self._recoil_massless)
                 if jac == 0:
-                    # below offshell_min_recoil (reshuffle_production retries
-                    # every other failure): a zero weight, i.e. an ordinary
+                    # below offshell_min_recoil, or a resonance of the
+                    # production which cannot decay to the drawn masses
+                    # (reshuffle_production retries only when the masses do
+                    # not fit in sqrt(shat)): a zero weight, i.e. an ordinary
                     # rejection for the accept/reject and a zero-weight event
                     # for decay_output = weighted. Nothing was reshuffled, so
                     # the decays are left as they came.

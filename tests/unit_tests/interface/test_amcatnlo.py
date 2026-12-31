@@ -391,6 +391,38 @@ class TestGenerateInfoWithoutModel(unittest.TestCase):
                 self.run_cmd(interface, 'generate %s' % process)
                 self.assertEqual(interface._generate_info, process)
 
+    def test_EWscheme_lost_when_the_model_is_loaded_again(self):
+        """`set EWscheme` stays in the history, i.e. in the proc card that the
+        reweighting reads, only if the model still has this scheme."""
+        scheme = 'set EWscheme external'
+        for lines, kept in [
+                (['generate e+ e- > mu+ mu-'], True),
+                (['set gauge unitary', 'generate e+ e- > mu+ mu-'], True),
+                (['set gauge Feynman'], False),
+                (['set complex_mass_scheme True --no_save'], False),
+                (['import model sm-no_b_mass'], False),
+                (['generate e+ e- > u u~ [LOonly=QCD]'], False),
+                (['import model not_existing'], True),
+                (['set gauge Feynman', scheme], True)]:
+            with self.subTest(lines=lines):
+                interface = master_cmd.MasterCmd()
+                interface.no_notification()
+                try:
+                    for line in ['set gauge unitary --no_save', 'import model sm',
+                                 scheme] + lines:
+                        if 'not_existing' in line:
+                            self.assertRaises(Exception, self.run_cmd, interface, line)
+                        else:
+                            self.run_cmd(interface, line)
+                    external = [p.name for p in interface._curr_model.get(
+                        'parameters')[('external',)]]
+                    history = list(interface.history)
+                finally:
+                    self.run_cmd(interface, 'set complex_mass_scheme False --no_save')
+                    self.run_cmd(interface, 'set gauge unitary --no_save')
+                self.assertEqual('mdl_sw2' in external, kept)
+                self.assertEqual(scheme in history, kept)
+
     def test_nlo_output_without_model_import(self):
         tmpdir = tempfile.mkdtemp('', 'TMPProcdefTest', None)
         self.addCleanup(shutil.rmtree, tmpdir, True)
@@ -406,6 +438,54 @@ class TestGenerateInfoWithoutModel(unittest.TestCase):
         # the page of the process, not the one of the template
         with open(pjoin(tmpdir, 'DY', 'index.html')) as stream:
             self.assertIn('Process Information', stream.read())
+
+
+class TestDecayAtNLO(unittest.TestCase):
+    """1 > N processes"""
+
+    run_cmd = staticmethod(TestGenerateInfoWithoutModel.run_cmd)
+
+    def test_orders_of_a_decay(self):
+        """The orders of a decay are the lowest ones with diagrams: the guess of
+        get_minimum_WEIGHTED (QCD=2 QED=0 for t > b u d~) can have none."""
+        interface = master_cmd.MasterCmd()
+        interface.no_notification()
+        self.run_cmd(interface, 'import model sm')
+        for process, qcd, qed, nborn in [('t > b u d~', 0, 2, 1),
+                                         ('t > b j j', 0, 2, 2),
+                                         ('t > w+ b', 0, 1, 1),
+                                         ('z > u u~ g', 1, 1, 1),
+                                         ('h > e+ e- u u~', 0, 3, 1),
+                                         # with several required s-channels,
+                                         # the guess can also be too high
+                                         ('h > w+ w- > e+ ve u~ d', 0, 3, 1),
+                                         ('h > w+ w- > e+ ve u~ d g', 1, 3, 1)]:
+            with self.subTest(process=process):
+                self.run_cmd(interface, 'generate %s [real=QCD]' % process)
+                definition = interface._curr_proc_defs[-1]
+                self.assertEqual(definition['born_sq_orders']['QCD'], 2 * qcd)
+                self.assertEqual(definition['born_sq_orders']['QED'], 2 * qed)
+                borns = interface._fks_multi_proc.get_born_amplitudes()
+                self.assertEqual(len(borns), nborn)
+                self.assertTrue(all(born['diagrams'] for born in borns))
+
+    def test_colored_decay_characteristic(self):
+        """the output tells whether the decaying particle has colour"""
+        from madgraph.various.banner import ProcCharacteristic
+        tmpdir = tempfile.mkdtemp('', 'TMPDecayTest', None)
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        interface = master_cmd.MasterCmd()
+        interface.no_notification()
+        self.run_cmd(interface, 'set automatic_html_opening False --no_save')
+        for name, process, colored in [('t', 't > w+ b', True),
+                                       ('z', 'z > u u~', False)]:
+            path = pjoin(tmpdir, name)
+            self.run_cmd(interface, 'generate %s [real=QCD]' % process)
+            self.run_cmd(interface, 'output %s -nojpeg' % path)
+            charac = ProcCharacteristic(
+                pjoin(path, 'SubProcesses', 'proc_characteristics'))
+            self.assertEqual(charac['ninitial'], 1)
+            self.assertEqual(charac['colored_decay'], colored)
 
 
 class TestLowMemModeOfAddProcess(unittest.TestCase):
@@ -497,6 +577,10 @@ class TestMergeProcCharacteristics(unittest.TestCase):
         self.assertEqual(proc_charac['single_color'], False)
         self.assertEqual(proc_charac['limitations'], ['MLM', 'fix_scale'])
         self.assertEqual(sorted(proc_charac['splitting_types']), ['QCD', 'QED'])
+        self.assertEqual(proc_charac['colored_decay'], False)
+        workers[1]['colored_decay'] = True
+        mecmd.merge_proc_characteristics(proc_charac, workers, [[], [], []])
+        self.assertEqual(proc_charac['colored_decay'], True)
         # any other value must be the same in all of them (the serial mode
         # keeps that of the last directory: a merge rule is needed)
         workers[1]['ninitial'] = 1

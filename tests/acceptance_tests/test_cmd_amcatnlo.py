@@ -440,6 +440,69 @@ class MECmdShell(IOTests.IOTestManager):
         self.assertTrue(os.path.exists('%s/Events/run_02/alllogs_2.html' % self.path))
 
 
+    def check_decay_record(self, path):
+        """The events of a decay as lhe_parser (MadSpin, reweighting) reads them:
+        one incoming particle, which is the only mother of what it decays to,
+        and resonances with the momentum of their daughters. Return the pdg
+        codes of the resonances of each event."""
+        events = lhe_parser.EventFile(path)
+        # no beams: the decaying particle at rest
+        init = events.banner.split('<init>')[1].split()
+        first = next(iter(events))[0]
+        self.assertEqual([int(x) for x in init[:2]], [first.pdg, 0])
+        self.assertAlmostEqual(float(init[2]), first.mass, places=4)
+        self.assertEqual(float(init[3]), 0)
+        events.seek(0)
+        resonances = []
+        for event in events:
+            self.assertEqual([p.status for p in event].count(-1), 1)
+            decaying = event[0]
+            self.assertEqual(decaying.status, -1)
+            for particle in event[1:]:
+                self.assertIn(particle.status, (1, 2))
+                if particle.mother1 is decaying:
+                    self.assertFalse(particle.mother2)
+                else:
+                    self.assertEqual(particle.mother1.status, 2)
+                    self.assertIs(particle.mother1, particle.mother2)
+            for mother in event:
+                if mother.status == 1:
+                    continue
+                daughters = [p for p in event[1:] if p.mother1 is mother]
+                self.assertGreater(len(daughters), 1)
+                for name in ('E', 'px', 'py', 'pz'):
+                    self.assertAlmostEqual(
+                        sum(getattr(p, name) for p in daughters),
+                        getattr(mother, name), places=4)
+            resonances.append([p.pdg for p in event if p.status == 2])
+        self.assertTrue(resonances)
+        return resonances
+
+    def test_decay_NLO_resonances(self):
+        """The resonances of a decay at NLO are in the event record"""
+        text = """
+        set crash_on_error True --no_save
+        set automatic_html_opening False --no_save
+        generate h > e+ e- u u~ [QCD]
+        output %s -f
+        launch
+        fixed_order=OFF
+        shower=OFF
+        set nevents 100
+        set req_acc 0.05
+        done
+        """ % self.path
+        interface = MGCmd.MasterCmd()
+        interface.no_notification()
+        open(pjoin(self.tmpdir, 'cmd'), 'w').write(text)
+        interface.exec_cmd('import command %s' % pjoin(self.tmpdir, 'cmd'))
+        resonances = self.check_decay_record(
+            pjoin(self.path, 'Events', 'run_01', 'events.lhe.gz'))
+        self.assertEqual(len(resonances), 100)
+        # the Z which is not too far from its mass shell, or both
+        self.assertEqual(set(sum(resonances, [])), {23})
+        self.assertGreater(sum(1 for pdgs in resonances if pdgs), 95)
+
     def test_decay_NLO_zjj_matches_production(self):
         """Colour-neutral 1->n decay at NLO (fixed_order=OFF, shower=OFF).
 
@@ -501,6 +564,7 @@ class MECmdShell(IOTests.IOTestManager):
         lhe_dec = pjoin(path_dec, 'Events', 'run_01', 'events.lhe.gz')
         self.assertTrue(os.path.exists(lhe_prod))
         self.assertTrue(os.path.exists(lhe_dec))
+        self.check_decay_record(lhe_dec)
 
         n_prod, m_prod, rms_prod = _leading_jet_energy_stats(lhe_prod)
         n_dec, m_dec, rms_dec = _leading_jet_energy_stats(lhe_dec)

@@ -13620,6 +13620,48 @@ class TestReusedMsDirParameters(unittest.TestCase):
                 interface_madspin.MadSpinStaleParameters,
                 self._stub_pdf(0.118, **second)._check_reused_param_card)
 
+    def test_pdf_given_per_beam(self):
+        """pdlabel1/pdlabel2 instead of pdlabel, which keeps its default."""
+        def stub(alphas, label, lpp2=1, **opts):
+            stub = self._stub_pdf(alphas, lpp2=lpp2, **opts)
+            stub.banner['mgruncard'] = stub.banner['mgruncard'].replace(
+                '  nn23lo1 = pdlabel\n', '  %s = pdlabel1\n  %s = pdlabel2\n'
+                                         % (label, label if lpp2 else 'none'))
+            self.assertIn('pdlabel1', stub.banner['mgruncard'])
+            return stub
+        for lpp2 in (1, 0):
+            shutil.rmtree(self.tmpdir)
+            first = stub(0.118, 'cteq6_l', lpp2)
+            self.assertEqual(first._alphas_pdf_of_run(), 'cteq6_l')
+            first._check_reused_param_card()
+            stub(0.1184, 'cteq6_l', lpp2)._check_reused_param_card()
+            for label in ('nn23lo1', 'lhapdf'):
+                self.assertRaises(interface_madspin.MadSpinStaleParameters,
+                                  stub(0.130, label, lpp2)._check_reused_param_card)
+        # the run_card of the banner is not modified
+        run = stub(0.118, 'cteq6_l')
+        run.banner.charge_card('run_card')
+        before = dict(run.banner.run_card)
+        run._alphas_pdf_of_run()
+        self.assertEqual(dict(run.banner.run_card), before)
+
+    def test_pdf_of_a_photon_or_lepton_beam(self):
+        """The launch replaces the PDF of these beams by a photon flux or a
+        lepton density: alpha_s is then the one of the param_card."""
+        pdf = lambda **opts: self._stub_pdf(0.118, **opts)._alphas_pdf_of_run()
+        for lpps in ((2, 2), (3, -3), (0, 2), (4, 0)):
+            for label in ('nn23lo1', 'lhapdf'):
+                with self.subTest(lpps=lpps, label=label):
+                    self.assertIsNone(pdf(lpp1=lpps[0], lpp2=lpps[1], pdlabel=label))
+        self._stub_pdf(0.118, lpp1=2, lpp2=2)._check_reused_param_card()
+        self.assertRaises(
+            interface_madspin.MadSpinStaleParameters,
+            self._stub_pdf(0.135, lpp1=2, lpp2=2)._check_reused_param_card)
+        # one proton beam
+        self.assertEqual(pdf(lpp1=1, lpp2=0), 'nn23lo1')
+        self.assertEqual(pdf(lpp1=0, lpp2=-1), 'nn23lo1')
+        self.assertEqual(pdf(lpp1=2, lpp2=1, pdlabel='lhapdf'), 'lhapdf 230000')
+
     def test_another_pdf_with_the_same_alpha_s_is_allowed(self):
         self._stub_pdf(0.118, pdlabel='cteq6_l')._check_reused_param_card()
         self._stub_pdf(0.118, pdlabel='ct14q00')._check_reused_param_card()

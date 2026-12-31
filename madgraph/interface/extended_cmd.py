@@ -3499,13 +3499,12 @@ class ControlSwitch(SmartQuestion):
             self.inconsistent_details = {} 
         elif isinstance(keys, list):
             for key in keys:
-                if key in self.inconsistent_keys:
-                    del self.inconsistent_keys[keys]
-                    del self.inconsistent_details[keys]                
+                self.remove_inconsistency(key)
         else:
             if keys in self.inconsistent_keys:
                 del self.inconsistent_keys[keys]
-                del self.inconsistent_details[keys]
+                # no details if the key was replaced to solve another conflict
+                self.inconsistent_details.pop(keys, None)
         
     def check_consistency(self, key, value):
         """check the consistency of the new flag with the old ones"""

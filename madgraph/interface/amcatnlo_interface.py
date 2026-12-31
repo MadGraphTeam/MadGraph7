@@ -75,6 +75,7 @@ PROC_CHARACTERISTIC_MERGES = {
     'nexternal': max,
     'max_n_matched_jets': max,
     'single_color': lambda old, new: old and new,
+    'colored_decay': lambda old, new: old or new,
     'limitations': lambda old, new: old + [v for v in new if v not in old]}
         
 def merge_proc_characteristics(proc_charac, worker_characs, splitting_types):
@@ -821,11 +822,9 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
             weighted = diagram_generation.MultiProcess.find_optimal_process_orders(myprocdef,
                                                            tree_diagram_filter)
             if not weighted and myprocdef.get_ninitial() == 1:
-                # find_optimal_process_orders skips the WEIGHTED search for decay
-                # processes (it relies on initial-state crossing). The minimal
-                # WEIGHTED guess is already exact here, since the number of
-                # interactions depends only on the number of external legs.
-                weighted = {'WEIGHTED': myprocdef.get_minimum_WEIGHTED()[0]}
+                # find_optimal_process_orders does nothing for a decay
+                weighted = {'WEIGHTED': diagram_generation.MultiProcess.\
+                    find_minimal_decay_order(myprocdef, tree_diagram_filter)}
             if not weighted:
                 raise MadGraph5Error('\nProcess orders cannot be determined automatically. \n' + \
                                       'Please specify them from the command line.')

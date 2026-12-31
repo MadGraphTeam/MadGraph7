@@ -528,9 +528,10 @@ c     Loop over propagators to find mother-daughter information
 c     Daughters
          ida(1)=itree(1,i)
          ida(2)=itree(2,i)
-c Skip the t-channels
+c Skip the t-channels (leg 2 is a final-state particle in a decay)
          if ( itree(1,i) .eq. 1 .or. itree(2,i) .eq. 1 .or.
-     &        itree(1,i) .eq. 2 .or. itree(2,i) .eq. 2 ) exit
+     &        (nincoming .eq. 2 .and.
+     &        (itree(1,i) .eq. 2 .or. itree(2,i) .eq. 2)) ) exit
          jpart(1,i)=sprop_tree(i)
          ns=ns+1
 c     Set status codes for propagator
@@ -676,6 +677,15 @@ c
 c     Set the number of particles that needs to be written in event file
 c
       npart = nexpart+nres
+c
+c     In a decay particle 1 is the only mother: particle 2 is a resonance
+c     or a final-state particle.
+c
+      if (nincoming.eq.1) then
+         do i=1,npart
+            if (jpart(2,i).eq.1) jpart(3,i)=0
+         enddo
+      endif
          
       return
       end
@@ -809,9 +819,10 @@ c-----
 c
       do i=-1,-iloop,-1                      !Loop over propagators
          onbw(i) = .false.
-c Skip the t-channels
+c Skip the t-channels (leg 2 is a final-state particle in a decay)
          if ( itree(1,i) .eq. 1 .or. itree(2,i) .eq. 1 .or.
-     &        itree(1,i) .eq. 2 .or. itree(2,i) .eq. 2 ) exit
+     &        (nincoming .eq. 2 .and.
+     &        (itree(1,i) .eq. 2 .or. itree(2,i) .eq. 2)) ) exit
          do j=0,3
             xp(j,i) = xp(j,itree(1,i))+xp(j,itree(2,i))
          enddo
