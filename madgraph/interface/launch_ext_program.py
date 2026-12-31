@@ -851,6 +851,15 @@ class FKSSALauncher(ExtLauncher):
         print(sep + '\n')
 
 
+def madmatrix_p_dirs(subproc_dir):
+    """The process directories of an `output standalone` (P<number>_...): not
+    PMM_V, what the C++ virtuals of one-loop processes share."""
+
+    return sorted(d for d in os.listdir(subproc_dir)
+                  if re.match(r'P\d', d) and
+                  os.path.isdir(pjoin(subproc_dir, d)))
+
+
 class AskMadMatrixBuild(extended_cmd.ControlSwitch):
     """Switches for building/running the `output standalone` (madmatrix)
     check_sa.exe: the backend, the P* subfolder and the number of make jobs."""
@@ -867,9 +876,7 @@ class AskMadMatrixBuild(extended_cmd.ControlSwitch):
                                                                   *args, **opt):
         self.me_dir = opt['mother_interface'].me_dir
         self.subproc_dir = pjoin(self.me_dir, 'SubProcesses')
-        self.p_dirs = sorted(d for d in os.listdir(self.subproc_dir)
-                             if d.startswith('P') and
-                             os.path.isdir(pjoin(self.subproc_dir, d)))
+        self.p_dirs = madmatrix_p_dirs(self.subproc_dir)
         super(AskMadMatrixBuild, self).__init__(self.to_control,
                                     opt['mother_interface'], *args, **opt)
 
@@ -884,6 +891,10 @@ class AskMadMatrixBuild(extended_cmd.ControlSwitch):
             return self.allowed_backend
         self.allowed_backend = [b for b in self.backends
                                 if b not in ('cuda', 'hip')]
+        if any(os.path.exists(pjoin(self.subproc_dir, d, 'LoopNumerator.h'))
+               for d in self.p_dirs):
+            # the C++ virtual of a one-loop process is for CPU backends
+            return self.allowed_backend
         if misc.which('nvcc'):
             self.allowed_backend.append('cuda')
         if misc.which('hipcc'):
@@ -949,7 +960,8 @@ class AskMadMatrixEditCard(common_run.AskforEditCardWithSwitch,
 
     switch_class = AskMadMatrixBuild
     always_cards = ['param_card.dat']
-    optional_cards = ['onia_card.dat']
+    # (MadLoopParams.dat: the C++ virtuals of one-loop processes)
+    optional_cards = ['onia_card.dat', 'MadLoopParams.dat']
     switch_cards = []
 
 
@@ -1015,9 +1027,7 @@ class MadMatrixLauncher(ExtLauncher):
 
         backend = self.switch['backend']
         sub_path = pjoin(self.running_dir, 'SubProcesses')
-        p_dirs = sorted(d for d in os.listdir(sub_path)
-                        if d.startswith('P') and
-                        os.path.isdir(pjoin(sub_path, d)))
+        p_dirs = madmatrix_p_dirs(sub_path)
         if self.switch['subprocess'] != 'all':
             p_dirs = [self.switch['subprocess']]
 

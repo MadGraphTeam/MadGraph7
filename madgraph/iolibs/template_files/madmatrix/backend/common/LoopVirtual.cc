@@ -1149,7 +1149,10 @@ namespace madmatrix
           const double mur2 = ev.mu_r * ev.mu_r;
           cplx tot[3], totr;
           int status = 0;
-          ninja_tensor_evaluate_smat_cm_( m_coefs.data(), n, rank, smat, &pn[0][0], m2l, mur2, tot, totr, status );
+          {
+            const Stopwatch time( m_library_time );
+            ninja_tensor_evaluate_smat_cm_( m_coefs.data(), n, rank, smat, &pn[0][0], m2l, mur2, tot, totr, status );
+          }
           if( status == 2 ) fpe = true; // NINJA_UNSTABLE_KINEMATICS
           for( int k = 0; k < 3; k++ ) res[k] = normalization * 2.0 * tot[k].real();
           return;
@@ -1189,8 +1192,11 @@ namespace madmatrix
             dd = ev.dd_coefficients + 4 * ( ( g * P.nsqso + ( s - 1 ) ) * P.loopmaxcoefs );
           }
           cplx amp[3];
-          madmatrix_cuttools_loop( ctmode, lscale, ev.mu_r, n, rank, &pct[0][0], m2l, ctmode >= 4 ? nullptr : coefs, dd,
-                                   P.coefficient_powers, amp );
+          {
+            const Stopwatch time( m_library_time );
+            madmatrix_cuttools_loop( ctmode, lscale, ev.mu_r, n, rank, &pct[0][0], m2l, ctmode >= 4 ? nullptr : coefs, dd,
+                                     P.coefficient_powers, amp );
+          }
           for( int k = 0; k < 3; k++ ) res[k] = normalization * 2.0 * amp[k].real();
           return;
         }
@@ -1260,7 +1266,10 @@ namespace madmatrix
             kinematicMatrix( n, pn, m2l, m_params.os_thres, smat );
             const double mur2 = ev.mu_r * ev.mu_r;
             if( m_nrs_retry_mode )
+            {
+              const Stopwatch time( m_library_time );
               madmatrix_ninjars_dp_compensated( n, rank, m_coefs.data(), smat, &pn[0][0], m2l, mur2, pole_mode, out, &status );
+            }
             else
             {
               shareInvariants( n, smat, m_invariants );
@@ -1269,6 +1278,7 @@ namespace madmatrix
                 queueBatch( n, rank, ctmode, where, m2l, smat, &pn[0][0], mur2 );
                 return;
               }
+              const Stopwatch time( m_library_time );
               madmatrix_ninjars_dp_batch( n, rank, 1, m_coefs.data(), smat, &pn[0][0], m2l, &mur2, pole_mode, ctmode, out, &status );
             }
           }
@@ -1541,8 +1551,11 @@ namespace madmatrix
       const int check = ctmode == 2 || ctmode == 5;
       cplx* raw = m_tirust_raw.data();
       int status = 0;
-      madmatrix_tirust_dp( n, rank, &shifts[0][0], inv, m2l, ev.mu_r * ev.mu_r, std::max( 0, m_params.loop_pole_mode ), check, cache,
-                           raw, &status );
+      {
+        const Stopwatch time( m_library_time );
+        madmatrix_tirust_dp( n, rank, &shifts[0][0], inv, m2l, ev.mu_r * ev.mu_r, std::max( 0, m_params.loop_pole_mode ), check, cache,
+                             raw, &status );
+      }
       if( status != 0 ) return failed(); // TIRUST_SUCCESS
       // TIRCOEFS in MadLoop's order: the finite part, the single pole (UV and IR), the double pole
       for( int i = 0; i < nc; i++ )
@@ -1684,25 +1697,28 @@ namespace madmatrix
       double perr[64];
       const double pi = 3.14159265358979323846;
       const int cache = m_collier_open == 1 ? collierSystem().on : 0; // the cache of the open event, while it is on
-      madmatrix_collier_tnten( tn, &momvec[0][0], mominv, m2c, n, rank, err );
-      if( cache > 0 ) m_ncalls[m_process.ncollierslots > 1 ? ev.row : 0]++;
-      if( m_collier_uv )
       {
-        if( cache > 0 ) madmatrix_collier_switch_off_cache( cache );
-        madmatrix_collier_set_delta_uv( 1.0 );
-        madmatrix_collier_tnten( tnuv, &momvec[0][0], mominv, m2c, n, rank, perr );
-        if( cache > 0 ) madmatrix_collier_switch_on_cache( cache );
-        madmatrix_collier_set_delta_uv( 0.0 );
-      }
-      if( m_collier_ir )
-      {
-        if( cache > 0 ) madmatrix_collier_switch_off_cache( cache );
-        madmatrix_collier_set_delta_ir( 1.0, ( pi * pi ) / 6.0 );
-        madmatrix_collier_tnten( tnir1, &momvec[0][0], mominv, m2c, n, rank, perr );
-        madmatrix_collier_set_delta_ir( 0.0, 1.0 + ( pi * pi ) / 6.0 );
-        madmatrix_collier_tnten( tnir2, &momvec[0][0], mominv, m2c, n, rank, perr );
-        if( cache > 0 ) madmatrix_collier_switch_on_cache( cache );
-        madmatrix_collier_set_delta_ir( 0.0, ( pi * pi ) / 6.0 );
+        const Stopwatch time( m_library_time );
+        madmatrix_collier_tnten( tn, &momvec[0][0], mominv, m2c, n, rank, err );
+        if( cache > 0 ) m_ncalls[m_process.ncollierslots > 1 ? ev.row : 0]++;
+        if( m_collier_uv )
+        {
+          if( cache > 0 ) madmatrix_collier_switch_off_cache( cache );
+          madmatrix_collier_set_delta_uv( 1.0 );
+          madmatrix_collier_tnten( tnuv, &momvec[0][0], mominv, m2c, n, rank, perr );
+          if( cache > 0 ) madmatrix_collier_switch_on_cache( cache );
+          madmatrix_collier_set_delta_uv( 0.0 );
+        }
+        if( m_collier_ir )
+        {
+          if( cache > 0 ) madmatrix_collier_switch_off_cache( cache );
+          madmatrix_collier_set_delta_ir( 1.0, ( pi * pi ) / 6.0 );
+          madmatrix_collier_tnten( tnir1, &momvec[0][0], mominv, m2c, n, rank, perr );
+          madmatrix_collier_set_delta_ir( 0.0, 1.0 + ( pi * pi ) / 6.0 );
+          madmatrix_collier_tnten( tnir2, &momvec[0][0], mominv, m2c, n, rank, perr );
+          if( cache > 0 ) madmatrix_collier_switch_on_cache( cache );
+          madmatrix_collier_set_delta_ir( 0.0, ( pi * pi ) / 6.0 );
+        }
       }
       // TNten(c0, c1, c2, c3) in MadLoop's order of the coefficients, for q -> -q
       for( int i = 0; i < nc; i++ )
@@ -2097,8 +2113,11 @@ namespace madmatrix
       if( lanes == 0 ) return;
       cplx res[3 * batchLanes];
       int statuses[batchLanes];
-      madmatrix_ninjars_dp_batch( n, rank, lanes, b.coefs.data(), b.s.data(), b.p.data(), b.m2.data(), b.mur2.data(),
-                                  std::max( 0, m_params.loop_pole_mode ), ctmode, res, statuses );
+      {
+        const Stopwatch time( m_library_time );
+        madmatrix_ninjars_dp_batch( n, rank, lanes, b.coefs.data(), b.s.data(), b.p.data(), b.m2.data(), b.mur2.data(),
+                                    std::max( 0, m_params.loop_pole_mode ), ctmode, res, statuses );
+      }
       for( int l = 0; l < lanes; l++ )
       {
         Batched& r = m_batched[b.where[l]];

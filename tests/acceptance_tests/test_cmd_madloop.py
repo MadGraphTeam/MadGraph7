@@ -18,6 +18,7 @@ import glob
 import json
 import math
 import shlex
+import struct
 import subprocess
 import unittest
 import os
@@ -709,7 +710,7 @@ class TestCmdLoop(unittest.TestCase):
                 with open(command_file, 'w') as stream:
                     stream.write('\n'.join(
                         ['set automatic_html_opening False --no_save'] +
-                        lines + ['output standalone %s -f' % output,
+                        lines + ['output standalone_fortran %s -f' % output,
                                  'quit', '']))
                 log = self._run_grouped_generation(command_file, env)
                 # bin/madgraph exits 0 when output fails half way: show the
@@ -1040,6 +1041,92 @@ class TestCmdLoop(unittest.TestCase):
         # without the fix the residual lands on leg 3 or 4: the check bites
         self.assertGreater(control_twisted, 0, out)
 
+    def test_standalone_cpp_virtual(self):
+        """`output standalone` ([virt=QCD]) gives the values of MadLoop.
+
+        The Fortran reads the phase-space point of the C++ check program.
+        Each flavour of a grouped process is compared with its own ungrouped
+        Fortran process, then the quadruple precision with the double one.
+        """
+        fields = ('born', 'finite', '1eps', '2eps')
+
+        def values(text):
+            """The values printed for each flavour"""
+            columns = [[float(value) for value in re.findall(
+                r'Matrix element %s *= *(\S+)' % field, text)] for field in fields]
+            self.assertTrue(columns[0], text)
+            self.assertEqual({len(column) for column in columns}, {len(columns[0])})
+            return list(zip(*columns))
+
+        def compare(found, expected, tolerance):
+            for mine, reference in zip(found, expected):
+                self.assertLess(abs(mine[0] - reference[0]), tolerance * abs(reference[0]))
+                size = sum(abs(value) for value in reference[1:])
+                for one, other in zip(mine[1:], reference[1:]):
+                    self.assertLess(abs(one - other), tolerance * size)
+
+        cpp, fortran = pjoin(self.tmpdir, 'ML_cpp'), pjoin(self.tmpdir, 'ML_fortran')
+        self.addCleanup(self.do, 'set nlo_flavor_grouping %s --no_save'
+                        % self.interface.options['nlo_flavor_grouping'])
+        self.do('set nlo_flavor_grouping True --no_save')
+        self.do('import model loop_sm')
+        self.do('define q = u d')
+        self.do('define q~ = u~ d~')
+        self.do('generate q q~ > e+ e- [virt=QCD]')
+        self.do('output standalone %s -f' % cpp)
+        self.do('set nlo_flavor_grouping False --no_save')
+        self.do('import model loop_sm')
+        self.do('generate d d~ > e+ e- [virt=QCD]')
+        self.do('add process u u~ > e+ e- [virt=QCD]')
+        self.do('output standalone_fortran %s -f' % fortran)
+
+        [cpp_dir] = glob.glob(pjoin(cpp, 'SubProcesses', 'P[0-9]*'))
+        self.assertFalse(glob.glob(pjoin(cpp_dir, '*.f')))
+        # as a user does, from SubProcesses
+        self._run_checked(['make'], pjoin(cpp, 'SubProcesses'))
+        with open(pjoin(cpp_dir, 'LoopProcess.h')) as stream:
+            rows = re.findall(r'\{ (-?\d+), -?\d+, -11, 11 \}', stream.read())
+        self.assertEqual(sorted(rows), ['1', '2'])
+        point = pjoin(self.tmpdir, 'ML_point')
+        text = self._run_checked(['./check_sa.exe', '--dump-momenta', point], cpp_dir)
+        with open(point, 'rb') as stream:
+            momenta = struct.unpack('16d', stream.read())
+        self.assertEqual(re.findall(r'return code *= *(\d)', text), ['2', '2'], text)
+        found = values(text)
+        self.assertEqual(len(found), 2)
+        expected = []
+        for row in rows:
+            [p_dir] = glob.glob(pjoin(fortran, 'SubProcesses', 'P*_%s_epem'
+                                      % {'1': 'ddx', '2': 'uux'}[row]))
+            with open(pjoin(p_dir, 'PS.input'), 'w') as stream:
+                for leg in range(4):
+                    stream.write(' '.join('%.17e' % x for x in momenta[4*leg:4*leg+4]) + '\n')
+            check_sa = pjoin(p_dir, 'check_sa.f')
+            with open(check_sa) as stream:
+                source = stream.read()
+            self.assertIn('PARAMETER (READPS = .FALSE.)', source)
+            with open(check_sa, 'w') as stream:
+                stream.write(source.replace('PARAMETER (READPS = .FALSE.)',
+                                            'PARAMETER (READPS = .TRUE.)'))
+            self._run_checked(['make', 'check'], p_dir)
+            expected += values(self._run_checked(['./check'], p_dir))
+        # the two flavours differ (the photon and the Z)
+        self.assertGreater(abs(expected[0][0] - expected[1][0]), 1e-2 * expected[0][0])
+        compare(found, expected, 1e-9)
+
+        # with a threshold of 0 no accuracy is good enough, not even the 0 that
+        # NinjaRS finds at this point: quadruple precision (the tens digit of
+        # the code, 4 while the filters are set up), declared unstable as well
+        card = pjoin(cpp, 'Cards', 'MadLoopParams.dat')
+        with open(card) as stream:
+            params, changed = re.subn(r'(#MLStabThres\s*\n)[^\n]*', r'\g<1>0.0d0', stream.read())
+        self.assertEqual(changed, 1)
+        with open(card, 'w') as stream:
+            stream.write(params)
+        text = self._run_checked(['./check_sa.exe'], cpp_dir)
+        self.assertEqual(len(re.findall(r'return code *= *4[24]\d', text)), 2, text)
+        compare(values(text), found, 1e-9)
+
     def test_polarised_rotation_stability_leg_at_rest(self):
         """MadLoop's rotation stability test must remain a symmetry when a
         polarised massive particle is exactly at rest.
@@ -1060,7 +1147,7 @@ class TestCmdLoop(unittest.TestCase):
         out_dir = pjoin(self.tmpdir, 'ML_rotation_at_rest')
         self.do('import model loop_sm')
         self.do('generate u u~ > z{0} z{0} [virt=QCD]')
-        self.do('output standalone %s -f' % out_dir)
+        self.do('output standalone_fortran %s -f' % out_dir)
         proc_dir = pjoin(out_dir, 'SubProcesses', 'P0_uux_z0z0')
 
         # check reads PS.input only when READPS is set

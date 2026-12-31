@@ -1237,12 +1237,47 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         loop_me = fks_matrix_element.virt_matrix_element
         if not loop_me:
             return None
-        from madmatrix import loop_numerator, loop_couplings, nlo_virtual
+        from madmatrix import nlo_virtual
         process_path = pjoin(self.dir_path, 'SubProcesses', process_id)
-        process = loop_me.get('processes')[0]
-        model = process.get('model')
-        directory = 'PMM_B%d_V' % (born_number + 1)
-        struct = 'LoopNumerator_%s' % directory
+        # the filter files have MadLoop's names, without a prefix in an NLO output
+        manifest, writer = self._write_virtual_library(
+            loop_me, 'PMM_B%d_V' % (born_number + 1), process_id,
+            nlo_virtual.madloop_link_line(
+                pjoin(self.dir_path, 'SubProcesses', 'makefile_loop')),
+            quad_libraries, self.nlo_zero_widths(loop_me.get('processes')[0]))
+        # the Fortran bridge (virtual_madmatrix.f) in place of MadLoop
+        with open(pjoin(process_path, 'nlo_virtual.inc'), 'w') as stream:
+            stream.write(nlo_virtual.bridge_include(manifest, writer.nsqso_born))
+        with open(pjoin(process_path, nlo_virtual.RUNNING_SOURCE), 'w') as stream:
+            stream.write(nlo_virtual.running_source(manifest))
+        with open(pjoin(process_path, 'nlo_virtual.mk'), 'w') as stream:
+            stream.write(nlo_virtual.bridge_fragment(manifest))
+        files.ln(pjoin(self.dir_path, 'SubProcesses', nlo_virtual.BRIDGE_SOURCE),
+                 process_path)
+        self._write_virtual_manifest(manifest, process_path)
+        return manifest
+
+    @staticmethod
+    def _write_virtual_manifest(manifest, dirpath):
+        """nlo_virtual_manifest.json, which finalize_nlo_virtuals reads."""
+        with open(pjoin(dirpath, 'nlo_virtual_manifest.json'), 'w') as stream:
+            json.dump(manifest, stream, sort_keys=True, indent=2)
+            stream.write('\n')
+
+    def _write_virtual_library(self, loop_me, directory, process_id, link_line,
+                               quad_libraries, zero_widths=(), filter_prefix=''):
+        """The library of the C++ virtual loop_me in SubProcesses/<directory>,
+        and what the virtuals share (_write_virtual_common): of the NLO output
+        (generate_virtual_process) and of the standalone one
+        (ProcessExporterMadMatrixLoopStandalone). Its reductions are those of
+        link_line, MadLoop's, and of quad_libraries, the loop exporter's
+        quad_precision_libraries; the widths zero_widths are zero in its
+        couplings; filter_prefix starts the names of its filter files in
+        MadLoop5_resources. Returns its manifest and the writer of its
+        kernel."""
+        from madmatrix import loop_numerator, loop_couplings, nlo_virtual
+        model = loop_me.get('processes')[0].get('model')
+        struct = 'LoopNumerator_%s' % re.sub(r'\W', '_', directory)
         complex_mass = bool(self.opt.get('complex_mass_scheme'))
         try:
             text, writer = loop_numerator.write_loop_numerator(
@@ -1254,11 +1289,10 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
                 model, set(writer.coupling_names))
             couplings_text, _, extra_scale = loop_couplings.write_loop_couplings(
                 model, directory, writer.coupling_names,
-                writer.parameter_names, self.nlo_zero_widths(process), running)
+                writer.parameter_names, zero_widths, running)
             fc = self.opt.get('fortran_compiler') or 'gfortran'
-            libdir = pjoin(self.dir_path, 'lib') + os.sep
-            words = nlo_virtual.madloop_link_words(
-                pjoin(self.dir_path, 'SubProcesses', 'makefile_loop'), libdir)
+            words = nlo_virtual.link_words(
+                link_line, pjoin(self.dir_path, 'lib') + os.sep)
             libraries = nlo_virtual.loop_libraries(words, self.dir_path,
                                                    quad_libraries, fc)
         except MadMatrixRefusal as error:
@@ -1273,9 +1307,6 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         numerator = nlo_virtual.numerator_header(
             text, writer, ['HelAmps_%s.h' % tag, 'LoopHelAmps_%s.h' % tag])
         fingerprint = nlo_virtual.fingerprint(numerator + couplings_text)
-        # the start of the paths of the filter files in MadLoop5_resources,
-        # empty as MadLoop's in an NLO output
-        filter_prefix = ''
         rescue = nlo_virtual.has_rescue(libraries)
         written = {
             'LoopNumerator.h': numerator,
@@ -1323,19 +1354,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
                 loop_me.get('base_amplitude').get('loop_diagrams')
                 if diagram.get('type') > 0]),
         }
-        # the Fortran bridge (virtual_madmatrix.f) in place of MadLoop
-        with open(pjoin(process_path, 'nlo_virtual.inc'), 'w') as stream:
-            stream.write(nlo_virtual.bridge_include(manifest, writer.nsqso_born))
-        with open(pjoin(process_path, nlo_virtual.RUNNING_SOURCE), 'w') as stream:
-            stream.write(nlo_virtual.running_source(manifest))
-        with open(pjoin(process_path, 'nlo_virtual.mk'), 'w') as stream:
-            stream.write(nlo_virtual.bridge_fragment(manifest))
-        files.ln(pjoin(self.dir_path, 'SubProcesses', nlo_virtual.BRIDGE_SOURCE),
-                 process_path)
-        with open(pjoin(process_path, 'nlo_virtual_manifest.json'), 'w') as stream:
-            json.dump(manifest, stream, sort_keys=True, indent=2)
-            stream.write('\n')
-        return manifest
+        return manifest, writer
 
     def _link_library_files(self, dirpath):
         """The links that a library directory without a process exporter needs
@@ -2918,6 +2937,11 @@ C     slot, which the model sets for the active events only
         the P directories are written."""
         self._share_identical_reals()
         self._write_library_lists()
+        self._convert_nlo_model(model)
+
+    def _convert_nlo_model(self, model):
+        """The model files of src/ for the matrix elements that the exporter
+        has written, the loop routines of the C++ virtuals included."""
         # MadLoop's preceding virtual generation leaves loop-specific ALOHA
         # variables in the process-global symbolic kernel. A tree-only second
         # exporter must start from a clean kernel, just as a fresh LO output
@@ -3005,9 +3029,183 @@ C     slot, which the model sets for the active events only
                                        % (manifest['process_id'], ', '.join(missing)))
 
 
+class ProcessExporterMadMatrixLoopStandalone(ProcessExporterMadMatrixNLOReal):
+    """`output standalone` of one-loop processes with a Born: the C++ virtual
+    of the NLO output (_write_virtual_library) without the integrator
+    (dev/plans/standalone_loop_virtual.md). A directory
+    SubProcesses/P<id>_<process> for each matrix element holds its library,
+    which gives the virtual and the Born through UMAMI
+    (backend/common/LoopUmami.h), and its check program check_sa.exe
+    (check_loop_sa.cc). The reductions are those that the Fortran output would
+    link (loop_exporter, its exporter), read from Cards/MadLoopParams.dat."""
+
+    format_name = 'standalone'
+
+    # the makefile of the directories that hold only a library, then the one
+    # of the process directories, which adds the check program
+    p_makefiles = ProcessExporterMadMatrix.p_makefiles + ['madmatrix_standalone.mk']
+    check_program = 'check_loop_sa.cc'
+    from_template = dict(ProcessExporterMadMatrix.from_template)
+    from_template['SubProcesses'] = (
+        ProcessExporterMadMatrix.from_template['SubProcesses'] +
+        relative_path_list(ProcessExporterMadMatrix.madmatrix_templates,
+                           [check_program]))
+
+    def __init__(self, dir_path, opt, loop_exporter):
+        super().__init__(dir_path, opt)
+        self.loop_exporter = loop_exporter
+        # IREGI has no C++ interface: do not compile it
+        loop_exporter.all_tir = [tir for tir in loop_exporter.all_tir if tir != 'iregi']
+
+    @staticmethod
+    def fortran_reason(process, options, line_options):
+        """Why the C++ virtual cannot replace the Fortran of `output
+        standalone` for process, as far as the process and the options tell
+        it (options: those of the interface; line_options: those of the
+        output line), or None. The rest is refused by the exporter
+        (MadMatrixRefusal)."""
+        if not process.get('has_born'):
+            return 'it has no Born (loop-induced)'
+        if not options['loop_optimized_output']:
+            return 'it needs loop_optimized_output True'
+        if options['loop_color_flows']:
+            return 'it does not give the colour flows of loop_color_flows'
+        if 'density' in line_options:
+            return 'it has no density matrix (--density)'
+        return None
+
+    def copy_template(self, model):
+        """The common files, the cards and the links of the reduction
+        libraries."""
+        from madgraph.various import banner as banner_mod
+        self.prepare_nlo_tree(model)
+        for directory in ('bin', 'Cards'):
+            os.makedirs(pjoin(self.dir_path, directory), exist_ok=True)
+        for source in self.from_template['.']:
+            files.cp(source, self.dir_path)
+        replacements = self.get_makefile_replace_dict(model)
+        with open(pjoin(self.dir_path, 'SubProcesses', 'makefile'), 'w') as stream:
+            stream.write(self.read_template_file(self.template_Sub_make) % replacements)
+        launcher = pjoin(self.dir_path, 'bin', 'generate_events')
+        files.cp(pjoin(self.madmatrix_templates, 'generate_events_standalone'), launcher)
+        os.chmod(launcher, 0o755)
+        self.write_model_reference(model)
+        param_card = model.write_param_card()
+        for name in ('param_card.dat', 'param_card_default.dat'):
+            with open(pjoin(self.dir_path, 'Cards', name), 'w') as stream:
+                stream.write(param_card)
+        # the reductions: MadLoop's link line and card
+        self.loop_exporter.link_CutTools(self.dir_path)
+        self.link_line = ' '.join(
+            ['-L$(LIBDIR)', '-lcts'] + self.loop_exporter.link_reduction_libraries()[0])
+        card = banner_mod.MadLoopParam(pjoin(
+            MG5DIR, 'Template', 'loop_material', 'StandAlone', 'Cards', 'MadLoopParams.dat'))
+        self.loop_exporter.set_default_reduction_library(card)
+        for name in ('MadLoopParams.dat', 'MadLoopParams_default.dat'):
+            card.write(pjoin(self.dir_path, 'Cards', name))
+        # where the libraries look for it, and write their filter files
+        resources = pjoin(self.dir_path, 'lib', 'MadLoop5_resources')
+        os.makedirs(resources, exist_ok=True)
+        files.ln(pjoin(self.dir_path, 'Cards', 'MadLoopParams.dat'), resources)
+
+    def _link_library_files(self, dirpath):
+        super()._link_library_files(dirpath)
+        if not os.path.exists(pjoin(dirpath, 'LoopNumerator.h')):
+            return
+        subprocesses = pjoin(self.dir_path, 'SubProcesses')
+        for name in (self.p_makefiles[0], self.check_program):
+            files.ln(pjoin(subprocesses, name), dirpath)
+        files.ln(pjoin(subprocesses, self.p_makefiles[1]), dirpath, name='makefile')
+
+    def generate_subprocess_directory(self, matrix_element, cpp_helas_call_writer=None,
+                                      proc_number=None):
+        """The directory of the one-loop matrix element. Returns its name."""
+        from madmatrix import loop_numerator
+        process = matrix_element.get('processes')[0]
+        directory = 'P%s' % process.shell_string()
+        self.check_spins(matrix_element)
+        # what MadLoop's writer computes on the matrix element before the
+        # kernel reads it, as for an NLO output (export_fks)
+        matrix_element.compute_all_analytic_information(
+            self.loop_exporter.get_aloha_model(process.get('model')))
+        # every flavour can be evaluated: each row with its own filters
+        if not matrix_element._flavor_is_populated():
+            matrix_element.populate_flavor_validity()
+        flavours = matrix_element.get('allowed_flavors_pdgs') or []
+        if len(flavours) > 1:
+            matrix_element.evaluated_flavor_pdgs = [list(row) for row in flavours]
+        loop_numerator.virtual_filter_flavor(matrix_element)
+        # the widths are those of the card, as in the Fortran standalone
+        # output; the filter files of all the processes are in one directory
+        manifest, writer = self._write_virtual_library(
+            matrix_element, directory, directory, self.link_line,
+            self.loop_exporter.quad_precision_libraries(),
+            filter_prefix=directory + '_')
+        if manifest['extra_scale']:
+            raise MadMatrixRefusal(
+                'The couplings of %s read the scale %s of running.py, which only an '
+                'integrator gives.' % (directory, manifest['extra_scale']))
+        dirpath = pjoin(self.dir_path, 'SubProcesses', directory)
+        self._write_virtual_manifest(manifest, dirpath)
+        with open(pjoin(dirpath, 'LoopProcess.h'), 'w') as stream:
+            stream.write(self.loop_process_header(
+                process, writer, flavours))
+        # the couplings of src/Parameters.h, which the common library has and
+        # the virtual does not read: those of the Born (LoopCouplings.h has
+        # all of the virtual's own)
+        self._append_unique(self._wanted_couplings, self.born_coupling_names(matrix_element))
+        return directory
+
+    @staticmethod
+    def born_coupling_names(matrix_element):
+        """The couplings of the Born diagrams of a one-loop matrix element."""
+        names = set()
+        for diagram in matrix_element.get_born_diagrams():
+            for call in list(diagram.get('wavefunctions')) + list(diagram.get('amplitudes')):
+                for coupling in call.get('coupling'):
+                    members = [coupling] if isinstance(coupling, str) else \
+                        [str(name) for name in coupling.get('flavors').values()]
+                    names.update(name.lstrip('-') for name in members)
+        return sorted(names - {'none'})
+
+    @staticmethod
+    def loop_process_header(process, writer, flavours):
+        """LoopProcess.h: what the check program needs besides the metadata
+        of the library."""
+        # without merged particles, the one flavour of the process
+        rows = [[int(pdg) for pdg in row] for row in flavours] or \
+            [[leg.get('id') for leg in process.get('legs')]]
+        if len(rows) != len(writer.flavour_rows):
+            raise RuntimeError('%d flavours of %d rows' % (len(rows), len(writer.flavour_rows)))
+        return '\n'.join([
+            '// Generated by madmatrix/output.py: the process of check_loop_sa.cc',
+            '#ifndef LoopProcess_H',
+            '#define LoopProcess_H 1',
+            '',
+            'namespace madmatrix::loop_process',
+            '{',
+            '  constexpr const char* name = %s;' % json.dumps(
+                process.nice_string(print_weighted=False).replace('Process: ', '')),
+            '  constexpr int ninitial = %d, nexternal = %d, nflavours = %d;'
+            % (writer.ninitial, writer.nexternal, len(rows)),
+            '  // the PDG codes of the legs for each flavour index',
+            '  constexpr int flavours[nflavours][nexternal] = { %s };'
+            % ', '.join('{ %s }' % ', '.join(map(str, row)) for row in rows),
+            '}',
+            '',
+            '#endif // LoopProcess_H', ''])
+
+    def finalize(self, model, history=None):
+        """The model files, once all the process directories are written."""
+        self._convert_nlo_model(model)
+        if history:
+            history.write(pjoin(self.dir_path, 'Cards', 'proc_card_mg5.dat'))
+
+
 MADMATRIX_EXPORTER_REGISTRY = {
     'lo': ProcessExporterMadMatrix,
     'nlo_real': ProcessExporterMadMatrixNLOReal,
+    'loop_standalone': ProcessExporterMadMatrixLoopStandalone,
 }
 
 

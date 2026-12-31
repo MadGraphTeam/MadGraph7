@@ -54,6 +54,10 @@ COMMONDIR := $(firstword $(SUBDIRS))
 
 SUBMAKE = $(MAKE) --no-print-directory MADMATRIX_COMMONLIB_EXTERNAL=1
 
+# What the C++ virtuals of an output with one-loop processes share (LOOP_COMMON in
+# madmatrix.mk): as the common library, it is built once, before the fan-out.
+LOOPCOMMON := $(patsubst %%/LoopBuild.mk,%%,$(wildcard PMM_V/LoopBuild.mk))
+
 #-------------------------------------------------------------------------------
 
 #=== Makefile TARGETS
@@ -91,6 +95,9 @@ $(SUBDIRS): %%: build@%%
 # Target: the library shared by all subprocesses (built from ../src)
 commonlib:
 	+$(MAKE) --no-print-directory -C $(COMMONDIR) commonlib
+ifneq ($(LOOPCOMMON),)
+	+$(SUBMAKE) -C $(LOOPCOMMON)
+endif
 
 #-------------------------------------------------------------------------------
 
@@ -105,12 +112,18 @@ $(bldall_targets): bldall@%%: bldcommonlib
 # Target: the common library, in all BACKEND modes
 bldcommonlib:
 	+$(MAKE) --no-print-directory -C $(COMMONDIR) bldcommonlib
+ifneq ($(LOOPCOMMON),)
+	+$(SUBMAKE) -C $(LOOPCOMMON) bldall
+endif
 
 #-------------------------------------------------------------------------------
 
 # Target: clean the builds of the selected BACKEND, in all subprocesses.
 # The common library is cleaned last, once the subprocesses are done with it.
 clean: $(clean_targets)
+ifneq ($(LOOPCOMMON),)
+	+$(SUBMAKE) -C $(LOOPCOMMON) clean
+endif
 	+$(MAKE) --no-print-directory -C $(COMMONDIR) cleancommon
 
 $(clean_targets): clean@%%:
@@ -118,6 +131,9 @@ $(clean_targets): clean@%%:
 
 # Target: clean the builds of ALL backends, in all subprocesses
 cleanall: $(cleanall_targets)
+ifneq ($(LOOPCOMMON),)
+	+$(SUBMAKE) -C $(LOOPCOMMON) cleanall
+endif
 	+$(MAKE) --no-print-directory -C $(COMMONDIR) cleanallcommon
 
 $(cleanall_targets): cleanall@%%:

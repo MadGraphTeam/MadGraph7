@@ -6,6 +6,9 @@
 # Extends the non-standalone (madmatrix) Makefile by including madmatrix.mk and
 # adding a recipe for check_sa.exe (the standalone driver). Running `make` here
 # will build both the process library AND the standalone executable.
+#
+# The directory of a one-loop process (it holds LoopNumerator.h) has the C++ virtual
+# as its library, and its own driver, check_loop_sa.cc.
 
 # Pull in the non-standalone Makefile (variables, %%.o pattern rule, library
 # targets, clean/cleanall/bldall/etc. all come from there). It also sets its
@@ -21,9 +24,13 @@ include madmatrix.mk
 # Standalone-only object files (compiled via the generic %%.o pattern rule from
 # madmatrix.mk; RamboSamplingKernels.cc/CommonRandomNumberKernel.cc are found
 # in ../../src/rambo/ via the vpath in madmatrix.mk
+ifeq ($(wildcard LoopNumerator.h),)
 override standalone_objects = $(BUILDDIR)/RamboSamplingKernels.o \
                               $(BUILDDIR)/CommonRandomNumberKernel.o \
                               $(BUILDDIR)/check_sa.o
+else
+override standalone_objects = $(BUILDDIR)/check_loop_sa.o
+endif
 
 # force relink when changing to a before compiled backend or FPTYPE (each has its own
 # build directory, whose objects can then be older than check_sa.exe)
@@ -60,7 +67,7 @@ endif
 clean: clean_standalone
 .PHONY: clean_standalone
 clean_standalone:
-	rm -f $(BUILDDIR)/RamboSamplingKernels.o $(BUILDDIR)/CommonRandomNumberKernel.o $(BUILDDIR)/check_sa.o
+	rm -f $(standalone_objects)
 	rm -f check_sa.exe $(CHECK_SA_BACKEND_MARKER)
 
 # 'cleanall' from madmatrix.mk also wipes build.* directories, which already

@@ -16,6 +16,7 @@
 #ifndef MADMATRIX_LOOPVIRTUAL_H
 #define MADMATRIX_LOOPVIRTUAL_H 1
 
+#include <chrono>
 #include <complex>
 #include <functional>
 #include <map>
@@ -167,6 +168,28 @@ namespace madmatrix
       double at( int k, int s ) const { return ans[k * ncolumns + s]; }
     };
 
+    // The seconds from its construction to its destruction, added to *seconds (no clock is read when
+    // it is null): the timers of LoopUmami.h (umami:loop_timers)
+    class Stopwatch
+    {
+    public:
+      explicit Stopwatch( double* seconds )
+        : m_seconds( seconds )
+      {
+        if( m_seconds ) m_start = std::chrono::steady_clock::now();
+      }
+      ~Stopwatch()
+      {
+        if( m_seconds ) *m_seconds += std::chrono::duration<double>( std::chrono::steady_clock::now() - m_start ).count();
+      }
+      Stopwatch( const Stopwatch& ) = delete;
+      Stopwatch& operator=( const Stopwatch& ) = delete;
+
+    private:
+      double* m_seconds;
+      std::chrono::steady_clock::time_point m_start;
+    };
+
     class Virtual
     {
     public:
@@ -256,6 +279,9 @@ namespace madmatrix
       // promotes the double-precision coefficients and counterterms, which the rescue then takes
       bool quadIntegrand() const;
       const Params& params() const { return m_params; }
+      // The seconds spent in the calls of the reduction libraries, with their scalar integrals, are
+      // added to *seconds from now on (null: not measured)
+      void timeLibraries( double* seconds ) { m_library_time = seconds; }
       // NinjaRSRetry of the last call that evaluate or call made
       NinjaRSRetry ninjarsRetry() const
       {
@@ -412,6 +438,7 @@ namespace madmatrix
       void runBatch( int n, int rank, int ctmode, Batch& batch );
       std::map<std::pair<int, int>, Batch> m_batches;
       std::vector<Batched> m_batched;
+      double* m_library_time = nullptr; // timeLibraries
       int m_batch_event = -1;                    // the event of the page under way, -1 for none
       bool m_collecting = false;                 // reduce queues, and computes nothing
       std::vector<double> m_invariants;          // the invariants of the pass under way (shareInvariants)

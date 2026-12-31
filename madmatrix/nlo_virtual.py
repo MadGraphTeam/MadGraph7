@@ -250,21 +250,30 @@ def has_rescue(libraries):
                for macros, _, rescue in libraries if rescue is not None)
 
 
-def madloop_link_words(makefile, libdir):
-    """The words of the link line of MadLoop's virtual (the LINKLIBS of makefile, the output's
-    SubProcesses/makefile_loop, which the loop exporter writes from its reduction libraries), with
-    $(LIBDIR) the output's lib directory: every -L directory is absolute"""
-    import shlex
+def madloop_link_line(makefile):
+    """The link line of MadLoop's virtual: the LINKLIBS of makefile, the output's
+    SubProcesses/makefile_loop, which the loop exporter writes from its reduction libraries"""
     with open(makefile) as stream:
-        text = stream.read()
-    match = re.search(r'^LINKLIBS\s*=(.*)$', text, re.M)
+        match = re.search(r'^LINKLIBS\s*=(.*)$', stream.read(), re.M)
     if not match:
         raise NloVirtualError('no LINKLIBS in %s' % makefile)
-    words = [w.replace('$(LIBDIR)', libdir) for w in shlex.split(match.group(1))]
+    return match.group(1)
+
+
+def link_words(line, libdir):
+    """The words of a link line of MadLoop (madloop_link_line, or the standalone output's), with
+    $(LIBDIR) the output's lib directory: every -L directory is absolute"""
+    import shlex
+    words = [w.replace('$(LIBDIR)', libdir) for w in shlex.split(line)]
     relative = [w for w in words if w.startswith('-L') and not os.path.isabs(w[2:])]
     if relative:
-        raise NloVirtualError('relative library directories in %s: %s' % (makefile, relative))
+        raise NloVirtualError('relative directories of reduction libraries: %s' % relative)
     return words
+
+
+def madloop_link_words(makefile, libdir):
+    """The words (link_words) of the link line of MadLoop's virtual in makefile"""
+    return link_words(madloop_link_line(makefile), libdir)
 
 
 def double_link_words(words, output):

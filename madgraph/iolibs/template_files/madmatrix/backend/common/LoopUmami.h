@@ -27,12 +27,21 @@
 // positive), before the first call umami:loop_forbid_helicity_double_check
 // (SET_FORBID_HEL_DOUBLECHECK), umami:loop_collier_uv_poles and umami:loop_collier_ir_poles
 // (COLLIER_COMPUTE_UV_POLES, COLLIER_COMPUTE_IR_POLES), and umami:loop_force_stability_check, which
-// must be 1 (the only mode of the C++); the external parameters of the model by name; and, for a
+// must be 1 (the only mode of the C++); umami:loop_timers, 1 to measure the calls from now on (0, the
+// default: no clock is read); the external parameters of the model by name; and, for a
 // process whose couplings use parameters that running.py evolves, the constants of their evolution
 // as the tree libraries take them (RunningEvolution.h): umami:running_flavours, the number of
 // flavours of beta0, and umami:running_g0:<block>, the strong coupling at the scale of the param
 // card block <block> (ModelValues::runningScaleBlock), which an event with a positive
 // UMAMI_IN_G_STRONG_EXTRA_SCALE needs.
+// umami_get_parameter gives back the threshold, the constants and the parameters of the model, and
+// also umami:loop_library:<k>, the number in MLReductionLib of the k-th library (from 1) that the
+// calls try, once there was a call, and the seconds spent since umami:loop_timers was set to 1 in
+// the kernel (umami:loop_time_kernel: the coefficients of the numerators and the Born), in the
+// calls of the reduction libraries in double precision, with their scalar integrals
+// (umami:loop_time_reduction), and in the rescue (umami:loop_time_rescue, its own kernel and
+// reductions). The rest of a call is the couplings, the inputs of the reductions, the contraction of
+// tensor integrals, the counterterms and the stability test.
 //
 // MadLoop5_resources (MadLoopParams.dat, and the filter files that the first calls set up) and the
 // rescue library are found beside the library, or where madmatrix_loop_set_paths says.
@@ -52,6 +61,7 @@
 #include "umami.h"
 
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -154,6 +164,13 @@ namespace madmatrix
           return UMAMI_SUCCESS;
         }
         if( name == "umami:loop_force_stability_check" ) return value == 1 ? UMAMI_SUCCESS : UMAMI_ERROR;
+        if( name == "umami:loop_timers" )
+        {
+          m_timed = value != 0;
+          if( m_timed ) m_time_kernel = m_time_reduction = m_time_rescue = 0;
+          if( m_virtual ) m_virtual->timeLibraries( clock( m_time_reduction ) );
+          return UMAMI_SUCCESS;
+        }
         const int running_index = runningIndex( name );
         if( running_index >= 0 )
         {
@@ -188,6 +205,20 @@ namespace madmatrix
         if( name == "umami:loop_threshold" )
         {
           *value = m_prec_asked;
+          return UMAMI_SUCCESS;
+        }
+        if( name == "umami:loop_time_kernel" || name == "umami:loop_time_reduction" || name == "umami:loop_time_rescue" )
+        {
+          *value = name == "umami:loop_time_kernel" ? m_time_kernel : name == "umami:loop_time_reduction" ? m_time_reduction : m_time_rescue;
+          return UMAMI_SUCCESS;
+        }
+        static const std::string library = "umami:loop_library:";
+        if( m_virtual && name.compare( 0, library.size(), library ) == 0 )
+        {
+          const std::vector<int>& libraries = m_virtual->params().libraries;
+          const int k = std::atoi( name.c_str() + library.size() );
+          if( k < 1 || k > int( libraries.size() ) ) return UMAMI_ERROR_UNKNOWN_PARAMETER;
+          *value = libraries[k - 1];
           return UMAMI_SUCCESS;
         }
         const int running_index = runningIndex( name );
@@ -315,7 +346,28 @@ namespace madmatrix
         return UMAMI_SUCCESS;
       }
 
+      // the masses of the external legs of the instance last made or modified, for
+      // UMAMI_META_MASSES, which takes no handle (as in the tree libraries): negative without one.
+      // Atomic: the threads of a run may make their instances at the same time
+      static std::array<std::atomic<double>, Kernel::nexternal>& externalMasses()
+      {
+        static std::array<std::atomic<double>, Kernel::nexternal> masses;
+        static const bool unset = [] { for( auto& mass: masses ) mass = -1.; return true; }();
+        (void)unset;
+        return masses;
+      }
+
     private:
+      // where a Stopwatch adds its seconds: nowhere without umami:loop_timers
+      double* clock( double& seconds ) { return m_timed ? &seconds : nullptr; }
+
+      // the kernel on a page, for the helicity multipliers mult; loops: with the loops, or the Born alone
+      void runKernel( const int* rows, const int* mult, const bool loops = true )
+      {
+        const Stopwatch time( clock( m_time_kernel ) );
+        m_page.run( m_momenta.data(), rows, m_ccoup.data(), m_fparameters.data(), mult, loops );
+      }
+
       // the couplings and parameters of the card's values, and the parameters of every event
       void model()
       {
@@ -331,6 +383,9 @@ namespace madmatrix
         m_model->event( g, as, mur, mur, c.data(), m_parameters.data() );
         m_model->eventQuad( g, as, mur, mur, cq.data(), m_dd_parameters.data() );
         m_fparameters.assign( m_parameters.begin(), m_parameters.end() );
+        auto& masses = externalMasses();
+        for( int i = 0; i < Kernel::nexternal; i++ )
+          masses[i] = Kernel::external_masses[i] < 0 ? 0. : m_parameters[Kernel::external_masses[i]];
         m_last_known = false;
       }
 
@@ -370,6 +425,7 @@ namespace madmatrix
         if( m_collier_ir ) params.collier_compute_ir_poles = *m_collier_ir;
         m_params = params;
         m_virtual.reset( new Virtual( describe<Kernel>(), params, false, m_filters ) );
+        m_virtual->timeLibraries( clock( m_time_reduction ) );
       }
 
       // the couplings of an event, the last ones again when its strong couplings and scales are the
@@ -502,7 +558,7 @@ namespace madmatrix
           std::vector<int> bmult( ncomb * nl, 0 );
           for( int l = 0; l < nl; l++ )
             for( int h = 0; h < ncomb; h++ ) bmult[h * nl + l] = ( hels[l] == -1 || hels[l] == h + 1 ) ? 1 : 0;
-          m_page.run( m_momenta.data(), rows.data(), m_ccoup.data(), m_fparameters.data(), bmult.data(), false );
+          runKernel( rows.data(), bmult.data(), false );
           for( int l = 0; l < lanes; l++ ) m_page.laneBorn( l, rows[l], hels[l], m_borns[l].data() );
         }
         for( int l = 0; l < lanes; l++ )
@@ -549,13 +605,14 @@ namespace madmatrix
         };
         auto rescueRun = [&]( std::vector<madmatrix_loop_rescue_event>& flagged ) {
           if( !m_rescue ) loadRescue();
+          const Stopwatch time( clock( m_time_rescue ) );
           char error[512] = "";
           if( m_rescue_run( m_rescue, int( flagged.size() ), flagged.data(), error, sizeof( error ) ) != 0 )
             throw std::runtime_error( std::string( "MadMatrix virtual: the rescue: " ) + error );
         };
         if( planned )
         {
-          m_page.run( m_momenta.data(), rows.data(), m_ccoup.data(), m_fparameters.data(), mult.data() );
+          runKernel( rows.data(), mult.data() );
           std::vector<madmatrix_loop_rescue_event> flagged;
           for( int l = 0; l < lanes; l++ ) m_page.lane( l, m_lcs[l].data(), m_cts[l].data(), m_pws[l].data() );
           // the events of the page together, whose reductions NinjaRS takes in batches (the same bits
@@ -573,7 +630,7 @@ namespace madmatrix
             const Virtual::KernelRun kernel = [&]( const int* m, Event& ) {
               std::vector<int> one( ncomb * nl, 0 );
               for( int h = 0; h < ncomb; h++ ) one[h * nl + l] = m[h];
-              m_page.run( m_momenta.data(), rows.data(), m_ccoup.data(), m_fparameters.data(), one.data() );
+              runKernel( rows.data(), one.data() );
               m_page.lane( l, m_lcs[l].data(), m_cts[l].data(), m_pws[l].data() );
             };
             const Virtual::RescueRun rescue = [&]( const Event& ev, const double*, Answer& a ) {
@@ -599,6 +656,8 @@ namespace madmatrix
       std::vector<double> m_last_running, m_lane_running;
       bool m_last_evolved = false;
       double m_prec_asked = -1;
+      bool m_timed = false; // umami:loop_timers, and the seconds since it was set
+      double m_time_kernel = 0, m_time_reduction = 0, m_time_rescue = 0;
       std::optional<bool> m_forbid_double_check, m_collier_uv, m_collier_ir;
       Params m_params;
       std::unique_ptr<Virtual> m_virtual;
@@ -640,6 +699,13 @@ namespace madmatrix
           for( int h = 0; h < Kernel::ncomb; h++ )
             for( int i = 0; i < Kernel::nexternal; i++ ) static_cast<int*>( result )[h * Kernel::nexternal + i] = Kernel::helicities[h][i];
           break;
+        case UMAMI_META_MASSES:
+        {
+          const auto& masses = UmamiLoop<Kernel>::externalMasses();
+          if( masses[0] < 0 ) return UMAMI_ERROR_UNINITIALIZED_META;
+          for( int i = 0; i < Kernel::nexternal; i++ ) static_cast<double*>( result )[i] = masses[i];
+          break;
+        }
         case UMAMI_META_ABI_MAJOR_VERSION: *static_cast<int*>( result ) = UMAMI_MAJOR_VERSION; break;
         case UMAMI_META_ABI_MINOR_VERSION: *static_cast<int*>( result ) = UMAMI_MINOR_VERSION; break;
         case UMAMI_META_PROCESS_FINGERPRINT: *static_cast<const char**>( result ) = fingerprint; break;

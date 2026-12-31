@@ -14,6 +14,7 @@ Option -f is still available to use default values for options.
 
 import argparse
 import os
+import re
 import subprocess
 import sys
 
@@ -24,7 +25,7 @@ DEFAULT_BACKEND = 'auto'
 
 def list_p_dirs(subproc):
     return sorted(d for d in os.listdir(subproc)
-                  if d.startswith('P') and os.path.isdir(os.path.join(subproc, d)))
+                  if re.match(r'P\d', d) and os.path.isdir(os.path.join(subproc, d)))
 
 
 def prompt_choice(items, label, default_index=0):
