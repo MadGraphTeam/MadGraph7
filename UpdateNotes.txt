@@ -70,6 +70,13 @@
    OM: LO flavour grouping: mg7 event generation (and MadSpin with the mg7 decay generator) stopped
        for charged leptons in models with a particle of PDG code 82 (the ghost of loop_sm and of
        many NLO models). The default run_card of such processes is also corrected.
+   OM: import of a UFO model with flavor grouping (the default, LO): wrong left- and right-handed
+       couplings, without any message, for a fermion-fermion-vector vertex written with two
+       couplings, if the model defines them in another order than the vertex, or if the Lorentz
+       structure has a factor like 2/3. The right-handed photon coupling of the quarks was -3
+       times (d) or 3 times (u) the correct one in 2HDM_UFO. Some variants of DMsimp_s_spin1,
+       dark Z and left-right models were affected too, the shipped models are not. Such
+       vertices could also stop the import (SMEFTsim, or a purely left-handed Z in the FD gauge).
    OM: csc and sec in the parameters or couplings of a UFO model were swapped in the C++
        (mg7, standalone) and quadruple precision Fortran outputs.
    RW+OM: EW Sudakov corrections in aMC@NLO outputs with --ewsudakov: at fixed order the
