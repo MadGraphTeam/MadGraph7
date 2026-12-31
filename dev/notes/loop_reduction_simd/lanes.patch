@@ -1,0 +1,3461 @@
+diff -ruN a/vendor/ninjars/src/lanes/engine.rs b/vendor/ninjars/src/lanes/engine.rs
+--- a/vendor/ninjars/src/lanes/engine.rs	1970-01-01 01:00:00
++++ b/vendor/ninjars/src/lanes/engine.rs	2026-12-31 11:04:55
+@@ -0,0 +1,758 @@
++//! NinjaRS's reduction of rank <= n+1 with one event per lane.
++//!
++//! The scalar engine (crates/ninjars/src/fast/{geometry,tensor,engine}.rs of
++//! NinjaRS, 0BSD licence) with its default options, rewritten for the vector
++//! types of `math.rs`: the same operations in the same order, so a lane that
++//! succeeds has the bits of the scalar engine. Branches on the values of an
++//! event are masks. The lanes share n, the rank and which masses vanish. A
++//! lane that fails a stability test, that the conditioning screen of the
++//! boxes flags or that has a master without value is not `ok`: the caller
++//! gives it to the scalar engine, which decides its status.
++use super::jets::{self, Jet};
++use super::math::*;
++use super::subs;
++use ninjars::Result;
++use ninjars::fast::tensor_layout::{block_offset, ncoeff, ncoeff_homogeneous};
++use ninjars::fast::{C64, FastMaster, FastMasters, FastResult, t2_len, t3_len};
++
++const EPS: f64 = 1.0e-9;
++const THRESHOLD: f64 = 1.0e20 * f64::MIN_POSITIVE;
++const TOL: f64 = 1024. * f64::EPSILON;
++
++#[inline(always)] fn absolute(x: F) -> M { x.ge(F::s(THRESHOLD)) }
++#[inline(always)] fn relative(x: F, scale: F) -> M { absolute(x) & x.gt(TOL * scale) }
++#[inline(always)] fn within(x: F, bound: F, alive: M, scale: impl FnOnce() -> F) -> M {
++    let a = absolute(x); let ok = a & x.gt(TOL * bound);
++    if (ok | !alive).all() { ok } else { a & (x.gt(TOL * bound) | x.gt(TOL * scale())) }
++}
++#[inline(always)] fn sumf(it: impl Iterator<Item = F>) -> F { let mut t = F::s(-0.); for x in it { t = t + x; } t }
++#[inline(always)] fn difference_scale(a: &CV, b: &RV, c: &RV) -> F { 2. * sumf((0..4).map(|m| a[m].taxicab() * (b[m].abs() + c[m].abs()))) }
++#[inline(always)] fn den_scale(q: &CV, v: &RV, m2: C) -> F { m2.taxicab() + sumf((0..4).map(|m| { let t = q[m].taxicab() + v[m].abs(); t * t })) }
++#[inline(always)] fn gram_scale(a: &RV, b: &RV) -> F { let e = |k: &RV| sumf(k.iter().map(|x| *x * *x)); 2. * e(a) * e(b) }
++#[inline(always)] fn taxi(a: &CV) -> F { sumf(a.iter().map(|z| z.taxicab())) }
++#[inline(always)] fn dot_scale(a: &CV, k: &RV) -> F { sumf((0..4).map(|m| a[m].taxicab() * k[m].abs())) }
++#[inline(always)] fn den(q: &CV, v: &RV, m2: C) -> C { let s = [q[0] + v[0], q[1] + v[1], q[2] + v[2], q[3] + v[3]]; mp_cc(&s, &s) - m2 }
++#[inline(always)] fn gram_det(a: &RV, b: &RV) -> F { let k = mp_rr(a, b); mp2(a) * mp2(b) - k * k }
++
++// ------------------------------------------------------------------ geometry.rs
++#[derive(Clone, Copy)] struct Spinor { ap: C, ame: C, bp: C, bme: C }
++impl Spinor {
++    #[inline(always)] fn new(p: &RV) -> Self {
++        let z = F::s(0.);
++        let (plus, minus) = (p[0] + p[3], p[0] - p[3]);
++        let big = plus.abs().ge(minus.abs());
++        let x = F::sel(big, plus, minus);
++        let neg = x.lt(z);
++        let s = x.abs().sqrt();
++        let inv = 1. / s;
++        // (first, second, third): the root, and the two transverse entries of the scalar's four cases
++        let root = C::new(F::sel(neg, z, s), F::sel(neg, s, z));
++        let a = C::new(F::sel(neg, p[2] * inv, p[1] * inv), F::sel(neg, -p[1] * inv, p[2] * inv));
++        let b = C::new(F::sel(neg, -p[2] * inv, p[1] * inv), F::sel(neg, -p[1] * inv, -p[2] * inv));
++        let mut r = Self { ap: C::sel(big, root, b), ame: C::sel(big, a, root), bp: C::sel(big, root, a), bme: C::sel(big, b, root) };
++        let axis = (p[1].eq0() & p[2].eq0()) | (plus.eq0() & minus.eq0());
++        if axis.any() {
++            let e = 2. * p[0]; let n = e.lt(z); let s = e.abs().sqrt();
++            let v = C::new(F::sel(n, z, s), F::sel(n, s, z));
++            let (hi, lo) = (C::sel(big, v, C::zero()), C::sel(big, C::zero(), v));
++            r = Self { ap: C::sel(axis, hi, r.ap), ame: C::sel(axis, lo, r.ame), bp: C::sel(axis, hi, r.bp), bme: C::sel(axis, lo, r.bme) };
++        }
++        r
++    }
++}
++#[inline(always)] fn mom(i: &Spinor, j: &Spinor) -> CV {
++    let x = i.ap * j.bme - i.ame * j.bp;
++    [(i.ame * j.bme + i.ap * j.bp) * 0.5, (i.ap * j.bme + i.ame * j.bp) * 0.5, C::new(-x.im, x.re) * 0.5, (i.ap * j.bp - i.ame * j.bme) * 0.5]
++}
++#[derive(Clone, Copy, Default)] pub struct Basis { e1: RV, e2: RV, e3: CV, e4: CV, r1: F, r2: F, mp12: F }
++impl Basis {
++    #[inline(always)] fn mp34(&self) -> F { -self.mp12 }
++    #[inline(always)] fn complete(e1: RV, e2: RV, r1: F, r2: F, mp12: F) -> Self {
++        let (s1, s2) = (Spinor::new(&e1), Spinor::new(&e2));
++        Self { e1, e2, e3: mom(&s1, &s2), e4: mom(&s2, &s1), r1, r2, mp12 }
++    }
++    #[inline(always)] fn from_pair(k1: &RV, k2: &RV) -> Self {
++        let (k1q, k2q, k12) = (mp2(k1), mp2(k2), mp_rr(k1, k2));
++        let (n1, n2) = (k1q.abs().lt(F::s(EPS)), k2q.abs().lt(F::s(EPS)));
++        let z = F::s(0.);
++        let (mut e1, mut e2, mut r1, mut r2, mut mp12) = (*k1, *k2, z, z, k12);
++        let only1 = n1 & !n2;
++        if only1.any() { let r = 0.5 * k2q / k12; r2 = F::sel(only1, r, r2); e2 = selr(only1, &sub(&e2, &scale(k1, r)), &e2); }
++        let only2 = n2 & !n1;
++        if only2.any() { let r = 0.5 * k1q / k12; r1 = F::sel(only2, r, r1); e1 = selr(only2, &sub(&e1, &scale(k2, r)), &e1); }
++        let gen_ = !n1 & !n2;
++        if gen_.any() {
++            let sg = F::sel(k12.lt(z), F::s(-1.), F::s(1.));
++            let gamma = k12 + sg * (k12 * k12 - k1q * k2q).sqrt();
++            let ig = 1. / gamma;
++            let (g1, g2) = (k1q * ig, k2q * ig);
++            let id = 1. / (1. - g1 * g2);
++            let (f1, f2) = (scale(&sub(k1, &scale(k2, g1)), id), scale(&sub(k2, &scale(k1, g2)), id));
++            let op = 1. + g1 * g2;
++            let m = F::sel(op.abs().lt(F::s(1. / 1024.)), 0.5 * gamma, k12 / op);
++            e1 = selr(gen_, &f1, &e1); e2 = selr(gen_, &f2, &e2); r1 = F::sel(gen_, g1, r1); r2 = F::sel(gen_, g2, r2); mp12 = F::sel(gen_, m, mp12);
++        }
++        Self::complete(e1, e2, r1, r2, mp12)
++    }
++    #[inline(always)] fn from_single(k: &RV) -> Self {
++        const I3: f64 = 0.577_350_269_189_625_8;
++        let z = F::s(0.);
++        let sg = |x: f64, s: F| F::sel(s.lt(z), F::s(-x), F::s(x));
++        let k2 = [sg(1., k[0]), -sg(I3, k[1]), -sg(I3, k[2]), -sg(I3, k[3])];
++        let (kq, k12) = (mp2(k), mp_rr(k, &k2));
++        let big = kq.abs().ge(F::s(EPS));
++        let r = 0.5 * kq / k12;
++        Self::complete(selr(big, &sub(k, &scale(&k2, r)), k), k2, F::sel(big, r, z), z, k12)
++    }
++}
++fn tadpole_candidates() -> [Basis; 3] {
++    let (sqrt2, sqrt3) = (2_f64.sqrt(), 3_f64.sqrt());
++    let (i2, i3) = (0.5 * sqrt2, 1. / 3_f64.sqrt());
++    let refs = [([2., i3, -i3, i3], [sqrt3, i3, -i2, i2]),
++        ([2., 0.5 * (1. + i3), 0.5 * (1. - i3), i3], [sqrt3, 0.5 * (sqrt3 * i2 + i3), 0.5 * (1. - i2), i2]),
++        ([2., 0.5 * (1. - i3), -0.5 * (1. + i3), i3], [sqrt3, 0.5 * (1. - i2), -0.5 * (sqrt3 * i2 + i3), i2])];
++    refs.map(|(a, b): ([f64; 4], [f64; 4])| Basis::from_pair(&a.map(F::s), &b.map(F::s)))
++}
++#[inline(always)] fn reference_ok(v: &[RV], cut: usize, e1: &RV, e2: &RV) -> M {
++    let mut ok = M::splat(true);
++    for (i, x) in v.iter().enumerate() {
++        if i == cut { continue; }
++        let d = sub(x, &v[cut]);
++        let norm = d[0] * d[0] + d[1] * d[1] + d[2] * d[2] + d[3] * d[3];
++        let (a, b) = (mp_rr(&d, e1), mp_rr(&d, e2));
++        ok &= !((a * a / norm).lt(F::s(EPS)) | (b * b / norm).lt(F::s(EPS)));
++    }
++    ok
++}
++#[inline(always)] fn cut_solution(k1: &RV, k2: &RV, e: &Basis, m1: C, m2: C, m3: C) -> (C, C) {
++    let beta = 1. / (1. - e.r1 * e.r2);
++    let h = 0.5 / e.mp12;
++    let a1 = (m1 - m3 + mp2(k1)) * h;
++    let a2 = (m2 - m1 - mp2(k2)) * h;
++    ((a2 - a1 * e.r2) * beta, (a1 - a2 * e.r1) * beta)
++}
++#[inline(always)] fn box_solutions(k1: &RV, k2: &RV, k3: &RV, e: &Basis, m1: C, m2: C, m3: C, m4: C) -> [CV; 2] {
++    let (x1, x2) = cut_solution(k1, k2, e, m1, m2, m4);
++    let k23 = radd(k2, k3);
++    let k33 = mp2(&k23);
++    let (me31, me32) = (mp_rr(&k23, &e.e1), mp_rr(&k23, &e.e2));
++    let (me33, me34) = (mp_cr(&e.e3, &k23), mp_cr(&e.e4, &k23));
++    let i33 = me33.inv();
++    let a3 = (m3 - m1 - k33 - x1 * (2. * me31) - x2 * (2. * me32)) * i33 * 0.5;
++    let a4 = -(me34 * i33);
++    let (b1, b2) = (a3 * (-2. * e.mp12), a4 * (-2. * e.mp12));
++    let b0 = x1 * x2 * (2. * e.mp12) - m1;
++    let rt = (b1 * b1 - b0 * b2 * 4.).sqrt();
++    let hb = b2.inv() * 0.5;
++    let (x41, x42) = ((-b1 + rt) * hb, (-b1 - rt) * hb);
++    let (x31, x32) = (x41 * a4 + a3, x42 * a4 + a3);
++    let base = comb2(x1, &e.e1, x2, &e.e2);
++    [crate::lanes::math::array_of(|m| base[m] + x31 * e.e3[m] + x41 * e.e4[m]), crate::lanes::math::array_of(|m| base[m] + x32 * e.e3[m] + x42 * e.e4[m])]
++}
++
++// ------------------------------------------------------------------ tensor.rs
++pub struct Tensor { pub rank: usize, pub c: Vec<C>, work: Vec<C> }
++#[inline(always)] fn splits(d: usize) -> (usize, usize) { (d, d * (d + 1) / 2) }
++#[inline(always)] fn horner(c: &[C], rank: usize, q: &CV, all: bool, work: &mut [C]) -> C {
++    if rank == 0 { return c[0]; }
++    let level = ncoeff_homogeneous(rank - 1);
++    let (a, b) = work.split_at_mut(level);
++    let (mut cur, mut nxt) = (a, &mut b[..level]);
++    let mut d = rank;
++    loop {
++        let (r1, r2) = splits(d); let r3 = ncoeff_homogeneous(d - 1);
++        let next = &mut nxt[..r3];
++        let g: &[C] = if d == rank { let o = block_offset(d); &c[o..o + ncoeff_homogeneous(d)] } else { &cur[..ncoeff_homogeneous(d)] };
++        for i in 0..r3 { next[i] = g[1 + r1 + r2 + i] * q[3]; }
++        for i in 0..r2 { next[i] += g[1 + r1 + i] * q[2]; }
++        for i in 0..r1 { next[i] += g[1 + i] * q[1]; }
++        next[0] += g[0] * q[0];
++        if all { let low = &c[block_offset(d - 1)..block_offset(d - 1) + r3]; for i in 0..r3 { next[i] += low[i]; } }
++        std::mem::swap(&mut cur, &mut nxt);
++        if d == 1 { return cur[0]; }
++        d -= 1;
++    }
++}
++#[inline(always)] fn jet<P: Jet<L>, const L: usize>(c: &[C], rank: usize, xv: &[CV; 4], work: &mut [C]) -> [C; L] {
++    let mut res = [C::zero(); L];
++    if rank == 0 { res[0] = c[0]; return res; }
++    let xs: [[C; 4]; 4] = crate::lanes::math::array_of(|m| [xv[0][m], xv[1][m], xv[2][m], xv[3][m]]);
++    let level = ncoeff_homogeneous(rank - 1);
++    let (a, b) = work.split_at_mut(level * L);
++    let (mut cur, _) = a.as_chunks_mut::<L>();
++    let (mut nxt, _) = b[..level * L].as_chunks_mut::<L>();
++    {
++        let off = block_offset(rank); let (r1, r2) = splits(rank); let r3 = level;
++        let g = &c[off..off + ncoeff_homogeneous(rank)];
++        let (g1, g2, g3) = (&g[1..1 + r1], &g[1 + r1..1 + r1 + r2], &g[1 + r1 + r2..]);
++        let out = &mut cur[..r3];
++        for i in 0..r3 {
++            P::first_set(&mut out[i], g3[i], &xs[3]);
++            if i < r2 { P::first_acc(&mut out[i], g2[i], &xs[2]); if i < r1 { P::first_acc(&mut out[i], g1[i], &xs[1]); } }
++        }
++        P::first_acc(&mut out[0], g[0], &xs[0]);
++        if let Some(p) = P::PURE[1] { let low = &c[block_offset(rank - 1)..block_offset(rank - 1) + r3]; for i in 0..r3 { out[i][p] += low[i]; } }
++    }
++    let mut len = level;
++    let mut d = rank - 1;
++    while d >= 1 {
++        let (r1, r2) = splits(d); let r3 = ncoeff_homogeneous(d - 1);
++        let g = &cur[..len];
++        let (g1, g2, g3) = (&g[1..1 + r1], &g[1 + r1..1 + r1 + r2], &g[1 + r1 + r2..]);
++        let out = &mut nxt[..r3];
++        for i in 0..r3 {
++            P::mul_set(&mut out[i], &g3[i], &xs[3]);
++            if i < r2 { P::mul_acc(&mut out[i], &g2[i], &xs[2]); if i < r1 { P::mul_acc(&mut out[i], &g1[i], &xs[1]); } }
++        }
++        P::mul_acc(&mut out[0], &g[0], &xs[0]);
++        if let Some(p) = P::PURE.get(rank - d + 1).copied().flatten() { let low = &c[block_offset(d - 1)..block_offset(d - 1) + r3]; for i in 0..r3 { out[i][p] += low[i]; } }
++        len = r3;
++        std::mem::swap(&mut cur, &mut nxt);
++        d -= 1;
++    }
++    res.copy_from_slice(&cur[0]);
++    res
++}
++#[inline(always)] fn t3o(i: usize) -> usize { [0, 1, 2, 4, 6][i] }
++#[inline(always)] fn t2o(i: usize) -> usize { [0, 1, 3, 7][i] }
++impl Tensor {
++    pub fn new(rank: usize) -> Self {
++        let level = if rank == 0 { 1 } else { ncoeff_homogeneous(rank - 1) };
++        Self { rank, c: vec![C::zero(); ncoeff(rank)], work: vec![C::zero(); 26 * level] }
++    }
++    #[inline(never)]
++    #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
++    fn eval(&mut self, q: &CV, all: bool) -> C {
++        horner(&self.c, self.rank, q, all, &mut self.work)
++    }
++    #[inline(never)]
++    #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
++    fn mu2(&mut self, v0: &CV, v1: &CV) -> [C; 2] {
++        jet::<jets::Mu, 2>(&self.c, self.rank, &[*v0, *v1, [C::zero(); 4], [C::zero(); 4]], &mut self.work)
++    }
++    #[inline(never)]
++    #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
++    fn t3k<P: Jet<L>, const L: usize>(&mut self, k: usize, xv: &[CV; 4], param: C, out: &mut [C]) {
++        let j = jet::<P, L>(&self.c, self.rank, xv, &mut self.work);
++        for i in 0..=k {
++            let o = t3o(i);
++            match i / 2 {
++                0 => out[o] = j[o],
++                1 => { out[o] = j[o] + param * j[o + 1]; out[o + 1] = j[o + 1]; }
++                _ => { out[o] = j[o] + param * j[o + 1] + param * param * j[o + 2]; out[o + 1] = j[o + 1] + param * j[o + 2] * 2.; out[o + 2] = j[o + 2]; }
++            }
++        }
++    }
++    #[inline]
++    #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
++    fn t3(&mut self, a: &CV, e3: &CV, e4: &CV, param: C, k: usize, out: &mut [C]) {
++        let xv = [*e3, *a, *e4, [C::zero(); 4]];
++        match k {
++            0 => self.t3k::<jets::T3K0, 1>(0, &xv, param, out), 1 => self.t3k::<jets::T3K1, 2>(1, &xv, param, out),
++            2 => self.t3k::<jets::T3K2, 4>(2, &xv, param, out), 3 => self.t3k::<jets::T3K3, 6>(3, &xv, param, out),
++            _ => self.t3k::<jets::T3K4, 9>(4, &xv, param, out),
++        }
++    }
++    #[inline(never)]
++    #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
++    fn t2k<P: Jet<L>, const L: usize>(&mut self, k: usize, xv: &[CV; 4], p: &[C; 3], out: &mut [C]) {
++        let j = jet::<P, L>(&self.c, self.rank, xv, &mut self.work);
++        for i in 0..=k {
++            let o = t2o(i);
++            match i {
++                0 => out[o] = j[o],
++                1 => { out[o] = j[o]; out[o + 1] = j[o + 1]; }
++                2 => { let (c1, cx, cx2, cs) = (j[o], j[o + 1], j[o + 2], j[o + 3]);
++                    out[o] = c1 + p[0] * cs; out[o + 1] = cs; out[o + 2] = cx + p[1] * cs; out[o + 3] = cx2 + p[2] * cs; }
++                _ => { let (c1, cx, cx2, cx3, cs, cxs) = (j[o], j[o + 1], j[o + 2], j[o + 3], j[o + 4], j[o + 5]);
++                    out[o] = c1 + p[0] * cs; out[o + 1] = cs; out[o + 2] = cx + p[1] * cs + p[0] * cxs; out[o + 3] = cxs;
++                    out[o + 4] = cx2 + p[2] * cs + p[1] * cxs; out[o + 5] = cx3 + p[2] * cxs; }
++            }
++        }
++    }
++    #[inline]
++    #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
++    fn t2(&mut self, a0: &CV, a1: &CV, e3: &CV, e4: &CV, p: &[C; 3], k: usize, out: &mut [C]) {
++        let xv = [*e3, *a0, *a1, *e4];
++        match k {
++            0 => self.t2k::<jets::T2K0, 1>(0, &xv, p, out), 1 => self.t2k::<jets::T2K1, 3>(1, &xv, p, out),
++            2 => self.t2k::<jets::T2K2, 7>(2, &xv, p, out), _ => self.t2k::<jets::T2K3, 13>(3, &xv, p, out),
++        }
++    }
++}
++
++// ------------------------------------------------------------------ engine.rs: Laurent divisions
++#[inline(always)] fn div_t3<const NT: usize>(num: &mut [C], d0: C, d1: C, d2: [C; 2]) {
++    const OFF: [usize; 6] = [0, 1, 2, 4, 6, 9];
++    let num = &mut num[..OFF[NT]];
++    for i in 0..NT {
++        let (size, o) = (1 + i / 2, OFF[i]);
++        for j in 0..size { num[o + j] *= d0; }
++        if i + 1 < NT {
++            for j in 0..size { let v = num[o + j]; num[OFF[i + 1] + j] -= d1 * v; }
++            if i + 2 < NT { let o2 = OFF[i + 2]; for j in 0..size { let v = num[o + j]; num[o2 + j] -= d2[0] * v; num[o2 + j + 1] -= d2[1] * v; } }
++        }
++    }
++}
++#[inline(always)] fn divide_t3(num: &mut [C], nt: usize, d0: C, d1: C, d2: [C; 2]) {
++    match nt { 1 => div_t3::<1>(num, d0, d1, d2), 2 => div_t3::<2>(num, d0, d1, d2), 3 => div_t3::<3>(num, d0, d1, d2), 4 => div_t3::<4>(num, d0, d1, d2), _ => div_t3::<5>(num, d0, d1, d2) }
++}
++#[inline(always)] fn div_t2<const NT: usize>(num: &mut [C], d0: C, d1: [C; 2], d2: [C; 4]) {
++    const OFF: [usize; 5] = [0, 1, 3, 7, 13];
++    let num = &mut num[..OFF[NT]];
++    for i in 0..NT {
++        let (size, o) = (1 + i + i / 2 + i / 3, OFF[i]);
++        for j in 0..size { num[o + j] *= d0; }
++        if i + 1 < NT {
++            let n1 = OFF[i + 1]; let v0 = num[o];
++            num[n1] -= d1[0] * v0;
++            match i + 1 {
++                1 => num[n1 + 1] -= d1[1] * v0,
++                2 => { let v1 = num[o + 1]; num[n1 + 2] -= d1[0] * v1; num[n1 + 2] -= d1[1] * v0; num[n1 + 3] -= d1[1] * v1; }
++                _ => { let (v1, v2, v3) = (num[o + 1], num[o + 2], num[o + 3]);
++                    num[n1 + 1] -= d1[0] * v1; num[n1 + 2] -= d1[0] * v2; num[n1 + 4] -= d1[0] * v3;
++                    num[n1 + 2] -= d1[1] * v0; num[n1 + 3] -= d1[1] * v1; num[n1 + 4] -= d1[1] * v2; num[n1 + 5] -= d1[1] * v3; }
++            }
++            if i + 2 < NT {
++                let n2 = OFF[i + 2];
++                num[n2] -= d2[0] * v0;
++                if i == 0 { num[n2 + 1] -= d2[1] * v0; num[n2 + 2] -= d2[2] * v0; num[n2 + 3] -= d2[3] * v0; }
++                else { let v1 = num[o + 1];
++                    num[n2 + 1] -= d2[1] * v0; num[n2 + 2] -= d2[2] * v0; num[n2 + 4] -= d2[3] * v0;
++                    num[n2 + 2] -= d2[0] * v1; num[n2 + 3] -= d2[1] * v1; num[n2 + 4] -= d2[2] * v1; num[n2 + 5] -= d2[3] * v1; }
++            }
++        }
++    }
++}
++#[inline(always)] fn divide_t2(num: &mut [C], nt: usize, d0: C, d1: [C; 2], d2: [C; 4]) {
++    match nt { 1 => div_t2::<1>(num, d0, d1, d2), 2 => div_t2::<2>(num, d0, d1, d2), 3 => div_t2::<3>(num, d0, d1, d2), _ => div_t2::<4>(num, d0, d1, d2) }
++}
++
++// ------------------------------------------------------------------ engine.rs: stages
++#[derive(Clone, Copy, Default)] struct Tri { e3: CV, e4: CV, c: [C; 15] }
++#[derive(Clone, Copy, Default)] struct Bub { e2: RV, e3: CV, e4: CV, c: [C; 20] }
++#[derive(Clone, Copy, Default)] struct Tad { c0: C, c14: C, c15: C, e34: F }
++#[derive(Clone, Copy, Default)] struct Uncut { e3k: C, ie3k: C, e4k: C, e1k: C, e2k: F, d1: C, f: C }
++#[derive(Default)] struct Batch { args: Vec<C64>, out: Vec<[C64; 3]>, ok: Vec<bool> }
++
++pub struct Engine {
++    pub n: usize, pub rank: usize, boxes: Vec<[usize; 4]>, tris: Vec<[usize; 3]>, bubs: Vec<[usize; 2]>, tads: [Basis; 3],
++    box_c: Vec<[C; 2]>, tri: Vec<Tri>, bub: Vec<Bub>, tad: Vec<Tad>, vsq: Vec<F>, unc: Vec<Uncut>, m: [Batch; 5],
++    /// The master row of every cut and lane, the lanes of each bubble without scale and with rank 3, and scalar copies.
++    rows: Vec<[u32; W]>, kinds: Vec<(u32, u32)>, lane_m: Vec<[C64; W]>, lane_s: Vec<[f64; W]>,
++}
++pub struct Input<'a> { pub v: &'a [RV], pub m: &'a [C], pub mu2: F, pub s: &'a [F] }
++const NONE: u32 = u32::MAX;
++const FAMILIES: [FastMaster; 5] = [FastMaster::D0, FastMaster::C0, FastMaster::BubbleRank2, FastMaster::BubbleRank3, FastMaster::A0];
++
++impl Engine {
++    pub fn new(n: usize, rank: usize) -> Self {
++        assert!(rank <= n + 1);
++        let (mut b, mut t, mut u) = (vec![], vec![], vec![]);
++        for i in 0..n { for j in i + 1..n { u.push([i, j]); for k in j + 1..n { t.push([i, j, k]); for l in k + 1..n { b.push([i, j, k, l]); } } } }
++        Self { n, rank, box_c: vec![Default::default(); b.len()], tri: vec![Default::default(); t.len()], bub: vec![Default::default(); u.len()],
++            tad: vec![Default::default(); n], boxes: b, tris: t, bubs: u, tads: tadpole_candidates(), vsq: vec![Default::default(); n],
++            unc: vec![Default::default(); n], m: Default::default(), rows: vec![], kinds: vec![], lane_m: vec![], lane_s: vec![] }
++    }
++    fn rmn(&self) -> isize { self.rank as isize - self.n as isize }
++
++    /// Bit l of the answer: lane l succeeded and `results[l]` is its value.
++    #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
++    pub fn evaluate<X: FastMasters + ?Sized>(&mut self, inp: &Input, num: &mut Tensor, masters: &mut X, results: &mut [FastResult; W]) -> Result<u32> {
++        let (n, rmn) = (self.n, self.rmn());
++        let mut alive = M::splat(true);
++        let mut flagged = M::splat(false);
++        for i in 0..n { self.vsq[i] = mp2(&inp.v[i]); }
++        let (mut vmax, mut mmax) = (F::s(0.), F::s(0.));
++        if n >= 4 { for x in inp.v.iter().flatten() { vmax = vmax.max(x.abs()); } for x in inp.m { mmax = mmax.max(x.taxicab()); } }
++        let has_tri = n >= 3 && rmn + 3 >= 0;
++        if n >= 4 { self.stage_boxes(inp, num, &mut alive, &mut flagged, vmax, mmax); alive &= !flagged; }
++        if has_tri && alive.any() { self.stage_triangles(inp, num, &mut alive, vmax); }
++        if n >= 2 && rmn + 2 >= 0 && alive.any() { self.stage_bubbles(inp, num, &mut alive, has_tri); }
++        if rmn + 1 >= 0 && alive.any() { self.stage_tadpoles(inp, num, &mut alive, has_tri); }
++        self.integrate(inp, masters, alive, results)
++    }
++
++    #[inline(never)]
++    #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
++    fn stage_boxes(&mut self, inp: &Input, num: &mut Tensor, alive: &mut M, fallback: &mut M, vmax: F, mmax: F) {
++        let (n, v, m) = (self.n, inp.v, inp.m);
++        let x1 = self.rank == n + 1;
++        for b in 0..self.boxes.len() {
++            let p = self.boxes[b]; let [c1, c2, c3, c4] = p;
++            let (k0, k1, k3) = (sub(&v[c2], &v[c1]), sub(&v[c3], &v[c2]), sub(&v[c1], &v[c4]));
++            *alive &= relative(gram_det(&k3, &k0).abs(), gram_scale(&k3, &k0));
++            let e = Basis::from_pair(&k3, &k0);
++            let (p4, p3) = (mp_cr(&e.e4, &k1), mp_cr(&e.e3, &k1));
++            let vort: CV = crate::lanes::math::array_of(|i| p4 * e.e3[i] - p3 * e.e4[i]);
++            let vort2 = mp_cc(&vort, &vort);
++            *alive &= absolute(vort2.taxicab()) & relative(p3.taxicab(), dot_scale(&e.e3, &k1)) & relative(p4.taxicab(), dot_scale(&e.e4, &k1));
++            let l = box_solutions(&k3, &k0, &k1, &e, m[c1], m[c2], m[c3], m[c4]);
++            let q = [sub_cr(&l[0], &v[c1]), sub_cr(&l[1], &v[c1])];
++            let mut val = [num.eval(&q[0], true), num.eval(&q[1], true)];
++            for s in 0..2 {
++                let mut d = C::one();
++                let mut bound = F::s(-0.); for z in &q[s] { let t = z.taxicab() + vmax; bound = bound + t * t; }
++                let bound = mmax + bound;
++                for j in (0..n).filter(|j| !p.contains(j)) {
++                    let f = den(&q[s], &v[j], m[j]);
++                    *alive &= within(f.taxicab(), bound, *alive, || den_scale(&q[s], &v[j], m[j]));
++                    d *= f;
++                }
++                *alive &= absolute(d.taxicab());
++                val[s] = val[s] / d;
++            }
++            self.box_c[b] = [(val[0] + val[1]) * 0.5, C::zero()];
++            if self.rank < n { continue; }
++            let bound = 4. * vmax * taxi(&vort);
++            let (mut prod, mut sum) = (F::s(1.), F::s(0.));
++            if !x1 {
++                let o = num.eval(&vort, false);
++                let mut d = C::one();
++                for j in (0..n).filter(|j| !p.contains(j)) {
++                    let f = mp_cr(&vort, &sub(&v[j], &v[c1])) * 2.;
++                    *alive &= within(f.taxicab(), bound, *alive, || difference_scale(&vort, &v[j], &v[c1]));
++                    let r = 3. * bound / f.taxicab(); prod = prod * r; sum = sum + r;
++                    d *= f;
++                }
++                *alive &= absolute(d.taxicab());
++                *fallback |= *alive & !(prod * (1. * sum + 1.)).le(F::s(2f64.powi(53 - 14)));
++                self.box_c[b][1] = o / d / (vort2 * vort2);
++            } else {
++                let mid: CV = crate::lanes::math::array_of(|i| (l[0][i] + l[1][i]) * 0.5 - v[c1][i]);
++                let mut o = num.mu2(&vort, &mid);
++                let en = |a: &CV| sumf(a.iter().map(|z| z.norm_sqr())).sqrt();
++                let vnorm = en(&vort);
++                let t = en(&crate::lanes::math::array_of(|i| q[0][i] - mid[i])) / vnorm;
++                let mut ex = F::s(0.);
++                for j in (0..n).filter(|j| !p.contains(j)) {
++                    let kk = sub(&v[j], &v[c1]);
++                    let d0 = mp_cr(&vort, &kk) * 2.;
++                    *alive &= within(d0.taxicab(), bound, *alive, || difference_scale(&vort, &v[j], &v[c1]));
++                    let len = sumf(kk.iter().map(|x| *x * *x)).sqrt();
++                    let r = 2. * vnorm * len / d0.abs(); prod = prod * r; sum = sum + r;
++                    let d1 = C::real(self.vsq[j] - self.vsq[c1]) - m[j] + m[c1] + mp_cr(&mid, &kk) * 2.;
++                    ex = ex + d1.abs() / (d0.abs() * t);
++                    o[0] = o[0] / d0; o[1] = o[1] - d1 * o[0]; o[1] = o[1] / d0;
++                }
++                *fallback |= *alive & !(prod * ex.max(F::s(1.)) * (1. * sum + 1.)).le(F::s(2f64.powi(53 - 14)));
++                self.box_c[b][1] = o[1] / (vort2 * vort2);
++            }
++        }
++    }
++
++    #[inline(never)]
++    #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
++    fn stage_triangles(&mut self, inp: &Input, num: &mut Tensor, alive: &mut M, vmax: F) {
++        let (n, v, m, rmn) = (self.n, inp.v, inp.m, self.rmn());
++        let x1 = self.rank == n + 1;
++        let k = (rmn + 3) as usize; let w = t3_len(k); let nt = k + 1;
++        let (lin, quad, cub) = (rmn >= -2, rmn >= -1, rmn >= 0);
++        for t in 0..self.tris.len() {
++            let p = self.tris[t]; let [c1, c2, c3] = p;
++            let (k0, k2) = (sub(&v[c2], &v[c1]), sub(&v[c1], &v[c3]));
++            *alive &= relative(gram_det(&k2, &k0).abs(), gram_scale(&k2, &k0));
++            let e = Basis::from_pair(&k2, &k0);
++            let (y1, y2) = cut_solution(&k2, &k0, &e, m[c1], m[c2], m[c3]);
++            let param = m[c1] - y1 * y2 * (2. * e.mp12);
++            let amu = sub_cr(&comb2(y1, &e.e1, y2, &e.e2), &v[c1]);
++            let e34 = e.mp34();
++            let h = 0.5 / e34;
++            let (mut a, mut b) = ([C::zero(); 9], [C::zero(); 9]);
++            num.t3(&amu, &e.e3, &scale_c(&e.e4, h), param, k, &mut a[..w]);
++            num.t3(&amu, &e.e4, &scale_c(&e.e3, h), param, k, &mut b[..w]);
++            let inv34 = 1. / e34;
++            let vm4 = 4. * vmax;
++            let (b3, b4) = (vm4 * taxi(&e.e3), vm4 * taxi(&e.e4));
++            for j in (0..n).filter(|j| !p.contains(j)) {
++                let pd = sub(&v[j], &v[c1]);
++                let (e3p, e4p) = (mp_cr(&e.e3, &pd), mp_cr(&e.e4, &pd));
++                let (d0a, d0b) = (e3p * 2., e4p * 2.);
++                *alive &= within(d0a.taxicab(), b3, *alive, || difference_scale(&e.e3, &v[j], &v[c1]));
++                *alive &= within(d0b.taxicab(), b4, *alive, || difference_scale(&e.e4, &v[j], &v[c1]));
++                let d1 = if nt > 1 { mp_cr(&amu, &pd) * 2. + (self.vsq[j] - self.vsq[c1]) - m[j] + m[c1] } else { C::zero() };
++                let (d2a, d2b) = if nt > 2 { let (x, y) = (e4p * inv34, e3p * inv34); ([param * x, x], [param * y, y]) } else { ([C::zero(); 2], [C::zero(); 2]) };
++                divide_t3(&mut a, nt, d0a.inv(), d1, d2a);
++                divide_t3(&mut b, nt, d0b.inv(), d1, d2b);
++            }
++            let mut c = [C::zero(); 15];
++            let (i2, i3) = (inv34 * inv34, inv34 * inv34 * inv34);
++            if !x1 {
++                let j0 = (rmn + 3) as usize + usize::from(cub); let j0m = if cub { 5 } else { 3 };
++                c[0] = (a[j0] + b[j0]) * 0.5;
++                if lin { let j = (rmn + 2) as usize; c[4] = a[j] * inv34; c[1] = b[j] * inv34; }
++                if quad { let j = (rmn + 1) as usize; c[5] = a[j] * i2; c[2] = b[j] * i2; c[7] = (a[j0m] + b[j0m]) * 0.5; }
++                if cub { c[6] = a[0] * i3; c[3] = b[0] * i3; c[9] = a[3] * inv34; c[8] = b[3] * inv34; }
++            } else {
++                let i4 = i2 * i2;
++                c[0] = (a[6] + b[6]) * 0.5; c[4] = a[4] * inv34; c[1] = b[4] * inv34; c[5] = a[2] * i2; c[2] = b[2] * i2;
++                c[7] = (a[7] + b[7]) * 0.5; c[6] = a[1] * i3; c[3] = b[1] * i3; c[9] = a[5] * inv34; c[8] = b[5] * inv34;
++                c[13] = a[0] * i4; c[12] = b[0] * i4; c[11] = a[3] * i2; c[10] = b[3] * i2; c[14] = (a[8] + b[8]) * 0.5;
++            }
++            self.tri[t] = Tri { e3: e.e3, e4: e.e4, c };
++        }
++    }
++
++    #[inline(never)]
++    #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
++    fn stage_bubbles(&mut self, inp: &Input, num: &mut Tensor, alive: &mut M, has_tri: bool) {
++        let (n, v, m, rmn) = (self.n, inp.v, inp.m, self.rmn());
++        let x1 = self.rank == n + 1;
++        let k = (rmn + 2) as usize; let w = t2_len(k); let nt = k + 1;
++        let (lin, quad) = (rmn >= -1, rmn >= 0);
++        for b in 0..self.bubs.len() {
++            let p = self.bubs[b]; let [c1, c2] = p;
++            self.bub[b] = Bub::default();
++            let massless = m[c1].is0().all() && m[c2].is0().all();
++            let skip = if massless { inp.s[c2 * n + c1].abs().lt(F::s(EPS)) } else { M::splat(false) };
++            if skip.all() { continue; }
++            let kv = sub(&v[c1], &v[c2]);
++            let e = Basis::from_single(&kv);
++            let e12 = 2. * e.mp12;
++            let (e1k, e2k) = (2. * mp_rr(&e.e1, &kv), 2. * mp_rr(&e.e2, &kv));
++            let ie = 1. / e2k;
++            let b0 = (-m[c2] + m[c1] + mp2(&kv)) * ie;
++            let b1 = -e1k * ie;
++            let param = [m[c1], -(b0 * e12), C::real(-b1 * e12)];
++            let e1eff: CV = crate::lanes::math::array_of(|i| b0 * e.e2[i] - v[c1][i]);
++            let e2eff = cmom(&crate::lanes::math::array_of(|i| e.e1[i] + b1 * e.e2[i]));
++            let mut nx = [C::zero(); 13];
++            num.t2(&e1eff, &e2eff, &e.e3, &scale_c(&e.e4, 0.5 / e.mp34()), &param, k, &mut nx[..w]);
++            let inv34 = 1. / e.mp34(); let es = 0.5 * inv34; let inv12 = 1. / e.mp12;
++            let mut pairs = [[C::zero(); 4]; 16];
++            let mut c = [C::zero(); 20];
++            for orient in 0..2 {
++                let (ea, eb, nt) = if orient == 0 { (e.e3, e.e4, nt) } else { (e.e4, e.e3, nt - 1) };
++                for j in (0..n).filter(|j| !p.contains(j)) {
++                    let pd = sub(&v[j], &v[c1]);
++                    let ek = mp_cr(&ea, &pd);
++                    *alive &= absolute(ek.taxicab() * 2.) | skip;
++                    let e2p = mp_rr(&e.e2, &pd);
++                    let e1k = b0 * e2p;
++                    let u = Uncut { e3k: ek, ie3k: ek.inv(), e4k: mp_cr(&eb, &pd), e1k, e2k: mp_rr(&e.e1, &pd) + b1 * e2p,
++                        d1: (e1k - mp_rr(&v[c1], &pd)) * 2. + (self.vsq[j] - self.vsq[c1]) + (-m[j] + m[c1]), f: mp2(&pd) + (m[c1] - m[j]) };
++                    self.unc[j] = u;
++                    let d2 = u.e4k * inv34;
++                    divide_t2(&mut nx, nt, u.ie3k * 0.5, [u.d1, C::real(2. * u.e2k)], [param[0] * d2, d2, param[1] * d2, param[2] * d2]);
++                }
++                if has_tri {
++                    let ebeff = scale_c(&eb, es);
++                    let mut pi = 0;
++                    for (t, q) in self.tris.iter().enumerate() {
++                        if !(q.contains(&c1) && q.contains(&c2)) { continue; }
++                        let unc = q[0] + q[1] + q[2] - c1 - c2;
++                        let tr = &self.tri[t]; let u = &self.unc[unc];
++                        if orient == 0 {
++                            let (x3, x4) = (mp_cr(&tr.e3, &e.e2), mp_cr(&tr.e4, &e.e2));
++                            pairs[pi] = [b0 * x3, b0 * x4, mp_cr(&tr.e3, &e.e1) + x3 * b1, mp_cr(&tr.e4, &e.e1) + x4 * b1];
++                        }
++                        macro_rules! subtract { ($f:ident) => {
++                            subs::$f(&mut nx, &tr.e3, &tr.e4, &tr.c, &ea, &ebeff, &param, u.e1k, u.e2k, u.e3k, u.ie3k, u.e4k * es, &pairs[pi], u.f) } }
++                        match (rmn, orient) {
++                            (-2, 0) => subtract!(bubble_from_triangle_rm2_all), (-1, 0) => subtract!(bubble_from_triangle_rm1_all), (-1, _) => subtract!(bubble_from_triangle_rm1_spurious),
++                            (0, 0) => subtract!(bubble_from_triangle_r0_all), (0, _) => subtract!(bubble_from_triangle_r0_spurious),
++                            (_, 0) => subtract!(bubble_from_triangle_x1_all), _ => subtract!(bubble_from_triangle_x1_spurious),
++                        }
++                        pi += 1;
++                    }
++                }
++                if orient == 0 {
++                    if !x1 {
++                        let j0 = (rmn + 2) as usize + usize::from(quad);
++                        c[0] = nx[j0];
++                        if lin { c[1] = nx[if quad { 5 } else { 2 }] * inv12; c[5] = nx[(rmn + 1) as usize] * inv34; }
++                        if quad { c[9] = nx[4]; c[2] = nx[6] * (inv12 * inv12); c[6] = nx[0] * (inv34 * inv34); c[8] = nx[2] * (inv12 * inv34); }
++                    } else {
++                        c[0] = nx[7]; c[1] = nx[9] * inv12; c[5] = nx[3] * inv34; c[9] = nx[8]; c[2] = nx[11] * (inv12 * inv12); c[6] = nx[1] * (inv34 * inv34);
++                        c[8] = nx[5] * (inv12 * inv34); c[10] = nx[10] * inv12; c[12] = nx[4] * inv34; c[13] = nx[12] * (inv12 * inv12 * inv12);
++                        c[15] = nx[0] * (inv34 * inv34 * inv34); c[17] = nx[6] * (inv34 * inv12 * inv12); c[19] = nx[2] * (inv34 * inv34 * inv12);
++                    }
++                    if !lin || massless { break; }
++                    let w2 = t2_len(k - 1);
++                    nx = [C::zero(); 13];
++                    num.t2(&e1eff, &e2eff, &e.e4, &scale_c(&e.e3, 0.5 / e.mp34()), &param, k - 1, &mut nx[..w2]);
++                } else if !x1 {
++                    c[3] = nx[(rmn + 1) as usize] * inv34;
++                    if quad { c[4] = nx[0] * (inv34 * inv34); c[7] = nx[2] * (inv12 * inv34); }
++                } else {
++                    c[3] = nx[3] * inv34; c[4] = nx[1] * (inv34 * inv34); c[7] = nx[5] * (inv12 * inv34); c[11] = nx[4] * inv34;
++                    c[14] = nx[0] * (inv34 * inv34 * inv34); c[16] = nx[6] * (inv34 * inv12 * inv12); c[18] = nx[2] * (inv34 * inv34 * inv12);
++                }
++            }
++            if skip.any() { for x in &mut c { *x = C::sel(skip, C::zero(), *x); } }
++            self.bub[b] = Bub { e2: e.e2, e3: e.e3, e4: e.e4, c };
++        }
++    }
++
++    #[inline(never)]
++    #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
++    fn stage_tadpoles(&mut self, inp: &Input, num: &mut Tensor, alive: &mut M, has_tri: bool) {
++        let (n, v, m, rmn) = (self.n, inp.v, inp.m, self.rmn());
++        let x1 = self.rank == n + 1;
++        let k = (rmn + 1) as usize; let w = t3_len(k); let nt = k + 1;
++        for a in 0..n {
++            if m[a].is0().all() { continue; }
++            let ok0 = reference_ok(v, a, &self.tads[0].e1, &self.tads[0].e2);
++            let mut e = self.tads[0];
++            if !ok0.all() {
++                let ok1 = reference_ok(v, a, &self.tads[1].e1, &self.tads[1].e2);
++                let pick = |x: F, y: F, z: F| F::sel(ok0, x, F::sel(ok1, y, z));
++                let [x, y, z] = self.tads;
++                let pc = |x: C, y: C, z: C| C::new(pick(x.re, y.re, z.re), pick(x.im, y.im, z.im));
++                e = Basis { e1: crate::lanes::math::array_of(|i| pick(x.e1[i], y.e1[i], z.e1[i])), e2: crate::lanes::math::array_of(|i| pick(x.e2[i], y.e2[i], z.e2[i])),
++                    e3: crate::lanes::math::array_of(|i| pc(x.e3[i], y.e3[i], z.e3[i])), e4: crate::lanes::math::array_of(|i| pc(x.e4[i], y.e4[i], z.e4[i])),
++                    r1: pick(x.r1, y.r1, z.r1), r2: pick(x.r2, y.r2, z.r2), mp12: pick(x.mp12, y.mp12, z.mp12) };
++            }
++            let param = m[a];
++            let amu: RV = crate::lanes::math::array_of(|i| -v[a][i]);
++            let mut data = Tad { e34: -mp_rr(&e.e1, &e.e2), ..Tad::default() };
++            for orient in 0..if x1 { 2 } else { 1 } {
++                let (ev3, ev4) = if x1 && orient == 0 { (cmom(&e.e1), cmom(&scale(&e.e2, 0.5 / e.mp12))) } else { (e.e3, scale_c(&e.e4, 0.5 / e.mp34())) };
++                let mut nx = [C::zero(); 9];
++                num.t3(&cmom(&amu), &ev3, &ev4, param, k, &mut nx[..w]);
++                for j in (0..n).filter(|&j| j != a) {
++                    let pd = sub(&v[j], &v[a]);
++                    let ek = mp_cr(&ev3, &pd);
++                    *alive &= absolute(ek.taxicab() * 2.);
++                    let u = Uncut { e3k: ek, ie3k: ek.inv(), e4k: mp_cr(&ev4, &pd), e1k: C::zero(), e2k: F::s(0.),
++                        d1: C::real(2. * mp_rr(&amu, &pd) + (self.vsq[j] - self.vsq[a])) - m[j] + m[a], f: mp2(&pd) + (m[a] - m[j]) };
++                    self.unc[j] = u;
++                    let d2 = u.e4k * 2.;
++                    divide_t3(&mut nx, nt, u.ie3k * 0.5, u.d1, [param * d2, d2]);
++                }
++                if has_tri { for (t, q) in self.tris.iter().enumerate() {
++                    if !q.contains(&a) { continue; }
++                    let mut o = q.iter().filter(|&&i| i != a); let (u0, u1) = (*o.next().unwrap(), *o.next().unwrap());
++                    let tr = &self.tri[t]; let (k0, k1) = (&self.unc[u0], &self.unc[u1]);
++                    if x1 { subs::tadpole_from_triangle_x1(&mut nx, &tr.e3, &tr.e4, &tr.c, &ev3, &ev4, param, k0.e3k, k0.ie3k, k0.e4k, k0.f, k1.e3k, k1.ie3k, k1.e4k, k1.f); }
++                    else { tad_tri(&mut nx, tr, &ev3, k0, k1, rmn); }
++                } }
++                for (b, q) in self.bubs.iter().enumerate() {
++                    if !q.contains(&a) { continue; }
++                    let u = &self.unc[q[0] + q[1] - a]; let bb = &self.bub[b]; let kbol = sub(&v[q[0]], &v[a]);
++                    if x1 { subs::tadpole_from_bubble_x1(&mut nx, &bb.e2, &bb.e3, &bb.e4, &kbol, &bb.c, &ev3, &ev4, param, u.e3k, u.ie3k, u.e4k, u.f); }
++                    else { tad_bub(&mut nx, bb, &kbol, &ev3, u, rmn); }
++                }
++                if !x1 { data.c0 = nx[(1 + rmn) as usize]; }
++                else if orient == 0 { data.c0 = nx[2]; data.c14 = nx[3]; }
++                else { data.c15 = (nx[3] - data.c14) * (2. / e.mp34()); }
++            }
++            self.tad[a] = data;
++        }
++    }
++
++    /// The masters, lane after lane as the scalar engine asks for them, then
++    /// their sum with the coefficients. Bit l of the answer: lane l has a value.
++    #[inline(never)]
++    #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
++    fn integrate<X: FastMasters + ?Sized>(&mut self, inp: &Input, masters: &mut X, alive: M, results: &mut [FastResult; W]) -> Result<u32> {
++        let (n, v, m, s, rmn) = (self.n, inp.v, inp.m, inp.s, self.rmn());
++        let x1 = self.rank == n + 1;
++        let live = alive.bits();
++        let (nb, nt, nu, na) = (if n >= 4 { self.boxes.len() } else { 0 }, if n >= 3 && rmn + 3 >= 0 { self.tris.len() } else { 0 },
++            if n >= 2 && rmn + 2 >= 0 { self.bubs.len() } else { 0 }, if rmn + 1 >= 0 { n } else { 0 });
++        // the bubbles that need the integral of rank 3, and those without scale
++        let ke = |b: usize, bub: &Bub| { let [i1, i2] = self.bubs[b]; mp_rr(&sub(&v[i2], &v[i1]), &bub.e2) };
++        for x in &mut self.m { x.args.clear(); }
++        self.rows.clear(); self.rows.resize(nb + nt + nu + na, [NONE; W]);
++        self.lane_m.clear(); self.lane_m.extend(m.iter().map(|z| up(*z)));
++        self.lane_s.clear(); self.lane_s.extend(s.iter().map(|x| x.lanes()));
++        self.kinds.clear();
++        for b in 0..nu {
++            let [i, j] = self.bubs[b]; let k = ke(b, &self.bub[b]);
++            let none = if m[i].is0().all() && m[j].is0().all() { s[j * n + i].abs().lt(F::s(EPS)).bits() } else { 0 };
++            let rank3 = if x1 { !(self.bub[b].c[13] * k * k * k).is0().bits() } else { 0 };
++            self.kinds.push((none, rank3));
++        }
++        let mu2 = inp.mu2.lanes();
++        for l in (0..W).filter(|l| live >> l & 1 == 1) {
++            let sm = |i: usize, j: usize| C64::real(self.lane_s[i * n + j][l]);
++            let mm = |i: usize| self.lane_m[i][l];
++            let mu = C64::real(mu2[l]);
++            let mut row = |item: usize, f: usize, args: &[C64]| {
++                self.rows[item][l] = (self.m[f].args.len() / args.len()) as u32;
++                self.m[f].args.extend_from_slice(args);
++            };
++            for (b, &[i, j, k, q]) in self.boxes[..nb].iter().enumerate() { row(b, 0, &[sm(j, i), sm(k, j), sm(q, k), sm(i, q), sm(k, i), sm(q, j), mm(i), mm(j), mm(k), mm(q), mu]); }
++            for (t, &[i, j, k]) in self.tris[..nt].iter().enumerate() { row(nb + t, 1, &[sm(j, i), sm(k, j), sm(i, k), mm(i), mm(j), mm(k), mu]); }
++            for (b, &[i, j]) in self.bubs[..nu].iter().enumerate() {
++                let (none, rank3) = self.kinds[b];
++                if none >> l & 1 == 0 { row(nb + nt + b, if rank3 >> l & 1 == 1 { 3 } else { 2 }, &[sm(j, i), mm(i), mm(j), mu]); }
++            }
++            for i in 0..na { if !mm(i).is_zero() { row(nb + nt + nu + i, 4, &[mm(i), mu]); } }
++        }
++        for (b, f) in self.m.iter_mut().zip(FAMILIES) {
++            let rows = b.args.len() / f.arity();
++            b.out.clear(); b.out.resize(rows * f.outputs(), [C64::ZERO; 3]); b.ok.clear(); b.ok.resize(rows, false);
++            if rows > 0 { masters.evaluate(f, &b.args, &mut b.out, &mut b.ok)?; }
++        }
++        // from here on as the scalar engine contracts them
++        let mut failed = 0;
++        let mut take = |item: usize, batch: &Batch, width: usize, q: usize, lanes: u32| -> [C; 3] {
++            let mut g = [[[0.; W]; 2]; 3];
++            for l in (0..W).filter(|l| lanes >> l & 1 == 1) {
++                let r = self.rows[item][l] as usize;
++                if !batch.ok[r] { failed |= 1 << l; }
++                for (g, z) in g.iter_mut().zip(&batch.out[r * width + q]) { g[0][l] = z.re; g[1][l] = z.im; }
++            }
++            g.map(|z| C::new(F::load(z[0]), F::load(z[1])))
++        };
++        let mut res = [C::zero(); 3]; let mut rat = C::zero();
++        for b in 0..nb { let g = take(b, &self.m[0], 1, 0, live); let [c0, c4] = self.box_c[b]; for k in 0..3 { res[k] += c0 * g[k]; } rat += -c4 / 6.; }
++        for (t, &[i1, i2, i3]) in self.tris[..nt].iter().enumerate() {
++            let g = take(nb + t, &self.m[1], 1, 0, live); let c = &self.tri[t].c;
++            for k in 0..3 { res[k] += c[0] * g[k]; }
++            if x1 { let (a, b, d) = (s[i2 * n + i1], s[i3 * n + i2], s[i1 * n + i3]); rat += c[7] * 0.5 + c[14] * (C::real(0.25 * (b + a + d)) - m[i1] - m[i2] - m[i3]) / 6.; }
++            else { rat += c[7] * 0.5; }
++        }
++        for (b, &[i1, i2]) in self.bubs[..nu].iter().enumerate() {
++            let (none, rank3) = self.kinds[b]; let (on, r3) = (live & !none, live & !none & rank3);
++            if on == 0 { continue; }
++            let k = s[i2 * n + i1]; let d = &self.bub[b]; let c = &d.c; let ke = ke(b, d); let item = nb + nt + b;
++            let mut g = |q: usize| { let mut g = take(item, &self.m[2], 3, q, on & !r3);
++                if r3 != 0 { let h = take(item, &self.m[3], 4, q, r3); let r3 = mask(r3); for k in 0..3 { g[k] = C::sel(r3, h[k], g[k]); } } g };
++            let (g0, g1, g2) = (g(0), g(1), g(2));
++            let g3 = if r3 != 0 { take(item, &self.m[3], 4, 3, r3) } else { [C::zero(); 3] };
++            let b06 = -(C::real(k) - (m[i1] + m[i2]) * 3.) / 6.;
++            let (c1, c2) = (c[1] * ke, c[2] * ke * ke);
++            for j in 0..3 {
++                let x = c[0] * g0[j] + c1 * g1[j] + c2 * g2[j];
++                let x = if r3 != 0 { C::sel(mask(r3), x + c[13] * ke * ke * ke * g3[j], x) } else { x };
++                res[j] = C::sel(mask(on), res[j] + x, res[j]);
++            }
++            let y = if x1 { b06 * c[9] + (C::real(k) - m[i1] * 2. - m[i2] * 4.) * ke * c[10] / 12. } else { b06 * c[9] };
++            rat = C::sel(mask(on), rat + y, rat);
++        }
++        for i in 0..na { if m[i].is0().all() { continue; }
++            let g = take(nb + nt + nu + i, &self.m[4], 1, 0, live); let d = &self.tad[i];
++            if x1 { let c0 = d.c0 + m[i] * (d.e34 * 0.25) * d.c15; for k in 0..3 { res[k] += c0 * g[k]; } rat += (d.c14 + d.c15 * (d.e34 * 0.25)) * m[i] * m[i] * 0.5; }
++            else { for k in 0..3 { res[k] += d.c0 * g[k]; } }
++        }
++        let laurent = [res[0] + rat, res[1], res[2]].map(up);
++        let (cut, rational) = (up(res[0]), up(rat));
++        for l in 0..W {
++            results[l] = FastResult { laurent: crate::lanes::math::array_of(|k| laurent[k][l]), cut_constructible: cut[l], rational: rational[l] };
++            if !(results[l].laurent.iter().all(|z| z.is_finite()) && rational[l].is_finite()) { failed |= 1 << l; }
++        }
++        Ok(live & !failed)
++    }
++}
++#[inline(always)] fn up(z: C) -> [C64; W] { let (re, im) = (z.re.lanes(), z.im.lanes()); crate::lanes::math::array_of(|l| C64::new(re[l], im[l])) }
++#[inline(always)] fn mask(bits: u32) -> M { M::load(crate::lanes::math::array_of(|l| bits >> l & 1 == 1)) }
++#[inline(always)] fn tad_tri(nx: &mut [C], t: &Tri, e3: &CV, k0: &Uncut, k1: &Uncut, rmn: isize) {
++    let c = &t.c; let (a, b) = (k0.e3k, k1.e3k);
++    let (x3, x4) = (mp_cc(e3, &t.e3), mp_cc(e3, &t.e4)); let (q3, q4) = (x3 * x3, x4 * x4);
++    let mut z = c[2] * 2. * a * b * q3 + c[5] * 2. * a * b * q4;
++    if rmn >= 0 { let (u3, u4) = (q3 * x3, q4 * x4); z -= (c[3] * u3 + c[6] * u4) * (b * k0.f + a * k1.f); }
++    let inv = k0.ie3k * k0.ie3k * (k1.ie3k * k1.ie3k);
++    nx[(rmn + 1) as usize] -= z * 0.125 * inv;
++}
++#[inline(always)] fn tad_bub(nx: &mut [C], t: &Bub, kbol: &RV, e3: &CV, k: &Uncut, rmn: isize) {
++    let b = &t.c; let (x2, x3, x4) = (mp_cr(e3, &t.e2), mp_cc(e3, &t.e3), mp_cc(e3, &t.e4)); let e3k = k.e3k;
++    let val = if rmn >= 0 {
++        let kb = mp_rr(&t.e2, kbol);
++        let g = b[2] * x2 * x2 + b[7] * x2 * x3 + b[4] * x3 * x3 + b[8] * x2 * x4 + b[6] * x4 * x4;
++        -(g * k.f) + e3k * 2. * (b[1] * x2 + b[3] * x3 + b[5] * x4 + b[2] * 2. * x2 * kb + b[7] * x3 * kb + b[8] * x4 * kb)
++    } else { e3k * 2. * (b[1] * x2 + b[3] * x3 + b[5] * x4) };
++    nx[(rmn + 1) as usize] -= val * 0.25 * (k.ie3k * k.ie3k);
++}
+diff -ruN a/vendor/ninjars/src/lanes/jets.rs b/vendor/ninjars/src/lanes/jets.rs
+--- a/vendor/ninjars/src/lanes/jets.rs	1970-01-01 01:00:00
++++ b/vendor/ninjars/src/lanes/jets.rs	2026-12-31 11:04:55
+@@ -0,0 +1,503 @@
++//! The truncated jets of the numerator, one event per lane: NinjaRS's
++//! crates/ninjars/src/fast/tensor_jets.rs with vector types.
++//! Written by tools/generate_lanes.py; do not edit by hand.
++#![allow(clippy::all)]
++use super::math::C;
++
++/// Truncated jet algebra of one expansion kind (see `tensor.rs`).
++pub trait Jet<const L: usize> {
++    /// Component of the pure power `u^k`, if kept.
++    const PURE: [Option<usize>; 5];
++    /// `out = c x` for a scalar (`u^0`) input.
++    fn first_set(out: &mut [C; L], c: C, x: &[C; 4]);
++    /// `out += c x` for a scalar (`u^0`) input.
++    fn first_acc(out: &mut [C; L], c: C, x: &[C; 4]);
++    /// `out = g x` (truncated).
++    fn mul_set(out: &mut [C; L], g: &[C; L], x: &[C; 4]);
++    /// `out += g x` (truncated).
++    fn mul_acc(out: &mut [C; L], g: &[C; L], x: &[C; 4]);
++}
++
++pub struct T3K0;
++
++impl Jet<1> for T3K0 {
++    const PURE: [Option<usize>; 5] = [Some(0), None, None, None, None];
++
++    #[inline(always)]
++    fn first_set(out: &mut [C; 1], c: C, x: &[C; 4]) {
++        out[0] = c * x[0];
++    }
++
++    #[inline(always)]
++    fn first_acc(out: &mut [C; 1], c: C, x: &[C; 4]) {
++        out[0] += c * x[0];
++    }
++
++    #[inline(always)]
++    fn mul_set(out: &mut [C; 1], g: &[C; 1], x: &[C; 4]) {
++        out[0] = g[0] * x[0];
++    }
++
++    #[inline(always)]
++    fn mul_acc(out: &mut [C; 1], g: &[C; 1], x: &[C; 4]) {
++        out[0] += g[0] * x[0];
++    }
++}
++
++pub struct T3K1;
++
++impl Jet<2> for T3K1 {
++    const PURE: [Option<usize>; 5] = [Some(0), Some(1), None, None, None];
++
++    #[inline(always)]
++    fn first_set(out: &mut [C; 2], c: C, x: &[C; 4]) {
++        out[0] = c * x[0];
++        out[1] = c * x[1];
++    }
++
++    #[inline(always)]
++    fn first_acc(out: &mut [C; 2], c: C, x: &[C; 4]) {
++        out[0] += c * x[0];
++        out[1] += c * x[1];
++    }
++
++    #[inline(always)]
++    fn mul_set(out: &mut [C; 2], g: &[C; 2], x: &[C; 4]) {
++        out[0] = g[0] * x[0];
++        out[1] = g[1] * x[0];
++        out[1] += g[0] * x[1];
++    }
++
++    #[inline(always)]
++    fn mul_acc(out: &mut [C; 2], g: &[C; 2], x: &[C; 4]) {
++        out[0] += g[0] * x[0];
++        out[1] += g[1] * x[0];
++        out[1] += g[0] * x[1];
++    }
++}
++
++pub struct T3K2;
++
++impl Jet<4> for T3K2 {
++    const PURE: [Option<usize>; 5] = [Some(0), Some(1), Some(2), None, None];
++
++    #[inline(always)]
++    fn first_set(out: &mut [C; 4], c: C, x: &[C; 4]) {
++        out[0] = c * x[0];
++        out[1] = c * x[1];
++        out[3] = c * x[2];
++        out[2] = C::zero();
++    }
++
++    #[inline(always)]
++    fn first_acc(out: &mut [C; 4], c: C, x: &[C; 4]) {
++        out[0] += c * x[0];
++        out[1] += c * x[1];
++        out[3] += c * x[2];
++    }
++
++    #[inline(always)]
++    fn mul_set(out: &mut [C; 4], g: &[C; 4], x: &[C; 4]) {
++        out[0] = g[0] * x[0];
++        out[1] = g[1] * x[0];
++        out[1] += g[0] * x[1];
++        out[2] = g[2] * x[0];
++        out[2] += g[1] * x[1];
++        out[3] = g[3] * x[0];
++        out[3] += g[0] * x[2];
++    }
++
++    #[inline(always)]
++    fn mul_acc(out: &mut [C; 4], g: &[C; 4], x: &[C; 4]) {
++        out[0] += g[0] * x[0];
++        out[1] += g[1] * x[0];
++        out[1] += g[0] * x[1];
++        out[2] += g[2] * x[0];
++        out[2] += g[1] * x[1];
++        out[3] += g[3] * x[0];
++        out[3] += g[0] * x[2];
++    }
++}
++
++pub struct T3K3;
++
++impl Jet<6> for T3K3 {
++    const PURE: [Option<usize>; 5] = [Some(0), Some(1), Some(2), Some(4), None];
++
++    #[inline(always)]
++    fn first_set(out: &mut [C; 6], c: C, x: &[C; 4]) {
++        out[0] = c * x[0];
++        out[1] = c * x[1];
++        out[3] = c * x[2];
++        out[2] = C::zero();
++        out[4] = C::zero();
++        out[5] = C::zero();
++    }
++
++    #[inline(always)]
++    fn first_acc(out: &mut [C; 6], c: C, x: &[C; 4]) {
++        out[0] += c * x[0];
++        out[1] += c * x[1];
++        out[3] += c * x[2];
++    }
++
++    #[inline(always)]
++    fn mul_set(out: &mut [C; 6], g: &[C; 6], x: &[C; 4]) {
++        out[0] = g[0] * x[0];
++        out[1] = g[1] * x[0];
++        out[1] += g[0] * x[1];
++        out[2] = g[2] * x[0];
++        out[2] += g[1] * x[1];
++        out[3] = g[3] * x[0];
++        out[3] += g[0] * x[2];
++        out[4] = g[4] * x[0];
++        out[4] += g[2] * x[1];
++        out[5] = g[5] * x[0];
++        out[5] += g[3] * x[1];
++        out[5] += g[1] * x[2];
++    }
++
++    #[inline(always)]
++    fn mul_acc(out: &mut [C; 6], g: &[C; 6], x: &[C; 4]) {
++        out[0] += g[0] * x[0];
++        out[1] += g[1] * x[0];
++        out[1] += g[0] * x[1];
++        out[2] += g[2] * x[0];
++        out[2] += g[1] * x[1];
++        out[3] += g[3] * x[0];
++        out[3] += g[0] * x[2];
++        out[4] += g[4] * x[0];
++        out[4] += g[2] * x[1];
++        out[5] += g[5] * x[0];
++        out[5] += g[3] * x[1];
++        out[5] += g[1] * x[2];
++    }
++}
++
++pub struct T3K4;
++
++impl Jet<9> for T3K4 {
++    const PURE: [Option<usize>; 5] = [Some(0), Some(1), Some(2), Some(4), Some(6)];
++
++    #[inline(always)]
++    fn first_set(out: &mut [C; 9], c: C, x: &[C; 4]) {
++        out[0] = c * x[0];
++        out[1] = c * x[1];
++        out[3] = c * x[2];
++        out[2] = C::zero();
++        out[4] = C::zero();
++        out[5] = C::zero();
++        out[6] = C::zero();
++        out[7] = C::zero();
++        out[8] = C::zero();
++    }
++
++    #[inline(always)]
++    fn first_acc(out: &mut [C; 9], c: C, x: &[C; 4]) {
++        out[0] += c * x[0];
++        out[1] += c * x[1];
++        out[3] += c * x[2];
++    }
++
++    #[inline(always)]
++    fn mul_set(out: &mut [C; 9], g: &[C; 9], x: &[C; 4]) {
++        out[0] = g[0] * x[0];
++        out[1] = g[1] * x[0];
++        out[1] += g[0] * x[1];
++        out[2] = g[2] * x[0];
++        out[2] += g[1] * x[1];
++        out[3] = g[3] * x[0];
++        out[3] += g[0] * x[2];
++        out[4] = g[4] * x[0];
++        out[4] += g[2] * x[1];
++        out[5] = g[5] * x[0];
++        out[5] += g[3] * x[1];
++        out[5] += g[1] * x[2];
++        out[6] = g[6] * x[0];
++        out[6] += g[4] * x[1];
++        out[7] = g[7] * x[0];
++        out[7] += g[5] * x[1];
++        out[7] += g[2] * x[2];
++        out[8] = g[8] * x[0];
++        out[8] += g[3] * x[2];
++    }
++
++    #[inline(always)]
++    fn mul_acc(out: &mut [C; 9], g: &[C; 9], x: &[C; 4]) {
++        out[0] += g[0] * x[0];
++        out[1] += g[1] * x[0];
++        out[1] += g[0] * x[1];
++        out[2] += g[2] * x[0];
++        out[2] += g[1] * x[1];
++        out[3] += g[3] * x[0];
++        out[3] += g[0] * x[2];
++        out[4] += g[4] * x[0];
++        out[4] += g[2] * x[1];
++        out[5] += g[5] * x[0];
++        out[5] += g[3] * x[1];
++        out[5] += g[1] * x[2];
++        out[6] += g[6] * x[0];
++        out[6] += g[4] * x[1];
++        out[7] += g[7] * x[0];
++        out[7] += g[5] * x[1];
++        out[7] += g[2] * x[2];
++        out[8] += g[8] * x[0];
++        out[8] += g[3] * x[2];
++    }
++}
++
++pub struct T2K0;
++
++impl Jet<1> for T2K0 {
++    const PURE: [Option<usize>; 5] = [Some(0), None, None, None, None];
++
++    #[inline(always)]
++    fn first_set(out: &mut [C; 1], c: C, x: &[C; 4]) {
++        out[0] = c * x[0];
++    }
++
++    #[inline(always)]
++    fn first_acc(out: &mut [C; 1], c: C, x: &[C; 4]) {
++        out[0] += c * x[0];
++    }
++
++    #[inline(always)]
++    fn mul_set(out: &mut [C; 1], g: &[C; 1], x: &[C; 4]) {
++        out[0] = g[0] * x[0];
++    }
++
++    #[inline(always)]
++    fn mul_acc(out: &mut [C; 1], g: &[C; 1], x: &[C; 4]) {
++        out[0] += g[0] * x[0];
++    }
++}
++
++pub struct T2K1;
++
++impl Jet<3> for T2K1 {
++    const PURE: [Option<usize>; 5] = [Some(0), Some(1), None, None, None];
++
++    #[inline(always)]
++    fn first_set(out: &mut [C; 3], c: C, x: &[C; 4]) {
++        out[0] = c * x[0];
++        out[1] = c * x[1];
++        out[2] = c * x[2];
++    }
++
++    #[inline(always)]
++    fn first_acc(out: &mut [C; 3], c: C, x: &[C; 4]) {
++        out[0] += c * x[0];
++        out[1] += c * x[1];
++        out[2] += c * x[2];
++    }
++
++    #[inline(always)]
++    fn mul_set(out: &mut [C; 3], g: &[C; 3], x: &[C; 4]) {
++        out[0] = g[0] * x[0];
++        out[1] = g[1] * x[0];
++        out[1] += g[0] * x[1];
++        out[2] = g[2] * x[0];
++        out[2] += g[0] * x[2];
++    }
++
++    #[inline(always)]
++    fn mul_acc(out: &mut [C; 3], g: &[C; 3], x: &[C; 4]) {
++        out[0] += g[0] * x[0];
++        out[1] += g[1] * x[0];
++        out[1] += g[0] * x[1];
++        out[2] += g[2] * x[0];
++        out[2] += g[0] * x[2];
++    }
++}
++
++pub struct T2K2;
++
++impl Jet<7> for T2K2 {
++    const PURE: [Option<usize>; 5] = [Some(0), Some(1), Some(3), None, None];
++
++    #[inline(always)]
++    fn first_set(out: &mut [C; 7], c: C, x: &[C; 4]) {
++        out[0] = c * x[0];
++        out[1] = c * x[1];
++        out[2] = c * x[2];
++        out[6] = c * x[3];
++        out[3] = C::zero();
++        out[4] = C::zero();
++        out[5] = C::zero();
++    }
++
++    #[inline(always)]
++    fn first_acc(out: &mut [C; 7], c: C, x: &[C; 4]) {
++        out[0] += c * x[0];
++        out[1] += c * x[1];
++        out[2] += c * x[2];
++        out[6] += c * x[3];
++    }
++
++    #[inline(always)]
++    fn mul_set(out: &mut [C; 7], g: &[C; 7], x: &[C; 4]) {
++        out[0] = g[0] * x[0];
++        out[1] = g[1] * x[0];
++        out[1] += g[0] * x[1];
++        out[2] = g[2] * x[0];
++        out[2] += g[0] * x[2];
++        out[3] = g[3] * x[0];
++        out[3] += g[1] * x[1];
++        out[4] = g[4] * x[0];
++        out[4] += g[2] * x[1];
++        out[4] += g[1] * x[2];
++        out[5] = g[5] * x[0];
++        out[5] += g[2] * x[2];
++        out[6] = g[6] * x[0];
++        out[6] += g[0] * x[3];
++    }
++
++    #[inline(always)]
++    fn mul_acc(out: &mut [C; 7], g: &[C; 7], x: &[C; 4]) {
++        out[0] += g[0] * x[0];
++        out[1] += g[1] * x[0];
++        out[1] += g[0] * x[1];
++        out[2] += g[2] * x[0];
++        out[2] += g[0] * x[2];
++        out[3] += g[3] * x[0];
++        out[3] += g[1] * x[1];
++        out[4] += g[4] * x[0];
++        out[4] += g[2] * x[1];
++        out[4] += g[1] * x[2];
++        out[5] += g[5] * x[0];
++        out[5] += g[2] * x[2];
++        out[6] += g[6] * x[0];
++        out[6] += g[0] * x[3];
++    }
++}
++
++pub struct T2K3;
++
++impl Jet<13> for T2K3 {
++    const PURE: [Option<usize>; 5] = [Some(0), Some(1), Some(3), Some(7), None];
++
++    #[inline(always)]
++    fn first_set(out: &mut [C; 13], c: C, x: &[C; 4]) {
++        out[0] = c * x[0];
++        out[1] = c * x[1];
++        out[2] = c * x[2];
++        out[6] = c * x[3];
++        out[3] = C::zero();
++        out[4] = C::zero();
++        out[5] = C::zero();
++        out[7] = C::zero();
++        out[8] = C::zero();
++        out[9] = C::zero();
++        out[10] = C::zero();
++        out[11] = C::zero();
++        out[12] = C::zero();
++    }
++
++    #[inline(always)]
++    fn first_acc(out: &mut [C; 13], c: C, x: &[C; 4]) {
++        out[0] += c * x[0];
++        out[1] += c * x[1];
++        out[2] += c * x[2];
++        out[6] += c * x[3];
++    }
++
++    #[inline(always)]
++    fn mul_set(out: &mut [C; 13], g: &[C; 13], x: &[C; 4]) {
++        out[0] = g[0] * x[0];
++        out[1] = g[1] * x[0];
++        out[1] += g[0] * x[1];
++        out[2] = g[2] * x[0];
++        out[2] += g[0] * x[2];
++        out[3] = g[3] * x[0];
++        out[3] += g[1] * x[1];
++        out[4] = g[4] * x[0];
++        out[4] += g[2] * x[1];
++        out[4] += g[1] * x[2];
++        out[5] = g[5] * x[0];
++        out[5] += g[2] * x[2];
++        out[6] = g[6] * x[0];
++        out[6] += g[0] * x[3];
++        out[7] = g[7] * x[0];
++        out[7] += g[3] * x[1];
++        out[8] = g[8] * x[0];
++        out[8] += g[4] * x[1];
++        out[8] += g[3] * x[2];
++        out[9] = g[9] * x[0];
++        out[9] += g[5] * x[1];
++        out[9] += g[4] * x[2];
++        out[10] = g[10] * x[0];
++        out[10] += g[5] * x[2];
++        out[11] = g[11] * x[0];
++        out[11] += g[6] * x[1];
++        out[11] += g[1] * x[3];
++        out[12] = g[12] * x[0];
++        out[12] += g[6] * x[2];
++        out[12] += g[2] * x[3];
++    }
++
++    #[inline(always)]
++    fn mul_acc(out: &mut [C; 13], g: &[C; 13], x: &[C; 4]) {
++        out[0] += g[0] * x[0];
++        out[1] += g[1] * x[0];
++        out[1] += g[0] * x[1];
++        out[2] += g[2] * x[0];
++        out[2] += g[0] * x[2];
++        out[3] += g[3] * x[0];
++        out[3] += g[1] * x[1];
++        out[4] += g[4] * x[0];
++        out[4] += g[2] * x[1];
++        out[4] += g[1] * x[2];
++        out[5] += g[5] * x[0];
++        out[5] += g[2] * x[2];
++        out[6] += g[6] * x[0];
++        out[6] += g[0] * x[3];
++        out[7] += g[7] * x[0];
++        out[7] += g[3] * x[1];
++        out[8] += g[8] * x[0];
++        out[8] += g[4] * x[1];
++        out[8] += g[3] * x[2];
++        out[9] += g[9] * x[0];
++        out[9] += g[5] * x[1];
++        out[9] += g[4] * x[2];
++        out[10] += g[10] * x[0];
++        out[10] += g[5] * x[2];
++        out[11] += g[11] * x[0];
++        out[11] += g[6] * x[1];
++        out[11] += g[1] * x[3];
++        out[12] += g[12] * x[0];
++        out[12] += g[6] * x[2];
++        out[12] += g[2] * x[3];
++    }
++}
++
++pub struct Mu;
++
++impl Jet<2> for Mu {
++    const PURE: [Option<usize>; 5] = [Some(0), Some(1), None, None, None];
++
++    #[inline(always)]
++    fn first_set(out: &mut [C; 2], c: C, x: &[C; 4]) {
++        out[0] = c * x[0];
++        out[1] = c * x[1];
++    }
++
++    #[inline(always)]
++    fn first_acc(out: &mut [C; 2], c: C, x: &[C; 4]) {
++        out[0] += c * x[0];
++        out[1] += c * x[1];
++    }
++
++    #[inline(always)]
++    fn mul_set(out: &mut [C; 2], g: &[C; 2], x: &[C; 4]) {
++        out[0] = g[0] * x[0];
++        out[1] = g[1] * x[0];
++        out[1] += g[0] * x[1];
++    }
++
++    #[inline(always)]
++    fn mul_acc(out: &mut [C; 2], g: &[C; 2], x: &[C; 4]) {
++        out[0] += g[0] * x[0];
++        out[1] += g[1] * x[0];
++        out[1] += g[0] * x[1];
++    }
++}
+diff -ruN a/vendor/ninjars/src/lanes/math.rs b/vendor/ninjars/src/lanes/math.rs
+--- a/vendor/ninjars/src/lanes/math.rs	1970-01-01 01:00:00
++++ b/vendor/ninjars/src/lanes/math.rs	2026-12-31 11:04:55
+@@ -0,0 +1,352 @@
++//! Real and complex numbers with one phase-space event per lane.
++//!
++//! The operations are those of `ninjars::fast::complex`, in the same order and
++//! without fused multiply-add, so every lane has the bits of the scalar code.
++//! The functions here are always inlined into callers compiled for AVX2 on
++//! x86-64 (see `mod.rs`); NEON, part of every arm64 CPU, takes two registers.
++use std::ops::*;
++
++/// `std::array::from_fn`, always inlined: std's is compiled without the vector
++/// instructions, and calls every operation of its closure as a function.
++#[inline(always)]
++pub fn array_of<T, const N: usize>(f: impl Fn(usize) -> T) -> [T; N] {
++    let mut x = [const { std::mem::MaybeUninit::<T>::uninit() }; N];
++    let mut i = 0;
++    while i < N {
++        x[i].write(f(i));
++        i += 1;
++    }
++    // SAFETY: all N elements were written; the two types have the same layout
++    unsafe { std::mem::transmute_copy(&x) }
++}
++
++pub const W: usize = 4;
++
++#[cfg(target_arch = "x86_64")]
++mod arch {
++    //! SAFETY of every block: only reached after `mod.rs` has found AVX2.
++    use std::arch::x86_64::*;
++    #[derive(Clone, Copy)]
++    #[repr(transparent)]
++    pub struct F(__m256d);
++    #[derive(Clone, Copy)]
++    #[repr(transparent)]
++    pub struct M(__m256d);
++    impl F {
++        #[inline(always)]
++        pub fn s(x: f64) -> F {
++            unsafe { F(_mm256_set1_pd(x)) }
++        }
++        #[inline(always)]
++        pub fn load(x: [f64; 4]) -> F {
++            unsafe { F(_mm256_loadu_pd(x.as_ptr())) }
++        }
++        #[inline(always)]
++        pub fn lanes(self) -> [f64; 4] {
++            let mut x = [0.; 4];
++            unsafe { _mm256_storeu_pd(x.as_mut_ptr(), self.0) }
++            x
++        }
++        #[inline(always)]
++        pub fn add_(self, o: F) -> F {
++            unsafe { F(_mm256_add_pd(self.0, o.0)) }
++        }
++        #[inline(always)]
++        pub fn sub_(self, o: F) -> F {
++            unsafe { F(_mm256_sub_pd(self.0, o.0)) }
++        }
++        #[inline(always)]
++        pub fn mul_(self, o: F) -> F {
++            unsafe { F(_mm256_mul_pd(self.0, o.0)) }
++        }
++        #[inline(always)]
++        pub fn div_(self, o: F) -> F {
++            unsafe { F(_mm256_div_pd(self.0, o.0)) }
++        }
++        #[inline(always)]
++        pub fn neg_(self) -> F {
++            unsafe { F(_mm256_xor_pd(self.0, _mm256_set1_pd(-0.))) }
++        }
++        #[inline(always)]
++        pub fn abs(self) -> F {
++            unsafe { F(_mm256_andnot_pd(_mm256_set1_pd(-0.), self.0)) }
++        }
++        #[inline(always)]
++        pub fn sqrt(self) -> F {
++            unsafe { F(_mm256_sqrt_pd(self.0)) }
++        }
++        /// The magnitude of `self` (not negative) with the sign of `o`.
++        #[inline(always)]
++        pub fn signed_as(self, o: F) -> F {
++            unsafe { F(_mm256_or_pd(self.0, _mm256_and_pd(_mm256_set1_pd(-0.), o.0))) }
++        }
++        /// `f64::max` for an accumulator `self` that is not NaN.
++        #[inline(always)]
++        pub fn max(self, o: F) -> F {
++            unsafe { F(_mm256_max_pd(o.0, self.0)) }
++        }
++        #[inline(always)]
++        pub fn lt(self, o: F) -> M {
++            unsafe { M(_mm256_cmp_pd::<_CMP_LT_OQ>(self.0, o.0)) }
++        }
++        #[inline(always)]
++        pub fn le(self, o: F) -> M {
++            unsafe { M(_mm256_cmp_pd::<_CMP_LE_OQ>(self.0, o.0)) }
++        }
++        #[inline(always)]
++        pub fn eq0(self) -> M {
++            unsafe { M(_mm256_cmp_pd::<_CMP_EQ_OQ>(self.0, _mm256_setzero_pd())) }
++        }
++        #[inline(always)]
++        pub fn sel(m: M, a: F, b: F) -> F {
++            unsafe { F(_mm256_blendv_pd(b.0, a.0, m.0)) }
++        }
++    }
++    impl M {
++        #[inline(always)]
++        pub fn splat(x: bool) -> M {
++            M::load([x; 4])
++        }
++        #[inline(always)]
++        pub fn load(x: [bool; 4]) -> M {
++            let x = x.map(|b| f64::from_bits(if b { u64::MAX } else { 0 }));
++            unsafe { M(_mm256_loadu_pd(x.as_ptr())) }
++        }
++        /// Bit l is lane l.
++        #[inline(always)]
++        pub fn bits(self) -> u32 {
++            unsafe { _mm256_movemask_pd(self.0) as u32 }
++        }
++        #[inline(always)]
++        pub fn and_(self, o: M) -> M {
++            unsafe { M(_mm256_and_pd(self.0, o.0)) }
++        }
++        #[inline(always)]
++        pub fn or_(self, o: M) -> M {
++            unsafe { M(_mm256_or_pd(self.0, o.0)) }
++        }
++        #[inline(always)]
++        pub fn not_(self) -> M {
++            unsafe { M(_mm256_xor_pd(self.0, _mm256_castsi256_pd(_mm256_set1_epi64x(-1)))) }
++        }
++    }
++}
++
++#[cfg(target_arch = "aarch64")]
++mod arch {
++    //! SAFETY of every block: NEON is part of the target.
++    use std::arch::aarch64::*;
++    #[derive(Clone, Copy)]
++    pub struct F(float64x2_t, float64x2_t);
++    #[derive(Clone, Copy)]
++    pub struct M(uint64x2_t, uint64x2_t);
++    macro_rules! both {
++        ($t:ident, $f:ident, $($x:expr),*) => { unsafe { $t($f($($x.0),*), $f($($x.1),*)) } };
++    }
++    impl F {
++        #[inline(always)]
++        pub fn s(x: f64) -> F {
++            unsafe { F(vdupq_n_f64(x), vdupq_n_f64(x)) }
++        }
++        #[inline(always)]
++        pub fn load(x: [f64; 4]) -> F {
++            unsafe { F(vld1q_f64(x.as_ptr()), vld1q_f64(x.as_ptr().add(2))) }
++        }
++        #[inline(always)]
++        pub fn lanes(self) -> [f64; 4] {
++            let mut x = [0.; 4];
++            unsafe {
++                vst1q_f64(x.as_mut_ptr(), self.0);
++                vst1q_f64(x.as_mut_ptr().add(2), self.1);
++            }
++            x
++        }
++        #[inline(always)]
++        pub fn add_(self, o: F) -> F {
++            both!(F, vaddq_f64, self, o)
++        }
++        #[inline(always)]
++        pub fn sub_(self, o: F) -> F {
++            both!(F, vsubq_f64, self, o)
++        }
++        #[inline(always)]
++        pub fn mul_(self, o: F) -> F {
++            both!(F, vmulq_f64, self, o)
++        }
++        #[inline(always)]
++        pub fn div_(self, o: F) -> F {
++            both!(F, vdivq_f64, self, o)
++        }
++        #[inline(always)]
++        pub fn neg_(self) -> F {
++            both!(F, vnegq_f64, self)
++        }
++        #[inline(always)]
++        pub fn abs(self) -> F {
++            both!(F, vabsq_f64, self)
++        }
++        #[inline(always)]
++        pub fn sqrt(self) -> F {
++            both!(F, vsqrtq_f64, self)
++        }
++        /// The magnitude of `self` (not negative) with the sign of `o`.
++        #[inline(always)]
++        pub fn signed_as(self, o: F) -> F {
++            let sign = M::word(1 << 63);
++            both!(F, vbslq_f64, sign, o, self)
++        }
++        /// `f64::max` for an accumulator `self` that is not NaN.
++        #[inline(always)]
++        pub fn max(self, o: F) -> F {
++            both!(F, vmaxnmq_f64, self, o)
++        }
++        #[inline(always)]
++        pub fn lt(self, o: F) -> M {
++            both!(M, vcltq_f64, self, o)
++        }
++        #[inline(always)]
++        pub fn le(self, o: F) -> M {
++            both!(M, vcleq_f64, self, o)
++        }
++        #[inline(always)]
++        pub fn eq0(self) -> M {
++            both!(M, vceqzq_f64, self)
++        }
++        #[inline(always)]
++        pub fn sel(m: M, a: F, b: F) -> F {
++            both!(F, vbslq_f64, m, a, b)
++        }
++    }
++    impl M {
++        #[inline(always)]
++        fn word(x: u64) -> M {
++            unsafe { M(vdupq_n_u64(x), vdupq_n_u64(x)) }
++        }
++        #[inline(always)]
++        pub fn splat(x: bool) -> M {
++            M::word(if x { u64::MAX } else { 0 })
++        }
++        #[inline(always)]
++        pub fn load(x: [bool; 4]) -> M {
++            let x = x.map(|b| if b { u64::MAX } else { 0 });
++            unsafe { M(vld1q_u64(x.as_ptr()), vld1q_u64(x.as_ptr().add(2))) }
++        }
++        /// Bit l is lane l.
++        #[inline(always)]
++        pub fn bits(self) -> u32 {
++            let bit = |x: u64, l: u32| ((x >> 63) as u32) << l;
++            unsafe {
++                bit(vgetq_lane_u64::<0>(self.0), 0)
++                    | bit(vgetq_lane_u64::<1>(self.0), 1)
++                    | bit(vgetq_lane_u64::<0>(self.1), 2)
++                    | bit(vgetq_lane_u64::<1>(self.1), 3)
++            }
++        }
++        #[inline(always)]
++        pub fn and_(self, o: M) -> M {
++            both!(M, vandq_u64, self, o)
++        }
++        #[inline(always)]
++        pub fn or_(self, o: M) -> M {
++            both!(M, vorrq_u64, self, o)
++        }
++        #[inline(always)]
++        pub fn not_(self) -> M {
++            both!(M, veorq_u64, self, M::word(u64::MAX))
++        }
++    }
++}
++
++pub use arch::{F, M};
++
++#[derive(Clone, Copy, Default)]
++#[repr(C)]
++pub struct C { pub re: F, pub im: F }
++pub type RV = [F; 4];
++pub type CV = [C; 4];
++
++impl Default for F { #[inline(always)] fn default() -> F { F::s(0.) } }
++impl F {
++    #[inline(always)] pub fn gt(self, o: F) -> M { o.lt(self) }
++    #[inline(always)] pub fn ge(self, o: F) -> M { o.le(self) }
++}
++impl M {
++    #[inline(always)] pub fn all(self) -> bool { self.bits() == (1 << W) - 1 }
++    #[inline(always)] pub fn any(self) -> bool { self.bits() != 0 }
++}
++impl BitAnd for M { type Output = M; #[inline(always)] fn bitand(self, o: M) -> M { self.and_(o) } }
++impl BitOr for M { type Output = M; #[inline(always)] fn bitor(self, o: M) -> M { self.or_(o) } }
++impl Not for M { type Output = M; #[inline(always)] fn not(self) -> M { self.not_() } }
++impl BitAndAssign for M { #[inline(always)] fn bitand_assign(&mut self, o: M) { *self = *self & o; } }
++impl BitOrAssign for M { #[inline(always)] fn bitor_assign(&mut self, o: M) { *self = *self | o; } }
++macro_rules! f_ops { ($($t:ident $m:ident $n:ident;)*) => {$(
++    impl $t for F { type Output = F; #[inline(always)] fn $m(self, o: F) -> F { self.$n(o) } }
++    impl $t<f64> for F { type Output = F; #[inline(always)] fn $m(self, o: f64) -> F { self.$n(F::s(o)) } }
++    impl $t<F> for f64 { type Output = F; #[inline(always)] fn $m(self, o: F) -> F { F::s(self).$n(o) } }
++)*} }
++f_ops! { Add add add_; Sub sub sub_; Mul mul mul_; Div div div_; }
++impl Neg for F { type Output = F; #[inline(always)] fn neg(self) -> F { self.neg_() } }
++impl AddAssign for F { #[inline(always)] fn add_assign(&mut self, o: F) { *self = *self + o; } }
++
++impl C {
++    #[inline(always)] pub fn zero() -> C { C::real(F::s(0.)) }
++    #[inline(always)] pub fn one() -> C { C::real(F::s(1.)) }
++    #[inline(always)] pub fn new(re: F, im: F) -> C { C { re, im } }
++    #[inline(always)] pub fn real(re: F) -> C { C { re, im: F::s(0.) } }
++    #[inline(always)] pub fn norm_sqr(self) -> F { self.re * self.re + self.im * self.im }
++    #[inline(always)] pub fn taxicab(self) -> F { self.re.abs() + self.im.abs() }
++    #[inline(always)] pub fn inv(self) -> C { let n = 1. / self.norm_sqr(); C::new(self.re * n, -self.im * n) }
++    #[inline(always)] pub fn sel(m: M, a: C, b: C) -> C { C::new(F::sel(m, a.re, b.re), F::sel(m, a.im, b.im)) }
++    #[inline(always)] pub fn is0(self) -> M { self.re.eq0() & self.im.eq0() }
++    /// `|z|`: the C library's hypot lane by lane, as in the scalar code.
++    #[inline(always)] pub fn abs(self) -> F {
++        let (a, b) = (self.re.lanes(), self.im.lanes());
++        F::load(crate::lanes::math::array_of(|l| a[l].hypot(b[l])))
++    }
++    /// The branches of the scalar principal square root, all formed and selected per lane.
++    #[inline(always)] pub fn sqrt(self) -> C {
++        let real = self.im.eq0();
++        let pos = F::s(0.).le(self.re);
++        let sre = self.re.abs().sqrt();
++        let onaxis = C::new(F::sel(pos, sre, F::s(0.)), F::sel(pos, self.im, sre.signed_as(self.im)));
++        if real.all() { return onaxis; }
++        let t = ((self.abs() + self.re.abs()) * 0.5).sqrt();
++        let (it, at) = (1. * t, self.im.abs() / (2.0 * t));
++        let off = C::new(F::sel(pos, it, at), F::sel(pos, self.im / (2.0 * t), it.signed_as(self.im)));
++        C::sel(real, onaxis, off)
++    }
++}
++impl Add for C { type Output = C; #[inline(always)] fn add(self, o: C) -> C { C::new(self.re + o.re, self.im + o.im) } }
++impl Sub for C { type Output = C; #[inline(always)] fn sub(self, o: C) -> C { C::new(self.re - o.re, self.im - o.im) } }
++impl Mul for C { type Output = C; #[inline(always)] fn mul(self, o: C) -> C { C::new(self.re * o.re - self.im * o.im, self.re * o.im + self.im * o.re) } }
++impl Div for C { type Output = C; #[inline(always)] fn div(self, o: C) -> C { let n = 1.0 / o.norm_sqr();
++    C::new((self.re * o.re + self.im * o.im) * n, (self.im * o.re - self.re * o.im) * n) } }
++impl Neg for C { type Output = C; #[inline(always)] fn neg(self) -> C { C::new(-self.re, -self.im) } }
++macro_rules! c_real { ($($r:ty),*) => {$(
++    impl Add<$r> for C { type Output = C; #[inline(always)] fn add(self, o: $r) -> C { C::new(self.re + o, self.im) } }
++    impl Sub<$r> for C { type Output = C; #[inline(always)] fn sub(self, o: $r) -> C { C::new(self.re - o, self.im) } }
++    impl Mul<$r> for C { type Output = C; #[inline(always)] fn mul(self, o: $r) -> C { C::new(self.re * o, self.im * o) } }
++    impl Div<$r> for C { type Output = C; #[inline(always)] fn div(self, o: $r) -> C { let r = 1.0 / o; C::new(self.re * r, self.im * r) } }
++    impl Add<C> for $r { type Output = C; #[inline(always)] fn add(self, o: C) -> C { C::new(self + o.re, o.im) } }
++    impl Sub<C> for $r { type Output = C; #[inline(always)] fn sub(self, o: C) -> C { C::new(self - o.re, -o.im) } }
++    impl Mul<C> for $r { type Output = C; #[inline(always)] fn mul(self, o: C) -> C { C::new(self * o.re, self * o.im) } }
++    impl MulAssign<$r> for C { #[inline(always)] fn mul_assign(&mut self, o: $r) { *self = *self * o; } }
++)*} }
++c_real!(F, f64);
++impl AddAssign for C { #[inline(always)] fn add_assign(&mut self, o: C) { *self = *self + o; } }
++impl SubAssign for C { #[inline(always)] fn sub_assign(&mut self, o: C) { *self = *self - o; } }
++impl MulAssign for C { #[inline(always)] fn mul_assign(&mut self, o: C) { *self = *self * o; } }
++impl DivAssign for C { #[inline(always)] fn div_assign(&mut self, o: C) { *self = *self / o; } }
++
++#[inline(always)] pub fn mp_rr(a: &RV, b: &RV) -> F { a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3] }
++#[inline(always)] pub fn mp_cr(a: &CV, b: &RV) -> C { a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3] }
++#[inline(always)] pub fn mp_cc(a: &CV, b: &CV) -> C { a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3] }
++#[inline(always)] pub fn sub(a: &RV, b: &RV) -> RV { [a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]] }
++#[inline(always)] pub fn radd(a: &RV, b: &RV) -> RV { [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]] }
++#[inline(always)] pub fn scale(a: &RV, s: F) -> RV { [a[0] * s, a[1] * s, a[2] * s, a[3] * s] }
++#[inline(always)] pub fn mp2(a: &RV) -> F { mp_rr(a, a) }
++#[inline(always)] pub fn sub_cr(a: &CV, b: &RV) -> CV { [a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]] }
++#[inline(always)] pub fn scale_c(a: &CV, s: F) -> CV { [a[0] * s, a[1] * s, a[2] * s, a[3] * s] }
++#[inline(always)] pub fn selr(m: M, a: &RV, b: &RV) -> RV { crate::lanes::math::array_of(|i| F::sel(m, a[i], b[i])) }
++#[inline(always)] pub fn cmom(a: &RV) -> CV { [C::real(a[0]), C::real(a[1]), C::real(a[2]), C::real(a[3])] }
++#[inline(always)] pub fn comb2(x1: C, e1: &RV, x2: C, e2: &RV) -> CV { crate::lanes::math::array_of(|i| x1 * e1[i] + x2 * e2[i]) }
+diff -ruN a/vendor/ninjars/src/lanes/mod.rs b/vendor/ninjars/src/lanes/mod.rs
+--- a/vendor/ninjars/src/lanes/mod.rs	1970-01-01 01:00:00
++++ b/vendor/ninjars/src/lanes/mod.rs	2026-12-31 11:04:55
+@@ -0,0 +1,121 @@
++//! Reductions with one event per vector lane.
++//!
++//! NinjaRS reduces the numerators of a batch one after the other, in scalar
++//! code except for the numerator's tensor. `LaneEngine` runs the whole
++//! reduction, but for the master integrals, on four events at a time, with the
++//! bits of the scalar code. It needs AVX2 on x86-64, found at run time, or
++//! NEON on arm64; elsewhere, and for the lanes it does not finish, the caller
++//! keeps NinjaRS's own engine.
++#![allow(clippy::too_many_arguments, clippy::needless_range_loop)]
++#[rustfmt::skip]
++mod engine;
++#[rustfmt::skip]
++mod jets;
++#[rustfmt::skip]
++mod math;
++#[rustfmt::skip]
++mod subs;
++#[cfg(test)]
++#[path = "tests.rs"]
++mod tests;
++
++use engine::{Engine, Input, Tensor};
++use math::{C, F, RV};
++use ninjars::Result;
++use ninjars::fast::{C64, FastMasters, FastResult};
++
++pub const LANES: usize = math::W;
++
++pub struct LaneEngine {
++    engine: Engine,
++    tensor: Tensor,
++    shifts: Vec<RV>,
++    masses: Vec<C>,
++    s: Vec<F>,
++}
++
++/// Lane l of a value is element l of `at`.
++#[inline(always)]
++fn wide(at: impl Fn(usize) -> f64) -> F {
++    F::load(crate::lanes::math::array_of(at))
++}
++#[inline(always)]
++fn wide_c(at: impl Fn(usize) -> C64) -> C {
++    C::new(wide(|l| at(l).re), wide(|l| at(l).im))
++}
++
++impl LaneEngine {
++    /// None without the vector instructions, or beyond rank n+1.
++    pub fn new(n: usize, rank: usize) -> Option<Self> {
++        #[cfg(target_arch = "x86_64")]
++        if !std::arch::is_x86_feature_detected!("avx2") {
++            return None;
++        }
++        // SAFETY: AVX2 was found
++        (rank <= n + 1).then(|| unsafe { Self::build(n, rank) })
++    }
++
++    #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
++    unsafe fn build(n: usize, rank: usize) -> Self {
++        Self {
++            engine: Engine::new(n, rank),
++            tensor: Tensor::new(rank),
++            shifts: vec![Default::default(); n],
++            masses: vec![Default::default(); n],
++            s: vec![Default::default(); n * n],
++        }
++    }
++
++    #[cfg(test)]
++    /// Whether these four events can share the vectors: the same masses vanish.
++    pub fn fits(m: &[C64]) -> bool {
++        let n = m.len() / LANES;
++        (n..m.len()).all(|i| m[i].is_zero() == m[i % n].is_zero())
++    }
++
++    /// Reduce the `LANES` integrals `at` of a batch, which have the same massless
++    /// lines, each buffer integral after integral. Bit l of
++    /// the answer is set if lane l has its value in `results`; the others are
++    /// for the scalar engine.
++    pub fn evaluate<X: FastMasters + ?Sized>(
++        &mut self,
++        coeff: &[C64],
++        s: &[f64],
++        p: &[f64],
++        m: &[C64],
++        mu2: &[f64],
++        at: &[usize; LANES],
++        masters: &mut X,
++        results: &mut [FastResult; LANES],
++    ) -> Result<u32> {
++        // SAFETY: `new` found AVX2
++        unsafe { self.run(coeff, s, p, m, mu2, at, masters, results) }
++    }
++
++    #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
++    unsafe fn run<X: FastMasters + ?Sized>(
++        &mut self,
++        coeff: &[C64],
++        s: &[f64],
++        p: &[f64],
++        m: &[C64],
++        mu2: &[f64],
++        at: &[usize; LANES],
++        masters: &mut X,
++        results: &mut [FastResult; LANES],
++    ) -> Result<u32> {
++        let (n, count) = (self.shifts.len(), self.tensor.c.len());
++        for (i, z) in self.tensor.c.iter_mut().enumerate() {
++            *z = wide_c(|l| coeff[at[l] * count + i]);
++        }
++        for i in 0..n {
++            self.shifts[i] = crate::lanes::math::array_of(|k| wide(|l| p[(at[l] * n + i) * 4 + k]));
++            self.masses[i] = wide_c(|l| m[at[l] * n + i]);
++        }
++        for (i, x) in self.s.iter_mut().enumerate() {
++            *x = wide(|l| s[at[l] * n * n + i]);
++        }
++        let input = Input { v: &self.shifts, m: &self.masses, mu2: wide(|l| mu2[at[l]]), s: &self.s };
++        self.engine.evaluate(&input, &mut self.tensor, masters, results)
++    }
++}
+diff -ruN a/vendor/ninjars/src/lanes/subs.rs b/vendor/ninjars/src/lanes/subs.rs
+--- a/vendor/ninjars/src/lanes/subs.rs	1970-01-01 01:00:00
++++ b/vendor/ninjars/src/lanes/subs.rs	2026-12-31 11:04:55
+@@ -0,0 +1,1094 @@
++//! The coefficient-level subtractions, one event per lane: NinjaRS's
++//! crates/ninjars/src/fast/subtractions.rs with vector types.
++//! Written by tools/generate_lanes.py; do not edit by hand.
++#![allow(clippy::all)]
++use super::math::*;
++
++/// `cuts::correctbubcoeffs` for rank - n = -2, all coefficients.
++#[allow(clippy::too_many_arguments, unused_variables)]
++#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
++pub fn bubble_from_triangle_rm2_all(
++    divnum: &mut [C],
++    et3: &CV,
++    et4: &CV,
++    c: &[C],
++    eb3: &CV,
++    eb4: &CV,
++    param: &[C; 3],
++    eb1k: C,
++    eb2k: F,
++    eb3k: C,
++    ieb3k: C,
++    eb4k: C,
++    eb1t: &[C; 4],
++    f: C,
++) {
++    let z1_1 = (ieb3k * ieb3k) * ieb3k;
++    let z2_1 = eb3k;
++    let z3_1 = mp_cc(eb3, et3);
++    let z5_1 = mp_cc(eb3, et4);
++    let z19_1 = 0.5 * c[1];
++    let z19_2 = z3_1 * z19_1;
++    let z20_2 = 0.5 * c[4];
++    let z20_3 = z5_1 * z20_2;
++    let z15_2 = z20_3 + z19_2;
++    let z15_3 = z2_1 * z15_2;
++    let z15_4 = z15_3;
++    let z15_5 = z2_1 * z15_4;
++    let z15_6 = z15_5;
++    let z15_7 = z1_1 * z15_6;
++    divnum[0] -= z15_7;
++}
++
++/// `cuts::correctbubcoeffs` for rank - n = -1, all coefficients.
++#[allow(clippy::too_many_arguments, unused_variables)]
++#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
++pub fn bubble_from_triangle_rm1_all(
++    divnum: &mut [C],
++    et3: &CV,
++    et4: &CV,
++    c: &[C],
++    eb3: &CV,
++    eb4: &CV,
++    param: &[C; 3],
++    eb1k: C,
++    eb2k: F,
++    eb3k: C,
++    ieb3k: C,
++    eb4k: C,
++    eb1t: &[C; 4],
++    f: C,
++) {
++    let z1_1 = (ieb3k * ieb3k) * ieb3k;
++    let z2_1 = eb3k;
++    let z3_1 = mp_cc(eb3, et3);
++    let z5_1 = mp_cc(eb3, et4);
++    let z8_1 = eb1k;
++    let z9_1 = eb1t[0];
++    let z10_1 = eb1t[1];
++    let z11_1 = eb2k;
++    let z12_1 = eb1t[2];
++    let z13_1 = eb1t[3];
++    let z14_1 = z3_1 * z3_1;
++    let z18_1 = z5_1 * z5_1;
++    let z20_1 = 0.5 * z1_1;
++    let z21_1 = z20_1 * z2_1;
++    let z23_1 = 0.5 * f;
++    let z26_1 = c[5];
++    let z27_1 = z26_1 * z18_1;
++    let z29_1 = c[2];
++    let z30_1 = z14_1 * z29_1;
++    let z27_2 = z27_1 + z30_1;
++    let z30_2 = z2_1 * z27_2;
++    let z30_3 = z30_2;
++    let z30_4 = z30_3 * z21_1;
++    let z32_1 = (-z11_1) * z27_2;
++    let z18_2 = z23_1 + z8_1;
++    let z23_2 = z32_1;
++    let z29_2 = (z12_1 * z3_1) * z29_1;
++    let z26_2 = (z5_1 * z13_1) * z26_1;
++    let z26_3 = z26_2 + z29_2;
++    let z26_4 = z2_1 * z26_3;
++    let z23_3 = z26_4 + (0.5 * z23_2);
++    let z23_4 = z2_1 * z23_3;
++    let z23_5 = z23_4;
++    let z23_6 = z1_1 * z23_5;
++    let z18_3 = (-z27_2) * z18_2;
++    let z18_4 = z18_3;
++    let z19_1 = c[2];
++    let z19_2 = z9_1 * z19_1;
++    let z19_3 = z19_2 + (0.5 * c[1]);
++    let z19_4 = z3_1 * z19_3;
++    let z20_2 = c[5];
++    let z20_3 = z10_1 * z20_2;
++    let z20_4 = z20_3 + (0.5 * c[4]);
++    let z20_5 = z5_1 * z20_4;
++    let z15_2 = z20_5 + z19_4;
++    let z15_3 = z2_1 * z15_2;
++    let z15_4 = (0.5 * z18_4) + z15_3;
++    let z15_5 = z2_1 * z15_4;
++    let z15_6 = z15_5;
++    let z15_7 = z1_1 * z15_6;
++    divnum[0] -= z30_4;
++    divnum[2] -= z23_6;
++    divnum[1] -= z15_7;
++}
++
++/// `cuts::correctbubcoeffs` for rank - n = -1, second-orientation coefficients.
++#[allow(clippy::too_many_arguments, unused_variables)]
++#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
++pub fn bubble_from_triangle_rm1_spurious(
++    divnum: &mut [C],
++    et3: &CV,
++    et4: &CV,
++    c: &[C],
++    eb3: &CV,
++    eb4: &CV,
++    param: &[C; 3],
++    eb1k: C,
++    eb2k: F,
++    eb3k: C,
++    ieb3k: C,
++    eb4k: C,
++    eb1t: &[C; 4],
++    f: C,
++) {
++    let z1_1 = mp_cc(eb3, et3);
++    let z2_1 = ieb3k;
++    let z3_1 = mp_cc(eb3, et4);
++    let z11_1 = 0.5 * z2_1;
++    let z13_1 = z3_1 * z3_1;
++    let z16_1 = z1_1 * z1_1;
++    let z16_2 = c[2] * z16_1;
++    let z13_2 = c[5] * z13_1;
++    let z10_1 = z13_2 + z16_2;
++    let z10_2 = z10_1 * z11_1;
++    divnum[0] -= z10_2;
++}
++
++/// `cuts::correctbubcoeffs` for rank - n = 0, all coefficients.
++#[allow(clippy::too_many_arguments, unused_variables)]
++#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
++pub fn bubble_from_triangle_r0_all(
++    divnum: &mut [C],
++    et3: &CV,
++    et4: &CV,
++    c: &[C],
++    eb3: &CV,
++    eb4: &CV,
++    param: &[C; 3],
++    eb1k: C,
++    eb2k: F,
++    eb3k: C,
++    ieb3k: C,
++    eb4k: C,
++    eb1t: &[C; 4],
++    f: C,
++) {
++    let z1_1 = (ieb3k * ieb3k) * ieb3k;
++    let z2_1 = eb3k;
++    let z3_1 = mp_cc(eb3, et3);
++    let z4_1 = mp_cc(eb4, et3);
++    let z5_1 = mp_cc(eb3, et4);
++    let z6_1 = mp_cc(eb4, et4);
++    let z7_1 = eb4k;
++    let z8_1 = eb1k;
++    let z9_1 = eb1t[0];
++    let z10_1 = eb1t[1];
++    let z11_1 = eb2k;
++    let z12_1 = eb1t[2];
++    let z13_1 = eb1t[3];
++    let z14_1 = z3_1 * z3_1;
++    let z15_1 = z14_1 * z4_1;
++    let z16_1 = 3.0 * c[3];
++    let z16_2 = z16_1 * z15_1;
++    let z17_1 = 3.0 * c[6];
++    let z18_1 = z5_1 * z5_1;
++    let z17_2 = (z17_1 * z18_1) * z6_1;
++    let z19_1 = z3_1 * c[8];
++    let z20_1 = c[9] * z5_1;
++    let z16_3 = ((z20_1 + z17_2) + z19_1) + z16_2;
++    let z16_4 = z2_1 * z16_3;
++    let z17_3 = c[3] * ((z3_1 * z3_1) * z3_1);
++    let z19_2 = c[6] * ((z5_1 * z5_1) * z5_1);
++    let z17_4 = z17_3 + z19_2;
++    let z19_3 = z7_1 * z17_4;
++    let z16_5 = z16_4 - z19_3;
++    let z20_2 = 0.5 * z1_1;
++    let z21_1 = z20_2 * z2_1;
++    let z16_6 = z16_5 * z21_1;
++    let z22_1 = z8_1 * z17_4;
++    let z23_1 = 0.5 * f;
++    let z24_1 = z23_1 * z17_4;
++    let z24_2 = z22_1 + z24_1;
++    let z25_1 = z10_1 * c[6];
++    let z26_1 = c[5] + (3.0 * z25_1);
++    let z27_1 = z26_1 * z18_1;
++    let z28_1 = z9_1 * c[3];
++    let z29_1 = c[2] + (3.0 * z28_1);
++    let z30_1 = z14_1 * z29_1;
++    let z27_2 = z27_1 + z30_1;
++    let z30_2 = z2_1 * z27_2;
++    let z30_3 = z30_2 - z24_2;
++    let z30_4 = z30_3 * z21_1;
++    let z31_1 = (z17_4 * (z2_1 * z2_1)) * z20_2;
++    let z32_1 = (-z11_1) * z27_2;
++    let z15_2 = z15_1 * c[3];
++    let z18_2 = z18_1 * c[6];
++    let z33_1 = z18_2 * z6_1;
++    let z15_3 = z15_2 + z33_1;
++    let z33_2 = 3.0 * z2_1;
++    let z34_1 = z15_3 * z33_2;
++    let z34_2 = z34_1 - z19_3;
++    let z34_3 = param[1] * z34_2;
++    let z18_3 = z18_2 * z13_1;
++    let z14_2 = (z14_1 * z12_1) * c[3];
++    let z14_3 = z18_3 + z14_2;
++    let z18_4 = z23_1 + z8_1;
++    let z23_2 = (-z14_3) * z18_4;
++    let z23_3 = (z34_3 + (3.0 * z23_2)) + z32_1;
++    let z29_2 = (z12_1 * z3_1) * z29_1;
++    let z26_2 = (z5_1 * z13_1) * z26_1;
++    let z26_3 = z26_2 + z29_2;
++    let z26_4 = z2_1 * z26_3;
++    let z23_4 = z26_4 + (0.5 * z23_3);
++    let z23_5 = z2_1 * z23_4;
++    let z24_3 = z11_1 * z24_2;
++    let z23_6 = z24_3 + z23_5;
++    let z23_7 = z1_1 * z23_6;
++    let z24_4 = (-z11_1) * z17_4;
++    let z26_5 = z14_3 * z33_2;
++    let z24_5 = z24_4 + z26_5;
++    let z21_2 = z24_5 * z21_1;
++    let z24_6 = param[2] * z15_3;
++    let z26_6 = (z5_1 * c[6]) * (z13_1 * z13_1);
++    let z29_3 = (c[3] * z3_1) * (z12_1 * z12_1);
++    let z24_7 = (z29_3 + z26_6) + z24_6;
++    let z24_8 = z24_7 * z33_2;
++    let z26_7 = (-param[2]) * z19_3;
++    let z14_4 = z11_1 * z14_3;
++    let z14_5 = (z24_8 - (3.0 * z14_4)) + z26_7;
++    let z14_6 = z2_1 * z14_5;
++    let z24_9 = z17_4 * (z11_1 * z11_1);
++    let z14_7 = z24_9 + z14_6;
++    let z14_8 = z14_7 * z20_2;
++    let z18_5 = (-z27_2) * z18_4;
++    let z19_4 = (-param[0]) * z19_3;
++    let z18_6 = z19_4 + z18_5;
++    let z15_4 = param[0] * z15_3;
++    let z19_5 = c[2] + (1.5 * z28_1);
++    let z19_6 = z9_1 * z19_5;
++    let z19_7 = z19_6 + (0.5 * c[1]);
++    let z19_8 = z3_1 * z19_7;
++    let z20_3 = c[5] + (1.5 * z25_1);
++    let z20_4 = z10_1 * z20_3;
++    let z20_5 = z20_4 + (0.5 * c[4]);
++    let z20_6 = z5_1 * z20_5;
++    let z15_5 = ((1.5 * z15_4) + z20_6) + z19_8;
++    let z15_6 = z2_1 * z15_5;
++    let z15_7 = (0.5 * z18_6) + z15_6;
++    let z15_8 = z2_1 * z15_7;
++    let z18_7 = f * z17_4;
++    let z18_8 = (0.25 * z18_7) + z22_1;
++    let z18_9 = f * z18_8;
++    let z17_5 = z17_4 * (z8_1 * z8_1);
++    let z17_6 = z18_9 + z17_5;
++    let z15_9 = (0.5 * z17_6) + z15_8;
++    let z15_10 = z1_1 * z15_9;
++    divnum[0] -= z31_1;
++    divnum[2] -= z21_2;
++    divnum[4] -= z16_6;
++    divnum[6] -= z14_8;
++    divnum[1] -= z30_4;
++    divnum[5] -= z23_7;
++    divnum[3] -= z15_10;
++}
++
++/// `cuts::correctbubcoeffs` for rank - n = 0, second-orientation coefficients.
++#[allow(clippy::too_many_arguments, unused_variables)]
++#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
++pub fn bubble_from_triangle_r0_spurious(
++    divnum: &mut [C],
++    et3: &CV,
++    et4: &CV,
++    c: &[C],
++    eb3: &CV,
++    eb4: &CV,
++    param: &[C; 3],
++    eb1k: C,
++    eb2k: F,
++    eb3k: C,
++    ieb3k: C,
++    eb4k: C,
++    eb1t: &[C; 4],
++    f: C,
++) {
++    let z1_1 = mp_cc(eb3, et3);
++    let z2_1 = ieb3k;
++    let z3_1 = mp_cc(eb3, et4);
++    let z4_1 = eb2k;
++    let z5_1 = eb1t[2];
++    let z6_1 = eb1t[3];
++    let z7_1 = eb1k;
++    let z8_1 = eb1t[0];
++    let z9_1 = eb1t[1];
++    let z10_1 = c[3] * ((z1_1 * z1_1) * z1_1);
++    let z11_1 = c[6] * ((z3_1 * z3_1) * z3_1);
++    let z10_2 = z10_1 + z11_1;
++    let z11_2 = 0.5 * z2_1;
++    let z12_1 = z10_2 * z11_2;
++    let z13_1 = z3_1 * z3_1;
++    let z14_1 = z13_1 * c[6];
++    let z15_1 = z6_1 * z14_1;
++    let z16_1 = z1_1 * z1_1;
++    let z17_1 = z16_1 * c[3];
++    let z18_1 = z5_1 * z17_1;
++    let z15_2 = z15_1 + z18_1;
++    let z10_3 = z10_2 * z2_1;
++    let z18_2 = (-z4_1) * z10_3;
++    let z15_3 = (3.0 * z15_2) + z18_2;
++    let z15_4 = z15_3 * z11_2;
++    let z17_2 = z8_1 * z17_1;
++    let z14_2 = z9_1 * z14_1;
++    let z14_3 = z17_2 + z14_2;
++    let z17_3 = (-z7_1) - (0.5 * f);
++    let z10_4 = z17_3 * z10_3;
++    let z16_2 = c[2] * z16_1;
++    let z13_2 = c[5] * z13_1;
++    let z10_5 = ((z10_4 + z13_2) + z16_2) + (3.0 * z14_3);
++    let z10_6 = z10_5 * z11_2;
++    divnum[0] -= z12_1;
++    divnum[2] -= z15_4;
++    divnum[1] -= z10_6;
++}
++
++/// `x1cuts::correctbubcoeffs` (rank n+1), all coefficients.
++#[allow(clippy::too_many_arguments, unused_variables)]
++#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
++pub fn bubble_from_triangle_x1_all(
++    divnum: &mut [C],
++    et3: &CV,
++    et4: &CV,
++    c: &[C],
++    eb3: &CV,
++    eb4: &CV,
++    param: &[C; 3],
++    eb1k: C,
++    eb2k: F,
++    eb3k: C,
++    ieb3k: C,
++    eb4k: C,
++    eb1t: &[C; 4],
++    f: C,
++) {
++    let z1_1 = ((ieb3k * ieb3k) * ieb3k) * ieb3k;
++    let z2_1 = eb1k;
++    let z3_1 = eb3k;
++    let z4_1 = mp_cc(eb3, et3);
++    let z5_1 = mp_cc(eb4, et3);
++    let z6_1 = mp_cc(eb3, et4);
++    let z7_1 = mp_cc(eb4, et4);
++    let z8_1 = eb4k;
++    let z9_1 = eb1t[0];
++    let z10_1 = eb1t[1];
++    let z11_1 = eb2k;
++    let z12_1 = eb1t[2];
++    let z13_1 = eb1t[3];
++    let z14_1 = z9_1 * c[12];
++    let z15_1 = (2.0 * z14_1) + (0.5 * c[3]);
++    let z16_1 = z4_1 * z4_1;
++    let z17_1 = z16_1 * z5_1;
++    let z18_1 = z17_1 * z15_1;
++    let z19_1 = 0.5 * c[6];
++    let z20_1 = z6_1 * z6_1;
++    let z21_1 = z19_1 * z20_1;
++    let z22_1 = z21_1 * z7_1;
++    let z18_2 = z18_1 + z22_1;
++    let z22_2 = 3.0 * z3_1;
++    let z18_3 = z18_2 * z22_2;
++    let z23_1 = (z4_1 * z4_1) * z4_1;
++    let z24_1 = z15_1 * z23_1;
++    let z25_1 = (z6_1 * z6_1) * z6_1;
++    let z26_1 = z19_1 * z25_1;
++    let z24_2 = z24_1 + z26_1;
++    let z26_2 = z24_2 * z8_1;
++    let z18_4 = z18_3 - z26_2;
++    let z26_3 = z3_1 * z3_1;
++    let z18_5 = z18_4 * z26_3;
++    let z27_1 = z7_1 * c[13];
++    let z28_1 = z27_1 * z25_1;
++    let z29_1 = z23_1 * c[12];
++    let z30_1 = z29_1 * z5_1;
++    let z28_2 = z28_1 + z30_1;
++    let z30_2 = 2.0 * z3_1;
++    let z31_1 = z28_2 * z30_2;
++    let z32_1 = c[12] * (z16_1 * z16_1);
++    let z33_1 = c[13] * (((z6_1 * z6_1) * z6_1) * z6_1);
++    let z32_2 = z32_1 + z33_1;
++    let z33_2 = z32_2 * z8_1;
++    let z33_3 = z31_1 - z33_2;
++    let z34_1 = z2_1 * z3_1;
++    let z35_1 = z33_3 * z34_1;
++    let z28_3 = z28_2 * z3_1;
++    let z36_1 = 0.5 * z32_2;
++    let z37_1 = z36_1 * z8_1;
++    let z28_4 = z28_3 - z37_1;
++    let z38_1 = f * z3_1;
++    let z39_1 = z28_4 * z38_1;
++    let z27_2 = z27_1 * z20_1;
++    let z40_1 = z27_2 * z22_2;
++    let z41_1 = z25_1 * c[13];
++    let z42_1 = z41_1 * z8_1;
++    let z40_2 = z42_1 - z40_1;
++    let z42_2 = 2.0 * z26_3;
++    let z40_3 = z40_2 * z42_2;
++    let z43_1 = z40_3 * z10_1;
++    let z35_2 = ((z39_1 - z18_5) + z35_1) + z43_1;
++    let z39_2 = 0.5 * z16_1;
++    let z43_2 = z26_3 * z2_1;
++    let z44_1 = (-z43_2) * z39_2;
++    let z45_1 = z26_3 * f;
++    let z46_1 = z16_1 * z45_1;
++    let z47_1 = (z3_1 * z3_1) * z3_1;
++    let z48_1 = z47_1 * z4_1;
++    let z49_1 = z9_1 * z48_1;
++    let z44_2 = ((-0.25 * z46_1) + z49_1) + z44_1;
++    let z44_3 = c[10] * z44_2;
++    let z46_2 = z20_1 * z26_3;
++    let z49_2 = 0.5 * f;
++    let z50_1 = z49_2 + z2_1;
++    let z50_2 = z46_2 * z50_1;
++    let z51_1 = z47_1 * z6_1;
++    let z52_1 = z10_1 * z51_1;
++    let z52_2 = (-0.5 * z50_2) + z52_1;
++    let z52_3 = c[11] * z52_2;
++    let z53_1 = 0.5 * z48_1;
++    let z54_1 = c[8] * z53_1;
++    let z55_1 = 0.5 * z51_1;
++    let z56_1 = c[9] * z55_1;
++    let z44_4 = (((z56_1 + z44_3) + z52_3) + z54_1) - z35_2;
++    let z44_5 = z1_1 * z44_4;
++    let z52_4 = z36_1 * z34_1;
++    let z54_2 = z14_1 + (0.25 * c[3]);
++    let z56_2 = z54_2 * z23_1;
++    let z25_2 = z25_1 * c[6];
++    let z56_3 = z56_2 + (0.25 * z25_2);
++    let z57_1 = (-z56_3) * z26_3;
++    let z58_1 = z32_2 * z38_1;
++    let z57_2 = ((0.125 * z58_1) + z57_1) + z52_4;
++    let z57_3 = f * z57_2;
++    let z58_2 = z42_2 * z2_1;
++    let z45_2 = z58_2 + z45_1;
++    let z58_3 = (-z41_1) * z45_2;
++    let z59_1 = z20_1 * c[6];
++    let z60_1 = z47_1 * z59_1;
++    let z61_1 = 3.0 * z47_1;
++    let z62_1 = z61_1 * z20_1;
++    let z63_1 = (z10_1 * c[13]) * z62_1;
++    let z58_4 = (z63_1 + (1.5 * z60_1)) + z58_3;
++    let z58_5 = z10_1 * z58_4;
++    let z31_2 = z37_1 - z31_1;
++    let z31_3 = z31_2 * z26_3;
++    let z37_2 = (-param[0]) * z31_3;
++    let z60_2 = z24_2 * z26_3;
++    let z52_5 = (-z60_2) + z52_4;
++    let z52_6 = z2_1 * z52_5;
++    let z63_2 = z9_1 * z9_1;
++    let z64_1 = z63_2 * c[12];
++    let z65_1 = c[3] * z9_1;
++    let z64_2 = ((3.0 * z64_1) + (1.5 * z65_1)) + (0.5 * c[2]);
++    let z64_3 = z64_2 * z16_1;
++    let z66_1 = 0.5 * z20_1;
++    let z67_1 = z66_1 * c[5];
++    let z64_4 = z64_3 + z67_1;
++    let z67_2 = z64_4 * z47_1;
++    let z37_3 = (((z58_5 + z57_3) + z52_6) + z67_2) + z37_2;
++    let z37_4 = z1_1 * z37_3;
++    let z52_7 = c[11] * z66_1;
++    let z57_4 = c[10] * z39_2;
++    let z52_8 = z57_4 + z52_7;
++    let z52_9 = z47_1 * z52_8;
++    let z52_10 = (-z31_3) + z52_9;
++    let z52_11 = z1_1 * z52_10;
++    let z57_5 = 2.0 * z10_1;
++    let z58_6 = z41_1 * z57_5;
++    let z58_7 = z58_6 + z24_2;
++    let z58_8 = z47_1 * z58_7;
++    let z66_2 = (-z36_1) * z43_2;
++    let z67_3 = z32_2 * f;
++    let z68_1 = z26_3 * z67_3;
++    let z58_9 = ((-0.25 * z68_1) + z66_2) + z58_8;
++    let z58_10 = z1_1 * z58_9;
++    let z66_3 = (z1_1 * z47_1) * z36_1;
++    let z68_2 = param[0] * z3_1;
++    let z69_1 = z68_2 * z33_3;
++    let z64_5 = z64_4 * z26_3;
++    let z69_2 = z64_5 + z69_1;
++    let z70_1 = z32_2 * z2_1;
++    let z71_1 = 1.5 * z70_1;
++    let z14_2 = (4.0 * z14_1) + c[3];
++    let z14_3 = z14_2 * z23_1;
++    let z14_4 = z25_2 + z14_3;
++    let z14_5 = z3_1 * z14_4;
++    let z14_6 = z14_5 - z71_1;
++    let z14_7 = z2_1 * z14_6;
++    let z23_2 = z24_2 * z3_1;
++    let z24_3 = z71_1 - z23_2;
++    let z25_3 = (-0.375 * z67_3) - z24_3;
++    let z25_4 = f * z25_3;
++    let z14_8 = (z25_4 + z14_7) - z69_2;
++    let z14_9 = z11_1 * z14_8;
++    let z25_5 = (-param[1]) * z35_2;
++    let z29_2 = z29_1 * z12_1;
++    let z71_2 = z41_1 * z13_1;
++    let z29_3 = z29_2 + z71_2;
++    let z71_3 = z29_3 * z30_2;
++    let z72_1 = z71_3 * z2_1;
++    let z73_1 = z16_1 * z12_1;
++    let z54_3 = (-z54_2) * z73_1;
++    let z59_2 = z13_1 * z59_1;
++    let z54_4 = (-0.25 * z59_2) + z54_3;
++    let z59_3 = 3.0 * z26_3;
++    let z54_5 = z54_4 * z59_3;
++    let z74_1 = 0.5 * z38_1;
++    let z75_1 = z29_3 * z74_1;
++    let z54_6 = (z75_1 + z54_5) + z72_1;
++    let z54_7 = f * z54_6;
++    let z75_2 = z13_1 * c[13];
++    let z76_1 = z75_2 * z51_1;
++    let z77_1 = z46_2 * z11_1;
++    let z78_1 = (-c[13]) * z77_1;
++    let z76_2 = (2.0 * z76_1) + z78_1;
++    let z76_3 = z10_1 * z76_2;
++    let z78_2 = z46_2 * z75_2;
++    let z79_1 = (-f) - (2.0 * z2_1);
++    let z79_2 = z78_2 * z79_1;
++    let z80_1 = z51_1 * z13_1;
++    let z81_1 = c[6] * z80_1;
++    let z76_4 = (z76_3 + z81_1) + z79_2;
++    let z46_3 = z46_2 * c[6];
++    let z79_3 = 1.5 * z46_3;
++    let z81_2 = 4.0 * z34_1;
++    let z82_1 = f * z30_2;
++    let z82_2 = z82_1 + z81_2;
++    let z82_3 = z41_1 * z82_2;
++    let z82_4 = (-z79_3) + z82_3;
++    let z82_5 = z11_1 * z82_4;
++    let z76_5 = z82_5 + (3.0 * z76_4);
++    let z76_6 = z10_1 * z76_5;
++    let z27_3 = z27_2 * z13_1;
++    let z82_6 = c[12] * z12_1;
++    let z17_2 = z17_1 * z82_6;
++    let z17_3 = z27_3 + z17_2;
++    let z17_4 = z17_3 * z22_2;
++    let z22_3 = z29_3 * z8_1;
++    let z17_5 = z17_4 - z22_3;
++    let z17_6 = z17_5 * z42_2;
++    let z22_4 = param[0] * z17_6;
++    let z27_4 = z15_1 * z73_1;
++    let z21_2 = z21_1 * z13_1;
++    let z21_3 = z27_4 + z21_2;
++    let z27_5 = z21_3 * z59_3;
++    let z72_2 = (-z27_5) + z72_1;
++    let z72_3 = z2_1 * z72_2;
++    let z73_2 = z63_2 * z82_6;
++    let z65_2 = (3.0 * z65_1) + c[2];
++    let z65_3 = z12_1 * z65_2;
++    let z65_4 = (6.0 * z73_2) + z65_3;
++    let z65_5 = z4_1 * z65_4;
++    let z73_3 = (c[5] * z6_1) * z13_1;
++    let z65_6 = z73_3 + z65_5;
++    let z65_7 = z65_6 * z47_1;
++    let z14_10 = (((((z25_5 + z76_6) + z14_9) + z54_7) + z72_3) + z65_7) + z22_4;
++    let z14_11 = z1_1 * z14_10;
++    let z22_5 = z11_1 * z3_1;
++    let z25_6 = z22_5 * z33_3;
++    let z17_7 = z17_6 - z25_6;
++    let z25_7 = z80_1 - (0.5 * z77_1);
++    let z25_8 = c[11] * z25_7;
++    let z33_4 = z26_3 * z11_1;
++    let z39_3 = (-z33_4) * z39_2;
++    let z54_8 = z12_1 * z48_1;
++    let z39_4 = z54_8 + z39_3;
++    let z39_5 = c[10] * z39_4;
++    let z25_9 = (z39_5 + z25_8) + z17_7;
++    let z25_10 = z1_1 * z25_9;
++    let z32_3 = z32_2 * z34_1;
++    let z34_2 = z36_1 * z38_1;
++    let z32_4 = (z34_2 - z60_2) + z32_3;
++    let z32_5 = z11_1 * z32_4;
++    let z34_3 = (-z29_3) * z45_2;
++    let z21_4 = z21_3 * z61_1;
++    let z38_2 = z75_2 * z62_1;
++    let z39_6 = (-z41_1) * z33_4;
++    let z38_3 = z38_2 + z39_6;
++    let z38_4 = z38_3 * z57_5;
++    let z39_7 = (-param[1]) * z31_3;
++    let z21_5 = (((z39_7 + z38_4) + z32_5) + z21_4) + z34_3;
++    let z21_6 = z1_1 * z21_5;
++    let z32_6 = 2.0 * z47_1;
++    let z34_4 = z29_3 * z32_6;
++    let z33_5 = (-z36_1) * z33_4;
++    let z33_6 = z34_4 + z33_5;
++    let z33_7 = z1_1 * z33_6;
++    let z24_4 = (-0.75 * z67_3) - z24_3;
++    let z24_5 = z11_1 * z24_4;
++    let z34_5 = z29_3 * z81_2;
++    let z38_5 = f * z71_3;
++    let z24_6 = ((z24_5 + z38_5) - z27_5) + z34_5;
++    let z24_7 = z11_1 * z24_6;
++    let z27_6 = (-param[2]) * z35_2;
++    let z34_6 = z12_1 * z12_1;
++    let z16_2 = (c[12] * z34_6) * z16_1;
++    let z35_3 = z13_1 * z13_1;
++    let z38_6 = z35_3 * c[13];
++    let z20_2 = z38_6 * z20_1;
++    let z16_3 = z16_2 + z20_2;
++    let z20_3 = (-z26_3) * z49_2;
++    let z20_4 = z20_3 - z43_2;
++    let z20_5 = z16_3 * z20_4;
++    let z26_4 = (z6_1 * z35_3) * z19_1;
++    let z15_2 = (z4_1 * z34_6) * z15_1;
++    let z15_3 = z26_4 + z15_2;
++    let z15_4 = z15_3 * z47_1;
++    let z15_5 = z15_4 + z20_5;
++    let z20_6 = param[1] * z17_7;
++    let z26_5 = z41_1 * z22_5;
++    let z26_6 = (-3.0 * z78_2) + z26_5;
++    let z26_7 = z11_1 * z26_6;
++    let z34_7 = z51_1 * z38_6;
++    let z26_8 = (3.0 * z34_7) + z26_7;
++    let z26_9 = z26_8 * z57_5;
++    let z15_6 = (((z27_6 + z20_6) + z26_9) + (3.0 * z15_5)) + z24_7;
++    let z15_7 = z1_1 * z15_6;
++    let z20_7 = z16_3 * z61_1;
++    let z24_8 = (-z29_3) * z42_2;
++    let z22_6 = z36_1 * z22_5;
++    let z22_7 = z24_8 + z22_6;
++    let z22_8 = z11_1 * z22_7;
++    let z24_9 = (-param[2]) * z31_3;
++    let z20_8 = (z24_9 + z20_7) + z22_8;
++    let z20_9 = z1_1 * z20_8;
++    let z16_4 = (-z16_3) * z59_3;
++    let z22_9 = (-z11_1) * z36_1;
++    let z22_10 = z71_3 + z22_9;
++    let z22_11 = z11_1 * z22_10;
++    let z16_5 = z16_4 + z22_11;
++    let z16_6 = z11_1 * z16_5;
++    let z17_8 = param[2] * z17_7;
++    let z22_12 = (z6_1 * c[13]) * ((z13_1 * z13_1) * z13_1);
++    let z24_10 = (z4_1 * c[12]) * ((z12_1 * z12_1) * z12_1);
++    let z22_13 = z22_12 + z24_10;
++    let z22_14 = z22_13 * z32_6;
++    let z16_7 = (z17_8 + z22_14) + z16_6;
++    let z16_8 = z1_1 * z16_7;
++    let z17_9 = 0.75 * z70_1;
++    let z22_15 = z3_1 * z56_3;
++    let z22_16 = ((-0.125 * z67_3) + z22_15) - z17_9;
++    let z22_17 = z22_16 * z49_2;
++    let z24_11 = (-z28_4) * z68_2;
++    let z17_10 = z23_2 - z17_9;
++    let z17_11 = z2_1 * z17_10;
++    let z17_12 = ((z22_17 + z17_11) - (0.5 * z64_5)) + z24_11;
++    let z17_13 = f * z17_12;
++    let z22_18 = z30_2 * z2_1;
++    let z24_12 = z41_1 * z22_18;
++    let z24_13 = (-z79_3) + z24_12;
++    let z24_14 = z2_1 * z24_13;
++    let z22_19 = z74_1 + z22_18;
++    let z22_20 = z41_1 * z22_19;
++    let z22_21 = (-0.75 * z46_3) + z22_20;
++    let z22_22 = f * z22_21;
++    let z26_10 = (-c[13]) * z50_2;
++    let z19_2 = z19_1 * z51_1;
++    let z19_3 = z19_2 + z26_10;
++    let z26_11 = (c[13] * z51_1) * z57_5;
++    let z19_4 = (3.0 * z19_3) + z26_11;
++    let z19_5 = z10_1 * z19_4;
++    let z26_12 = (-param[0]) * z40_3;
++    let z27_7 = c[5] * z51_1;
++    let z19_6 = (((z19_5 + z22_22) + z24_14) + z27_7) + z26_12;
++    let z19_7 = z10_1 * z19_6;
++    let z18_6 = param[0] * z18_5;
++    let z22_23 = (-z2_1) * z36_1;
++    let z22_24 = z23_2 + z22_23;
++    let z22_25 = z2_1 * z22_24;
++    let z22_26 = z22_25 - z69_2;
++    let z22_27 = z2_1 * z22_26;
++    let z23_3 = 2.0 * c[12];
++    let z23_4 = z63_2 * z23_3;
++    let z23_5 = c[2] + z23_4;
++    let z23_6 = z9_1 * z23_5;
++    let z24_15 = 1.5 * c[3];
++    let z24_16 = z63_2 * z24_15;
++    let z23_7 = z23_6 + z24_16;
++    let z23_8 = z23_7 * z48_1;
++    let z24_17 = c[4] * z55_1;
++    let z26_13 = c[1] * z53_1;
++    let z17_14 = (((((z26_13 + z19_7) + z24_17) + z17_13) + z22_27) + z23_8) + z18_6;
++    let z17_15 = z1_1 * z17_14;
++    divnum[7] -= z17_15;
++    divnum[8] -= z44_5;
++    divnum[3] -= z37_4;
++    divnum[4] -= z52_11;
++    divnum[1] -= z58_10;
++    divnum[0] -= z66_3;
++    divnum[9] -= z14_11;
++    divnum[10] -= z25_10;
++    divnum[5] -= z21_6;
++    divnum[2] -= z33_7;
++    divnum[11] -= z15_7;
++    divnum[6] -= z20_9;
++    divnum[12] -= z16_8;
++}
++
++/// `x1cuts::correctbubcoeffs` (rank n+1), second-orientation coefficients.
++#[allow(clippy::too_many_arguments, unused_variables)]
++#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
++pub fn bubble_from_triangle_x1_spurious(
++    divnum: &mut [C],
++    et3: &CV,
++    et4: &CV,
++    c: &[C],
++    eb3: &CV,
++    eb4: &CV,
++    param: &[C; 3],
++    eb1k: C,
++    eb2k: F,
++    eb3k: C,
++    ieb3k: C,
++    eb4k: C,
++    eb1t: &[C; 4],
++    f: C,
++) {
++    let z1_1 = ((ieb3k * ieb3k) * ieb3k) * ieb3k;
++    let z2_1 = eb1k;
++    let z3_1 = eb3k;
++    let z4_1 = mp_cc(eb3, et3);
++    let z5_1 = mp_cc(eb3, et4);
++    let z6_1 = eb1t[0];
++    let z7_1 = eb1t[1];
++    let z8_1 = mp_cc(eb4, et3);
++    let z9_1 = mp_cc(eb4, et4);
++    let z10_1 = eb4k;
++    let z11_1 = eb2k;
++    let z12_1 = eb1t[2];
++    let z13_1 = eb1t[3];
++    let z14_1 = z5_1 * z5_1;
++    let z15_1 = c[13] * z1_1;
++    let z16_1 = z14_1 * z15_1;
++    let z17_1 = z7_1 * z16_1;
++    let z18_1 = 0.5 * z1_1;
++    let z19_1 = z14_1 * z18_1;
++    let z20_1 = c[6] * z19_1;
++    let z20_2 = z20_1 + z17_1;
++    let z20_3 = z7_1 * z20_2;
++    let z21_1 = z4_1 * z4_1;
++    let z22_1 = z21_1 * z18_1;
++    let z23_1 = (z6_1 * c[3]) * z22_1;
++    let z24_1 = c[12] * z1_1;
++    let z25_1 = z21_1 * z24_1;
++    let z26_1 = (z6_1 * z6_1) * z25_1;
++    let z20_4 = (z20_3 + z23_1) + z26_1;
++    let z23_2 = (z4_1 * z4_1) * z4_1;
++    let z26_2 = z23_2 * z24_1;
++    let z27_1 = z26_2 * z8_1;
++    let z28_1 = (z5_1 * z5_1) * z5_1;
++    let z29_1 = z28_1 * z15_1;
++    let z30_1 = z29_1 * z9_1;
++    let z27_2 = z27_1 + z30_1;
++    let z30_2 = 2.0 * z27_2;
++    let z31_1 = param[0] * z30_2;
++    let z32_1 = c[2] * z22_1;
++    let z20_5 = (z32_1 + (3.0 * z20_4)) + z31_1;
++    let z20_6 = z3_1 * z20_5;
++    let z31_2 = z26_2 * z6_1;
++    let z32_2 = z29_1 * z7_1;
++    let z31_3 = z31_2 + z32_2;
++    let z28_2 = z28_1 * c[6];
++    let z23_3 = z23_2 * c[3];
++    let z23_4 = z28_2 + z23_3;
++    let z28_3 = z1_1 * z23_4;
++    let z28_4 = (-0.25 * z28_3) - z31_3;
++    let z28_5 = f * z28_4;
++    let z15_2 = z15_1 * (z14_1 * z14_1);
++    let z32_3 = z24_1 * (((z4_1 * z4_1) * z4_1) * z4_1);
++    let z15_3 = z15_2 + z32_3;
++    let z32_4 = z10_1 * z15_3;
++    let z32_5 = 0.5 * z32_4;
++    let z33_1 = (-param[0]) * z32_5;
++    let z20_7 = (z20_6 + z33_1) + z28_5;
++    let z20_8 = z3_1 * z20_7;
++    let z23_5 = z23_4 * z18_1;
++    let z23_6 = z23_5 + (2.0 * z31_3);
++    let z28_6 = z23_6 * z3_1;
++    let z31_4 = 0.5 * z15_3;
++    let z33_2 = z31_4 * z2_1;
++    let z28_7 = z28_6 - z33_2;
++    let z33_3 = z31_4 * f;
++    let z34_1 = z33_3 - z28_7;
++    let z34_2 = z2_1 * z34_1;
++    let z35_1 = z15_3 * (f * f);
++    let z20_9 = (z34_2 + (0.125 * z35_1)) + z20_8;
++    let z20_10 = z3_1 * z20_9;
++    let z34_3 = (z3_1 * z3_1) * z3_1;
++    let z35_2 = (c[5] * z34_3) * z19_1;
++    let z20_11 = z35_2 + z20_10;
++    let z19_2 = c[11] * z19_1;
++    let z22_2 = c[10] * z22_1;
++    let z19_3 = (z22_2 + z19_2) + z30_2;
++    let z19_4 = z3_1 * z19_3;
++    let z19_5 = (-z32_5) + z19_4;
++    let z22_3 = z3_1 * z3_1;
++    let z19_6 = z19_5 * z22_3;
++    let z35_3 = z15_3 * f;
++    let z28_8 = (-0.25 * z35_3) + z28_7;
++    let z28_9 = z22_3 * z28_8;
++    let z34_4 = z34_3 * z31_4;
++    let z21_2 = z21_1 * z12_1;
++    let z24_2 = (z21_2 * z24_1) * z6_1;
++    let z17_2 = z13_1 * z17_1;
++    let z17_3 = z24_2 + z17_2;
++    let z14_2 = (c[6] * z14_1) * z13_1;
++    let z21_3 = c[3] * z21_2;
++    let z14_3 = z14_2 + z21_3;
++    let z14_4 = z14_3 * z18_1;
++    let z14_5 = z14_4 + (2.0 * z17_3);
++    let z17_4 = param[1] * z30_2;
++    let z14_6 = (3.0 * z14_5) + z17_4;
++    let z14_7 = z3_1 * z14_6;
++    let z17_5 = (-z11_1) * z23_6;
++    let z18_2 = z26_2 * z12_1;
++    let z21_4 = z29_1 * z13_1;
++    let z18_3 = z18_2 + z21_4;
++    let z21_5 = (-f) * z18_3;
++    let z23_7 = (-param[1]) * z32_5;
++    let z14_8 = ((z14_7 + z21_5) + z17_5) + z23_7;
++    let z14_9 = z3_1 * z14_8;
++    let z17_6 = 2.0 * z18_3;
++    let z18_4 = z17_6 * z3_1;
++    let z15_4 = z15_3 * z11_1;
++    let z15_5 = z15_4 - z18_4;
++    let z15_6 = z2_1 * z15_5;
++    let z21_6 = z11_1 * z33_3;
++    let z14_10 = (z15_6 + z21_6) + z14_9;
++    let z14_11 = z3_1 * z14_10;
++    let z15_7 = (-z11_1) * z31_4;
++    let z15_8 = z15_7 + z18_4;
++    let z15_9 = z15_8 * z22_3;
++    let z17_7 = (-z11_1) * z17_6;
++    let z18_5 = (z12_1 * z12_1) * z25_1;
++    let z16_2 = (z13_1 * z13_1) * z16_1;
++    let z16_3 = z18_5 + z16_2;
++    let z16_4 = z3_1 * z16_3;
++    let z16_5 = z17_7 + (3.0 * z16_4);
++    let z16_6 = z3_1 * z16_5;
++    let z17_8 = (z11_1 * z11_1) * z31_4;
++    let z16_7 = z17_8 + z16_6;
++    let z16_8 = z3_1 * z16_7;
++    let z17_9 = 2.0 * z3_1;
++    let z17_10 = z27_2 * z17_9;
++    let z17_11 = (-z32_5) + z17_10;
++    let z17_12 = (param[2] * z17_11) * z22_3;
++    let z16_9 = z16_8 + z17_12;
++    divnum[3] -= z20_11;
++    divnum[4] -= z19_6;
++    divnum[1] -= z28_9;
++    divnum[0] -= z34_4;
++    divnum[5] -= z14_11;
++    divnum[2] -= z15_9;
++    divnum[6] -= z16_9;
++}
++
++/// `x1cuts::correcttadcoeffs` (triangle parent, rank n+1).
++#[allow(clippy::too_many_arguments, unused_variables)]
++#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
++pub fn tadpole_from_triangle_x1(
++    divnum: &mut [C],
++    et3: &CV,
++    et4: &CV,
++    c: &[C],
++    e3: &CV,
++    e4: &CV,
++    param: C,
++    e3k0: C,
++    ie3k0: C,
++    e4k0: C,
++    f0: C,
++    e3k1: C,
++    ie3k1: C,
++    e4k1: C,
++    f1: C,
++) {
++    let z1_1 = ((((ie3k0 * ie3k0) * ie3k0) * ie3k1) * ie3k1) * ie3k1;
++    let z2_1 = mp_cc(e3, et3);
++    let z3_1 = e3k0;
++    let z4_1 = e3k1;
++    let z5_1 = e4k1;
++    let z6_1 = e4k0;
++    let z7_1 = mp_cc(e4, et3);
++    let z8_1 = mp_cc(e3, et4);
++    let z9_1 = mp_cc(e4, et4);
++    let z10_1 = z3_1 * z3_1;
++    let z11_1 = z10_1 * z4_1;
++    let z12_1 = z5_1 * z11_1;
++    let z13_1 = z4_1 * z4_1;
++    let z14_1 = (z13_1 * z6_1) * z3_1;
++    let z12_2 = z12_1 + z14_1;
++    let z14_2 = 0.25 * z8_1;
++    let z14_3 = z14_2 * z12_2;
++    let z15_1 = z4_1 * z3_1;
++    let z16_1 = z15_1 * z15_1;
++    let z17_1 = z16_1 * z9_1;
++    let z14_4 = z14_3 - z17_1;
++    let z14_5 = c[13] * z14_4;
++    let z17_2 = (-z8_1) * z14_5;
++    let z18_1 = 0.25 * z16_1;
++    let z19_1 = c[11] * z18_1;
++    let z17_3 = z19_1 + z17_2;
++    let z19_2 = z8_1 * z8_1;
++    let z17_4 = z17_3 * z19_2;
++    let z20_1 = z2_1 * c[12];
++    let z12_3 = z12_2 * z20_1;
++    let z21_1 = (z7_1 * z16_1) * c[12];
++    let z12_4 = (-z21_1) + (0.25 * z12_3);
++    let z21_2 = (-z2_1) * z12_4;
++    let z18_2 = c[10] * z18_1;
++    let z18_3 = z18_2 + z21_2;
++    let z21_3 = z2_1 * z2_1;
++    let z18_4 = z18_3 * z21_3;
++    let z17_5 = z17_4 + z18_4;
++    let z17_6 = z1_1 * z17_5;
++    let z11_2 = f1 * z11_1;
++    let z13_2 = z13_1 * f0;
++    let z18_5 = z13_2 * z3_1;
++    let z11_3 = z11_2 + z18_5;
++    let z18_6 = (-c[3]) * z11_3;
++    let z15_2 = z15_1 * f1;
++    let z13_3 = z15_2 + z13_2;
++    let z13_4 = z13_3 * f0;
++    let z10_2 = z10_1 * (f1 * f1);
++    let z10_3 = z10_2 + z13_4;
++    let z13_5 = z10_3 * z20_1;
++    let z13_6 = (0.5 * z13_5) + z18_6;
++    let z13_7 = z2_1 * z13_6;
++    let z15_3 = c[2] * z16_1;
++    let z13_8 = z15_3 + (0.5 * z13_7);
++    let z13_9 = z13_8 * z21_3;
++    let z10_4 = (z19_2 * c[13]) * z10_3;
++    let z15_4 = c[5] * z16_1;
++    let z10_5 = z15_4 + (0.25 * z10_4);
++    let z10_6 = z10_5 * z19_2;
++    let z15_5 = (z8_1 * z8_1) * z8_1;
++    let z11_4 = (c[6] * z11_3) * z15_5;
++    let z10_7 = (z13_9 + z10_6) - (0.5 * z11_4);
++    let z11_5 = (-z14_5) * z15_5;
++    let z12_5 = (-z12_4) * ((z2_1 * z2_1) * z2_1);
++    let z11_6 = z11_5 + z12_5;
++    let z11_7 = param * z11_6;
++    let z10_8 = (0.25 * z10_7) + z11_7;
++    let z10_9 = z1_1 * z10_8;
++    divnum[3] -= z17_6;
++    divnum[2] -= z10_9;
++}
++
++/// `x1cuts::correcttadcoeffs` (bubble parent, rank n+1).
++#[allow(clippy::too_many_arguments, unused_variables)]
++#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
++pub fn tadpole_from_bubble_x1(
++    divnum: &mut [C],
++    eb2: &RV,
++    eb3: &CV,
++    eb4: &CV,
++    kbol: &RV,
++    c: &[C],
++    e3: &CV,
++    e4: &CV,
++    param: C,
++    e3k: C,
++    ie3k: C,
++    e4k: C,
++    f: C,
++) {
++    let z1_1 = (ie3k * ie3k) * ie3k;
++    let z2_1 = e3k;
++    let z3_1 = mp_cr(e3, eb2);
++    let z4_1 = mp_cr(e4, eb2);
++    let z5_1 = mp_cc(e4, eb3);
++    let z6_1 = mp_cc(e4, eb4);
++    let z7_1 = mp_cc(e3, eb3);
++    let z8_1 = mp_cc(e3, eb4);
++    let z9_1 = e4k;
++    let z10_1 = mp_rr(eb2, kbol);
++    let z11_1 = z4_1 * z8_1;
++    let z12_1 = 0.5 * z3_1;
++    let z13_1 = z12_1 * z6_1;
++    let z11_2 = z11_1 + z13_1;
++    let z11_3 = z11_2 * c[17];
++    let z13_2 = z4_1 * z7_1;
++    let z12_2 = z12_1 * z5_1;
++    let z12_3 = z13_2 + z12_2;
++    let z12_4 = z12_3 * c[16];
++    let z13_3 = (c[19] * z6_1) * z8_1;
++    let z14_1 = (z5_1 * c[18]) * z7_1;
++    let z15_1 = (c[13] * z3_1) * z4_1;
++    let z11_4 = (((z14_1 + z13_3) + (1.5 * z15_1)) + z11_3) + z12_4;
++    let z12_5 = (0.5 * c[10]) + z11_4;
++    let z12_6 = z3_1 * z12_5;
++    let z13_4 = z7_1 * z7_1;
++    let z14_2 = (z5_1 * z13_4) * c[14];
++    let z15_2 = z8_1 * z8_1;
++    let z16_1 = (c[15] * z15_2) * z6_1;
++    let z14_3 = z14_2 + z16_1;
++    let z16_2 = z13_4 * c[18];
++    let z17_1 = z15_2 * c[19];
++    let z16_3 = z16_2 + z17_1;
++    let z17_2 = z16_3 * z4_1;
++    let z14_4 = z17_2 + (3.0 * z14_3);
++    let z17_3 = z7_1 * c[11];
++    let z18_1 = c[12] * z8_1;
++    let z17_4 = (z18_1 + z17_3) + z14_4;
++    let z12_7 = z12_6 + (0.5 * z17_4);
++    let z12_8 = z2_1 * z12_7;
++    let z17_5 = z3_1 * z3_1;
++    let z18_2 = z17_5 * c[13];
++    let z18_3 = z16_3 + z18_2;
++    let z18_4 = z18_3 * z3_1;
++    let z19_1 = c[17] * z8_1;
++    let z20_1 = c[16] * z7_1;
++    let z19_2 = z19_1 + z20_1;
++    let z17_6 = z17_5 * z19_2;
++    let z20_2 = c[14] * ((z7_1 * z7_1) * z7_1);
++    let z21_1 = c[15] * ((z8_1 * z8_1) * z8_1);
++    let z17_7 = ((z18_4 + z21_1) + z17_6) + z20_2;
++    let z18_5 = z17_7 * z9_1;
++    let z12_9 = (-0.5 * z18_5) + z12_8;
++    let z20_3 = z2_1 * z1_1;
++    let z12_10 = z12_9 * z20_3;
++    let z16_4 = (-z16_3) * z10_1;
++    let z13_5 = (-c[4]) * z13_4;
++    let z15_3 = (-c[6]) * z15_2;
++    let z13_6 = (z16_4 + z15_3) + z13_5;
++    let z13_7 = f * z13_6;
++    let z15_4 = (-c[8]) * z8_1;
++    let z16_5 = (-c[7]) * z7_1;
++    let z15_5 = z15_4 + z16_5;
++    let z15_6 = f * z15_5;
++    let z16_6 = z3_1 * f;
++    let z21_2 = 3.0 * c[13];
++    let z22_1 = (-z10_1) * z21_2;
++    let z22_2 = z22_1 - c[2];
++    let z22_3 = z22_2 * z16_6;
++    let z15_7 = z22_3 + z15_6;
++    let z15_8 = z3_1 * z15_7;
++    let z13_8 = z15_8 + z13_7;
++    let z15_9 = (-param) * z18_5;
++    let z16_7 = ((-z19_2) * z16_6) * z10_1;
++    let z13_9 = (z15_9 + (0.5 * z13_8)) + z16_7;
++    let z11_5 = z3_1 * z11_4;
++    let z11_6 = (0.5 * z14_4) + z11_5;
++    let z11_7 = param * z11_6;
++    let z14_5 = 0.5 * z19_2;
++    let z15_10 = z10_1 * z10_1;
++    let z14_6 = z15_10 * z14_5;
++    let z16_8 = c[8] * z10_1;
++    let z16_9 = z16_8 + c[5];
++    let z16_10 = z8_1 * z16_9;
++    let z18_6 = c[7] * z10_1;
++    let z18_7 = z18_6 + c[3];
++    let z18_8 = z7_1 * z18_7;
++    let z16_11 = z18_8 + z16_10;
++    let z15_11 = z15_10 * z21_2;
++    let z15_12 = c[1] + z15_11;
++    let z18_9 = c[2] * z10_1;
++    let z15_13 = (0.5 * z15_12) + z18_9;
++    let z15_14 = z3_1 * z15_13;
++    let z11_8 = ((z11_7 + (0.5 * z16_11)) + z15_14) + z14_6;
++    let z11_9 = z2_1 * z11_8;
++    let z11_10 = (0.5 * z13_9) + z11_9;
++    let z11_11 = z11_10 * z20_3;
++    let z13_10 = (z1_1 * z17_7) * (f * f);
++    let z11_12 = (0.125 * z13_10) + z11_11;
++    divnum[3] -= z12_10;
++    divnum[2] -= z11_12;
++}
+diff -ruN a/vendor/ninjars/src/lanes/tests.rs b/vendor/ninjars/src/lanes/tests.rs
+--- a/vendor/ninjars/src/lanes/tests.rs	1970-01-01 01:00:00
++++ b/vendor/ninjars/src/lanes/tests.rs	2026-12-31 11:04:55
+@@ -0,0 +1,148 @@
++//! The vectors against NinjaRS's scalar engine, bit for bit.
++use super::*;
++use crate::batch_tests::{Lanes, cases, load};
++use crate::cache::CachedMasters;
++use ninjars::fast::{FastAmplitude, FastInput, FastOptions, FastStatus, TensorNumerator};
++use ninjars_symbolica::OneLoopNativeMasters;
++
++fn masters() -> CachedMasters<OneLoopNativeMasters> {
++    CachedMasters::new(OneLoopNativeMasters::new().unwrap())
++}
++
++fn scalar(x: &Lanes, l: usize) -> (FastStatus, FastResult) {
++    let (n, nc) = (x.n, x.coeff.len() / x.mu2.len());
++    let mut amplitude = FastAmplitude::new(n, x.rank, FastOptions::default()).unwrap();
++    let mut tensor = TensorNumerator::new(x.rank, 1);
++    tensor.set_coefficients(1, &x.coeff[l * nc..(l + 1) * nc]).unwrap();
++    let input = FastInput {
++        lanes: 1,
++        shifts: x.p[l * n * 4..(l + 1) * n * 4].as_chunks::<4>().0,
++        masses_squared: &x.m[l * n..(l + 1) * n],
++        scales_squared: &x.mu2[l..l + 1],
++        s_matrix: Some(&x.s[l * n * n..(l + 1) * n * n]),
++    };
++    let (mut r, mut s) = ([FastResult::default()], [FastStatus::NotEvaluated]);
++    amplitude.evaluate(&input, &mut tensor, &mut masters(), &mut r, &mut s).unwrap();
++    (s[0], r[0])
++}
++
++fn bits(r: &FastResult) -> [u64; 10] {
++    let z = [r.laurent[0], r.laurent[1], r.laurent[2], r.cut_constructible, r.rational];
++    std::array::from_fn(|k| if k % 2 == 0 { z[k / 2].re } else { z[k / 2].im }.to_bits())
++}
++
++/// The lanes that the vectors finish, each checked against the scalar engine.
++fn compare(x: &Lanes, what: &str) -> u32 {
++    let mut wide = LaneEngine::new(x.n, x.rank).unwrap();
++    assert!(LaneEngine::fits(&x.m));
++    let mut r = [FastResult::default(); LANES];
++    let done = wide.evaluate(&x.coeff, &x.s, &x.p, &x.m, &x.mu2, &std::array::from_fn(|l| l), &mut masters(), &mut r).unwrap();
++    for l in 0..LANES {
++        let (status, value) = scalar(x, l);
++        if done >> l & 1 == 1 {
++            assert_eq!(status, FastStatus::Success, "{what} lane {l}");
++            assert_eq!(bits(&r[l]), bits(&value), "{what} lane {l}");
++        }
++    }
++    done
++}
++
++/// A small generator of numbers in (-1, 1), the same in every run.
++struct Random(u64);
++impl Random {
++    fn next(&mut self) -> f64 {
++        self.0 = self.0.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(0x1405_7b7e_f767_814f);
++        ((self.0 >> 11) as f64) * 2f64.powi(-52) - 1.
++    }
++}
++
++/// Loops of n lines with light-like or massive legs that conserve momentum.
++/// `massless` lines have no mass; `width` gives the others an imaginary part.
++fn random(n: usize, rank: usize, massless: usize, width: bool, seed: u64) -> Lanes {
++    let mut g = Random(seed * 2 + 1);
++    let mut x = Lanes { n, rank, coeff: vec![], s: vec![], p: vec![], m: vec![], mu2: vec![] };
++    for _ in 0..LANES {
++        let mut v = vec![[0f64; 4]];
++        for i in 1..n {
++            let k: [f64; 3] = std::array::from_fn(|_| 200. * g.next());
++            let square = k.iter().map(|x| x * x).sum::<f64>() + if i % 2 == 0 { 0. } else { 1e4 };
++            let sign = if i % 3 == 0 { -1. } else { 1. };
++            let last = v[i - 1];
++            v.push([last[0] + sign * square.sqrt(), last[1] + k[0], last[2] + k[1], last[3] + k[2]]);
++        }
++        for a in &v {
++            for b in &v {
++                let d: [f64; 4] = std::array::from_fn(|k| a[k] - b[k]);
++                x.s.push(d[0] * d[0] - d[1] * d[1] - d[2] * d[2] - d[3] * d[3]);
++            }
++        }
++        x.p.extend(v.iter().flatten());
++        for i in 0..n {
++            let mass = 100. * (1.5 + g.next());
++            let im = if width { -mass } else { 0. };
++            x.m.push(if i < massless { C64::ZERO } else { C64::new(mass * mass, im) });
++        }
++        let count = ninjars::fast::tensor_layout::ncoeff(rank);
++        x.coeff.extend((0..count).map(|_| C64::new(g.next(), g.next())));
++        x.mu2.push(1e4 * (2. + g.next()));
++    }
++    x
++}
++
++#[test]
++fn recorded_loops_have_the_bits_of_the_scalar_engine() {
++    for case in cases() {
++        let x = load(&case, LANES);
++        if x.rank <= x.n + 1 {
++            assert_eq!(compare(&x, &format!("{case:?}")), 0b1111, "{case:?}");
++        }
++    }
++}
++
++#[test]
++fn random_loops_have_the_bits_of_the_scalar_engine() {
++    let (mut done, mut all) = (0, 0);
++    for n in 1..=6 {
++        for rank in 0..=(n + 1).min(6) {
++            for seed in 0..12 {
++                let x = random(n, rank, seed as usize % (n + 1), seed % 4 == 3, seed);
++                done += compare(&x, &format!("n {n} rank {rank} seed {seed}")).count_ones();
++                all += LANES as u32;
++            }
++        }
++    }
++    // the others are for the scalar engine, which may refuse them too
++    assert!(done * 10 >= all * 9, "{done} of {all}");
++}
++
++#[test]
++fn a_bad_lane_leaves_the_others_alone() {
++    for case in cases() {
++        let good = load(&case, LANES);
++        if good.rank > good.n + 1 {
++            continue;
++        }
++        let (n, nc) = (good.n, good.coeff.len() / LANES);
++        for (bad, l) in [("nan", 1), ("degenerate", 2), ("infinite", 3)] {
++            let mut x = load(&case, LANES);
++            match bad {
++                "nan" => x.coeff[l * nc] = C64::real(f64::NAN),
++                "degenerate" => x.p[l * 4 * n..(l + 1) * 4 * n].fill(0.),
++                _ => x.p[l * 4 * n + 4 * (n - 1)] = f64::INFINITY,
++            }
++            if bad == "infinite" && n == 1 {
++                continue; // a tadpole does not depend on its momentum
++            }
++            let done = compare(&x, bad);
++            assert_eq!(done | 1 << l, 0b1111, "{case:?} {bad}");
++        }
++    }
++}
++
++#[test]
++fn lanes_with_other_zero_masses_do_not_share_vectors() {
++    let mut x = random(3, 2, 1, false, 5);
++    assert!(LaneEngine::fits(&x.m));
++    x.m[3] = C64::real(1.);
++    assert!(!LaneEngine::fits(&x.m));
++}
+diff -ruN a/vendor/ninjars/src/lanes8/math.rs b/vendor/ninjars/src/lanes8/math.rs
+--- a/vendor/ninjars/src/lanes8/math.rs	1970-01-01 01:00:00
++++ b/vendor/ninjars/src/lanes8/math.rs	2026-12-31 11:04:55
+@@ -0,0 +1,149 @@
++//! Real and complex numbers with one phase-space event per lane.
++//!
++//! The operations are those of `ninjars::fast::complex`, in the same order and
++//! without fused multiply-add, so every lane has the bits of the scalar code.
++//! The functions here are always inlined into callers compiled for AVX2 on
++//! x86-64 (see `mod.rs`); NEON, part of every arm64 CPU, takes two registers.
++use std::ops::*;
++
++/// `std::array::from_fn`, always inlined: std's is compiled without the vector
++/// instructions, and calls every operation of its closure as a function.
++#[inline(always)]
++pub fn array_of<T, const N: usize>(f: impl Fn(usize) -> T) -> [T; N] {
++    let mut x = [const { std::mem::MaybeUninit::<T>::uninit() }; N];
++    let mut i = 0;
++    while i < N {
++        x[i].write(f(i));
++        i += 1;
++    }
++    // SAFETY: all N elements were written; the two types have the same layout
++    unsafe { std::mem::transmute_copy(&x) }
++}
++
++pub const W: usize = 8;
++
++mod arch {
++    //! SAFETY of every block: only reached after `mod.rs` has found AVX-512.
++    use std::arch::x86_64::*;
++    #[derive(Clone, Copy)] #[repr(transparent)] pub struct F(__m512d);
++    #[derive(Clone, Copy)] #[repr(transparent)] pub struct M(__mmask8);
++    impl F {
++        #[inline(always)] pub fn s(x: f64) -> F { unsafe { F(_mm512_set1_pd(x)) } }
++        #[inline(always)] pub fn load(x: [f64; 8]) -> F { unsafe { F(_mm512_loadu_pd(x.as_ptr())) } }
++        #[inline(always)] pub fn lanes(self) -> [f64; 8] { let mut x = [0.; 8]; unsafe { _mm512_storeu_pd(x.as_mut_ptr(), self.0) } x }
++        #[inline(always)] pub fn add_(self, o: F) -> F { unsafe { F(_mm512_add_pd(self.0, o.0)) } }
++        #[inline(always)] pub fn sub_(self, o: F) -> F { unsafe { F(_mm512_sub_pd(self.0, o.0)) } }
++        #[inline(always)] pub fn mul_(self, o: F) -> F { unsafe { F(_mm512_mul_pd(self.0, o.0)) } }
++        #[inline(always)] pub fn div_(self, o: F) -> F { unsafe { F(_mm512_div_pd(self.0, o.0)) } }
++        #[inline(always)] pub fn neg_(self) -> F { unsafe { F(_mm512_xor_pd(self.0, _mm512_set1_pd(-0.))) } }
++        #[inline(always)] pub fn abs(self) -> F { unsafe { F(_mm512_andnot_pd(_mm512_set1_pd(-0.), self.0)) } }
++        #[inline(always)] pub fn sqrt(self) -> F { unsafe { F(_mm512_sqrt_pd(self.0)) } }
++        #[inline(always)] pub fn signed_as(self, o: F) -> F { unsafe { F(_mm512_or_pd(self.0, _mm512_and_pd(_mm512_set1_pd(-0.), o.0))) } }
++        #[inline(always)] pub fn max(self, o: F) -> F { unsafe { F(_mm512_max_pd(o.0, self.0)) } }
++        #[inline(always)] pub fn lt(self, o: F) -> M { unsafe { M(_mm512_cmp_pd_mask::<_CMP_LT_OQ>(self.0, o.0)) } }
++        #[inline(always)] pub fn le(self, o: F) -> M { unsafe { M(_mm512_cmp_pd_mask::<_CMP_LE_OQ>(self.0, o.0)) } }
++        #[inline(always)] pub fn eq0(self) -> M { unsafe { M(_mm512_cmp_pd_mask::<_CMP_EQ_OQ>(self.0, _mm512_setzero_pd())) } }
++        #[inline(always)] pub fn sel(m: M, a: F, b: F) -> F { unsafe { F(_mm512_mask_blend_pd(m.0, b.0, a.0)) } }
++    }
++    impl M {
++        #[inline(always)] pub fn splat(x: bool) -> M { M(if x { 255 } else { 0 }) }
++        #[inline(always)] pub fn load(x: [bool; 8]) -> M { M((0..8).fold(0, |b, l| b | (x[l] as u8) << l)) }
++        #[inline(always)] pub fn bits(self) -> u32 { self.0 as u32 }
++        #[inline(always)] pub fn and_(self, o: M) -> M { M(self.0 & o.0) }
++        #[inline(always)] pub fn or_(self, o: M) -> M { M(self.0 | o.0) }
++        #[inline(always)] pub fn not_(self) -> M { M(!self.0) }
++    }
++}
++pub use arch::{F, M};
++
++#[derive(Clone, Copy, Default)]
++#[repr(C)]
++pub struct C { pub re: F, pub im: F }
++pub type RV = [F; 4];
++pub type CV = [C; 4];
++
++impl Default for F { #[inline(always)] fn default() -> F { F::s(0.) } }
++impl F {
++    #[inline(always)] pub fn gt(self, o: F) -> M { o.lt(self) }
++    #[inline(always)] pub fn ge(self, o: F) -> M { o.le(self) }
++}
++impl M {
++    #[inline(always)] pub fn all(self) -> bool { self.bits() == (1 << W) - 1 }
++    #[inline(always)] pub fn any(self) -> bool { self.bits() != 0 }
++}
++impl BitAnd for M { type Output = M; #[inline(always)] fn bitand(self, o: M) -> M { self.and_(o) } }
++impl BitOr for M { type Output = M; #[inline(always)] fn bitor(self, o: M) -> M { self.or_(o) } }
++impl Not for M { type Output = M; #[inline(always)] fn not(self) -> M { self.not_() } }
++impl BitAndAssign for M { #[inline(always)] fn bitand_assign(&mut self, o: M) { *self = *self & o; } }
++impl BitOrAssign for M { #[inline(always)] fn bitor_assign(&mut self, o: M) { *self = *self | o; } }
++macro_rules! f_ops { ($($t:ident $m:ident $n:ident;)*) => {$(
++    impl $t for F { type Output = F; #[inline(always)] fn $m(self, o: F) -> F { self.$n(o) } }
++    impl $t<f64> for F { type Output = F; #[inline(always)] fn $m(self, o: f64) -> F { self.$n(F::s(o)) } }
++    impl $t<F> for f64 { type Output = F; #[inline(always)] fn $m(self, o: F) -> F { F::s(self).$n(o) } }
++)*} }
++f_ops! { Add add add_; Sub sub sub_; Mul mul mul_; Div div div_; }
++impl Neg for F { type Output = F; #[inline(always)] fn neg(self) -> F { self.neg_() } }
++impl AddAssign for F { #[inline(always)] fn add_assign(&mut self, o: F) { *self = *self + o; } }
++
++impl C {
++    #[inline(always)] pub fn zero() -> C { C::real(F::s(0.)) }
++    #[inline(always)] pub fn one() -> C { C::real(F::s(1.)) }
++    #[inline(always)] pub fn new(re: F, im: F) -> C { C { re, im } }
++    #[inline(always)] pub fn real(re: F) -> C { C { re, im: F::s(0.) } }
++    #[inline(always)] pub fn norm_sqr(self) -> F { self.re * self.re + self.im * self.im }
++    #[inline(always)] pub fn taxicab(self) -> F { self.re.abs() + self.im.abs() }
++    #[inline(always)] pub fn inv(self) -> C { let n = 1. / self.norm_sqr(); C::new(self.re * n, -self.im * n) }
++    #[inline(always)] pub fn sel(m: M, a: C, b: C) -> C { C::new(F::sel(m, a.re, b.re), F::sel(m, a.im, b.im)) }
++    #[inline(always)] pub fn is0(self) -> M { self.re.eq0() & self.im.eq0() }
++    /// `|z|`: the C library's hypot lane by lane, as in the scalar code.
++    #[inline(always)] pub fn abs(self) -> F {
++        let (a, b) = (self.re.lanes(), self.im.lanes());
++        F::load(crate::lanes8::math::array_of(|l| a[l].hypot(b[l])))
++    }
++    /// The branches of the scalar principal square root, all formed and selected per lane.
++    #[inline(always)] pub fn sqrt(self) -> C {
++        let real = self.im.eq0();
++        let pos = F::s(0.).le(self.re);
++        let sre = self.re.abs().sqrt();
++        let onaxis = C::new(F::sel(pos, sre, F::s(0.)), F::sel(pos, self.im, sre.signed_as(self.im)));
++        if real.all() { return onaxis; }
++        let t = ((self.abs() + self.re.abs()) * 0.5).sqrt();
++        let (it, at) = (1. * t, self.im.abs() / (2.0 * t));
++        let off = C::new(F::sel(pos, it, at), F::sel(pos, self.im / (2.0 * t), it.signed_as(self.im)));
++        C::sel(real, onaxis, off)
++    }
++}
++impl Add for C { type Output = C; #[inline(always)] fn add(self, o: C) -> C { C::new(self.re + o.re, self.im + o.im) } }
++impl Sub for C { type Output = C; #[inline(always)] fn sub(self, o: C) -> C { C::new(self.re - o.re, self.im - o.im) } }
++impl Mul for C { type Output = C; #[inline(always)] fn mul(self, o: C) -> C { C::new(self.re * o.re - self.im * o.im, self.re * o.im + self.im * o.re) } }
++impl Div for C { type Output = C; #[inline(always)] fn div(self, o: C) -> C { let n = 1.0 / o.norm_sqr();
++    C::new((self.re * o.re + self.im * o.im) * n, (self.im * o.re - self.re * o.im) * n) } }
++impl Neg for C { type Output = C; #[inline(always)] fn neg(self) -> C { C::new(-self.re, -self.im) } }
++macro_rules! c_real { ($($r:ty),*) => {$(
++    impl Add<$r> for C { type Output = C; #[inline(always)] fn add(self, o: $r) -> C { C::new(self.re + o, self.im) } }
++    impl Sub<$r> for C { type Output = C; #[inline(always)] fn sub(self, o: $r) -> C { C::new(self.re - o, self.im) } }
++    impl Mul<$r> for C { type Output = C; #[inline(always)] fn mul(self, o: $r) -> C { C::new(self.re * o, self.im * o) } }
++    impl Div<$r> for C { type Output = C; #[inline(always)] fn div(self, o: $r) -> C { let r = 1.0 / o; C::new(self.re * r, self.im * r) } }
++    impl Add<C> for $r { type Output = C; #[inline(always)] fn add(self, o: C) -> C { C::new(self + o.re, o.im) } }
++    impl Sub<C> for $r { type Output = C; #[inline(always)] fn sub(self, o: C) -> C { C::new(self - o.re, -o.im) } }
++    impl Mul<C> for $r { type Output = C; #[inline(always)] fn mul(self, o: C) -> C { C::new(self * o.re, self * o.im) } }
++    impl MulAssign<$r> for C { #[inline(always)] fn mul_assign(&mut self, o: $r) { *self = *self * o; } }
++)*} }
++c_real!(F, f64);
++impl AddAssign for C { #[inline(always)] fn add_assign(&mut self, o: C) { *self = *self + o; } }
++impl SubAssign for C { #[inline(always)] fn sub_assign(&mut self, o: C) { *self = *self - o; } }
++impl MulAssign for C { #[inline(always)] fn mul_assign(&mut self, o: C) { *self = *self * o; } }
++impl DivAssign for C { #[inline(always)] fn div_assign(&mut self, o: C) { *self = *self / o; } }
++
++#[inline(always)] pub fn mp_rr(a: &RV, b: &RV) -> F { a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3] }
++#[inline(always)] pub fn mp_cr(a: &CV, b: &RV) -> C { a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3] }
++#[inline(always)] pub fn mp_cc(a: &CV, b: &CV) -> C { a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3] }
++#[inline(always)] pub fn sub(a: &RV, b: &RV) -> RV { [a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]] }
++#[inline(always)] pub fn radd(a: &RV, b: &RV) -> RV { [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]] }
++#[inline(always)] pub fn scale(a: &RV, s: F) -> RV { [a[0] * s, a[1] * s, a[2] * s, a[3] * s] }
++#[inline(always)] pub fn mp2(a: &RV) -> F { mp_rr(a, a) }
++#[inline(always)] pub fn sub_cr(a: &CV, b: &RV) -> CV { [a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]] }
++#[inline(always)] pub fn scale_c(a: &CV, s: F) -> CV { [a[0] * s, a[1] * s, a[2] * s, a[3] * s] }
++#[inline(always)] pub fn selr(m: M, a: &RV, b: &RV) -> RV { crate::lanes8::math::array_of(|i| F::sel(m, a[i], b[i])) }
++#[inline(always)] pub fn cmom(a: &RV) -> CV { [C::real(a[0]), C::real(a[1]), C::real(a[2]), C::real(a[3])] }
++#[inline(always)] pub fn comb2(x1: C, e1: &RV, x2: C, e2: &RV) -> CV { crate::lanes8::math::array_of(|i| x1 * e1[i] + x2 * e2[i]) }
+diff -ruN a/vendor/ninjars/src/lanes8/mod.rs b/vendor/ninjars/src/lanes8/mod.rs
+--- a/vendor/ninjars/src/lanes8/mod.rs	1970-01-01 01:00:00
++++ b/vendor/ninjars/src/lanes8/mod.rs	2026-12-31 11:04:55
+@@ -0,0 +1,118 @@
++//! Reductions with one event per vector lane.
++//!
++//! NinjaRS reduces the numerators of a batch one after the other, in scalar
++//! code except for the numerator's tensor. `LaneEngine` runs the whole
++//! reduction, but for the master integrals, on four events at a time, with the
++//! bits of the scalar code. It needs AVX2 on x86-64, found at run time, or
++//! NEON on arm64; elsewhere, and for the lanes it does not finish, the caller
++//! keeps NinjaRS's own engine.
++#![allow(clippy::too_many_arguments, clippy::needless_range_loop)]
++#[rustfmt::skip]
++mod engine;
++#[rustfmt::skip]
++mod jets;
++#[rustfmt::skip]
++mod math;
++#[rustfmt::skip]
++mod subs;
++
++use engine::{Engine, Input, Tensor};
++use math::{C, F, RV};
++use ninjars::Result;
++use ninjars::fast::{C64, FastMasters, FastResult};
++
++pub const LANES: usize = math::W;
++
++pub struct LaneEngine {
++    engine: Engine,
++    tensor: Tensor,
++    shifts: Vec<RV>,
++    masses: Vec<C>,
++    s: Vec<F>,
++}
++
++/// Lane l of a value is element l of `at`.
++#[inline(always)]
++fn wide(at: impl Fn(usize) -> f64) -> F {
++    F::load(crate::lanes8::math::array_of(at))
++}
++#[inline(always)]
++fn wide_c(at: impl Fn(usize) -> C64) -> C {
++    C::new(wide(|l| at(l).re), wide(|l| at(l).im))
++}
++
++impl LaneEngine {
++    /// None without the vector instructions, or beyond rank n+1.
++    pub fn new(n: usize, rank: usize) -> Option<Self> {
++        #[cfg(target_arch = "x86_64")]
++        if !std::arch::is_x86_feature_detected!("avx512dq") || !std::arch::is_x86_feature_detected!("avx512vl") {
++            return None;
++        }
++        // SAFETY: AVX2 was found
++        (rank <= n + 1).then(|| unsafe { Self::build(n, rank) })
++    }
++
++    #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx512f,avx512dq,avx512vl"))]
++    unsafe fn build(n: usize, rank: usize) -> Self {
++        Self {
++            engine: Engine::new(n, rank),
++            tensor: Tensor::new(rank),
++            shifts: vec![Default::default(); n],
++            masses: vec![Default::default(); n],
++            s: vec![Default::default(); n * n],
++        }
++    }
++
++    #[cfg(test)]
++    /// Whether these four events can share the vectors: the same masses vanish.
++    pub fn fits(m: &[C64]) -> bool {
++        let n = m.len() / LANES;
++        (n..m.len()).all(|i| m[i].is_zero() == m[i % n].is_zero())
++    }
++
++    /// Reduce the `LANES` integrals `at` of a batch, which have the same massless
++    /// lines, each buffer integral after integral. Bit l of
++    /// the answer is set if lane l has its value in `results`; the others are
++    /// for the scalar engine.
++    pub fn evaluate<X: FastMasters + ?Sized>(
++        &mut self,
++        coeff: &[C64],
++        s: &[f64],
++        p: &[f64],
++        m: &[C64],
++        mu2: &[f64],
++        at: &[usize; LANES],
++        masters: &mut X,
++        results: &mut [FastResult; LANES],
++    ) -> Result<u32> {
++        // SAFETY: `new` found AVX2
++        unsafe { self.run(coeff, s, p, m, mu2, at, masters, results) }
++    }
++
++    #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx512f,avx512dq,avx512vl"))]
++    unsafe fn run<X: FastMasters + ?Sized>(
++        &mut self,
++        coeff: &[C64],
++        s: &[f64],
++        p: &[f64],
++        m: &[C64],
++        mu2: &[f64],
++        at: &[usize; LANES],
++        masters: &mut X,
++        results: &mut [FastResult; LANES],
++    ) -> Result<u32> {
++        let (n, count) = (self.shifts.len(), self.tensor.c.len());
++        for (i, z) in self.tensor.c.iter_mut().enumerate() {
++            *z = wide_c(|l| coeff[at[l] * count + i]);
++        }
++        for i in 0..n {
++            self.shifts[i] = crate::lanes8::math::array_of(|k| wide(|l| p[(at[l] * n + i) * 4 + k]));
++            self.masses[i] = wide_c(|l| m[at[l] * n + i]);
++        }
++        for (i, x) in self.s.iter_mut().enumerate() {
++            *x = wide(|l| s[at[l] * n * n + i]);
++        }
++        let input = Input { v: &self.shifts, m: &self.masses, mu2: wide(|l| mu2[at[l]]), s: &self.s };
++        self.engine.evaluate(&input, &mut self.tensor, masters, results)
++    }
++}
+diff -ruN a/vendor/ninjars/src/lib.rs b/vendor/ninjars/src/lib.rs
+--- a/vendor/ninjars/src/lib.rs	2026-12-31 11:04:55
++++ b/vendor/ninjars/src/lib.rs	2026-12-31 11:04:55
+@@ -9,6 +9,10 @@
+ #[cfg(test)]
+ mod batch_tests;
+ mod cache;
++#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
++mod lanes;
++#[cfg(target_arch = "x86_64")]
++mod lanes8;
+ mod guarded;
+ #[cfg(test)]
+ mod pole_bridge_tests;
+@@ -204,7 +208,46 @@
+ struct DpEntry {
+     amplitude: FastAmplitude,
+     tensor: TensorNumerator,
++    /// PROTOTYPE: the whole reduction with one integral per vector lane.
++    wide: Option<lanes::LaneEngine>,
++    #[cfg(target_arch = "x86_64")]
++    wide8: Option<lanes8::LaneEngine>,
+ }
++/// PROTOTYPE switches, read once. NINJARS_LANES: off (today's code), step4
++/// (vectors of consecutive integrals, as the step 4 patch of 2026-12-27 formed
++/// them) or mass (vectors of integrals with the same massless lines).
++/// NINJARS_WIDTH: 4 or 8.
++#[derive(Clone, Copy, PartialEq)]
++enum LaneMode {
++    Off,
++    Step4,
++    Mass,
++}
++fn lane_mode() -> (LaneMode, usize) {
++    static MODE: std::sync::OnceLock<(LaneMode, usize)> = std::sync::OnceLock::new();
++    *MODE.get_or_init(|| {
++        let mode = match std::env::var("NINJARS_LANES").as_deref() {
++            Ok("step4") => LaneMode::Step4,
++            Ok("mass") => LaneMode::Mass,
++            _ => LaneMode::Off,
++        };
++        let width = std::env::var("NINJARS_WIDTH").ok().and_then(|x| x.parse().ok()).unwrap_or(4);
++        (mode, width)
++    })
++}
++/// Integrals: in all, in full vectors, in padded ones, never put in a vector,
++/// and put in one that did not finish them.
++static LANE_COUNTS: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
++fn count_lanes(k: usize, x: usize) {
++    LANE_COUNTS[k].fetch_add(x as u64, std::sync::atomic::Ordering::Relaxed);
++}
++/// PROTOTYPE: the counts since the last call.
++#[unsafe(no_mangle)]
++pub extern "C" fn ninjars_lane_counts(out: *mut u64) {
++    for (k, x) in LANE_COUNTS.iter().enumerate() {
++        unsafe { *out.add(k) = x.swap(0, std::sync::atomic::Ordering::Relaxed) }
++    }
++}
+ struct DpState {
+     entries: HashMap<(usize, usize), DpEntry>,
+     masters: cache::CachedMasters<OneLoopNativeMasters>,
+@@ -244,9 +287,124 @@
+                     amplitude: FastAmplitude::new(n, rank, FastOptions::default())
+                         .map_err(|e| e.to_string())?,
+                     tensor: TensorNumerator::new(rank, lanes),
++                    wide: lanes::LaneEngine::new(n, rank),
++                    #[cfg(target_arch = "x86_64")]
++                    wide8: if lane_mode().1 == 8 { lanes8::LaneEngine::new(n, rank) } else { None },
+                 },
+             );
+         }
++        if lanes > 1 && lane_mode().0 != LaneMode::Off && self.entries[&(n, rank)].wide.is_some() {
++            return self.evaluate_wide(n, rank, coeff, s, p, m, mu2, results, statuses);
++        }
++        self.evaluate_scalar(n, rank, coeff, s, p, m, mu2, results, statuses)
++    }
++    /// PROTOTYPE: the integrals of a batch in vectors. What the vectors leave
++    /// goes to NinjaRS's engine, whose status is theirs.
++    fn evaluate_wide(
++        &mut self,
++        n: usize,
++        rank: usize,
++        coeff: &[C64],
++        s: &[f64],
++        p: &[f64],
++        m: &[C64],
++        mu2: &[f64],
++        results: &mut [FastResult],
++        statuses: &mut [FastStatus],
++    ) -> Result<()> {
++        let (mode, width) = lane_mode();
++        let (lanes, nc) = (mu2.len(), coeff.len() / mu2.len());
++        let key = |l: usize| (0..n).fold(0u32, |k, i| k | (m[l * n + i].is_zero() as u32) << i);
++        let mut left: Vec<usize> = Vec::new();
++        let mut at: Vec<(u32, usize)> = (0..lanes).map(|l| (key(l), l)).collect();
++        if mode == LaneMode::Mass {
++            at.sort_unstable();
++        }
++        count_lanes(0, lanes);
++        {
++            let Self { entries, masters, .. } = self;
++            let entry = entries.get_mut(&(n, rank)).unwrap();
++            macro_rules! vector {
++                ($module:ident, $engine:expr, $group:expr) => {{
++                    let group: &[(u32, usize)] = $group;
++                    let at = std::array::from_fn(|l| group[l.min(group.len() - 1)].1);
++                    let mut values = [FastResult::default(); $module::LANES];
++                    let done = $engine
++                        .evaluate(coeff, s, p, m, mu2, &at, masters, &mut values)
++                        .map_err(|e| e.to_string())?;
++                    count_lanes(if group.len() == $module::LANES { 1 } else { 2 }, group.len());
++                    for l in 0..group.len() {
++                        if done >> l & 1 == 1 {
++                            results[at[l]] = values[l];
++                            statuses[at[l]] = FastStatus::Success;
++                        } else {
++                            count_lanes(4, 1);
++                            left.push(at[l]);
++                        }
++                    }
++                }};
++            }
++            let mut start = 0;
++            while start < lanes {
++                let same = at[start..].iter().take_while(|x| x.0 == at[start].0).count();
++                let mut used;
++                if mode == LaneMode::Step4 {
++                    used = (lanes - start).min(4);
++                    if used == 1 || same < used {
++                        count_lanes(3, used);
++                        left.extend(at[start..start + used].iter().map(|x| x.1));
++                        start += used;
++                        continue;
++                    }
++                } else {
++                    used = same;
++                }
++                #[cfg(target_arch = "x86_64")]
++                if let (true, Some(wide)) = (mode == LaneMode::Mass && width == 8 && used > 4, entry.wide8.as_mut()) {
++                    used = used.min(8);
++                    vector!(lanes8, wide, &at[start..start + used]);
++                    start += used;
++                    continue;
++                }
++                used = used.min(4);
++                if used == 1 {
++                    count_lanes(3, 1);
++                    left.push(at[start].1);
++                } else {
++                    vector!(lanes, entry.wide.as_mut().unwrap(), &at[start..start + used]);
++                }
++                start += used;
++            }
++        }
++        // step 4 gave them to the scalar engine one by one; here they stay a batch
++        let size = if mode == LaneMode::Step4 { 1 } else { left.len().max(1) };
++        for part in left.chunks(size) {
++            let pick = |x: &[f64], w: usize| -> Vec<f64> { part.iter().flat_map(|l| x[l * w..(l + 1) * w].to_vec()).collect() };
++            let pick_c = |x: &[C64], w: usize| -> Vec<C64> { part.iter().flat_map(|l| x[l * w..(l + 1) * w].to_vec()).collect() };
++            let mut r = vec![FastResult::default(); part.len()];
++            let mut st = vec![FastStatus::NotEvaluated; part.len()];
++            limit_simd(part.len());
++            self.evaluate_scalar(n, rank, &pick_c(coeff, nc), &pick(s, n * n), &pick(p, 4 * n), &pick_c(m, n), &pick(mu2, 1), &mut r, &mut st)?;
++            for (k, &l) in part.iter().enumerate() {
++                results[l] = r[k];
++                statuses[l] = st[k];
++            }
++        }
++        Ok(())
++    }
++    fn evaluate_scalar(
++        &mut self,
++        n: usize,
++        rank: usize,
++        coeff: &[C64],
++        s: &[f64],
++        p: &[f64],
++        m: &[C64],
++        mu2: &[f64],
++        results: &mut [FastResult],
++        statuses: &mut [FastStatus],
++    ) -> Result<()> {
++        let lanes = mu2.len();
+         let state = self.entries.get_mut(&(n, rank)).unwrap();
+         state
+             .tensor

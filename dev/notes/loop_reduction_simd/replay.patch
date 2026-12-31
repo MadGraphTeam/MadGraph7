@@ -1,0 +1,59 @@
+--- a/dev/notes/vninja_replay/replay.cc
++++ b/dev/notes/vninja_replay/replay.cc
+@@ -18,6 +18,7 @@
+ //   --class (time per class of integral, one integral at a time: ninja, ninjars1), --timers (time in the masters;
+ //   for ninja through a wrapper of its integral library, for vninja with the library *_tm), --replan (vninja: form the
+ //   batches inside the timing)
++//   --keep (ninjars: the cache of masters is kept between the repetitions; with --events 1 every master is found)
+ // -DNINJARS_ABI=5 for a bridge from before the symmetric cache
+ #ifndef NINJARS_ABI
+ #define NINJARS_ABI 6
+@@ -68,6 +69,7 @@
+   );
+   // the replay variant of the bridge only (ninjars_variants.patch)
+   __attribute__( ( weak ) ) void ninjars_replay_clear();
++  __attribute__( ( weak ) ) void ninjars_lane_counts( uint64_t* ); // the lane prototype
+   __attribute__( ( weak ) ) void ninjars_replay_stats( uint64_t* );
+ #endif
+ }
+@@ -497,6 +499,7 @@
+   std::vector<std::string> files;
+   std::size_t page = 8, nevents = ~std::size_t( 0 ), skip = 0;
+   int repeat = 1;
++  bool keep = false; // --keep
+   Clear clear = DEFAULT;
+   bool hard_too = true, by_class = false, timers = false, replan = false;
+   const char *vlib = nullptr, *out = nullptr, *call_file = nullptr;
+@@ -512,6 +515,7 @@
+     else if( a == "--out" ) out = next();
+     else if( a == "--calls" ) call_file = next();
+     else if( a == "--no-hard" ) hard_too = false;
++    else if( a == "--keep" ) keep = true;
+ #if !defined NO_NINJARS && NINJARS_ABI >= 6
+     else if( a == "--direction" ) directions = true;
+ #endif
+@@ -649,7 +653,8 @@
+   {
+ #ifndef NO_NINJARS
+     // the masters of the previous repetition must not be found again
+-    if( ninjars_replay_clear ) ninjars_replay_clear();
++    if( keep ) {} // but with --keep they are: what is left is the algebra and the lookups
++    else if( ninjars_replay_clear ) ninjars_replay_clear();
+     else if( context && ( ninjars_context_destroy( context ) != 0 || ninjars_context_create( NINJARS_ABI, &context ) != 0 ) )
+       fail( "no NinjaRS context" );
+ #endif
+@@ -671,6 +676,14 @@
+     vcounters();
+   }
+ #ifndef NO_NINJARS
++  if( context && ninjars_lane_counts )
++  {
++    uint64_t c[5];
++    ninjars_lane_counts( c );
++    const double all = c[0] ? double( c[0] ) : 1.;
++    std::printf( "LANES %.1f %% in full vectors, %.1f %% in padded ones, %.1f %% scalar, %.3f %% left by a vector\n", 100 * c[1] / all,
++                 100 * c[2] / all, 100 * c[3] / all, 100 * c[4] / all );
++  }
+   if( context && ninjars_replay_stats )
+   {
+     ninjars_replay_stats( stats );
