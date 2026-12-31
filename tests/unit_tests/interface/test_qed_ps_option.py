@@ -68,17 +68,24 @@ class TestQEDPSOption(unittest.TestCase):
         self.assertEqual(self.mother.proc_characteristics['splitting_types'], ['QED'])
         self.assertNotIn('allow_qed_ps', self.mother.options)
 
-    def test_qcd_and_decay_restrictions_are_unchanged(self):
+    def test_qcd_and_decay_restrictions(self):
         self.mother.proc_characteristics['splitting_types'] = ['QCD']
         for allow in (False, True):
             self.assertTrue(self.selector(allow).answer['runshower'])
+        # Decays: events without shower for QCD, but fixed order only for QED
+        # (the QED matching needs two incoming particles)
         self.mother.proc_characteristics['ninitial'] = 1
-        for split in ('QCD', 'QED'):
-            self.mother.proc_characteristics['splitting_types'] = [split]
-            selector = self.selector(allow=True)
-            self.assertEqual(selector.get_allowed_fixed_order(), ['ON'])
-            self.assertEqual(selector.get_allowed_shower(), ['OFF'])
-            self.assertFalse(selector.answer['runshower'])
+        for split, fixed_order in ((['QCD'], ['ON', 'OFF']),
+                                   (['QED'], ['ON']),
+                                   (['QCD', 'QED'], ['ON'])):
+            self.mother.proc_characteristics['splitting_types'] = split
+            for allow in (False, True):
+                with self.subTest(split=split, allow=allow):
+                    selector = self.selector(allow)
+                    self.assertEqual(selector.get_allowed_fixed_order(), fixed_order)
+                    self.assertEqual(selector.get_allowed_shower(), ['OFF'])
+                    self.assertEqual(selector.answer['fixed_order'], 'ON')
+                    self.assertFalse(selector.answer['runshower'])
 
     def test_parsers_default_off_and_accept_the_option(self):
         parsers = [amcatnlo_run_interface._launch_parser,

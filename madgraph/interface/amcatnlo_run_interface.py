@@ -1160,6 +1160,10 @@ class AskRunNLO(cmd.ControlSwitch):
         # genps_fks.f (incoming j_fks with fixed shat is not allowed).
         if self.qed_ps_restricted:
             return ['ON']
+        if self.proc_characteristics['ninitial'] == 1 and \
+                       'QED' in self.proc_characteristics['splitting_types']:
+            # the QED matching (--allow_qed_ps) needs two incoming particles
+            return ['ON']
         return ['ON', 'OFF']
         
     def set_default_fixed_order(self):
