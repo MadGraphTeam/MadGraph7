@@ -5368,9 +5368,9 @@ mcatnlo_shower_scale:
     - name: cl_type
       type: [int, single, k]
       desc: "particle type (set_particle_type) of each mask of clustered particles"
-    - name: conf_has
-      type: [int, single, c, k]
-      desc: "1 where the configuration has a branching of the mask"
+    - name: conf_sets
+      type: [int, single, w, k]
+      desc: "the configurations that have a branching of the mask, 31 per word as its bits"
     - name: forest
       type: [int, single, c, q, 3]
       desc: "per configuration and propagator the two daughters and the PDG code of the s-channel (iforest and sprop)"

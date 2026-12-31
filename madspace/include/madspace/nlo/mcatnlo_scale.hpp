@@ -115,8 +115,9 @@ public:
      *                             MadFKS clusters the Born, or as they are,
      *                             as it clusters the real process of the H
      *                             events in the frame of the Born.
-     * @throws std::invalid_argument for a decay, more than 12 particles,
-     *         inconsistent forests or a particle without color.
+     * @throws std::invalid_argument for a decay, more than 12 particles or
+     *         15872 configurations, inconsistent forests or a particle without
+     *         color.
      */
     MCatNLOShowerScale(
         const std::vector<int>& pdgs,
@@ -141,7 +142,7 @@ private:
         FunctionBuilder& fb, const NamedVector<Value>& args
     ) const override;
 
-    nested_vector2<me_int_t> _list, _qcd_mask, _has;
+    nested_vector2<me_int_t> _list, _qcd_mask, _sets;
     nested_vector3<me_int_t> _pdg, _color, _forest;
     nested_vector3<double> _mass, _props;
     std::vector<me_int_t> _type, _ext_pdg, _ext_color, _ext_type;

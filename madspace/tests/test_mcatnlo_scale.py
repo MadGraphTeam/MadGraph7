@@ -212,22 +212,32 @@ def test_random_kinematics(case, context):
         iconfig = rng.integers(1, len(channels) + 1, len(p))
         theirs = provider.mc_scale(p, iconfig)
     lepton = int(run_card["lpp1"]) == 0 and int(run_card["lpp2"]) == 0
-    generator = mcatnlo_shower_scale(
-        pdgs,
-        channels,
-        masses,
-        lepton,
-        float(run_card["ebeam1"]) + float(run_card["ebeam2"]),
-        shower_scale_factor=float(run_card["shower_scale_factor"]),
-        max_jet_flavor=int(run_card["maxjetflavor"]),
-        bw_cutoff=float(run_card["bwcutoff"]),
-    )
     boosted = boost_z(p, rng.uniform(-rapidity, rapidity, len(p))[:, None])
-    reference, *_ = shower_scales(
-        context, generator, boosted, iconfig - 1, rng.uniform(size=len(p))
-    )
+    random = rng.uniform(size=len(p))
+
+    def scales(copies, index):
+        generator = mcatnlo_shower_scale(
+            pdgs,
+            list(channels) * copies,
+            masses,
+            lepton,
+            float(run_card["ebeam1"]) + float(run_card["ebeam2"]),
+            shower_scale_factor=float(run_card["shower_scale_factor"]),
+            max_jet_flavor=int(run_card["maxjetflavor"]),
+            bw_cutoff=float(run_card["bwcutoff"]),
+        )
+        return shower_scales(context, generator, boosted, index, random)
+
+    reference, *_ = scales(1, iconfig - 1)
     assert (theirs > 0).all()
     np.testing.assert_allclose(reference, theirs, rtol=RTOL, atol=0)
+    # more configurations than the 31 of a word of conf_sets, each many times
+    copies = 70
+    copy = rng.integers(0, copies, len(p))
+    for ours, one in zip(
+        scales(copies, iconfig - 1 + len(channels) * copy), scales(1, iconfig - 1)
+    ):
+        np.testing.assert_array_equal(ours, one)
 
 
 def test_rejections():
@@ -245,6 +255,10 @@ def test_rejections():
     with pytest.raises(ValueError, match="earlier"):
         ms.MCatNLOShowerScale(
             pdgs, [[[3, -2, 23, 0], [5, -1, 2, 0]]], props, {}, colors, False, 1.0
+        )
+    with pytest.raises(ValueError, match="at most 15872 configurations"):
+        ms.MCatNLOShowerScale(
+            pdgs, forests * 15873, props * 15873, {}, colors, False, 1.0
         )
     with pytest.raises(ValueError, match="3 to 12"):
         ms.MCatNLOShowerScale([2, -2], [[]], [[]], {}, colors, False, 1.0)

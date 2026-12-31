@@ -10,6 +10,9 @@ namespace {
 
 // the largest number of Born particles, MCATNLO_CLUSTER_MAX of the kernel
 constexpr std::size_t max_particles = 12;
+// the sets of configurations, MCATNLO_CLUSTER_BITS and MCATNLO_CLUSTER_WORDS
+constexpr std::size_t configurations_per_word = 31;
+constexpr std::size_t max_configurations = 512 * configurations_per_word;
 
 // a table of three indices as a constant, first index fastest as those of
 // nested vectors
@@ -112,7 +115,17 @@ MCatNLOShowerScale::MCatNLOShowerScale(
             "configuration expected"
         );
     }
+    if (forests.size() > max_configurations) {
+        throw std::invalid_argument(
+            "MCatNLOShowerScale: the clustering takes at most " +
+            std::to_string(max_configurations) + " configurations"
+        );
+    }
     _type.assign(full + 1, 0);
+    _sets.assign(
+        (forests.size() - 1) / configurations_per_word + 1,
+        std::vector<me_int_t>(full + 1, 0)
+    );
     for (std::size_t c = 0; c < forests.size(); ++c) {
         const auto& forest = forests.at(c);
         if (forest.size() != static_cast<std::size_t>(nbr) ||
@@ -226,9 +239,9 @@ MCatNLOShowerScale::MCatNLOShowerScale(
                 _type.at(list.at(b)), col.at(0).at(b), mas.at(0).at(b), false
             );
         }
-        std::vector<me_int_t> has(full + 1, 0);
         for (int b = 1; b < rows; ++b) {
-            has.at(list.at(b)) = 1;
+            _sets.at(c / configurations_per_word).at(list.at(b)) |= 1
+                << (c % configurations_per_word);
         }
         // the forest of IsBreitWigner, at least one propagator in the table
         nested_vector2<me_int_t> tree;
@@ -253,7 +266,6 @@ MCatNLOShowerScale::MCatNLOShowerScale(
         _color.push_back(col);
         _mass.push_back(mas);
         _qcd_mask.push_back(qcd);
-        _has.push_back(has);
         _forest.push_back(tree);
         _props.push_back(props);
     }
@@ -288,7 +300,7 @@ NamedVector<Value> MCatNLOShowerScale::build_function_impl(
         table3(_mass),
         _qcd_mask,
         _type,
-        _has,
+        _sets,
         table3(_forest),
         table3(_props),
         _ext_pdg,

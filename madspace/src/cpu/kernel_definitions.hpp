@@ -139,6 +139,14 @@ template <class F>
 inline void for_each_value(IVec value, F&& body) {
     int lanes[simd_vec_size];
     vstore(lanes, value);
+    bool same = true;
+    for (int k = 1; k < simd_vec_size; ++k) {
+        same &= lanes[k] == lanes[0];
+    }
+    if (same) {
+        body(static_cast<std::size_t>(lanes[0]), value == IVec(lanes[0]));
+        return;
+    }
     for (int k = 0; k < simd_vec_size; ++k) {
         bool seen = false;
         for (int l = 0; l < k; ++l) {

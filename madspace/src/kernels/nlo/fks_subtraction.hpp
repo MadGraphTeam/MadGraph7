@@ -22,7 +22,7 @@ namespace kernels {
 // energy of q in the rest frame of p_tot, of mass rs
 template <typename T>
 KERNELSPEC FVal<T> fks_frame_energy(FourMom<T> q, FourMom<T> p_tot, FVal<T> rs) {
-    return (q[0] * p_tot[0] - q[1] * p_tot[1] - q[2] * p_tot[2] - q[3] * p_tot[3]) / rs;
+    return ldot<T>(q, p_tot) / rs;
 }
 
 // the sum of the incoming momenta of p, the first incoming (two, or one for a
@@ -51,25 +51,41 @@ KERNELSPEC FVal<T> fks_incoming_s(FIn<T, 2> p, std::size_t incoming) {
     return lsquare<T>(p1) + lsquare<T>(p2) + 2. * ldot<T>(p1, p2);
 }
 
-// d_kl of get_dkl_Sij for the momenta q1, q2 with energies e1, e2 (for the
-// energy factor; q1 can be the momentum of i per unit xi with the energy of
-// i), masses m1, m2 and color octets o1, o2. With both, the energy of 1 is
+// x^a of a positive x, without a power for the exponents of fks_powers.inc
+template <typename T>
+KERNELSPEC FVal<T> fks_power(FVal<T> x, double a) {
+    if (a == 1.) {
+        return x;
+    }
+    if (a == 1.5) {
+        return x * sqrt(x);
+    }
+    if (a == 2.) {
+        return x * x;
+    }
+    return pow(x, FVal<T>(a));
+}
+
+// d_kl of get_dkl_Sij for the momenta q1, q2 of energies f1, f2 in the partonic
+// center-of-mass frame, with the energies x1, x2 of the energy factor in units
+// of half its energy (q1 can be the momentum of i per unit xi with the energy
+// of i), masses m1, m2 and color octets o1, o2. With both, the energy of 1 is
 // in d_kl (d_ij / d_kl of a pair without i), else only that of 2. zero is set
 // where an energy or the angle falls below vtiny, as get_dkl_Sij does, and
 // d_kl is zero where an energy does.
 template <typename T>
 KERNELSPEC FVal<T> fks_dkl(
     FourMom<T> q1,
-    FVal<T> e1,
+    FVal<T> f1,
+    FVal<T> x1,
     double m1,
     bool o1,
     FourMom<T> q2,
-    FVal<T> e2,
+    FVal<T> f2,
+    FVal<T> x2,
     double m2,
     bool o2,
     bool both,
-    FourMom<T> p_tot,
-    FVal<T> half,
     double fks_a,
     double fks_b,
     bool use_energy,
@@ -80,32 +96,33 @@ KERNELSPEC FVal<T> fks_dkl(
     FVal<T> energy = 1.;
     BVal<T> small_energy = false;
     if (both && (o1 || use_energy)) {
-        energy = energy * e1 / half;
-        small_energy = small_energy | (e1 < vtiny * half);
+        energy = x1;
+        small_energy = x1 < vtiny;
     }
     if (o2 || use_energy) {
-        energy = energy * e2 / half;
-        small_energy = small_energy | (e2 < vtiny * half);
+        energy = energy * x2;
+        small_energy = small_energy | (x2 < vtiny);
     }
-    energy = where(energy > 0., pow(energy, FVal<T>(fks_a)), energy);
-    // the angle in the frame of p_tot: with q's own energy E and length k,
+    energy = where(energy > 0., fks_power<T>(energy, fks_a), energy);
+    // the angle in that frame: with q's own energy E and length k,
     // 1 - cos = (q1 q2) / (E1 E2) for massless momenta and 1 - beta_1 beta_2
     // cos = (q1 q2) / (E1 E2) for massive ones whose velocity counts
-    auto rs = 2. * half;
-    auto f1 = fks_frame_energy<T>(q1, p_tot, rs);
-    auto f2 = fks_frame_energy<T>(q2, p_tot, rs);
-    auto dot12 = q1[0] * q2[0] - q1[1] * q2[1] - q1[2] * q2[2] - q1[3] * q2[3];
-    auto k1 = sqrt(max(f1 * f1 - m1 * m1, 0.));
-    auto k2 = sqrt(max(f2 * f2 - m2 * m2, 0.));
+    FVal<T> angle = ldot<T>(q1, q2) / (f1 * f2);
     // g = 1 where beta enters (or the particle is massless), E / k otherwise
-    FVal<T> g1 = (!o1 && m1 != 0. && use_beta) || m1 == 0. ? FVal<T>(1.) : f1 / k1;
-    FVal<T> g2 = (!o2 && m2 != 0. && use_beta) || m2 == 0. ? FVal<T>(1.) : f2 / k2;
-    auto c0 = dot12 / (f1 * f2);
-    auto g12 = g1 * g2;
-    FVal<T> angle = where(g12 == 1., c0, 1. - g12 * (1. - c0));
+    bool plain1 = m1 == 0. || (!o1 && use_beta), plain2 = m2 == 0. || (!o2 && use_beta);
+    if (!plain1 || !plain2) {
+        FVal<T> g12 = 1.;
+        if (!plain1) {
+            g12 = g12 * (f1 / sqrt(max(f1 * f1 - m1 * m1, 0.)));
+        }
+        if (!plain2) {
+            g12 = g12 * (f2 / sqrt(max(f2 * f2 - m2 * m2, 0.)));
+        }
+        angle = where(g12 == 1., angle, 1. - g12 * (1. - angle));
+    }
     angle = max(angle, 0.);
     zero = small_energy | (angle < vtiny);
-    angle = where(angle > 0., pow(angle, FVal<T>(fks_b)), angle);
+    angle = where(angle > 0., fks_power<T>(angle, fks_b), angle);
     return where(small_energy, FVal<T>(0.), energy * angle);
 }
 
@@ -113,7 +130,7 @@ template <typename T>
 KERNELSPEC FVal<T> fks_h_damp(FVal<T> x, double one, double a) {
     // (y within [0, 1] where it counts, clamped elsewhere)
     FVal<T> y = min(max((x - one) / (1. - 2. * one), 0.), 1.);
-    auto u = pow(1. - y, FVal<T>(2. * a)), v = pow(y, FVal<T>(2. * a));
+    auto u = fks_power<T>(1. - y, 2. * a), v = fks_power<T>(y, 2. * a);
     return where(x <= one, FVal<T>(1.), where(x >= 1. - one, FVal<T>(0.), u / (u + v)));
 }
 
@@ -143,11 +160,13 @@ KERNELSPEC void kernel_fks_sector_function(
     auto rs = sqrt(max(lsquare<T>(p_tot), 0.));
     // unphysical kinematics, as fks_Sij.f
     auto unphysical = (p1[0] <= 0.) | (rs <= 0.);
-    auto half = 0.5 * rs;
+    // energies in the center-of-mass frame, and in units of half its energy
+    FVal<T> per_rs = 1. / rs, per_half = 2. * per_rs;
+    auto energy_of = [&](FourMom<T> q) { return FVal<T>(ldot<T>(q, p_tot) * per_rs); };
     // i: the direction from its momentum per unit xi, its energy from its
     // momentum (0 at a soft counter-event)
     auto i_hat = load_mom<T>(p_i_hat);
-    auto e_hat = fks_frame_energy<T>(i_hat, p_tot, rs);
+    FVal<T> e_hat = energy_of(i_hat);
     std::size_t n = p.size();
 
     for_each_value(IVal<T>(index), [&](std::size_t c, BVal<T> lanes) {
@@ -156,21 +175,63 @@ KERNELSPEC void kernel_fks_sector_function(
         auto oct = octet[c];
         auto ag = aorg[c];
         auto mass = masses[c];
-        auto e_i = fks_frame_energy<T>(load_mom<T>(p[ii]), p_tot, rs);
+        FVal<T> e_i = energy_of(load_mom<T>(p[ii]));
         auto qj = load_mom<T>(p[jj]);
-        auto e_j = fks_frame_energy<T>(qj, p_tot, rs);
+        FVal<T> e_j = energy_of(qj);
         bool oi = single_index(oct[ii]) != 0, oj = single_index(oct[jj]) != 0;
         double mi = single_value(mass[ii]), mj = single_value(mass[jj]);
+
+        // d_kl of q1 and q2 with the energies f1, f2 of the momenta and e1 of
+        // the energy factor of q1
+        auto dkl =
+            [&](FourMom<T> q1,
+                FVal<T> f1,
+                FVal<T> e1,
+                double m1,
+                bool o1,
+                FourMom<T> q2,
+                FVal<T> f2,
+                double m2,
+                bool o2,
+                bool both,
+                BVal<T>& zero_dkl) {
+                return fks_dkl<T>(
+                    q1,
+                    f1,
+                    e1 * per_half,
+                    m1,
+                    o1,
+                    q2,
+                    f2,
+                    f2 * per_half,
+                    m2,
+                    o2,
+                    both,
+                    fks_a,
+                    fks_b,
+                    use_energy,
+                    use_beta,
+                    zero_dkl
+                );
+            };
+        // d_ij, without the energy of i in d_ij / d_il, where it cancels
+        BVal<T> unused = false;
+        FVal<T> d_ij = dkl(i_hat, e_hat, e_i, mi, oi, qj, e_j, mj, oj, true, unused);
+        FVal<T> d_ij_angle =
+            dkl(i_hat, e_hat, e_hat, mi, oi, qj, e_j, mj, oj, false, unused);
 
         FVal<T> inverse = 0., hfact = 1.;
         // where a d_kl of a denominator vanishes S_ij is zero
         BVal<T> zero = false;
         for (std::size_t k = 0; k < n; ++k) {
+            auto qk = load_mom<T>(p[k]);
+            FVal<T> e_k = energy_of(qk);
+            bool ok = single_index(oct[k]) != 0;
+            double mk = single_value(mass[k]);
             for (std::size_t l = 0; l < n; ++l) {
                 if (single_index(pair[k][l]) == 0) {
                     continue;
                 }
-                BVal<T> zero_num = false, zero_den = false;
                 if ((k == ii && l == jj) || (l == ii && k == jj)) {
                     inverse = inverse + 1.;
                     if (single_index(ag[k]) != 0 && single_index(ag[l]) != 0 &&
@@ -179,92 +240,39 @@ KERNELSPEC void kernel_fks_sector_function(
                     }
                     continue;
                 }
-                FVal<T> num, den;
-                if (k == ii || l == ii) {
-                    // d_ij / d_il: the energy of i cancels
-                    std::size_t other = k == ii ? l : k;
-                    auto qo = load_mom<T>(p[other]);
-                    bool oo = single_index(oct[other]) != 0;
-                    double mo = single_value(mass[other]);
-                    num = fks_dkl<T>(
-                        i_hat,
-                        e_hat,
-                        mi,
-                        oi,
-                        qj,
-                        e_j,
-                        mj,
-                        oj,
-                        false,
-                        p_tot,
-                        half,
-                        fks_a,
-                        fks_b,
-                        use_energy,
-                        use_beta,
-                        zero_num
+                BVal<T> zero_dkl = false;
+                if (l == ii) {
+                    FVal<T> d_ik = dkl(
+                        i_hat, e_hat, e_hat, mi, oi, qk, e_k, mk, ok, false, zero_dkl
                     );
-                    den = fks_dkl<T>(
-                        i_hat,
-                        e_hat,
-                        mi,
-                        oi,
-                        qo,
-                        fks_frame_energy<T>(qo, p_tot, rs),
-                        mo,
-                        oo,
-                        false,
-                        p_tot,
-                        half,
-                        fks_a,
-                        fks_b,
-                        use_energy,
-                        use_beta,
-                        zero_den
-                    );
+                    inverse = inverse + d_ij_angle / d_ik;
                 } else {
-                    auto qk = load_mom<T>(p[k]), ql = load_mom<T>(p[l]);
-                    bool ok = single_index(oct[k]) != 0, ol = single_index(oct[l]) != 0;
-                    double mk = single_value(mass[k]), ml = single_value(mass[l]);
-                    num = fks_dkl<T>(
-                        i_hat,
-                        e_i,
-                        mi,
-                        oi,
-                        qj,
-                        e_j,
-                        mj,
-                        oj,
-                        true,
-                        p_tot,
-                        half,
-                        fks_a,
-                        fks_b,
-                        use_energy,
-                        use_beta,
-                        zero_num
-                    );
-                    den = fks_dkl<T>(
-                        qk,
-                        fks_frame_energy<T>(qk, p_tot, rs),
-                        mk,
-                        ok,
-                        ql,
-                        fks_frame_energy<T>(ql, p_tot, rs),
-                        ml,
-                        ol,
-                        true,
-                        p_tot,
-                        half,
-                        fks_a,
-                        fks_b,
-                        use_energy,
-                        use_beta,
-                        zero_den
-                    );
+                    auto ql = load_mom<T>(p[l]);
+                    FVal<T> e_l = energy_of(ql);
+                    bool ol = single_index(oct[l]) != 0;
+                    double ml = single_value(mass[l]);
+                    if (k == ii) {
+                        FVal<T> d_il = dkl(
+                            i_hat,
+                            e_hat,
+                            e_hat,
+                            mi,
+                            oi,
+                            ql,
+                            e_l,
+                            ml,
+                            ol,
+                            false,
+                            zero_dkl
+                        );
+                        inverse = inverse + d_ij_angle / d_il;
+                    } else {
+                        FVal<T> d_kl =
+                            dkl(qk, e_k, e_k, mk, ok, ql, e_l, ml, ol, true, zero_dkl);
+                        inverse = inverse + d_ij / d_kl;
+                    }
                 }
-                zero = zero | zero_den;
-                inverse = inverse + num / den;
+                zero = zero | zero_dkl;
             }
         }
         masked_store(s, lanes, where(unphysical | zero, FVal<T>(0.), hfact / inverse));

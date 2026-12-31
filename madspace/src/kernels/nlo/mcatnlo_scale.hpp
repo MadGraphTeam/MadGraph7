@@ -18,6 +18,10 @@ namespace kernels {
 
 // the largest number of Born particles of the clustering
 constexpr int MCATNLO_CLUSTER_MAX = 12;
+// sets of configurations, as the bits of words of 31 configurations, and the
+// largest number of words
+constexpr int MCATNLO_CLUSTER_BITS = 31;
+constexpr int MCATNLO_CLUSTER_WORDS = 512;
 
 // particle types of set_particle_type: bits 0 (massless octet), 1 (massless
 // triplet), 2 (massive triplet), 3 (external massless singlet), 4 (other
@@ -32,8 +36,8 @@ KERNELSPEC inline bool mcatnlo_cluster_massive(int type) {
 
 KERNELSPEC inline int mcatnlo_cluster_popcount(int x) {
     int count = 0;
-    for (int k = 0; k < 31; ++k) {
-        count += (x >> k) & 1;
+    for (; x > 0; x &= x - 1) {
+        ++count;
     }
     return count;
 }
@@ -224,7 +228,7 @@ KERNELSPEC inline bool mcatnlo_ir_cluster(
 // cl_mass, qcd_mask[c][b], and the forest (the daughters and the s-channel
 // PDG code per propagator) and the masses and widths of its propagators for
 // IsBreitWigner. cl_type[mask] is the type of a clustered particle,
-// conf_has[c][mask] whether the configuration has the branching. The
+// conf_sets[w][mask] the configurations that have the branching, as bits. The
 // external PDG codes, colors, masses and types ext_*. Where several
 // configurations remain after the clustering and the channel is not among
 // them the first is taken (MadFKS cycles through them with a counter). Zero
@@ -239,7 +243,7 @@ KERNELSPEC FVal<T> mcatnlo_reference_scale(
     FIn<T, 3> cl_mass,
     IIn<T, 2> qcd_mask,
     IIn<T, 1> cl_type,
-    IIn<T, 2> conf_has,
+    IIn<T, 2> conf_sets,
     IIn<T, 3> forest,
     FIn<T, 3> props,
     IIn<T, 1> ext_pdg,
@@ -356,28 +360,30 @@ KERNELSPEC FVal<T> mcatnlo_reference_scale(
     }
     // remove_confs_BW and the chosen branchings: a configuration stays valid
     // if it has the resonances and all branchings so far
-    int win_ids[MAX + 1];
-    auto conf_valid = [&](int c, int done) {
-        for (int k = 0; k < nbw; ++k) {
-            bool in_conf = false;
-            for (int b = 1; b <= nbr; ++b) {
-                if (int(cl_list[c][b]) == bw_mask[k] &&
-                    int(cl_pdg[c][0][b]) == bw_pdg[k]) {
-                    in_conf = true;
+    const int words = static_cast<int>(conf_sets.size());
+    int valid[MCATNLO_CLUSTER_WORDS];
+    for (int w = 0; w < words; ++w) {
+        int first = w * MCATNLO_CLUSTER_BITS;
+        int count = nconf - first;
+        valid[w] = count >= MCATNLO_CLUSTER_BITS ? 0x7fffffff : (1 << count) - 1;
+        for (int c = first; nbw > 0 && c < nconf && c < first + MCATNLO_CLUSTER_BITS;
+             ++c) {
+            for (int k = 0; k < nbw; ++k) {
+                bool in_conf = false;
+                for (int b = 1; b <= nbr; ++b) {
+                    if (int(cl_list[c][b]) == bw_mask[k] &&
+                        int(cl_pdg[c][0][b]) == bw_pdg[k]) {
+                        in_conf = true;
+                        break;
+                    }
+                }
+                if (!in_conf) {
+                    valid[w] &= ~(1 << (c - first));
                     break;
                 }
             }
-            if (!in_conf) {
-                return false;
-            }
         }
-        for (int k = 1; k <= done; ++k) {
-            if (int(conf_has[c][win_ids[k]]) == 0) {
-                return false;
-            }
-        }
-        return true;
-    };
+    }
     FVal<T> cluster_scales[MAX + 1];
     int cluster_ij[MAX + 1];
     FVal<T> p_inter[MAX + 1][3][5];
@@ -393,11 +399,8 @@ KERNELSPEC FVal<T> mcatnlo_reference_scale(
             for (int j = 1; j < i; ++j) {
                 int id_ij = imap[i] + imap[j];
                 bool allowed = false;
-                for (int c = 0; c < nconf; ++c) {
-                    if (int(conf_has[c][id_ij]) != 0 && conf_valid(c, iclus - 1)) {
-                        allowed = true;
-                        break;
-                    }
+                for (int w = 0; w < words && !allowed; ++w) {
+                    allowed = (valid[w] & int(conf_sets[w][id_ij])) != 0;
                 }
                 if (!allowed) {
                     continue;
@@ -458,7 +461,9 @@ KERNELSPEC FVal<T> mcatnlo_reference_scale(
         if (iwin < 0) {
             return 0.;
         }
-        win_ids[iclus] = win_id;
+        for (int w = 0; w < words; ++w) {
+            valid[w] &= int(conf_sets[w][win_id]);
+        }
         if (nleft == 4 && ((win_id & 1) != 0 || (win_id & 2) != 0)) {
             mt_2to2 = sqrt(mcatnlo_djb_clus<T>(pcl[7 - iwin], lepton));
         }
@@ -548,19 +553,22 @@ KERNELSPEC FVal<T> mcatnlo_reference_scale(
         --nleft;
     }
     // set_cluster_conf
-    int nvalid = 0, conf = -1, first_valid = -1;
-    for (int c = 0; c < nconf; ++c) {
-        if (conf_valid(c, nbr)) {
-            ++nvalid;
-            if (first_valid < 0) {
-                first_valid = c;
+    int conf = -1;
+    if ((valid[iconfig / MCATNLO_CLUSTER_BITS] >> (iconfig % MCATNLO_CLUSTER_BITS)) &
+        1) {
+        conf = iconfig;
+    }
+    for (int w = 0; w < words && conf < 0; ++w) {
+        for (int k = 0; k < MCATNLO_CLUSTER_BITS && valid[w] != 0; ++k) {
+            if ((valid[w] >> k) & 1) {
+                conf = w * MCATNLO_CLUSTER_BITS + k;
+                break;
             }
         }
     }
-    if (nvalid == 0) {
+    if (conf < 0) {
         return 0.;
     }
-    conf = nvalid > 1 && conf_valid(iconfig, nbr) ? iconfig : first_valid;
     if (nbr == 0 || !((win_id & 1) != 0 || (win_id & 2) != 0)) {
         cluster_scales[0] = sqrt(mcatnlo_djb_clus<T>(pcl[3], lepton));
     } else {
@@ -843,7 +851,7 @@ KERNELSPEC void kernel_mcatnlo_shower_scale(
     FIn<T, 3> cl_mass,
     IIn<T, 2> qcd_mask,
     IIn<T, 1> cl_type,
-    IIn<T, 2> conf_has,
+    IIn<T, 2> conf_sets,
     IIn<T, 3> forest,
     FIn<T, 3> props,
     IIn<T, 1> ext_pdg,
@@ -866,7 +874,7 @@ KERNELSPEC void kernel_mcatnlo_shower_scale(
         cl_mass,
         qcd_mask,
         cl_type,
-        conf_has,
+        conf_sets,
         forest,
         props,
         ext_pdg,
