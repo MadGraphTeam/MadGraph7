@@ -238,6 +238,11 @@ ANNOUNCEMENT:
        dual numbers): output refuses the mix before it writes any P directory, and says so.
        Process definitions print their bound states (error messages named the free
        constituent quarks).
+   HS: Bug fix: loop_sm_onia takes the Goldstone counterterms corrected in loop_sm on main
+       (VH; mg5amcnlo issue 506), and loop_sm here with it: the R2 of g g G+ G- was four
+       times too large, and c~ d G+ and t~ d G+ had no QCD R2 and UV counterterm. Only
+       Feynman-gauge outputs can see them: d~ h > t~ w+ [virt=QCD] (loop_sm_onia-ckm) now
+       agrees with the unitary gauge; no bound-state process is known to change.
    HS: Bug fix: the muon and tau leptonia of loop_sm_onia named their constituents m-/tt-
        (loop_sm's UFO names), which a MadGraph session renames mu-/ta-; generating them
        stopped with an AttributeError. tools/make_onia_model.py now uses the session
