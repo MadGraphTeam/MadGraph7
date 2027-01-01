@@ -5,6 +5,15 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   OM: C++ matrix elements (standalone, mg7): new output option --gluon_tensor=True|auto (off by
+       default): the diagrams with a four-gluon vertex are not computed, the three-gluon
+       vertices make them from an antisymmetric tensor carried by the gluon currents. Same
+       matrix element with fewer amplitudes (105 instead of 510 for g g > 4g). "auto" does it
+       from five external gluons on, a quark pair counting as one.
+   OM: C++ matrix elements with helicity recycling: hand-written three-gluon routines, used by
+       default (--gluon_routines=False for the ALOHA ones).
+   OM: output madevent no longer accepts --me_exporter: it only uses the Fortran matrix
+       elements ('output mg7' has the C++ ones). The NLO outputs keep the option.
    OM: pyamplicol: a MadGraph release no longer ships a pre-compiled pyamplicol for Intel Macs
        (macOS x86_64): `install pyamplicol` builds it from source there, as for madspace.
        Apple silicon and Linux x86_64 keep their wheels.

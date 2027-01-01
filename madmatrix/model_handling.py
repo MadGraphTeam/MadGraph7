@@ -2284,6 +2284,98 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         else: proc_id = 0 # standalone
         ###misc.sprint(proc_id)
         self.proc_id = proc_id
+        self.gluon_calls = self.gluon_tensor = None # see set_gluon_vertices
+
+    # From this many external gluons (a pair of quarks counts as one) the
+    # antisymmetric tensor is clearly faster than the four-gluon diagrams it
+    # replaces, on the CPU, for every process measured (1.2 to 7 times); below,
+    # the difference is 10% at most, either way. Times in
+    # dev/plans/gluon-antisymmetric-cpp-plan.md.
+    GLUON_TENSOR_MIN = 5
+
+    def gluon_option(self, name, default):
+        """--gluon_routines and --gluon_tensor: True, False or 'auto'."""
+        options = getattr(self.helas_call_writer, 'cmd_options', None) or {}
+        value = str(options.get(name, default)).strip().lower()
+        if value in ('true', '1', 'yes', 't'):
+            return True
+        if value in ('false', '0', 'no', 'f'):
+            return False
+        if value != 'auto':
+            logger.warning('--%s must be True, False or auto; using %s',
+                           name, default)
+            return default
+        return 'auto'
+
+    def set_gluon_vertices(self):
+        """Decide how the three-gluon vertices of this matrix element are
+        written (gluon_vertices.GluonCalls), and take the four-gluon diagrams
+        out when the three-gluon routines make them (--gluon_tensor).
+        restore_original_numbering puts them back, so this is only called
+        where that is sure to follow (generate_process_files)."""
+        from madmatrix import gluon_vertices
+        matrix_element = self.matrix_elements[0]
+        wanted = self.gluon_option('gluon_tensor', False)
+        vertices = refusal = None
+        if not self.gluon_option('gluon_routines', True):
+            refusal = '--gluon_routines=False'
+        elif self.nlo_real_order_blocks:
+            refusal = 'an NLO real emission'
+        elif aloha.unitary_gauge not in (0, 1):
+            refusal = 'this gauge'
+        else:
+            vertices = gluon_vertices.qcd_gluon_vertices(self.model)
+            if vertices is None:
+                refusal = 'the gluon vertices of this model'
+        if vertices:
+            tensor = None
+            if wanted:
+                refusal = self.gluon_tensor_refusal(vertices, wanted)
+                if not refusal:
+                    tensor = gluon_vertices.GluonTensor(matrix_element, vertices)
+                    refusal = tensor.missing_terms()
+                if not refusal and tensor.quartic_diagrams().intersection(
+                        idiag for diagrams in self.multi_channel_map.values()
+                        for idiag in diagrams):
+                    # when no diagram is made of three-point vertices only
+                    refusal = 'a diagram with a four-gluon vertex is an ' \
+                              'integration channel'
+            if tensor and not refusal:
+                self.gluon_tensor = tensor
+                tensor.remove()
+                self.amplitudes = helas_objects.HelasMatrixElement({
+                    'diagrams': helas_objects.HelasDiagramList([
+                        helas_objects.HelasDiagram({
+                            'amplitudes': helas_objects.HelasAmplitudeList(
+                                matrix_element.get_all_amplitudes())})])})
+            self.gluon_calls = gluon_vertices.GluonCalls(
+                                        vertices, self.gluon_tensor is not None)
+        if wanted and refusal:
+            (logger.warning if wanted is True else logger.debug)(
+                '--gluon_tensor is not used for %s: %s.',
+                self.processes[0].base_string(), refusal)
+
+    def gluon_tensor_refusal(self, vertices, wanted):
+        """Why the four-gluon diagrams of this process are kept, or None. The
+        diagrams themselves are checked by GluonTensor.missing_terms."""
+        from madmatrix import gluon_vertices
+        matrix_element = self.matrix_elements[0]
+        if vertices.quartic is None:
+            return 'the four-gluon vertex of this model'
+        if wanted == 'auto' and gluon_vertices.gluon_count(
+                self.processes[0], vertices) < self.GLUON_TENSOR_MIN:
+            return 'fewer than %d gluons' % self.GLUON_TENSOR_MIN
+        if matrix_element.get_quartic_current_sums()[0]:
+            return 'merge_quartic_vertices is set'
+        split_orders = export_v4.split_order_tables(matrix_element)
+        if split_orders and split_orders['nampso'] > 1:
+            return 'split amplitude orders'
+        return None
+
+    def restore_original_numbering(self):
+        super().restore_original_numbering()
+        if self.gluon_tensor:
+            self.gluon_tensor.restore()
 
     # AV - overload export_cpp.OneProcessExporterCPP method (indent comments in process_lines)
     def get_process_class_definitions(self, write=True):
@@ -2547,11 +2639,17 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         ('const fptype_sv* icsign', 'icsign'),
     ]
 
+    # With --gluon_tensor, the tensors of the gluon currents
+    HR_CHUNK_STATE_GLUON = [('cxtype_amp_sv ( *x_sv )[6]', 'x_sv')]
+
     def hr_chunk_state(self):
         """The (declaration, name) pairs a recycled chunk function takes."""
+        state = self.HR_CHUNK_STATE
         if getattr(self, 'use_crossing', False):
-            return self.HR_CHUNK_STATE + self.HR_CHUNK_STATE_CROSSING
-        return self.HR_CHUNK_STATE
+            state = state + self.HR_CHUNK_STATE_CROSSING
+        if getattr(self, 'gluon_tensor', None):
+            state = state + self.HR_CHUNK_STATE_GLUON
+        return state
 
     # Above this many statements of code (hr_count_statements: the tables of
     # the tabulated P1N groups do not count) the recycled block is declined and
@@ -2569,6 +2667,9 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
     # faster than plain; the limit is for what is still bigger than that.
     # --hel_recycling_max=<n> overrides it, 0 for no limit.
     HR_MAX_STMTS = 300000
+    # the statements of the smallest tabulated group: its braces, the vertex
+    # with a leg left off and the call that runs its members (_p1n_group)
+    HR_AMP_STMTS = 4
 
     def hel_recycling_max_stmts(self):
         """Statements above which the recycled block is declined (0: never),
@@ -2723,6 +2824,17 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         so = export_v4.split_order_tables(self.matrix_elements[0])
         if so and so['nampso'] > 1:
             return 'split amplitude orders'
+        # The recycled block of a process this big would be declined for its
+        # size (write_recycled_recipe) after a probe build and a recycling that
+        # take hours. An amplitude is at least one group of helicity rows, of
+        # HR_AMP_STMTS statements; only one that vanishes at every helicity
+        # would be none.
+        limit = self.hel_recycling_max_stmts()
+        namp = sum(len(diagram.get('amplitudes')) for diagram in
+                   self.matrix_elements[0].get('diagrams'))
+        if limit > 0 and namp * self.HR_AMP_STMTS > limit:
+            return '%d amplitudes, more than --hel_recycling_max=%d allows' \
+                   % (namp, limit)
         # A crossing that moves a massive leg into a slot of another mass is
         # scanned by the filter's probe (at launch for an mg7 output, at
         # generation for a standalone one) on points of its own masses. One
@@ -2803,6 +2915,8 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
                 'post': post,
                 'gauge': getattr(self, '_hr_gauge', 'U'),
                 'tables': self.hel_recycling_tables(),
+                # the calls make the four-gluon vertices too (--gluon_tensor)
+                'gluon_tensor': self.gluon_tensor is not None,
                 # set on hel_recycle.CppDialect as they are
                 'dialect': {'p1n_flavour_tables': self.hr_flavour_tables()},
                 'max_stmts': self.hel_recycling_max_stmts(),
@@ -2896,6 +3010,7 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
                 '  constexpr int hrNwf = ${nwavefuncs}; // wavefunction slots of the recycled build\n'
                 '  constexpr int hrNtmp = %d; // shared color-flow sub-expressions of one row (fold)\n'
                 '  constexpr int hrNamp = %d; // amplitude slots of one row (rows)\n'
+                '%s'
                 '  static constexpr int cHrRow[ncomb] = { %s }; // row of each helicity (-1: not built)\n'
                 '  // the (helicity, amplitude) pairs this build skips, as the warm-up\n'
                 '  // printed them (1-based row of cHel, MG_HR_PROBE_AMP number): checked\n'
@@ -2904,7 +3019,10 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
                 '  static constexpr int cHrDropped[%d][2] = { %s };\n'
                 '%s'
                 '${helicity_lines}\n%s\n${helas_calls}\n'
-                % (ntmp, namp, ', '.join(str(row) for row in row_of_hel),
+                % (ntmp, namp,
+                   '#define MADMATRIX_HR_NX ${ngluonx} // gluon currents that carry a tensor (--gluon_tensor)\n'
+                   if recipe.get('gluon_tensor') else '',
+                   ', '.join(str(row) for row in row_of_hel),
                    len(dropped), max(len(dropped), 1),
                    ', '.join('{ %d, %d }' % pair for pair in dropped) or '{ 0, 0 }',
                    '#define MADMATRIX_HR_ROWS 1 // the color flows are made row by row in hr_row\n'
@@ -2951,7 +3069,8 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         decls, units, calls = cls.hr_chunk_calls_sized(
             cls, calls.lstrip('\n'), lambda n: cls.hr_chunk_size(recipe.get('chunk'), n),
             cls.HR_CHUNK_STATE + (cls.HR_CHUNK_STATE_CROSSING
-                                  if recipe.get('crossing_preamble') else []))
+                                  if recipe.get('crossing_preamble') else [])
+            + (cls.HR_CHUNK_STATE_GLUON if recipe.get('gluon_tensor') else []))
         if recipe.get('crossing_preamble'):
             # after the cut, so that it stays in calculate_all_jamps and the
             # chunks get its arrays as arguments
@@ -3003,6 +3122,7 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         # every crossed lane of the recycled build would be the base process.
         self.helas_call_writer.use_crossing_ic = getattr(self, 'use_crossing', False)
         self.helas_call_writer.hr_probe = recycle
+        self.helas_call_writer.gluon = self.gluon_calls
         try:
             if recycle:
                 self._hr_calls = self.hr_orig_calls(color_amplitudes[0])
@@ -3014,14 +3134,70 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         finally:
             self.helas_call_writer.use_crossing_ic = False
             self.helas_call_writer.hr_probe = False
+            self.helas_call_writer.gluon = None
         self.couplings2order = self.helas_call_writer.couplings2order
         self.couporderflv = self.helas_call_writer.couporderflv
         self.couporderflv_dep = self.helas_call_writer.couporderflv_dep
         self.params2order = self.helas_call_writer.params2order
+        # the wavefunction slots of these calls, for edit_processdata
+        self._nwf = self.matrix_elements[0].get_number_of_wavefunctions()
         ff = open(pjoin(self.path, 'EvaluateDiagrams.inc'), 'w')
-        ff.write('\n'.join(helas_calls))
+        ff.write('\n'.join(self.cut_diagram_calls(helas_calls)))
         ff.close()
         return ''
+
+    # The plain code of a process is one function (calculate_jamps includes
+    # EvaluateDiagrams.inc), and the time and memory a compiler needs for one
+    # function grow faster than its size: g g > t t~ g g g g did not build in an
+    # hour. Above DIAGRAM_CUT_MIN amplitudes the calls are written as pieces of
+    # about DIAGRAM_CUT amplitudes, which the C++ backends compile as functions
+    # of their own (MG_DIAGRAMS_OPEN/CLOSE in backend/{cpu,simd}/SigmaKin.cc);
+    # on a GPU the pieces are plain blocks and the code is what it was.
+    DIAGRAM_CUT = 500
+    DIAGRAM_CUT_MIN = 5000
+    _DIAGRAM_MARK = re.compile(r'\s*// \*\*\* DIAGRAM \d+ OF \d+ \*\*\*')
+    _FINAL_MARK = '// *** COLOR FLOWS FROM THE SHARED SUB-EXPRESSIONS ***'
+
+    @classmethod
+    def cut_diagram_calls(cls, calls):
+        """The calls of EvaluateDiagrams.inc, cut into pieces when there are
+        many. A cut falls between two diagrams, or between two statements of the
+        color flows at the end: nothing is open there, and nothing is declared
+        in a piece that another one reads."""
+        def namp(entry):
+            return entry.count('&amp_fp[0]')
+        if sum(namp(entry) for entry in calls) <= cls.DIAGRAM_CUT_MIN:
+            return calls
+        start = next((i for i, entry in enumerate(calls)
+                      if cls._DIAGRAM_MARK.match(entry)), len(calls))
+        end = next((i for i, entry in enumerate(calls)
+                    if entry.strip() == cls._FINAL_MARK), len(calls))
+        out, piece, size = list(calls[:start]), [], 0
+
+        def close():
+            if piece:
+                out.extend(['      MG_DIAGRAMS_OPEN'] + piece +
+                           ['      MG_DIAGRAMS_CLOSE'])
+                del piece[:]
+        for entry in calls[start:end]:
+            if size >= cls.DIAGRAM_CUT and cls._DIAGRAM_MARK.match(entry):
+                close()
+                size = 0
+            piece.append(entry)
+            size += namp(entry)
+        close()
+        out.extend(calls[end:end + 1])
+        size = 0
+        for entry in calls[end + 1:]:
+            # one statement each (jamp_statement), of any number of terms; a
+            # term costs the compiler far less than an amplitude does
+            piece.append(entry)
+            size += entry.count('jampTmp_sv')
+            if size >= 8 * cls.DIAGRAM_CUT:
+                close()
+                size = 0
+        close()
+        return out
 
     # AV - modify export_cpp.OneProcessExporterCPP method (replace '# Process' by '// Process')
     def get_process_info_lines(self, matrix_element):
@@ -3035,9 +3211,15 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
     def generate_process_files(self):
         """Generate CPPProcess.cc, CPPProcess.h, check_sa.cc, gXXX.cu links"""
         ###misc.sprint('Entering OneProcessExporterMadMatrix.generate_process_files')
-        self.edit_colordata() # AV new file (NB this is Sigma-specific, should not be a symlink to Subprocesses)
-        self.edit_colorflows()
-        super().generate_process_files()
+        try:
+            self.set_gluon_vertices()
+            self.edit_colordata() # AV new file (NB this is Sigma-specific, should not be a symlink to Subprocesses)
+            self.edit_colorflows()
+            super().generate_process_files()
+        finally:
+            # also after a Ctrl-C or an error: the next output of the session
+            # writes the same matrix element
+            self.restore_original_numbering()
         # needs to be after get_matrix_element_calls to have nwf ready
         self.edit_processdata()
         self.edit_processtables()
@@ -3088,7 +3270,9 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         so = self.split_orders_info() if self.split_orders_active() else None
         replace_dict['nampso'] = so['nampso'] if so else 1
         replace_dict['nsqampso'] = so['nsqampso'] if so else 1
-        replace_dict['nwf'] = me.get_number_of_wavefunctions()
+        # the slots the calls use: the numbering is back to one slot per
+        # wavefunction by now (restore_original_numbering)
+        replace_dict['nwf'] = self._nwf
         replace_dict['nproc'] = 2 if me.get('has_mirror_process') else 1
         replace_dict['proc_id'] = self.proc_id if self.proc_id > 0 else 1
         replace_dict['den_factor'] = me.get_denominator_factor()
@@ -4019,6 +4203,9 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
     # build (-DMG_HR_PROBE) compiles to anything.
     hr_orig = False
     hr_probe = False
+    # How the three-gluon vertices are written (gluon_vertices.GluonCalls), set
+    # by the exporter around get_matrix_element_calls. None: by ALOHA.
+    gluon = None
     # Class structure information
     #  - object
     #  - dict(object) [built-in]
@@ -4565,6 +4752,19 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
             sum_after.setdefault(max(cubic.get('number'),
                                      quartic.get('number')), []).append(isum)
 
+        gluon = self.gluon
+        if gluon and gluon.tensor:
+            # the four-gluon coupling of the three-gluon routines, registered
+            # like that of any call
+            text = self.format_coupling('f<W_ACCESS, CI_ACCESS>( m_pars->%s, x );'
+                                        % gluon.vertices.coup4)
+            gluon.coup4 = re.match(r'^f<.*?>\( (.*), 1\.0, x \);$', text).group(1)
+            nx = gluon.assign_slots(matrix_element)
+            if nx and not self.hr_orig:
+                res.append('// the antisymmetric tensors of the gluon currents'
+                           ' (see GluonKernels.h)')
+                res.append('cxtype_amp_sv x_sv[%d][6];' % nx)
+
         id_amp = 0
         for diagram in matrix_element.get('diagrams'):
             ###print('DIAGRAM %3d: #wavefunctions=%3d, #diagrams=%3d' %
@@ -4574,6 +4774,8 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
             for wf in diagram.get('wavefunctions'):
                 call = self.get_wavefunction_call(wf)
                 if call and call[-1] == '\n': call = call[:-1]
+                if gluon:
+                    call = gluon.write(call, wf, False, self.hr_orig)
                 gmask = wf_group_mask.get(id(wf))
                 if gmask is not None and self.hr_orig:
                     import madgraph.madevent.hel_recycle as hel_recycle
@@ -4617,6 +4819,9 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
                     sum_original.append((mother, mother.get('me_id')))
                     mother.set('me_id', sum_slots[isum])
                 amp_block = [ self.get_amplitude_call(amplitude) ] # AV new: avoid format_call
+                if gluon:
+                    amp_block[0] = gluon.write(amp_block[0], amplitude, True,
+                                               self.hr_orig)
                 for mother, me_id in sum_original:
                     mother.set('me_id', me_id)
                 # the flavours this amplitude contributes to (None: all of them)
