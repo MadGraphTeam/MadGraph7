@@ -249,6 +249,36 @@ $v = 0.001 ... 0.02$ is extrapolated to $v = 0$ (quartic fit).
     trivial: every diagram satisfies it by itself.
 ]
 
+== $gamma gamma -> B_c^+ B_c^(*-)$ against an analytic result <aabcbc>
+
+#let aa = json("research/aa_bcbc/data/aa_bcbc.json").rows
+#let aamax(k) = calc.max(..aa.map(r => calc.abs(r.at(k))))
+
+Here the finite part of two bound states with unequal constituent masses is
+compared with the analytic amplitudes of arXiv:2005.07317, at six points
+(`research/aa_bcbc`, 2027-01-01, pin `e4f03f1`; $m_b = 4.8$, $m_c = 1.5$ GeV,
+$mu_R = sqrt(s)$). The values of the paper are those of the `onia_fks` session,
+which evaluated its ancillary amplitudes with OneLOop in quadruple precision;
+they were not recomputed here.
+
+#figure(caption: [$V\/(alpha_s B)$ with $V = 2 op("Re")(cal(M)_"Born"^* cal(M)_"loop")$, for five flavours. $M = m_b + m_c$, $E = sqrt(s)\/2$, and $k_z$ is the longitudinal momentum of the $B_c$. MadLoop in its default mode; every point is stable in double precision (code 213).])[
+  #tstyle(table(columns: 6, stroke: tstroke, fill: thead-fill, align: right,
+    [$M\/E$], [$k_z\/E$], [$sqrt(s)$ \[GeV\]], [MadLoop], [arXiv:2005.07317], [rel. diff.],
+    ..aa.map(r => (dec(r.rm, 1), dec(r.rz, 1), dec(r.sqrts, 1), dec(r.nf5, 12), dec(r.paper_nf5, 12),
+      dev-cell(calc.abs(r.rel_paper), target: 1e-9))).flatten()))
+] <tab:aabcbc>
+
+- *Conventions.* The files of the paper have $ln(pi^2 mu^2)$ where $ln mu^2$ is meant.
+  Read literally, every point would differ by the same constant,
+  $-8.7763 thin alpha_s\/pi$. MadGraph decouples $b$ and $c$, so five flavours need
+  $-(alpha_s\/3pi) [ln(mu^2\/m_b^2) + ln(mu^2\/m_c^2)]$.
+- *Other checks.* The poles vanish, as they must for two colour singlets. In a
+  boosted frame the finite part is the same to #sci(aamax("rel_boost")), and from
+  $mu_R$ to $2 mu_R$ it moves by $beta_0 ln 4$ to #sci(aamax("rel_mu")).
+- *Not covered.* Photons couple to quarks only. The diagrams of
+  $g g -> B_c^+ B_c^(*-)$ in which a gluon attaches to an external gluon are not
+  tested here.
+
 = S-wave onium + jet against MG5 2.5.5 <mg255>
 
 The one-loop virtuals of $p p -> eta_c, J\/psi, eta_b, Upsilon + "jet"$ are
@@ -1477,13 +1507,16 @@ differ only in the documentation (`data/raw/pin_e4f`).
   - It happens at 5 of the 161 points of @tab:mg255 (one kinematic point,
     $sqrt(s) = 203.1$ GeV, in the five charm channels), at the same point for each
     $J\/psi$ polarisation, at one of the two points of the manuscript's table 2
-    (@tab:appb-ee) at 100 GeV and at 1 TeV, and in 30 of 108 evaluations of
-    `research/swave22` (2026-12-09).
+    (@tab:appb-ee) at 100 GeV and at 1 TeV, in 30 of 108 evaluations of
+    `research/swave22` (2026-12-09), at one of the six points of @tab:aabcbc, and at
+    the four of them that were boosted along $z$ (finite part off by up to 32%).
   - The cause, traced at the five points of @tab:mg255 and for $g u -> eta_c thin u$
     boosted along $z$: in the gluon–charm–gluon triangle whose outer lines join the
     constituents, the propagators are linearly dependent. TIRust checks this
     identity. It holds to $3.7 dot 10^(-31)$–$4.4 dot 10^(-30)$ there, and the limit
-    is $1.2 dot 10^(-32)$. The other refusals of this list were not traced.
+    is $1.2 dot 10^(-32)$. In $gamma gamma -> B_c^+ B_c^(*-)$ the identity is that of a box
+    of two constituents and two gluons; for all but one of the refused integrals it holds only to
+    $1.2 dot 10^(-32)$–$2.9 dot 10^(-31)$. The other refusals of this list were not traced.
   - MadLoop's default mode serves these S-wave points in double precision, the
     five of @tab:mg255 within $1.3 dot 10^(-10)$ of the reference. Double precision
     does not replace the two refused points of the manuscript's table 2: it fails at
@@ -1991,6 +2024,7 @@ with a PASSED/FAILED verdict at `#OniaIRPoleCheckThreshold` (plan item F).
 - Reducers (`data/raw/reducers.json`): the same with `--libs 9 3 8 6 7 1 --npoints 10 --timeout 240`, at the saved points (`--momenta reducers.json`).
 - The pin `e4f03f1` (@pine4f; `data/raw/pin_e4f/`): `campaign/` is the campaign of @v16all with its launcher, and `compare.txt` its comparison with the `6ba4b53` and da7902b records (`compare_v16.py`); `val/compare_val.txt` compares the validation and the reducers with the `6ba4b53` records they replaced (`compare_val.py` reads them from git at `e88930756f`); `two_pwave/` has $g g -> chi_(c 1) thin chi_(b 0)$; `stability/` has the finished profiles quoted in @pine4f (`stability.py` cases with the suffix `e4f`, and `e4fep` with the 80-bit switch on; `A`: 1 TeV, `B`: 20 GeV). The traces of the refusals and the 24 points of 2026-12-08 (at `231725ba8a`) are outside the repository, in the workspace of this branch: `references/tirust_traces/swave_qp_e4f03f1`, `pwave_jet_pin_e4f03f1` and `bcbc_unequal/qp_identity_e4f03f1`.
 - Frames and Ward identity of the $2 -> 2$ S waves (`research/swave22`, 2026-12-09, at `16d04046cc`): `frames.py CASE`, `ward.py CASE` and `summarize.py` (options in the README there).
+- $gamma gamma -> B_c^+ B_c^(*-)$ (`research/aa_bcbc`, 2027-01-01, at `cb219ada02`): `aa_bcbc.py`; the values of the paper are from the `onia_fks` session.
 - Before 2026-12-03 (records kept): validation and reducers in one campaign at 10 points (`--libs 9 3 8 6 7 1 --npoints 10`).
   The two $e^+ e^-$ cases with $b$, $t$ excluded from the loops were rerun on 2026-11-24 at `344dfcaa9a` (`--cases ee_etac_a ee_psi_etac`, the same libraries) and replace the earlier entries. The second $e^+ e^- -> J\/psi thin eta_c$ row: the same with `--cases ee_psi_etac --libs 9 --tirust LIB --tirust-label '08cca00 (PR #58 on #56, candidate)' --json data/raw/validate_tirust08cca00.json`, `LIB` the TIRust 08cca00 installation of @sp. The third row (2026-11-27, at `86b1b68571`): `--tirust-label 'da7902b + v16 (PR #71, candidate)' --json data/raw/validate_tirustda7902b.json`, `LIB` the TIRust da7902b installation with the bridge patch v16 of @twopw16. The TIRust column (`--libs 9`, every case) was rerun on 2026-11-27 at `47557d1af4` with the pin `6ba4b53` and replaced the earlier one; the records of the old pin `1c130a81` are `data/raw/v16all/pinned1c130a81_validate.json`.
 - Timing (`data/raw/timing/`): `tools/onia_loop_timing.py --root base=... --root cand=... --process ... --pairs 15`, settings as in @perf.

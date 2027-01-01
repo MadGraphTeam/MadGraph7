@@ -17,6 +17,7 @@ states and the loop-induced processes with bound states.
 | `research/tirust_qp_repro/` | reproducers of the open TIRust items |
 | `research/mg255_swave/` | the S-wave onium + jet comparison with MG5 2.5.5 (`data/cmp_*.json`) |
 | `research/swave22/` | the 2 -> 2 S-wave processes in six frames and their Ward identity, in double and quadruple precision (README there) |
+| `research/aa_bcbc/` | a a > Bc+ B*c- at six points against the analytic amplitudes of arXiv:2005.07317 (README there; `data/aa_bcbc.json` is read by `benchmark.typ`) |
 | `research/pwave_fd/` | the P-wave checks: finite differences, literature values, poles |
 | `research/onium_decay/` | the one-loop decays of bound states: He and Huang's H > l+ l- a, colour octets against their productions, P waves into P waves (`data/`, read by `collect.py --decays`) |
 | `research/loop_induced/` | the loop-induced processes: frames, precision, HELAC-Onia, finite differences, the pole of two P waves (`data/`, read by `collect.py --loop-induced`) |
