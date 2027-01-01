@@ -169,7 +169,8 @@ class TestRunningBlocks(unittest.TestCase):
         self.assertRaisesRegex(InvalidCmd, 'scales', builder.generate_parameters_class_files)
 
     def test_process_refusals(self):
-        process = SimpleNamespace(get={'model': self.model, 'split_orders': []}.get,
+        process = SimpleNamespace(get={'model': self.model, 'split_orders': [],
+                                       'amplitudes': []}.get,
                                   base_string=lambda: 'u u~ > t t~',
                                   nice_string=lambda **options: 'u u~ > t t~')
 
@@ -189,11 +190,12 @@ class TestRunningBlocks(unittest.TestCase):
         # scale, where a library that evolves them takes them
         refusal = model_handling.OneProcessExporterMadMatrix.hel_recycling_refusal
         for evolves in (True, False):
-            self.assertEqual(refusal(SimpleNamespace(matrix_elements=[matrix_element(['GC_31'])],
-                                                     evolves_running=evolves)),
+            exporter = lambda coupling: SimpleNamespace(
+                matrix_elements=[matrix_element([coupling])], evolves_running=evolves,
+                hel_recycling_max_stmts=lambda: 0)
+            self.assertEqual(refusal(exporter('GC_31')),
                              'parameters that running.py evolves' if evolves else None)
-            self.assertIsNone(refusal(SimpleNamespace(matrix_elements=[matrix_element([mu_r])],
-                                                      evolves_running=evolves)))
+            self.assertIsNone(refusal(exporter(mu_r)))
         # their evolution is in plain doubles, without the derivatives of
         # --derivatives=True (fpmodel); nothing is written in either case
         write = model_handling.OneProcessExporterMadMatrix.edit_runningblocks
