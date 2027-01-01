@@ -1,0 +1,95 @@
+== validate.json: 11 cases
+aa_etac     lib 9 ok 100/100 stable (record 100)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 6.2e-13 (record 6.2e-13) pole dev 6.2e-13
+ee_etac_a   lib 9 ok 100/100 stable (record 100)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 6.8e-14 (record 6.8e-14) pole dev 6.8e-14
+ee_jpsi     lib 9 ok 100/100 stable (record 100)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 1.7e-14 (record 1.7e-14) pole dev 1.7e-14
+ee_psi_etac lib 9 ok 100/100 stable (record 100)  born 0.0e+00 fin 5.3e-10 (x0.02 of est.) poles 0.0e+00 | ref dev 5.6e-09 (record 5.1e-09) pole dev 3.4e-13
+gg_etac1    lib 9 ok 100/100 stable (record 100)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 8.5e-13 (record 8.5e-13) pole dev 8.7e-13
+gg_etac8    lib 9 ok 100/100 stable (record 100)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 4.5e-13 (record 4.5e-13) pole dev 4.4e-13
+gg_etac8_g  lib 9 ok 100/100 stable (record 100)  born 0.0e+00 fin 2.7e-12 (x0.03 of est.) poles 4.6e-11 | ref dev - (record -) pole dev 2.6e-11
+gg_psi8_g   lib 9 ok 100/100 stable (record 100)  born 0.0e+00 fin 1.4e-11 (x0.02 of est.) poles 2.1e-10 | ref dev - (record -) pole dev 1.6e-10
+gg_psi_g    lib 9 ok 100/100 stable (record 100)  born 0.0e+00 fin 6.3e-10 (x1.29 of est.) poles 2.4e-09 | ref dev - (record -) pole dev 1.8e-10
+uu_ps       lib 9 ok 100/100 stable (record 100)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 4.0e-14 (record 4.0e-14) pole dev 3.4e-14
+uu_psi8     lib 9 ok 100/100 stable (record 100)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 3.4e-12 (record 3.4e-12) pole dev 3.0e-12
+== validate_pwave21.json: 9 cases
+aa_chic0    lib 9 ok 100/100 stable (record 100)  born 0.0e+00 fin 1.3e-10 (x0.40 of est.) poles 1.0e-11 | ref dev 2.3e-11 (record 6.5e-11) pole dev 1.7e-11
+aa_chic2    lib 9 ok 100/100 stable (record 100)  born 0.0e+00 fin 1.3e-15 (x0.00 of est.) poles 1.3e-14 | ref dev 1.6e-14 (record 2.3e-14) pole dev 1.6e-14
+ag_3p08     lib 9 ok 100/100 stable (record 100)  born 0.0e+00 fin 1.3e-11 (x0.70 of est.) poles 1.8e-11 | ref dev 1.3e-08 (record 1.3e-08) pole dev 6.0e-12
+ag_3p28     lib 9 ok 100/100 stable (record 100)  born 0.0e+00 fin 1.0e-14 (x0.00 of est.) poles 1.2e-14 | ref dev 2.2e-09 (record 2.2e-09) pole dev 3.7e-14
+gg_1p18     lib 9 ok 100/100 stable (record 100)  born 0.0e+00 fin 2.8e-11 (x0.77 of est.) poles 2.4e-11 | ref dev 3.7e-11 (record 5.4e-11) pole dev 3.0e-11
+gg_3p08     lib 9 ok 100/100 stable (record 100)  born 0.0e+00 fin 1.6e-12 (x0.12 of est.) poles 8.9e-12 | ref dev 1.0e-11 (record 8.8e-12) pole dev 1.0e-11
+gg_3p28     lib 9 ok 100/100 stable (record 100)  born 0.0e+00 fin 3.5e-15 (x0.00 of est.) poles 3.6e-15 | ref dev 5.7e-14 (record 5.7e-14) pole dev 5.3e-14
+gg_chic0    lib 9 ok 100/100 stable (record 100)  born 0.0e+00 fin 5.7e-12 (x0.16 of est.) poles 4.0e-11 | ref dev 2.3e-11 (record 4.4e-11) pole dev 2.3e-11
+gg_chic2    lib 9 ok 100/100 stable (record 100)  born 0.0e+00 fin 6.8e-14 (x0.00 of est.) poles 1.2e-14 | ref dev 2.2e-13 (record 1.9e-13) pole dev 7.1e-14
+== reducers.json: 11 cases
+aa_etac     lib 9 ok  10/10  stable (record 10)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 4.8e-14 (record 4.8e-14) pole dev 4.8e-14
+aa_etac     lib 3 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 2.2e+09 (record 2.2e+09) pole dev 4.1e+08
+aa_etac     lib 8 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 2.7e+00 (record 2.7e+00) pole dev 2.7e+00
+aa_etac     lib 6 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 2.7e+00 (record 2.7e+00) pole dev 2.7e+00
+aa_etac     lib 7 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 1.5e+39 (record 1.5e+39) pole dev 4.6e+24
+aa_etac     lib 1: status failed: Command '['WORK/aa_etac/SubProcesses/P0_aa_etac11S01/ml_points_driver']' timed out afte (record failed: Command '['WORK/aa_etac/SubProcesses/P0_aa_etac11S01/ml_points_driver']' timed out after 120.0 se)
+ee_etac_a   lib 9 ok  10/10  stable (record 10)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 2.9e-14 (record 2.9e-14) pole dev 2.9e-14
+ee_etac_a   lib 3 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 2.5e+40 (record 2.5e+40) pole dev 5.2e+39
+ee_etac_a   lib 8 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 3.3e+00 (record 3.3e+00) pole dev 2.7e+00
+ee_etac_a   lib 6 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 6.6e+32 (record 6.6e+32) pole dev 6.0e+32
+ee_etac_a   lib 7 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 3.6e+53 (record 3.6e+53) pole dev 1.2e+29
+ee_etac_a   lib 1 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 2.3e+39 (record 3.0e+39) pole dev 2.7e+38
+ee_jpsi     lib 9 ok  10/10  stable (record 10)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 1.7e-14 (record 1.7e-14) pole dev 1.7e-14
+ee_jpsi     lib 3 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 7.2e-15 (record 7.2e-15) pole dev 7.2e-15
+ee_jpsi     lib 8 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 4.0e+00 (record 4.0e+00) pole dev 4.0e+00
+ee_jpsi     lib 6 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 4.0e+00 (record 4.0e+00) pole dev 4.0e+00
+ee_jpsi     lib 7 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 3.5e+08 (record 3.5e+08) pole dev 1.1e+08
+ee_jpsi     lib 1: status failed: Command '['WORK/ee_jpsi/SubProcesses/P0_epem_Jpsi13S11/ml_points_driver']' timed out af (record failed: Command '['WORK/ee_jpsi/SubProcesses/P0_epem_Jpsi13S11/ml_points_driver']' timed out after 120.0 )
+ee_psi_etac lib 9 ok  10/10  stable (record 10)  born 0.0e+00 fin 5.3e-10 (x0.02 of est.) poles 0.0e+00 | ref dev 5.6e-09 (record 5.1e-09) pole dev 1.5e-13
+ee_psi_etac lib 3: status failed: ml_points_driver failed:
+_/|__/  |__/|________/ \______/ |______/                     #
+ #                                                                                   #
+ #                        (record failed: ml_points_driver failed:
+_/|__/  |__/|________/ \______/ |______/                     #
+ #                                                                                   #
+ #                       )
+ee_psi_etac lib 8 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 6.1e+00 (record 6.1e+00) pole dev 6.1e+00
+ee_psi_etac lib 6 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 1.6e+68 (record 1.6e+68) pole dev 1.6e+68
+ee_psi_etac lib 7 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 1.1e+56 (record 1.1e+56) pole dev 1.1e+56
+ee_psi_etac lib 1: status failed: Command '['WORK/ee_psi_etac/SubProcesses/P0_epem_Jpsi13S11etac11S01_no_zttbb/ml_points_ (record failed: Command '['WORK/ee_psi_etac/SubProcesses/P0_epem_Jpsi13S11etac11S01_no_zttbb/ml_points_driver']' )
+gg_etac1    lib 9 ok  10/10  stable (record 10)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 3.5e-13 (record 3.5e-13) pole dev 3.5e-13
+gg_etac1    lib 3 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 1.0e+09 (record 1.0e+09) pole dev 4.1e+08
+gg_etac1    lib 8 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 3.0e+00 (record 3.0e+00) pole dev 3.0e+00
+gg_etac1    lib 6 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 3.0e+00 (record 3.0e+00) pole dev 3.0e+00
+gg_etac1    lib 7 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 7.1e+38 (record 7.1e+38) pole dev 4.6e+24
+gg_etac1    lib 1: status failed: Command '['WORK/gg_etac1/SubProcesses/P0_gg_etac11S01/ml_points_driver']' timed out aft (record failed: Command '['WORK/gg_etac1/SubProcesses/P0_gg_etac11S01/ml_points_driver']' timed out after 120.0 s)
+gg_etac8    lib 9 ok  10/10  stable (record 10)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 1.5e-13 (record 1.5e-13) pole dev 1.4e-13
+gg_etac8    lib 3 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 1.5e+08 (record 1.5e+08) pole dev 5.1e+07
+gg_etac8    lib 8 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 3.3e+00 (record 3.3e+00) pole dev 3.3e+00
+gg_etac8    lib 6 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 3.3e+00 (record 3.3e+00) pole dev 3.3e+00
+gg_etac8    lib 7 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 9.9e+37 (record 9.9e+37) pole dev 5.8e+23
+gg_etac8    lib 1: status failed: Command '['WORK/gg_etac8/SubProcesses/P0_gg_etac11S08/ml_points_driver']' timed out aft (record failed: Command '['WORK/gg_etac8/SubProcesses/P0_gg_etac11S08/ml_points_driver']' timed out after 120.0 s)
+gg_etac8_g  lib 9 ok  10/10  stable (record 10)  born 0.0e+00 fin 1.0e-14 (x0.00 of est.) poles 3.2e-14 | ref dev - (record -) pole dev 1.2e-12
+gg_etac8_g  lib 3 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev - (record -) pole dev 2.1e+52
+gg_etac8_g  lib 8 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev - (record -) pole dev 1.3e+53
+gg_etac8_g  lib 6 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev - (record -) pole dev 5.0e+64
+gg_etac8_g  lib 7 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev - (record -) pole dev 9.6e+39
+gg_etac8_g  lib 1 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev - (record -) pole dev 3.3e+64
+gg_psi8_g   lib 9 ok  10/10  stable (record 10)  born 0.0e+00 fin 7.2e-14 (x0.00 of est.) poles 1.1e-12 | ref dev - (record -) pole dev 1.4e-11
+gg_psi8_g   lib 3 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev - (record -) pole dev 3.1e+51
+gg_psi8_g   lib 8 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev - (record -) pole dev 4.4e+90
+gg_psi8_g   lib 6 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev - (record -) pole dev 2.8e+100
+gg_psi8_g   lib 7 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev - (record -) pole dev 1.0e+39
+gg_psi8_g   lib 1 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev - (record -) pole dev 1.3e+97
+gg_psi_g    lib 9 ok  10/10  stable (record 10)  born 0.0e+00 fin 2.2e-11 (x0.00 of est.) poles 3.1e-11 | ref dev - (record -) pole dev 4.7e-12
+gg_psi_g    lib 3 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev - (record -) pole dev 2.5e+54
+gg_psi_g    lib 8 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev - (record -) pole dev 1.1e+93
+gg_psi_g    lib 6 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev - (record -) pole dev 6.2e+102
+gg_psi_g    lib 7 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev - (record -) pole dev 4.8e+41
+gg_psi_g    lib 1 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev - (record -) pole dev 3.7e+101
+uu_ps       lib 9 ok  10/10  stable (record 10)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 3.0e-14 (record 3.0e-14) pole dev 2.4e-14
+uu_ps       lib 3 ok  10/10  stable (record 10)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 4.0e+00 (record 4.0e+00) pole dev 4.0e+00
+uu_ps       lib 8 ok  10/10  stable (record 10)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 5.2e-14 (record 5.2e-14) pole dev 2.8e-14
+uu_ps       lib 6 ok  10/10  stable (record 10)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 4.3e-14 (record 4.3e-14) pole dev 4.3e-14
+uu_ps       lib 7 ok  10/10  stable (record 10)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 2.8e-14 (record 2.8e-14) pole dev 2.1e-14
+uu_ps       lib 1 ok  10/10  stable (record 10)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 9.1e-14 (record 9.1e-14) pole dev 4.9e-14
+uu_psi8     lib 9 ok  10/10  stable (record 10)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 2.8e-12 (record 2.8e-12) pole dev 2.4e-12
+uu_psi8     lib 3 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 4.2e-02 (record 4.2e-02) pole dev 2.4e-12
+uu_psi8     lib 8 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 4.0e+00 (record 4.0e+00) pole dev 4.0e+00
+uu_psi8     lib 6 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 4.0e+00 (record 4.0e+00) pole dev 4.0e+00
+uu_psi8     lib 7 ok   0/10  stable (record 0)  born 0.0e+00 fin 0.0e+00 (x0.00 of est.) poles 0.0e+00 | ref dev 5.9e+07 (record 5.9e+07) pole dev 1.4e+07
+uu_psi8     lib 1: status failed: Command '['WORK/uu_psi8/SubProcesses/P0_uux_Jpsi13S18/ml_points_driver']' timed out aft (record failed: Command '['WORK/uu_psi8/SubProcesses/P0_uux_Jpsi13S18/ml_points_driver']' timed out after 120.0 s)

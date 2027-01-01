@@ -17,8 +17,8 @@ TIRust 5025e12 with the bridge's binary64 gate and relation tiers (PR #56; case 
 takes the colour of its process, dotted; a P-wave run with the 80-bit switch
 (#PWaveExtendedPrecision; TIRust d17085a with the bridge v2; suffix ep) dash-dotted;
 the reference process of the paper is a dashed neutral line in every row. The
-runs on TIRust da7902b with the bridge v16 (suffixes 16, 16ep) and on the pin
-6ba4b53 (suffix 6ba) are drawn against the base cases in figures of their own
+runs on TIRust da7902b with the bridge v16 (suffixes 16, 16ep) and on the former
+pin 6ba4b53 (suffix 6ba) are drawn against the base cases in figures of their own
 (figures/stability_v16*.svg, figures/stability_pin*.svg)."""
 import glob
 import json
@@ -71,7 +71,7 @@ V16_OCTET_FAMILIES = [
     ('bottomonium octets v16', OCTET_FAMILIES[1][1],
      V16_OCT['b'] + [c + '16' for c in V16_OCT['b']] + [c + '16ep' for c in V16_OCT['b']]),
 ]
-# the pin 6ba4b53 (suffix 6ba, since 2026-11-27) against the builds of the base cases
+# the former pin 6ba4b53 (suffix 6ba, 2026-11-27 to 2026-12-08) against the builds of the base cases
 PIN_FAMILIES = [
     ('charmonium pin', V16_FAMILIES[0][1], V16_S + [c + '6ba' for c in V16_S]),
     ('bottomonium pin', V16_FAMILIES[1][1], V16_B + [c + '6ba' for c in V16_B]),
@@ -142,7 +142,7 @@ BUILD_STYLE = {'': '-', '08': '-.', '56': ':', 'ep': '-.', '16': ':', '16ep': '-
 BUILD_KEY = {'08': 'TIRust 08edee3 + gate 0006', '56': 'TIRust %s + gate (PR #56)' % CANDIDATE,
              'ep': '80-bit switch, TIRust d17085a + bridge v2',
              '16': 'TIRust da7902b + bridge v16 (PR #71)', '16ep': '80-bit switch, v16',
-             '6ba': 'TIRust 6ba4b53 (the pin)'}
+             '6ba': 'TIRust 6ba4b53 (the former pin)'}
 STYLE = {'ttg': '--'}
 
 
@@ -207,6 +207,7 @@ def accuracies(points):
 
 
 OLD_PIN = '1c130a81'
+PIN = 'e4f03f1'  # since 2026-12-08; 6ba4b53 was the pin from 2026-11-27 on
 
 
 def reducer(meta):
@@ -216,7 +217,8 @@ def reducer(meta):
         if meta['tirust'] == 'pinned':
             return 'TIRust %s (old pin)' % OLD_PIN
         if meta['tirust'].startswith('pinned '):
-            return 'TIRust %s (pin)' % meta['tirust'].split()[1][:7]
+            rev = meta['tirust'].split()[1][:7]
+            return 'TIRust %s (%s)' % (rev, 'pin' if rev == PIN else 'former pin')
         return 'TIRust ' + meta['tirust'].split(' (')[0]
     return '|'.join(LIBNAMES.get(l, l) for l in meta['libs'].split('|'))
 
@@ -297,8 +299,13 @@ def plot(runs, out, family_list, ncol=3):
         nrows = len(cells) // ncol
         handles = [cells[r * ncol + col] for col in range(ncol) for r in range(nrows)]
         labels = [h.get_label() for h in handles]
-        sub.legend(handles, labels, loc='lower center', ncol=ncol, frameon=False, fontsize=7.5,
-                   bbox_to_anchor=(0.5, 0.0))
+        for size in (7.5, 7, 6.5, 6, 5.5):  # the largest font with which the legend fits the figure
+            legend = sub.legend(handles, labels, loc='lower center', ncol=ncol, frameon=False,
+                                fontsize=size, columnspacing=1.5, bbox_to_anchor=(0.5, 0.0))
+            if legend.get_window_extent(fig.canvas.get_renderer()).width <= 0.98 * fig.bbox.width:
+                break
+            if size > 5.5:
+                legend.remove()
         sub.subplots_adjust(left=0.09, right=0.98, top=0.84, bottom=0.33, wspace=0.08)
     fig.savefig(out)
 

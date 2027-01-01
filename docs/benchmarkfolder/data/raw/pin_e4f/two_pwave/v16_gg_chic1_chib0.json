@@ -1,0 +1,327 @@
+{
+ "note": "g g > chic1(1|3P11) chib0(1|3P01). born: the one-loop output (loop_sm_onia-c_mass, TIRust da7902b + v16) with MC = 1.755, MB = 4.93 (M = m1 + m2 = 3.51, 9.86), CTModeRun 1, at the check point of the tree output (sm_onia-c_mass, output standalone_fortran, its check_sa.f point printed in full), against that tree output with the same MC and MB. tree_default: the tree acceptance reference (test_cmd.py, test_quarkonium_standalone), MC = 1.55, MB = 4.7 with the physical masses 3.51, 9.86 (M != m1 + m2), which the loop layer does not use. dp: the virtual with the default masses (M = 3.1, 9.4) at the seed-1 points of 20 GeV, qp_check.py, MLStabThres 1d99. Rerun on the installed TIRust pin (campaign_1209/v16proc/run_case.py); tree_default and tree_mc1755_mb493 are copied from the da7902b record (tree outputs, not rerun).",
+ "tree_mc1755_mb493": 1.869858332541873e-16,
+ "tree_default": 3.13227517248048e-16,
+ "born": {
+  "point": [
+   [
+    500.0,
+    0.0,
+    0.0,
+    500.0
+   ],
+   [
+    500.0,
+    0.0,
+    0.0,
+    -500.0
+   ],
+   [
+    499.9575502499999,
+    110.91213356524271,
+    444.78206179117666,
+    -199.53107048471657
+   ],
+   [
+    500.0424497500001,
+    -110.91213356524273,
+    -444.7820617911767,
+    199.5310704847165
+   ]
+  ],
+  "tree": 1.869858332541873e-16,
+  "result": {
+   "born": 1.869858332541873e-16,
+   "finite": 3.391120486083371e-14,
+   "single": -1.1313840843974999e-15,
+   "double": -2.106858737561478e-17,
+   "accuracy": -1.0,
+   "ret_code": 110,
+   "ao2pi": 0.01878028328484365,
+   "mu": 1000.0,
+   "time": 129.6722,
+   "predicted_single": -1.6476469942248383e-17,
+   "predicted_double": -2.106988151259706e-17,
+   "predicted_single_norm": -4.691949482221129,
+   "predicted_double_norm": -6.0,
+   "finite_norm": 9656.780890929796,
+   "single_norm": -322.1804784391632,
+   "double_norm": -5.999631472920765,
+   "nrqcd_ct": [
+    0.0,
+    1.178578771926859e-17,
+    0.0
+   ],
+   "ipi_pole": 0.0,
+   "dd_pole": -1.178578771926859e-17,
+   "ipi_pole_norm": 0.0
+  }
+ },
+ "dp": {
+  "output": "P0_gg_chic113P11chib013P01",
+  "masses": [
+   0.0,
+   0.0,
+   3.1,
+   9.4
+  ],
+  "modes": [
+   "1",
+   "2"
+  ],
+  "note": "The quadruple-precision path of a two-P-wave output against its double\nprecision: the virtual at points in CTModeRun 1 (double precision), 4\n(quadruple precision) and 5 (quadruple precision, loop direction reversed),\nwith MLStabThres 1d99, and in CTModeRun -1 with MLStabThres 1d-30, so that\nMadLoop's stability test sends every point to quadruple precision (the\nrescue: return code 2xx when the two quadruple-precision passes agree).\n`--thres X` sets the MLStabThres of CTModeRun -1 instead (MadLoop's default\nis 1.0d-3).\nEach point prints the poles in units of Born * alpha_s/(2 pi) against\nONIA_IR_POLES, the finite parts, the differences between the passes, the\nreturn codes and the times.\n\n    qp_check.py OUTDIR OUT.json ENERGY:NPOINTS [ENERGY:NPOINTS ...] [--modes 1,4,5,-1] [--thres 1.0d-30]\n\nThe points are those of fixtures.py and acceptance.py (seed 1).\n\nRerun on the installed TIRust pin by campaign_1209/v16proc/run_case.py (qp_check.py settings, warmup 0, MLReductionLib 9, MLStabThres 1.0d99, driver output kept, capture shim preloaded).\n",
+  "records": [
+   {
+    "energy": 20.0,
+    "point": 0,
+    "momenta": [
+     [
+      "0x1.4000000000000p+3",
+      "0x0.0p+0",
+      "0x0.0p+0",
+      "0x1.4000000000000p+3"
+     ],
+     [
+      "0x1.4000000000000p+3",
+      "0x0.0p+0",
+      "0x0.0p+0",
+      "-0x1.4000000000000p+3"
+     ],
+     [
+      "0x1.00fffffffffffp+3",
+      "0x1.78600f3245efep+2",
+      "-0x1.c90df721791d7p+1",
+      "-0x1.5fdac4d7669b9p+1"
+     ],
+     [
+      "0x1.7f00000000000p+3",
+      "-0x1.78600f3245efep+2",
+      "0x1.c90df721791d7p+1",
+      "0x1.5fdac4d7669b9p+1"
+     ]
+    ],
+    "ctmode1": {
+     "born": 3.542930816390704e-09,
+     "finite": 5.136786718234617e-09,
+     "single": -1.0390744602146056e-09,
+     "double": -3.992234663425949e-10,
+     "accuracy": -1.0,
+     "ret_code": 110,
+     "ao2pi": 0.01878028328484365,
+     "mu": 20.0,
+     "time": 133.3484,
+     "predicted_single": -1.0390744602148962e-09,
+     "predicted_double": -3.992234663425188e-10,
+     "predicted_single_norm": -15.616433619010898,
+     "predicted_double_norm": -5.999999999999999,
+     "finite_norm": 77.20167502118895,
+     "single_norm": -15.61643361900653,
+     "double_norm": -6.000000000001143,
+     "nrqcd_ct": [
+      0.0,
+      1.3522600013156719e-10,
+      0.0
+     ],
+     "ipi_pole": 0.0,
+     "dd_pole": -1.3522600013156719e-10,
+     "ipi_pole_norm": 0.0
+    },
+    "ctmode2": {
+     "born": 3.542930816390704e-09,
+     "finite": 5.136786718231575e-09,
+     "single": -1.0390744602140636e-09,
+     "double": -3.992234663425232e-10,
+     "accuracy": -1.0,
+     "ret_code": 110,
+     "ao2pi": 0.01878028328484365,
+     "mu": 20.0,
+     "time": 96.40757,
+     "predicted_single": -1.0390744602148962e-09,
+     "predicted_double": -3.992234663425188e-10,
+     "predicted_single_norm": -15.616433619010898,
+     "predicted_double_norm": -5.999999999999999,
+     "finite_norm": 77.20167502114322,
+     "single_norm": -15.616433618998386,
+     "double_norm": -6.000000000000065,
+     "nrqcd_ct": [
+      0.0,
+      1.3522600013156719e-10,
+      0.0
+     ],
+     "ipi_pole": 0.0,
+     "dd_pole": -1.3522600013156719e-10,
+     "ipi_pole_norm": 0.0
+    }
+   },
+   {
+    "energy": 20.0,
+    "point": 1,
+    "momenta": [
+     [
+      "0x1.4000000000000p+3",
+      "0x0.0p+0",
+      "0x0.0p+0",
+      "0x1.4000000000000p+3"
+     ],
+     [
+      "0x1.4000000000000p+3",
+      "0x0.0p+0",
+      "0x0.0p+0",
+      "-0x1.4000000000000p+3"
+     ],
+     [
+      "0x1.00fffffffffffp+3",
+      "-0x1.1fdb1bc31b22dp+0",
+      "0x1.0e51ea19065a6p-1",
+      "-0x1.d3741ebe9bab7p+2"
+     ],
+     [
+      "0x1.7f00000000000p+3",
+      "0x1.1fdb1bc31b22dp+0",
+      "-0x1.0e51ea19065a6p-1",
+      "0x1.d3741ebe9bab7p+2"
+     ]
+    ],
+    "ctmode1": {
+     "born": 4.145193121308027e-07,
+     "finite": 5.767368474766088e-07,
+     "single": -1.1360355699848602e-07,
+     "double": -4.670874065311916e-08,
+     "accuracy": -1.0,
+     "ret_code": 110,
+     "ao2pi": 0.01878028328484365,
+     "mu": 20.0,
+     "time": 143.8519,
+     "predicted_single": -1.1360355699845044e-07,
+     "predicted_double": -4.6708740653130014e-08,
+     "predicted_single_norm": -14.593014764679303,
+     "predicted_double_norm": -6.0,
+     "finite_norm": 74.0850863558396,
+     "single_norm": -14.593014764683872,
+     "double_norm": -5.999999999998606,
+     "nrqcd_ct": [
+      -0.0,
+      -1.8367912928898833e-10,
+      0.0
+     ],
+     "ipi_pole": 0.0,
+     "dd_pole": 1.8367912928898833e-10,
+     "ipi_pole_norm": 0.0
+    },
+    "ctmode2": {
+     "born": 4.145193121308027e-07,
+     "finite": 5.767368474755483e-07,
+     "single": -1.1360355699849248e-07,
+     "double": -4.6708740653129895e-08,
+     "accuracy": -1.0,
+     "ret_code": 110,
+     "ao2pi": 0.01878028328484365,
+     "mu": 20.0,
+     "time": 120.2869,
+     "predicted_single": -1.1360355699845044e-07,
+     "predicted_double": -4.6708740653130014e-08,
+     "predicted_single_norm": -14.593014764679303,
+     "predicted_double_norm": -6.0,
+     "finite_norm": 74.08508635570337,
+     "single_norm": -14.593014764684701,
+     "double_norm": -5.999999999999985,
+     "nrqcd_ct": [
+      -0.0,
+      -1.8367912928898833e-10,
+      0.0
+     ],
+     "ipi_pole": 0.0,
+     "dd_pole": 1.8367912928898833e-10,
+     "ipi_pole_norm": 0.0
+    }
+   }
+  ],
+  "meta": {
+   "provenance": {
+    "git_head": "e88930756f11f6e1ac3e7723d63f2e7c6d2d33a2",
+    "git_tracked_changes": false,
+    "tirust_lib": "/shared/external/madloop_onia/madgraph7_madloop_onia/HEPTools/tirust/lib",
+    "tirust_revision": "e4f03f1b015532e1ce763509f7be909dc26cdfd3",
+    "tirust_so_sha256": "b82e93d8489a2eb387720ba5ebf4d96bc162eedceb5c8c8d3a1fcc56850d3dd1",
+    "date_utc": "2027-01-01T18:16:59Z",
+    "host_load": [
+     "539.81",
+     "558.75",
+     "536.40"
+    ]
+   },
+   "output_dir": "/shared/external/madloop_onia/campaigns/pin_e4f03f1/v16proc/work/cb",
+   "thres": "1.0d99",
+   "runs": {
+    "20/ct1": {
+     "status": 0,
+     "wall_s": 278.719012260437,
+     "shim": {
+      "dp": 3470,
+      "dp_s": 24.408059,
+      "dp_fail": 0,
+      "mp": 0,
+      "mp_s": 0.0,
+      "mp_fail": 0,
+      "register": 13,
+      "clear": 3
+     },
+     "warnings": []
+    },
+    "20/ct2": {
+     "status": 0,
+     "wall_s": 217.74438381195068,
+     "shim": {
+      "dp": 3470,
+      "dp_s": 59.217976,
+      "dp_fail": 0,
+      "mp": 0,
+      "mp_s": 0.0,
+      "mp_fail": 0,
+      "register": 13,
+      "clear": 3
+     },
+     "warnings": []
+    }
+   },
+   "momenta_equal_record": {
+    "20/0": true,
+    "20/1": true
+   }
+  }
+ },
+ "meta": {
+  "born": {
+   "provenance": {
+    "git_head": "e88930756f11f6e1ac3e7723d63f2e7c6d2d33a2",
+    "git_tracked_changes": false,
+    "tirust_lib": "/shared/external/madloop_onia/madgraph7_madloop_onia/HEPTools/tirust/lib",
+    "tirust_revision": "e4f03f1b015532e1ce763509f7be909dc26cdfd3",
+    "tirust_so_sha256": "b82e93d8489a2eb387720ba5ebf4d96bc162eedceb5c8c8d3a1fcc56850d3dd1",
+    "date_utc": "2027-01-01T18:19:09Z",
+    "host_load": [
+     "493.23",
+     "535.67",
+     "530.90"
+    ]
+   },
+   "run": {
+    "status": 0,
+    "wall_s": 130.33239817619324,
+    "shim": {
+     "dp": 1735,
+     "dp_s": 9.604221,
+     "dp_fail": 0,
+     "mp": 0,
+     "mp_s": 0.0,
+     "mp_fail": 0,
+     "register": 13,
+     "clear": 1
+    },
+    "warnings": []
+   },
+   "output_dir": "/shared/external/madloop_onia/campaigns/pin_e4f03f1/v16proc/work/cb_born",
+   "born_bit_for_bit": true
+  }
+ }
+}

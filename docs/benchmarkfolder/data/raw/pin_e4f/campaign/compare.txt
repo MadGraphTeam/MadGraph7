@@ -1,0 +1,219 @@
+=== against pin6ba (/shared/external/madloop_onia/madgraph7_madloop_onia/docs/benchmarkfolder/data/raw/pin6ba/campaign)
+    rel: Born/finite, largest relative change (QP: quadruple-precision leaves); abs: poles and predictions; stable: codes 1xx-3xx now/record of all compared codes
+results/cmp_v16_gg_etabg.json  rel 6.4e-10 | QP 0.0e+00 | abs 8.7e-10 | stable 17/17 of 17 | 1 code changes
+      code 3/ml/code: 213 -> 323
+results/cmp_v16_gg_etacg.json  rel 1.5e-11 | QP 0.0e+00 | abs 1.3e-10 | stable 16/16 of 16 | 2 code changes
+      code 4/ml/code: 213 -> 323
+      code 5/ml/code: 213 -> 323
+results/cmp_v16_gg_jpsig.json  rel 4.4e-09 at 3/ml/fin | QP 0.0e+00 | abs 8.2e-08 | stable 16/16 of 16 | 2 code changes
+      code 4/ml/code: 213 -> 323
+      code 5/ml/code: 213 -> 323
+results/cmp_v16_gg_upsg.json   rel 1.3e-08 at 5/ml/fin | QP 0.0e+00 | abs 2.5e-08 | stable 16/16 of 16 | 1 code changes
+      code 3/ml/code: 213 -> 323
+results/cmp_v16_gu_etabu.json  rel 1.4e-12 | QP 0.0e+00 | abs 4.3e-11 | stable 16/16 of 16 | 0 code changes
+results/cmp_v16_gu_etacu.json  rel 3.7e-09 at 5/ml/fin | QP 0.0e+00 | abs 2.2e-08 | stable 16/16 of 16 | 0 code changes
+results/cmp_v16_ug_etabu.json  rel 2.6e-11 | QP 0.0e+00 | abs 4.8e-10 | stable 16/16 of 16 | 0 code changes
+results/cmp_v16_ug_etacu.json  rel 2.5e-09 at 5/ml/fin | QP 0.0e+00 | abs 2.3e-08 | stable 16/16 of 16 | 0 code changes
+results/cmp_v16_uux_etabg.json rel 1.0e-07 at 5/ml/fin | QP 0.0e+00 | abs 4.1e-06 at 5/ml/c1 | stable 16/16 of 16 | 0 code changes
+results/cmp_v16_uux_etacg.json rel 3.4e-07 at 3/ml/fin | QP 0.0e+00 | abs 1.1e-05 at 3/ml/c1 | stable 16/16 of 16 | 2 code changes
+      code 3/ml/code: 213 -> 323
+      code 4/ml/code: 213 -> 323
+results/pw_check_aa_chic0.json rel 1.3e-12 | QP 0.0e+00 | abs 9.2e-14 | stable 4/4 of 4 | 0 code changes
+results/pw_check_aa_chic2.json rel 5.0e-16 | QP 0.0e+00 | abs 1.1e-15 | stable 4/4 of 4 | 0 code changes
+results/pw_check_ag_3p08.json  rel 5.2e-13 | QP 0.0e+00 | abs 3.3e-13 | stable 4/4 of 4 | 0 code changes
+results/pw_check_ag_3p28.json  rel 3.3e-16 | QP 0.0e+00 | abs 2.7e-15 | stable 4/4 of 4 | 0 code changes
+results/pw_check_ee_1p18g.json rel 2.0e-12 | QP 0.0e+00 | abs 1.8e-11 | stable 4/4 of 4 | 0 code changes
+results/pw_check_ee_3p08g.json rel 3.3e-14 | QP 0.0e+00 | abs 1.9e-13 | stable 4/4 of 4 | 0 code changes
+results/pw_check_ee_3p18g.json rel 1.2e-15 | QP 0.0e+00 | abs 8.7e-15 | stable 4/4 of 4 | 0 code changes
+results/pw_check_ee_3p28g.json rel 1.7e-14 | QP 0.0e+00 | abs 1.0e-13 | stable 4/4 of 4 | 0 code changes
+results/pw_check_gg_1p18.json  rel 3.3e-13 | QP 0.0e+00 | abs 7.7e-13 | stable 4/4 of 4 | 0 code changes
+results/pw_check_gg_3p08.json  rel 9.6e-15 | QP 0.0e+00 | abs 1.6e-13 | stable 4/4 of 4 | 0 code changes
+results/pw_check_gg_3p28.json  rel 5.8e-16 | QP 0.0e+00 | abs 1.8e-15 | stable 4/4 of 4 | 0 code changes
+results/pw_check_gg_chic0.json rel 8.5e-14 | QP 0.0e+00 | abs 5.5e-13 | stable 4/4 of 4 | 0 code changes
+results/pw_check_gg_chic0g.json rel 4.6e-12 | QP 0.0e+00 | abs 1.3e-09 | stable 4/4 of 4 | 0 code changes
+results/pw_check_gg_chic2.json rel 1.3e-14 | QP 0.0e+00 | abs 1.8e-15 | stable 4/4 of 4 | 0 code changes
+results/pw_check_gu_chic0u.json rel 2.5e-11 | QP 0.0e+00 | abs 1.6e-09 | stable 4/4 of 4 | 0 code changes
+results/pw_check_uu_chic0g.json rel 9.9e-11 | QP 0.0e+00 | abs 7.0e-09 | stable 4/4 of 4 | 0 code changes
+pol_v16.json                   rel 1.2e-07 at L_-1/1/finite_norm | QP 7.5e-13 | abs 2.4e-07 at L_-1/2/single_norm | stable 93/96 of 96 | 3 code changes
+      code all_4/2/ret_code: 120 -> 420
+      code T_4/2/ret_code: 120 -> 420
+      code L_4/2/ret_code: 120 -> 420
+validate_v16.json              rel 2.2e-08 at gg_etac8_g/relmom/libs/9/finite/7 | QP 0.0e+00 | abs 3.1e-11 | stable 110/110 of 110 | 0 code changes
+appb_table2_dp.json            rel 0.0e+00 | QP 0.0e+00 | abs 2.6e+04 at rows/8/c1 | stable 10/10 of 12 | 0 code changes
+appb_table2_qp.json            rel 0.0e+00 | QP 0.0e+00 | abs 5.0e-01 at rows/1/c1 | stable 3/5 of 5 | 2 code changes
+      code rows/1/code: 120 -> 420
+      code rows/3/code: 120 -> 420
+appb_unequal_bc1p1.json        rel 0.0e+00 | QP 0.0e+00 | abs 5.5e-12 | stable 8/8 of 8 | 0 code changes
+appb_unequal_bc1p8.json        rel 0.0e+00 | QP 0.0e+00 | abs 1.3e-11 | stable 8/8 of 8 | 0 code changes
+appb_unequal_bc3p1.json        rel 0.0e+00 | QP 0.0e+00 | abs 1.7e-11 | stable 8/8 of 8 | 0 code changes
+ee_dp.json                     rel 1.1e-08 at records/3/ctmode2/finite_norm | QP 0.0e+00 | abs 7.5e-08 | stable 8/8 of 8 | 0 code changes
+ee_qp.json                     rel 0.0e+00 | QP 0.0e+00 | abs 0.0e+00 | stable 1/1 of 1 | 0 code changes
+etab_ps_mt.json                no record in pin6ba
+mg255_gg_etabg.json            no record in pin6ba
+mg255_gg_etacg.json            no record in pin6ba
+mg255_gg_jpsig.json            no record in pin6ba
+mg255_gg_upsg.json             no record in pin6ba
+mg255_gu_etabu.json            no record in pin6ba
+mg255_gu_etacu.json            no record in pin6ba
+mg255_ug_etabu.json            no record in pin6ba
+mg255_ug_etacu.json            no record in pin6ba
+mg255_uux_etabg.json           no record in pin6ba
+mg255_uux_etacg.json           no record in pin6ba
+mg255excl_gg_etabg.json        no record in pin6ba
+mg255excl_gg_etacg.json        no record in pin6ba
+mg255excl_gg_jpsig.json        no record in pin6ba
+mg255excl_gg_upsg.json         no record in pin6ba
+mg255excl_gu_etabu.json        no record in pin6ba
+mg255excl_gu_etacu.json        no record in pin6ba
+mg255excl_ug_etabu.json        no record in pin6ba
+mg255excl_ug_etacu.json        no record in pin6ba
+mg255excl_uux_etabg.json       no record in pin6ba
+mg255excl_uux_etacg.json       no record in pin6ba
+psi_chic_0.json                rel 1.6e-09 at cases/0/modes/-1/points/2/finite | QP 0.0e+00 | abs 5.9e-13 | stable 10/10 of 10 | 0 code changes
+psi_chic_1.json                rel 2.0e-07 at cases/1/modes/-1/points/2/finite | QP 0.0e+00 | abs 1.8e-12 | stable 10/10 of 10 | 0 code changes
+psi_chic_2.json                rel 2.5e-08 at cases/2/modes/-1/points/1/finite | QP 0.0e+00 | abs 2.2e-12 | stable 10/10 of 10 | 0 code changes
+psi_chic_exact_0.json          rel 3.2e-10 | QP 0.0e+00 | abs 8.8e-11 | stable 18/18 of 18 | 0 code changes
+psi_chic_exact_1.json          rel 3.3e-09 at cases/1/modes/-1/points/2/finite | QP 0.0e+00 | abs 1.4e-11 | stable 18/18 of 18 | 0 code changes
+psi_chic_exact_2.json          rel 1.4e-09 at cases/2/modes/-1/points/2/finite_norm | QP 0.0e+00 | abs 1.8e-10 | stable 18/18 of 18 | 0 code changes
+qp_floor_chic2.json            rel 0.0e+00 | QP 0.0e+00 | abs 0.0e+00 | stable 0/0 of 0 | 0 code changes
+qp_floor_etac.json             rel 0.0e+00 | QP 0.0e+00 | abs 0.0e+00 | stable 0/0 of 0 | 0 code changes
+=== against v16all (/shared/external/madloop_onia/madgraph7_madloop_onia/docs/benchmarkfolder/data/raw/v16all)
+    rel: Born/finite, largest relative change (QP: quadruple-precision leaves); abs: poles and predictions; stable: codes 1xx-3xx now/record of all compared codes
+results/cmp_v16_gg_etabg.json  no record in v16all
+results/cmp_v16_gg_etacg.json  no record in v16all
+results/cmp_v16_gg_jpsig.json  no record in v16all
+results/cmp_v16_gg_upsg.json   no record in v16all
+results/cmp_v16_gu_etabu.json  no record in v16all
+results/cmp_v16_gu_etacu.json  no record in v16all
+results/cmp_v16_ug_etabu.json  no record in v16all
+results/cmp_v16_ug_etacu.json  no record in v16all
+results/cmp_v16_uux_etabg.json no record in v16all
+results/cmp_v16_uux_etacg.json no record in v16all
+results/pw_check_aa_chic0.json rel 0.0e+00 | QP 0.0e+00 | abs 0.0e+00 | stable 4/4 of 4 | 0 code changes
+results/pw_check_aa_chic2.json rel 0.0e+00 | QP 0.0e+00 | abs 0.0e+00 | stable 4/4 of 4 | 0 code changes
+results/pw_check_ag_3p08.json  rel 0.0e+00 | QP 0.0e+00 | abs 0.0e+00 | stable 4/4 of 4 | 0 code changes
+results/pw_check_ag_3p28.json  rel 0.0e+00 | QP 0.0e+00 | abs 0.0e+00 | stable 4/4 of 4 | 0 code changes
+results/pw_check_ee_1p18g.json rel 0.0e+00 | QP 0.0e+00 | abs 0.0e+00 | stable 4/4 of 4 | 0 code changes
+results/pw_check_ee_3p08g.json rel 0.0e+00 | QP 0.0e+00 | abs 0.0e+00 | stable 4/4 of 4 | 0 code changes
+results/pw_check_ee_3p18g.json rel 0.0e+00 | QP 0.0e+00 | abs 0.0e+00 | stable 4/4 of 4 | 0 code changes
+results/pw_check_ee_3p28g.json rel 0.0e+00 | QP 0.0e+00 | abs 0.0e+00 | stable 4/4 of 4 | 0 code changes
+results/pw_check_gg_1p18.json  rel 0.0e+00 | QP 0.0e+00 | abs 0.0e+00 | stable 4/4 of 4 | 0 code changes
+results/pw_check_gg_3p08.json  rel 0.0e+00 | QP 0.0e+00 | abs 0.0e+00 | stable 4/4 of 4 | 0 code changes
+results/pw_check_gg_3p28.json  rel 0.0e+00 | QP 0.0e+00 | abs 0.0e+00 | stable 4/4 of 4 | 0 code changes
+results/pw_check_gg_chic0.json rel 0.0e+00 | QP 0.0e+00 | abs 0.0e+00 | stable 4/4 of 4 | 0 code changes
+results/pw_check_gg_chic0g.json rel 0.0e+00 | QP 0.0e+00 | abs 0.0e+00 | stable 4/4 of 4 | 0 code changes
+results/pw_check_gg_chic2.json rel 0.0e+00 | QP 0.0e+00 | abs 0.0e+00 | stable 4/4 of 4 | 0 code changes
+results/pw_check_gu_chic0u.json rel 0.0e+00 | QP 0.0e+00 | abs 0.0e+00 | stable 4/4 of 4 | 0 code changes
+results/pw_check_uu_chic0g.json rel 0.0e+00 | QP 0.0e+00 | abs 0.0e+00 | stable 4/4 of 4 | 0 code changes
+pol_v16.json                   rel 1.2e-07 at L_-1/1/finite_norm | QP 7.5e-13 | abs 2.4e-07 at L_-1/2/single_norm | stable 93/96 of 96 | 3 code changes
+      code all_4/2/ret_code: 120 -> 420
+      code T_4/2/ret_code: 120 -> 420
+      code L_4/2/ret_code: 120 -> 420
+validate_v16.json              rel 1.1e-08 at uu_psi8/libs/9/points/7/finite_norm | QP 0.0e+00 | abs 9.8e-14 | stable 110/110 of 110 | 0 code changes
+appb_table2_dp.json            rel 0.0e+00 | QP 0.0e+00 | abs 3.6e-07 at rows/8/c1 | stable 10/10 of 12 | 0 code changes
+appb_table2_qp.json            rel 0.0e+00 | QP 0.0e+00 | abs 5.0e-01 at rows/1/c1 | stable 3/5 of 5 | 2 code changes
+      code rows/1/code: 120 -> 420
+      code rows/3/code: 120 -> 420
+appb_unequal_bc1p1.json        rel 0.0e+00 | QP 0.0e+00 | abs 5.1e-13 | stable 8/8 of 8 | 0 code changes
+appb_unequal_bc1p8.json        rel 0.0e+00 | QP 0.0e+00 | abs 2.0e-13 | stable 8/8 of 8 | 0 code changes
+appb_unequal_bc3p1.json        rel 0.0e+00 | QP 0.0e+00 | abs 1.6e-13 | stable 8/8 of 8 | 0 code changes
+ee_dp.json                     rel 1.1e-09 at records/2/ctmode1/finite_norm | QP 0.0e+00 | abs 8.9e-13 | stable 8/8 of 8 | 0 code changes
+ee_qp.json                     rel 0.0e+00 | QP 0.0e+00 | abs 0.0e+00 | stable 1/1 of 1 | 0 code changes
+etab_ps_mt.json                rel 2.9e+06 at runs/mt1e4 mode2/finite | QP 0.0e+00 | abs 0.0e+00 | stable 4/4 of 6 | 0 code changes
+mg255_gg_etabg.json            rel 2.0e-07 at 4/dp/fin | QP 7.3e-09 | abs 5.2e-06 at 4/dp/c1 | stable 34/34 of 34 | 1 code changes
+      code 3/dp/code: 213 -> 323
+mg255_gg_etacg.json            rel 2.2e-01 at 2/qp/fin | QP 2.2e-01 | abs 2.1e-01 at 2/qp/c1 | stable 31/32 of 32 | 4 code changes
+      code 2/qp/code: 120 -> 420
+      code 3/dp/code: 213 -> 323
+      code 4/dp/code: 213 -> 323
+      code 5/dp/code: 213 -> 323
+mg255_gg_jpsig.json            rel 6.3e-09 at 0/dp/fin | QP 7.5e-13 | abs 1.8e-11 | stable 31/32 of 32 | 1 code changes
+      code 2/qp/code: 120 -> 420
+mg255_gg_upsg.json             rel 1.5e-12 | QP 4.2e-14 | abs 1.4e-11 | stable 32/32 of 32 | 0 code changes
+mg255_gu_etabu.json            rel 1.2e-08 at 0/dp/fin | QP 8.6e-10 | abs 1.0e-07 at 0/dp/c1 | stable 32/32 of 32 | 0 code changes
+mg255_gu_etacu.json            rel 1.8e-02 at 2/qp/fin | QP 1.8e-02 | abs 7.8e-05 at 3/dp/c1 | stable 31/32 of 32 | 2 code changes
+      code 2/qp/code: 120 -> 420
+      code 3/dp/code: 213 -> 323
+mg255_ug_etabu.json            rel 3.6e-07 at 3/dp/fin | QP 1.3e-08 | abs 2.9e-06 at 3/dp/c1 | stable 32/32 of 32 | 0 code changes
+mg255_ug_etacu.json            rel 6.1e-01 at 2/qp/fin | QP 6.1e-01 | abs 2.8e+01 at 2/qp/c1 | stable 31/32 of 32 | 1 code changes
+      code 2/qp/code: 120 -> 420
+mg255_uux_etabg.json           rel 1.3e-10 | QP 1.7e-12 | abs 6.2e-09 | stable 32/32 of 32 | 0 code changes
+mg255_uux_etacg.json           rel 1.1e-01 at 2/qp/fin | QP 1.1e-01 | abs 1.3e-07 at 0/dp/c1 | stable 31/32 of 32 | 3 code changes
+      code 2/qp/code: 120 -> 420
+      code 3/dp/code: 213 -> 323
+      code 4/dp/code: 213 -> 323
+mg255excl_gg_etabg.json        rel 4.9e-13 | QP 2.3e-14 | abs 2.6e-11 | stable 34/34 of 34 | 1 code changes
+      code rows/3/dp/code: 213 -> 323
+mg255excl_gg_etacg.json        rel 2.2e-01 at rows/2/qp/fin | QP 2.2e-01 | abs 2.1e-01 at rows/2/qp/c1 | stable 31/32 of 32 | 3 code changes
+      code rows/2/qp/code: 120 -> 420
+      code rows/4/dp/code: 213 -> 323
+      code rows/5/dp/code: 213 -> 323
+mg255excl_gg_jpsig.json        rel 4.4e-09 at rows/3/dp/fin | QP 7.5e-13 | abs 8.2e-08 | stable 31/32 of 32 | 3 code changes
+      code rows/2/qp/code: 120 -> 420
+      code rows/4/dp/code: 213 -> 323
+      code rows/5/dp/code: 213 -> 323
+mg255excl_gg_upsg.json         rel 1.0e-09 at rows/4/dp/fin | QP 4.2e-14 | abs 2.5e-08 | stable 32/32 of 32 | 1 code changes
+      code rows/3/dp/code: 213 -> 323
+mg255excl_gu_etabu.json        rel 1.4e-12 | QP 2.9e-14 | abs 4.3e-11 | stable 32/32 of 32 | 0 code changes
+mg255excl_gu_etacu.json        rel 1.8e-02 at rows/2/qp/fin | QP 1.8e-02 | abs 2.8e-11 | stable 31/32 of 32 | 1 code changes
+      code rows/2/qp/code: 120 -> 420
+mg255excl_ug_etabu.json        rel 5.0e-12 | QP 5.7e-15 | abs 4.8e-10 | stable 32/32 of 32 | 0 code changes
+mg255excl_ug_etacu.json        rel 6.1e-01 at rows/2/qp/fin | QP 6.1e-01 | abs 2.8e+01 at rows/2/qp/c1 | stable 31/32 of 32 | 1 code changes
+      code rows/2/qp/code: 120 -> 420
+mg255excl_uux_etabg.json       rel 1.3e-10 | QP 7.9e-15 | abs 6.2e-09 | stable 32/32 of 32 | 0 code changes
+mg255excl_uux_etacg.json       rel 1.1e-01 at rows/2/qp/fin | QP 1.1e-01 | abs 1.3e-07 at rows/0/dp/c1 | stable 31/32 of 32 | 3 code changes
+      code rows/2/qp/code: 120 -> 420
+      code rows/3/dp/code: 213 -> 323
+      code rows/4/dp/code: 213 -> 323
+psi_chic_0.json                rel 1.7e-09 at cases/0/modes/-1/points/2/finite | QP 0.0e+00 | abs 2.8e-14 | stable 10/10 of 10 | 0 code changes
+psi_chic_1.json                rel 2.0e-07 at cases/1/modes/-1/points/2/finite | QP 0.0e+00 | abs 2.3e-14 | stable 10/10 of 10 | 0 code changes
+psi_chic_2.json                rel 2.9e-08 at cases/2/modes/-1/points/2/finite | QP 0.0e+00 | abs 3.7e-14 | stable 10/10 of 10 | 0 code changes
+psi_chic_exact_0.json          rel 5.9e-11 | QP 0.0e+00 | abs 0.0e+00 | stable 18/18 of 18 | 0 code changes
+psi_chic_exact_1.json          rel 2.7e-09 at cases/1/modes/-1/points/2/finite | QP 0.0e+00 | abs 0.0e+00 | stable 18/18 of 18 | 0 code changes
+psi_chic_exact_2.json          rel 0.0e+00 | QP 0.0e+00 | abs 0.0e+00 | stable 18/18 of 18 | 0 code changes
+qp_floor_chic2.json            rel 0.0e+00 | QP 0.0e+00 | abs 0.0e+00 | stable 0/0 of 0 | 0 code changes
+qp_floor_etac.json             rel 0.0e+00 | QP 0.0e+00 | abs 0.0e+00 | stable 0/0 of 0 | 0 code changes
+=== 2.5.5 comparison, b and t excluded (Table 3 setup): finite part against the 2.5.5 reference (calcoption 3)
+case       pts | stable e4f/6ba/da7 | DP vs ref e4f / 6ba / da7   | QP vs ref e4f / da7         | DP-QP e4f, est<err
+gg_etabg    17 |    17/   17/   17 |  3.9e-10 /  6.5e-10 /  3.9e-10 |  3.9e-10 /  3.9e-10 |  5.6e-12, 0
+      PS3.input (sqrt(s) 9.5060): code 213 (6ba4b53) -> 323
+gg_etacg    16 |    16/   16/   16 |  1.3e-10 /  1.2e-10 /  1.2e-10 |  2.2e-01 /  1.2e-12 |  1.8e-01, 1
+      PS4.input (sqrt(s) 3.1100): code 213 (6ba4b53) -> 323
+      PS5.input (sqrt(s) 3.1500): code 213 (6ba4b53) -> 323
+gg_jpsig    16 |    16/   16/   16 |  9.3e-09 /  1.4e-08 /  1.4e-08 |  4.5e-13 /  1.2e-12 |  9.3e-09, 0
+      PS4.input (sqrt(s) 3.1100): code 213 (6ba4b53) -> 323
+      PS5.input (sqrt(s) 3.1500): code 213 (6ba4b53) -> 323
+gg_upsg     16 |    16/   16/   16 |  3.9e-10 /  1.3e-08 /  6.2e-10 |  9.7e-13 /  9.7e-13 |  3.9e-10, 0
+      PS3.input (sqrt(s) 9.5060): code 213 (6ba4b53) -> 323
+gu_etabu    16 |    16/   16/   16 |  1.4e-12 /  1.6e-12 /  1.3e-12 |  1.5e-12 /  1.5e-12 |  1.5e-12, 0
+gu_etacu    16 |    16/   16/   16 |  6.4e-12 /  3.7e-09 /  2.5e-12 |  1.8e-02 /  4.0e-13 |  1.8e-02, 1
+ug_etabu    16 |    16/   16/   16 |  6.7e-12 /  2.6e-11 /  6.7e-12 |  1.2e-12 /  1.2e-12 |  6.7e-12, 0
+ug_etacu    16 |    16/   16/   16 |  2.1e-11 /  2.5e-09 /  2.2e-11 |  6.1e-01 /  3.6e-13 |  1.6e+00, 1
+uux_etabg   16 |    16/   16/   16 |  3.4e-10 /  1.0e-07 /  2.1e-10 |  1.2e-12 /  1.2e-12 |  3.4e-10, 0
+uux_etacg   16 |    16/   16/   16 |  1.1e-10 /  3.4e-07 /  2.2e-09 |  1.1e-01 /  8.9e-14 |  1.0e-01, 1
+      PS4.input (sqrt(s) 3.1100): code 213 (6ba4b53) -> 323
+      PS5.input (sqrt(s) 3.1500): code 213 (6ba4b53) -> 323
+=== 2.5.5 comparison, b and t at 1e4 GeV (the setup before 2026-11-27)
+gg_etabg    17 | stable e4f 17 da7 17 | DP vs ref e4f 1.5e-05 da7 1.5e-05 | QP vs ref e4f 1.5e-05 da7 1.5e-05
+gg_etacg    16 | stable e4f 16 da7 16 | DP vs ref e4f 2.3e-06 da7 1.0e-05 | QP vs ref e4f 2.2e-01 da7 4.5e-07
+gg_jpsig    16 | stable e4f 16 da7 16 | DP vs ref e4f 1.3e-08 da7 1.3e-08 | QP vs ref e4f 4.5e-13 da7 1.2e-12
+gg_upsg     16 | stable e4f 16 da7 16 | DP vs ref e4f 3.7e-08 da7 3.7e-08 | QP vs ref e4f 9.7e-13 da7 9.7e-13
+gu_etabu    16 | stable e4f 16 da7 16 | DP vs ref e4f 6.5e-07 da7 6.5e-07 | QP vs ref e4f 6.5e-07 da7 6.5e-07
+gu_etacu    16 | stable e4f 16 da7 16 | DP vs ref e4f 9.3e-07 da7 4.7e-06 | QP vs ref e4f 1.8e-02 da7 9.3e-07
+ug_etabu    16 | stable e4f 16 da7 16 | DP vs ref e4f 3.8e-07 da7 3.8e-07 | QP vs ref e4f 3.8e-07 da7 3.8e-07
+ug_etacu    16 | stable e4f 16 da7 16 | DP vs ref e4f 4.2e-07 da7 3.5e-07 | QP vs ref e4f 6.1e-01 da7 3.4e-07
+uux_etabg   16 | stable e4f 16 da7 16 | DP vs ref e4f 2.8e-07 da7 2.8e-07 | QP vs ref e4f 2.8e-07 da7 2.8e-07
+uux_etacg   16 | stable e4f 16 da7 16 | DP vs ref e4f 3.3e-07 da7 3.3e-07 | QP vs ref e4f 1.1e-01 da7 3.3e-07
+=== validation (TIRust, 10 points): stable points, max_deviation, max_pole_deviation per record
+case         e4f03f1                        | 6ba4b53                        | da7902b                       
+aa_etac      10 ok      4.8e-14  4.8e-14    | 10 ok      4.8e-14  4.8e-14    | 10 ok      4.8e-14  4.8e-14   
+ee_etac_a    10 ok      2.9e-14  2.9e-14    | 10 ok      2.4e-07  2.9e-14    | 10 ok      2.4e-07  2.9e-14   
+ee_jpsi      10 ok      1.7e-14  1.7e-14    | 10 ok      1.7e-14  1.7e-14    | 10 ok      1.7e-14  1.7e-14   
+ee_psi_etac  10 ok      5.6e-09  1.5e-13    | 10 ok      5.3e-08  1.7e-13    | 10 ok      5.3e-08  1.7e-13   
+gg_etac1     10 ok      3.5e-13  3.5e-13    | 10 ok      3.5e-13  3.5e-13    | 10 ok      3.5e-13  3.5e-13   
+gg_etac8     10 ok      1.5e-13  1.4e-13    | 10 ok      1.5e-13  1.4e-13    | 10 ok      1.5e-13  1.4e-13   
+gg_etac8_g   10 ok            -  1.2e-12    | 10 ok            -  1.2e-12    | 10 ok            -  1.2e-12   
+gg_psi8_g    10 ok            -  1.4e-11    | 10 ok            -  1.3e-11    | 10 ok            -  1.4e-11   
+gg_psi_g     10 ok            -  4.7e-12    | 10 ok            -  2.6e-11    | 10 ok            -  4.7e-12   
+uu_ps        10 ok      3.0e-14  2.4e-14    | 10 ok      3.0e-14  2.4e-14    | 10 ok      3.0e-14  2.4e-14   
+uu_psi8      10 ok      2.8e-12  2.4e-12    | 10 ok      1.1e-08  2.4e-12    | 10 ok      1.1e-08  2.4e-12   

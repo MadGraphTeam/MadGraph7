@@ -21,7 +21,7 @@ Setup:
 - **Ward identity.** With the polarisation vector of one gluon or photon replaced by its momentum on the loop side, the one-loop amplitude contracted with the tree vanishes. The test is `loop_h±`, with the target's helicity fixed on the Born side. Residues, per Born·α_s/2π and divided by max(1, |c_i|):
   - double precision: ≤ 1.0e-12;
   - quadruple precision: ≤ 4.4e-15, and ≤ 1e-16 in the cases without b and t loops.
-  - **The negative control (half of the loop groups) stays between 5e-3 and 0.73.** The identity needs the sum over many loop groups, up to 275 of them in the octets. In the gg cases and in `uu_psi8_g` it also needs the R2 and UV counterterms (O(1) without them), so it tests them too.
+  - **The negative control (half of the loop groups) stays between 5e-3 and 0.98** (finite part). The identity needs the sum over many loop groups, up to 275 of them in the octets. In the gg cases and in `uu_psi8_g` it also needs the R2 and UV counterterms (O(1) without them), so it tests them too.
   - This holds for colour-singlet and colour-octet ¹S₀ and ³S₁ states, for incoming and outgoing gluons.
 - **The first form of the test was trivially satisfied for outgoing legs.** It summed over the target's helicity on the Born side, so the reflection symmetry of a 2 → 2 process made every loop group vanish on its own. The loop-group diagnostic shows this; it is fixed by `loop_h±`. The first pass also treated the u u~ current as a target, which is not valid; it is now restricted to e+ e-.
 - **The e+ e- processes have no non-trivial Ward test.** For γ* → η_c γ and γ* → J/ψ η_c every allowed Lorentz structure is transverse by itself: the identity holds diagram by diagram, and the control vanishes too.

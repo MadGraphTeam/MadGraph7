@@ -235,7 +235,7 @@
  },
  "ee_pin": {
   "process": "e+ e- > chic0(1|3P01) hc(1|1P11) [virt=QCD]",
-  "tirust": "6ba4b53 (the pin)",
+  "tirust": "6ba4b53 (the former pin)",
   "sqrts": 10.58,
   "q01": [
    0.3,

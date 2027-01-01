@@ -1962,7 +1962,7 @@
    "name": "ee_pin",
    "label": "e^+ e^- -> chi_(c 0) thin h_c",
    "process": "e+ e- > chic0(1|3P01) hc(1|1P11) [virt=QCD]",
-   "tirust": "6ba4b53 (the pin)",
+   "tirust": "6ba4b53 (the former pin)",
    "sqrts": 10.58,
    "q01": [
     0.3,
