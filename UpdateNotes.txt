@@ -28,6 +28,8 @@
    OM: install: when the package list of one server is out of date, the one of the other server is
        used (the installation of the HEPTools stopped with KeyError : 'HEPToolsInstaller').
    OM: NinjaRS: the integrals of a C++ virtual are reduced in batches, one per vector lane (SIMD).
+   OM: MadLoop: loops with the same propagators are always reduced together. The order of the legs
+       in a propagator split them before (g g > t t~ g: 164 reductions instead of 272).
    OM: MadMatrix: the three-gluon vertices use shared, faster routines. New option of output mg7,
        mcatnlo and standalone: --gluon_tensor=True|auto (off by default) computes the four-gluon
        vertex inside the three-gluon ones. Same matrix element, fewer diagrams.

@@ -543,14 +543,18 @@ class LoopHelasAmplitude(helas_objects.HelasAmplitude):
         external_part_ids are all the leg id building the momentum flowing in 
         the loop, i.e:
                D_i=(q+Sum(p_j,j))^2 - m^2
+        The ids are sorted: they come in the order in which the legs were
+        combined, and loops with the legs (1,2) and (2,1) have the same
+        denominators.
         """
         
         denoms=[]
         last_loop_wf=self.get_final_loop_wavefunction()
         last_loop_wf_mother=last_loop_wf.get_loop_mother()
         while last_loop_wf_mother:
-            denoms.append((tuple(last_loop_wf.get_struct_external_leg_ids()),
-                           self.get_loop_mass(last_loop_wf)))
+            denoms.append((
+                     tuple(sorted(last_loop_wf.get_struct_external_leg_ids())),
+                     self.get_loop_mass(last_loop_wf)))
             last_loop_wf=last_loop_wf_mother
             last_loop_wf_mother=last_loop_wf.get_loop_mother()
         denoms.reverse()

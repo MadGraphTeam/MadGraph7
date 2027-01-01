@@ -1302,6 +1302,105 @@ class GroupedLoopFlavorTest(unittest.TestCase):
         self.assertGreater(mixed, 0)
 
 
+class LoopGroupDenominatorTest(unittest.TestCase):
+    """Loops with the same propagators are in one group, reduced once.
+
+    The key of a group held the external legs of each propagator in the order
+    in which they were combined: loops with the legs (1,2) and (2,1) made two
+    groups, and the same integrals were reduced twice, e.g. 272 groups instead
+    of 164 for g g > t t~ g.
+    """
+
+    @staticmethod
+    def matrix_element(grouped, *commands):
+        """The one loop matrix element of the commands, with its ranks."""
+        import madgraph.interface.master_interface as MGCmd
+        interface = MGCmd.MasterCmd()
+        interface.no_notification()
+        for line in ('set apply_flavor_grouping %s --no_save' % grouped,
+                     'set nlo_flavor_grouping %s --no_save' % grouped
+                     ) + commands:
+            interface.exec_cmd(line, errorhandling=False)
+        [matrix_element] = loop_helas_objects.LoopHelasProcess(
+            interface._curr_amps, optimized_output=True).get_matrix_elements()
+        model = matrix_element.get('processes')[0].get('model')
+        aloha_model = create_aloha.AbstractALOHAModel(model.get('modelpath'))
+        aloha_model.add_Lorentz_object(model.get('lorentz'))
+        matrix_element.compute_all_analytic_information(aloha_model)
+        return matrix_element
+
+    def check_groups(self, matrix_element):
+        """Each loop is in the one group of its propagators, whatever the
+        order of the legs of a propagator. Returns the number of groups."""
+        def propagators(lamp):
+            legs = []
+            lwf = lamp.get_final_loop_wavefunction()
+            while lwf.get_loop_mother():
+                legs.append((frozenset(lwf.get_struct_external_leg_ids()),
+                             lamp.get_loop_mass(lwf)))
+                lwf = lwf.get_loop_mother()
+            return tuple(legs)
+
+        groups = matrix_element.get('loop_groups')
+        found = []
+        for index, (_, lamps) in enumerate(groups):
+            self.assertEqual(len(set(propagators(lamp) for lamp in lamps)), 1)
+            found.append(propagators(lamps[0]))
+            self.assertEqual([lamp.get('loop_group_id') for lamp in lamps],
+                             [index] * len(lamps))
+            # the first loop is the one the reduction takes its rank from
+            ranks = [lamp.get_analytic_info('wavefunction_rank')
+                     for lamp in lamps]
+            self.assertEqual(ranks[0], max(ranks))
+        self.assertEqual(len(set(found)), len(found))
+        self.assertEqual(
+            sum(len(lamps) for _, lamps in groups),
+            sum(len(ldiag.get_loop_amplitudes())
+                for ldiag in matrix_element.get_loop_diagrams()))
+        return len(groups)
+
+    def test_loop_groups_do_not_depend_on_the_leg_order(self):
+        """g g > t t~ has 26 sets of loop propagators (28 groups before)."""
+        matrix_element = self.matrix_element(
+            False, 'import model loop_sm', 'generate g g > t t~ [virt=QCD]')
+        self.assertEqual(self.check_groups(matrix_element), 26)
+
+    def test_loop_groups_of_several_flavour_rows(self):
+        """q q > q q g, q = u d: 69 groups (102 before), some of loops kept
+        for different rows. Each row is reduced once per group with a loop
+        kept for it, with a rank that covers all the loops of the row."""
+        matrix_element = self.matrix_element(
+            True, 'import model loop_sm-no_b_mass', 'define q = u d',
+            'generate q q > q q g [virt=QCD]')
+        GroupedLoopFlavorTest.virtual_entries(matrix_element)
+        self.assertEqual(self.check_groups(matrix_element), 69)
+        n_rows = len(matrix_element.get('allowed_flavors'))
+        self.assertEqual(n_rows, 3)
+        every_row = (1 << n_rows) - 1
+
+        def rows_of(obj):
+            return obj['flavor_mask'] if 'flavor_mask' in obj else every_row
+
+        def rank(lamp):
+            return lamp.get_analytic_info('wavefunction_rank')
+
+        mixed = 0
+        for _, lamps in matrix_element.get('loop_groups'):
+            mixed += len(set(rows_of(lamp) for lamp in lamps)) > 1
+            reductions = [
+                (lamp, rows_of(lamp) if rows is None else rows)
+                for lamp, rows in loop_helas_objects.loop_group_reductions(
+                    lamps, n_rows)]
+            for bit in range(n_rows):
+                kept = [lamp for lamp in lamps if rows_of(lamp) >> bit & 1]
+                calls = [lamp for lamp, rows in reductions if rows >> bit & 1]
+                self.assertEqual(len(calls), 1 if kept else 0)
+                if kept:
+                    self.assertGreaterEqual(rank(calls[0]),
+                                            max(rank(lamp) for lamp in kept))
+        self.assertEqual(mixed, 17)
+
+
 class GroupedLoopSingleRowFlavorTest(unittest.TestCase):
     """A grouped virtual with a single flavour row: u d > u d.
 
