@@ -15,7 +15,7 @@ C
       INTEGER NBORNAMPS
       PARAMETER (NBORNAMPS=8)
       INTEGER    NLOOPS, NLOOPGROUPS, NCTAMPS
-      PARAMETER (NLOOPS=144, NLOOPGROUPS=106, NCTAMPS=252)
+      PARAMETER (NLOOPS=144, NLOOPGROUPS=77, NCTAMPS=252)
       INTEGER    NLOOPAMPS
       PARAMETER (NLOOPAMPS=396)
       INTEGER    NWAVEFUNCS,NLOOPWAVEFUNCS
@@ -151,7 +151,7 @@ C     Coefficient construction for loop diagram with ID 14
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_1_1(WL(1,0,1,3),4,COEFS,4,4,WL(1,0,1
      $ ,13),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,13),2,4,6,2,1,258,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,13),2,4,2,2,1,258,H)
 C     Coefficient construction for loop diagram with ID 15
       LOOP_FLAVOR(14)=0
       CALL MP_FFV1L1P0_3(PL(0,0),W(4),GC_5,ZERO,ZERO,PL(0,14),COEFS)
@@ -165,7 +165,7 @@ C     Coefficient construction for loop diagram with ID 15
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_1_1(WL(1,0,1,15),4,COEFS,4,4,WL(1,0,1
      $ ,16),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,16),2,4,7,1,1,259,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,16),2,4,6,1,1,259,H)
 C     Coefficient construction for loop diagram with ID 16
       LOOP_FLAVOR(17)=W(4)%FLV_INDEX
       CALL MP_FFV1L3_1(PL(0,0),W(4),GC_5,MDL_MT,MDL_WT,PL(0,17),COEFS)
@@ -179,7 +179,7 @@ C     Coefficient construction for loop diagram with ID 16
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_0(WL(1,0,1,18),4,COEFS,4,4,WL(1,0,1
      $ ,19),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,19),2,4,8,1,1,260,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,19),2,4,7,1,1,260,H)
 C     Coefficient construction for loop diagram with ID 17
       LOOP_FLAVOR(20)=LOOP_FLAVOR(0)
       CALL MP_FFV2L1_2(PL(0,0),W(3),GC_11,MDL_MT,MDL_WT,PL(0,20),COEFS)
@@ -193,7 +193,7 @@ C     Coefficient construction for loop diagram with ID 17
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_1_1(WL(1,0,1,21),4,COEFS,4,4,WL(1,0,1
      $ ,22),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,22),2,4,9,1,1,261,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,22),2,4,8,1,1,261,H)
 C     Coefficient construction for loop diagram with ID 18
       LOOP_FLAVOR(23)=0
       CALL MP_VVV1L2P0_1(PL(0,21),W(6),GC_4,ZERO,ZERO,PL(0,23),COEFS)
@@ -204,7 +204,7 @@ C     Coefficient construction for loop diagram with ID 18
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_1(WL(1,0,1,23),4,COEFS,4,4,WL(1,0,1
      $ ,24),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,24),3,4,10,1,1,262,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,24),3,4,9,1,1,262,H)
 C     Coefficient construction for loop diagram with ID 19
       LOOP_FLAVOR(25)=LOOP_FLAVOR(0)
       CALL MP_FFV2L2_1(PL(0,0),W(3),GC_11,MDL_MB,ZERO,PL(0,25),COEFS)
@@ -222,7 +222,7 @@ C     Coefficient construction for loop diagram with ID 19
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_1_FACTOR_FFV1L2_1(WL(1,0,1,27),4
      $ ,COEFS,4,4,WL(1,0,1,28),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,28),3,4,11,1,1,263,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,28),3,4,10,1,1,263,H)
 C     Coefficient construction for loop diagram with ID 20
       LOOP_FLAVOR(29)=W(5)%FLV_INDEX
       CALL MP_FFV1L3_2(PL(0,21),W(5),GC_5,MDL_MB,ZERO,PL(0,29),COEFS)
@@ -233,7 +233,7 @@ C     Coefficient construction for loop diagram with ID 20
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_1_FACTOR_FFV1L1_2(WL(1,0,1,29),4
      $ ,COEFS,4,4,WL(1,0,1,30),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,30),3,4,12,1,1,264,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,30),3,4,11,1,1,264,H)
 C     Coefficient construction for loop diagram with ID 21
       LOOP_FLAVOR(31)=W(15)%FLV_INDEX
       CALL MP_FFV1L3_1(PL(0,26),W(15),GC_5,MDL_MT,MDL_WT,PL(0,31)
@@ -241,7 +241,7 @@ C     Coefficient construction for loop diagram with ID 21
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_1_1(WL(1,0,1,26),4,COEFS,4,4,WL(1,0,1
      $ ,31),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,31),2,4,13,1,1,265,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,31),2,4,12,1,1,265,H)
 C     Coefficient construction for loop diagram with ID 22
       LOOP_FLAVOR(32)=0
       CALL MP_FFV1L2P0_3(PL(0,0),W(10),GC_5,ZERO,ZERO,PL(0,32),COEFS)
@@ -251,7 +251,7 @@ C     Coefficient construction for loop diagram with ID 22
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_0_1(WL(1,0,1,32),4,COEFS,4,4,WL(1,0,1
      $ ,33),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,33),1,4,14,1,1,266,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,33),1,4,13,1,1,266,H)
 C     Coefficient construction for loop diagram with ID 23
       LOOP_FLAVOR(34)=0
       CALL MP_FFV1L1P0_3(PL(0,0),W(9),GC_5,ZERO,ZERO,PL(0,34),COEFS)
@@ -262,7 +262,7 @@ C     Coefficient construction for loop diagram with ID 23
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_0_1(WL(1,0,1,34),4,COEFS,4,4,WL(1,0,1
      $ ,35),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,35),1,4,15,1,1,267,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,35),1,4,14,1,1,267,H)
 C     Coefficient construction for loop diagram with ID 24
       LOOP_FLAVOR(36)=0
       CALL MP_FFV1L1P0_3(PL(0,20),W(9),GC_5,ZERO,ZERO,PL(0,36),COEFS)
@@ -273,7 +273,7 @@ C     Coefficient construction for loop diagram with ID 24
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_1_1(WL(1,0,1,36),4,COEFS,4,4,WL(1,0,1
      $ ,37),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,37),2,4,16,1,1,268,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,37),2,4,15,1,1,268,H)
 C     Coefficient construction for loop diagram with ID 25
       LOOP_FLAVOR(38)=0
       CALL MP_VVV1L2P0_1(PL(0,0),W(2),GC_4,ZERO,ZERO,PL(0,38),COEFS)
@@ -287,7 +287,7 @@ C     Coefficient construction for loop diagram with ID 25
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_0(WL(1,0,1,39),4,COEFS,4,4,WL(1,0,1
      $ ,40),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,40),2,4,17,1,1,269,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,40),2,4,16,1,1,269,H)
 C     Coefficient construction for loop diagram with ID 26
       LOOP_FLAVOR(41)=LOOP_FLAVOR(39)
       CALL MP_FFV2L1_2(PL(0,39),W(3),GC_11,MDL_MT,MDL_WT,PL(0,41)
@@ -299,7 +299,7 @@ C     Coefficient construction for loop diagram with ID 26
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_3_0(WL(1,0,1,41),4,COEFS,4,4,WL(1,0,1
      $ ,42),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,42),3,4,18,1,1,270,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,42),3,4,17,1,1,270,H)
 C     Coefficient construction for loop diagram with ID 27
       LOOP_FLAVOR(43)=W(9)%FLV_INDEX
       CALL MP_FFV1L3_1(PL(0,38),W(9),GC_5,MDL_MT,MDL_WT,PL(0,43),COEFS)
@@ -310,7 +310,7 @@ C     Coefficient construction for loop diagram with ID 27
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_0(WL(1,0,1,43),4,COEFS,4,4,WL(1,0,1
      $ ,44),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,44),2,4,19,1,1,271,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,44),2,4,18,1,1,271,H)
 C     Coefficient construction for loop diagram with ID 28
       LOOP_FLAVOR(45)=W(19)%FLV_INDEX
       CALL MP_FFV1L3_1(PL(0,11),W(19),GC_5,MDL_MT,MDL_WT,PL(0,45)
@@ -326,7 +326,7 @@ C     Coefficient construction for loop diagram with ID 29
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_0_1(WL(1,0,1,34),4,COEFS,4,4,WL(1,0,1
      $ ,46),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,46),1,4,20,1,1,273,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,46),1,4,14,1,1,273,H)
 C     Coefficient construction for loop diagram with ID 30
       LOOP_FLAVOR(47)=LOOP_FLAVOR(0)
       CALL MP_FFV1L1_2(PL(0,0),W(2),GC_5,MDL_MT,MDL_WT,PL(0,47),COEFS)
@@ -340,7 +340,7 @@ C     Coefficient construction for loop diagram with ID 30
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_1_1(WL(1,0,1,48),4,COEFS,4,4,WL(1,0,1
      $ ,49),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,49),2,4,21,1,1,274,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,49),2,4,19,1,1,274,H)
 C     Coefficient construction for loop diagram with ID 31
       LOOP_FLAVOR(50)=W(19)%FLV_INDEX
       CALL MP_FFV1L3_1(PL(0,26),W(19),GC_5,MDL_MT,MDL_WT,PL(0,50)
@@ -348,7 +348,7 @@ C     Coefficient construction for loop diagram with ID 31
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_1_1(WL(1,0,1,26),4,COEFS,4,4,WL(1,0,1
      $ ,50),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,50),2,4,13,1,1,275,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,50),2,4,12,1,1,275,H)
 C     Coefficient construction for loop diagram with ID 32
       LOOP_FLAVOR(51)=LOOP_FLAVOR(0)
       CALL MP_FFV1L2_1(PL(0,0),W(2),GC_5,MDL_MB,ZERO,PL(0,51),COEFS)
@@ -362,7 +362,7 @@ C     Coefficient construction for loop diagram with ID 32
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_1_1(WL(1,0,1,52),4,COEFS,4,4,WL(1,0,1
      $ ,53),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,53),2,4,22,1,1,276,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,53),2,4,20,1,1,276,H)
 C     Coefficient construction for loop diagram with ID 33
       LOOP_FLAVOR(54)=LOOP_FLAVOR(0)
       CALL MP_FFV1L1_2(PL(0,0),W(2),GC_5,MDL_MB,ZERO,PL(0,54),COEFS)
@@ -381,7 +381,7 @@ C     Coefficient construction for loop diagram with ID 33
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_1(WL(1,0,1,56),4,COEFS,4,4,WL(1,0,1
      $ ,57),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,57),3,4,23,1,1,277,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,57),3,4,21,1,1,277,H)
 C     Coefficient construction for loop diagram with ID 34
       LOOP_FLAVOR(58)=LOOP_FLAVOR(0)
       CALL MP_FFV1L2_1(PL(0,0),W(2),GC_5,MDL_MT,MDL_WT,PL(0,58),COEFS)
@@ -399,7 +399,7 @@ C     Coefficient construction for loop diagram with ID 34
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_1(WL(1,0,1,60),4,COEFS,4,4,WL(1,0,1
      $ ,61),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,61),3,4,24,1,1,278,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,61),3,4,22,1,1,278,H)
 C     Coefficient construction for loop diagram with ID 35
       LOOP_FLAVOR(62)=0
       CALL MP_FFV1L1P0_3(PL(0,0),W(12),GC_5,ZERO,ZERO,PL(0,62),COEFS)
@@ -410,7 +410,7 @@ C     Coefficient construction for loop diagram with ID 35
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_0_1(WL(1,0,1,62),4,COEFS,4,4,WL(1,0,1
      $ ,63),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,63),1,4,25,1,1,279,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,63),1,4,23,1,1,279,H)
 C     Coefficient construction for loop diagram with ID 36
       LOOP_FLAVOR(64)=0
       CALL MP_FFV1L2P0_3(PL(0,0),W(11),GC_5,ZERO,ZERO,PL(0,64),COEFS)
@@ -420,7 +420,7 @@ C     Coefficient construction for loop diagram with ID 36
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_0_1(WL(1,0,1,64),4,COEFS,4,4,WL(1,0,1
      $ ,65),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,65),1,4,26,1,1,280,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,65),1,4,24,1,1,280,H)
 C     Coefficient construction for loop diagram with ID 37
       LOOP_FLAVOR(66)=0
       CALL MP_FFV1L1P0_3(PL(0,20),W(12),GC_5,ZERO,ZERO,PL(0,66),COEFS)
@@ -431,7 +431,7 @@ C     Coefficient construction for loop diagram with ID 37
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_1_1(WL(1,0,1,66),4,COEFS,4,4,WL(1,0,1
      $ ,67),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,67),2,4,27,1,1,281,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,67),2,4,25,1,1,281,H)
 C     Coefficient construction for loop diagram with ID 38
       LOOP_FLAVOR(68)=W(4)%FLV_INDEX
       CALL MP_FFV1L3_1(PL(0,38),W(4),GC_5,MDL_MT,MDL_WT,PL(0,68),COEFS)
@@ -442,7 +442,7 @@ C     Coefficient construction for loop diagram with ID 38
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_0(WL(1,0,1,68),4,COEFS,4,4,WL(1,0,1
      $ ,69),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,69),2,4,28,1,1,282,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,69),2,4,26,1,1,282,H)
 C     Coefficient construction for loop diagram with ID 39
       LOOP_FLAVOR(70)=LOOP_FLAVOR(68)
       CALL MP_FFV2L2_1(PL(0,68),W(3),GC_11,MDL_MB,ZERO,PL(0,70),COEFS)
@@ -453,7 +453,7 @@ C     Coefficient construction for loop diagram with ID 39
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_3_0(WL(1,0,1,70),4,COEFS,4,4,WL(1,0,1
      $ ,71),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,71),3,4,29,1,1,283,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,71),3,4,27,1,1,283,H)
 C     Coefficient construction for loop diagram with ID 40
       LOOP_FLAVOR(72)=W(7)%FLV_INDEX
       CALL MP_FFV1L3_1(PL(0,38),W(7),GC_5,MDL_MB,ZERO,PL(0,72),COEFS)
@@ -464,7 +464,7 @@ C     Coefficient construction for loop diagram with ID 40
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_0(WL(1,0,1,72),4,COEFS,4,4,WL(1,0,1
      $ ,73),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,73),2,4,30,1,1,284,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,73),2,4,28,1,1,284,H)
 C     Coefficient construction for loop diagram with ID 41
       LOOP_FLAVOR(74)=W(23)%FLV_INDEX
       CALL MP_FFV1L3_2(PL(0,1),W(23),GC_5,MDL_MB,ZERO,PL(0,74),COEFS)
@@ -478,7 +478,7 @@ C     Coefficient construction for loop diagram with ID 42
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_0_1(WL(1,0,1,64),4,COEFS,4,4,WL(1,0,1
      $ ,75),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,75),1,4,31,1,1,286,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,75),1,4,24,1,1,286,H)
 C     Coefficient construction for loop diagram with ID 43
       LOOP_FLAVOR(76)=0
       CALL MP_FFV1L1P0_3(PL(0,54),W(7),GC_5,ZERO,ZERO,PL(0,76),COEFS)
@@ -489,14 +489,14 @@ C     Coefficient construction for loop diagram with ID 43
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_1_1(WL(1,0,1,76),4,COEFS,4,4,WL(1,0,1
      $ ,77),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,77),2,4,32,1,1,287,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,77),2,4,29,1,1,287,H)
 C     Coefficient construction for loop diagram with ID 44
       LOOP_FLAVOR(78)=W(23)%FLV_INDEX
       CALL MP_FFV1L3_2(PL(0,21),W(23),GC_5,MDL_MB,ZERO,PL(0,78),COEFS)
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_1_1(WL(1,0,1,21),4,COEFS,4,4,WL(1,0,1
      $ ,78),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,78),2,4,9,1,1,288,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,78),2,4,8,1,1,288,H)
 C     Coefficient construction for loop diagram with ID 45
       LOOP_FLAVOR(79)=0
       CALL MP_FFV1L1P0_3(PL(0,47),W(4),GC_5,ZERO,ZERO,PL(0,79),COEFS)
@@ -508,7 +508,7 @@ C     Coefficient construction for loop diagram with ID 45
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_1_1(WL(1,0,1,79),4,COEFS,4,4,WL(1,0,1
      $ ,80),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,80),2,4,33,1,1,289,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,80),2,4,30,1,1,289,H)
 C     Coefficient construction for loop diagram with ID 46
       LOOP_FLAVOR(81)=0
       CALL MP_FFV1L2P0_3(PL(0,59),W(11),GC_5,ZERO,ZERO,PL(0,81),COEFS)
@@ -519,7 +519,7 @@ C     Coefficient construction for loop diagram with ID 46
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_1(WL(1,0,1,81),4,COEFS,4,4,WL(1,0,1
      $ ,82),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,82),3,4,34,1,1,290,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,82),3,4,31,1,1,290,H)
 C     Coefficient construction for loop diagram with ID 47
       LOOP_FLAVOR(83)=0
       CALL MP_FFV1L1P0_3(PL(0,55),W(4),GC_5,ZERO,ZERO,PL(0,83),COEFS)
@@ -530,7 +530,7 @@ C     Coefficient construction for loop diagram with ID 47
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_1(WL(1,0,1,83),4,COEFS,4,4,WL(1,0,1
      $ ,84),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,84),3,4,35,1,1,291,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,84),3,4,32,1,1,291,H)
 C     Coefficient construction for loop diagram with ID 48
       LOOP_FLAVOR(85)=0
       CALL MP_VVV1L2P0_1(PL(0,0),W(1),GC_4,ZERO,ZERO,PL(0,85),COEFS)
@@ -544,7 +544,7 @@ C     Coefficient construction for loop diagram with ID 48
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_0(WL(1,0,1,86),4,COEFS,4,4,WL(1,0,1
      $ ,87),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,87),2,4,36,1,1,292,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,87),2,4,33,1,1,292,H)
 C     Coefficient construction for loop diagram with ID 49
       LOOP_FLAVOR(88)=LOOP_FLAVOR(86)
       CALL MP_FFV2L1_2(PL(0,86),W(3),GC_11,MDL_MT,MDL_WT,PL(0,88)
@@ -556,7 +556,7 @@ C     Coefficient construction for loop diagram with ID 49
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_3_0(WL(1,0,1,88),4,COEFS,4,4,WL(1,0,1
      $ ,89),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,89),3,4,37,1,1,293,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,89),3,4,34,1,1,293,H)
 C     Coefficient construction for loop diagram with ID 50
       LOOP_FLAVOR(90)=W(12)%FLV_INDEX
       CALL MP_FFV1L3_1(PL(0,85),W(12),GC_5,MDL_MT,MDL_WT,PL(0,90)
@@ -568,7 +568,7 @@ C     Coefficient construction for loop diagram with ID 50
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_0(WL(1,0,1,90),4,COEFS,4,4,WL(1,0,1
      $ ,91),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,91),2,4,38,1,1,294,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,91),2,4,35,1,1,294,H)
 C     Coefficient construction for loop diagram with ID 51
       LOOP_FLAVOR(92)=W(4)%FLV_INDEX
       CALL MP_FFV1L3_1(PL(0,85),W(4),GC_5,MDL_MT,MDL_WT,PL(0,92),COEFS)
@@ -579,7 +579,7 @@ C     Coefficient construction for loop diagram with ID 51
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_0(WL(1,0,1,92),4,COEFS,4,4,WL(1,0,1
      $ ,93),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,93),2,4,39,1,1,295,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,93),2,4,36,1,1,295,H)
 C     Coefficient construction for loop diagram with ID 52
       LOOP_FLAVOR(94)=LOOP_FLAVOR(92)
       CALL MP_FFV2L2_1(PL(0,92),W(3),GC_11,MDL_MB,ZERO,PL(0,94),COEFS)
@@ -590,7 +590,7 @@ C     Coefficient construction for loop diagram with ID 52
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_3_0(WL(1,0,1,94),4,COEFS,4,4,WL(1,0,1
      $ ,95),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,95),3,4,40,1,1,296,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,95),3,4,37,1,1,296,H)
 C     Coefficient construction for loop diagram with ID 53
       LOOP_FLAVOR(96)=W(7)%FLV_INDEX
       CALL MP_FFV1L3_1(PL(0,85),W(7),GC_5,MDL_MB,ZERO,PL(0,96),COEFS)
@@ -601,7 +601,7 @@ C     Coefficient construction for loop diagram with ID 53
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_0(WL(1,0,1,96),4,COEFS,4,4,WL(1,0,1
      $ ,97),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,97),2,4,41,1,1,297,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,97),2,4,38,1,1,297,H)
 C     Coefficient construction for loop diagram with ID 54
       LOOP_FLAVOR(98)=0
       CALL MP_VVV1L2P0_1(PL(0,85),W(2),GC_4,ZERO,ZERO,PL(0,98),COEFS)
@@ -621,7 +621,7 @@ C     Coefficient construction for loop diagram with ID 54
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_4_0(WL(1,0,1,100),4,COEFS,4,4,WL(1,0,1
      $ ,101),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,101),4,4,42,1,1,298,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,101),4,4,39,1,1,298,H)
 C     Coefficient construction for loop diagram with ID 55
       LOOP_FLAVOR(102)=W(4)%FLV_INDEX
       CALL MP_FFV1L3_1(PL(0,98),W(4),GC_5,MDL_MT,MDL_WT,PL(0,102)
@@ -638,21 +638,21 @@ C     Coefficient construction for loop diagram with ID 55
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_4_0(WL(1,0,1,103),4,COEFS,4,4,WL(1,0,1
      $ ,104),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,104),4,4,43,1,1,299,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,104),4,4,40,1,1,299,H)
 C     Coefficient construction for loop diagram with ID 56
       LOOP_FLAVOR(105)=0
       CALL MP_VVV1L2P0_1(PL(0,98),W(14),GC_4,ZERO,ZERO,PL(0,105),COEFS)
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_1(WL(1,0,1,98),4,COEFS,4,4,WL(1,0,1
      $ ,105),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,105),3,4,44,1,1,300,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,105),3,4,41,1,1,300,H)
 C     Coefficient construction for loop diagram with ID 57
       LOOP_FLAVOR(106)=0
       CALL MP_FFV1L1P0_3(PL(0,99),W(7),GC_5,ZERO,ZERO,PL(0,106),COEFS)
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_3_0(WL(1,0,1,99),4,COEFS,4,4,WL(1,0,1
      $ ,106),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,106),3,4,45,1,1,301,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,106),3,4,42,1,1,301,H)
 C     Coefficient construction for loop diagram with ID 58
       LOOP_FLAVOR(107)=W(7)%FLV_INDEX
       CALL MP_FFV1L3_1(PL(0,98),W(7),GC_5,MDL_MB,ZERO,PL(0,107),COEFS)
@@ -663,21 +663,21 @@ C     Coefficient construction for loop diagram with ID 58
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_3_0(WL(1,0,1,107),4,COEFS,4,4,WL(1,0,1
      $ ,108),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,108),3,4,46,1,1,302,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,108),3,4,43,1,1,302,H)
 C     Coefficient construction for loop diagram with ID 59
       LOOP_FLAVOR(109)=0
       CALL MP_VVV1L2P0_1(PL(0,98),W(16),GC_4,ZERO,ZERO,PL(0,109),COEFS)
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_1(WL(1,0,1,98),4,COEFS,4,4,WL(1,0,1
      $ ,109),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,109),3,4,47,1,1,303,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,109),3,4,41,1,1,303,H)
 C     Coefficient construction for loop diagram with ID 60
       LOOP_FLAVOR(110)=0
       CALL MP_FFV1L2P0_3(PL(0,102),W(8),GC_5,ZERO,ZERO,PL(0,110),COEFS)
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_3_0(WL(1,0,1,102),4,COEFS,4,4,WL(1,0,1
      $ ,110),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,110),3,4,48,1,1,304,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,110),3,4,44,1,1,304,H)
 C     Coefficient construction for loop diagram with ID 61
       LOOP_FLAVOR(111)=W(8)%FLV_INDEX
       CALL MP_FFV1L3_2(PL(0,98),W(8),GC_5,MDL_MT,MDL_WT,PL(0,111)
@@ -689,14 +689,14 @@ C     Coefficient construction for loop diagram with ID 61
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_3_0(WL(1,0,1,111),4,COEFS,4,4,WL(1,0,1
      $ ,112),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,112),3,4,49,1,1,305,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,112),3,4,45,1,1,305,H)
 C     Coefficient construction for loop diagram with ID 62
       LOOP_FLAVOR(113)=0
       CALL MP_FFV1L1P0_3(PL(0,86),W(24),GC_5,ZERO,ZERO,PL(0,113),COEFS)
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_0(WL(1,0,1,86),4,COEFS,4,4,WL(1,0,1
      $ ,113),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,113),2,4,50,1,1,306,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,113),2,4,33,1,1,306,H)
 C     Coefficient construction for loop diagram with ID 63
       LOOP_FLAVOR(114)=LOOP_FLAVOR(86)
       CALL MP_FFV1L1_2(PL(0,86),W(2),GC_5,MDL_MB,ZERO,PL(0,114),COEFS)
@@ -708,7 +708,7 @@ C     Coefficient construction for loop diagram with ID 63
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_3_0(WL(1,0,1,114),4,COEFS,4,4,WL(1,0,1
      $ ,115),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,115),3,4,51,1,1,307,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,115),3,4,46,1,1,307,H)
 C     Coefficient construction for loop diagram with ID 64
       LOOP_FLAVOR(116)=0
       CALL MP_VVVV1L2P0_1(PL(0,85),W(14),W(2),GC_6,ZERO,ZERO,PL(0,116)
@@ -728,16 +728,16 @@ C     Coefficient construction for loop diagram with ID 64
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_1_0(WL(1,0,1,85),4,COEFS,4,4,WL(1,0,1
      $ ,118),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,116),1,4,52,2,1,308,H)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,117),1,4,52,2,1,309,H)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,118),1,4,52,2,1,310,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,116),1,4,47,2,1,308,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,117),1,4,47,2,1,309,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,118),1,4,47,2,1,310,H)
 C     Coefficient construction for loop diagram with ID 65
       LOOP_FLAVOR(119)=0
       CALL MP_FFV1L2P0_3(PL(0,92),W(20),GC_5,ZERO,ZERO,PL(0,119),COEFS)
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_0(WL(1,0,1,92),4,COEFS,4,4,WL(1,0,1
      $ ,119),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,119),2,4,53,1,1,311,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,119),2,4,36,1,1,311,H)
 C     Coefficient construction for loop diagram with ID 66
       LOOP_FLAVOR(120)=LOOP_FLAVOR(92)
       CALL MP_FFV1L2_1(PL(0,92),W(2),GC_5,MDL_MT,MDL_WT,PL(0,120)
@@ -750,7 +750,7 @@ C     Coefficient construction for loop diagram with ID 66
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_3_0(WL(1,0,1,120),4,COEFS,4,4,WL(1,0,1
      $ ,121),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,121),3,4,54,1,1,312,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,121),3,4,48,1,1,312,H)
 C     Coefficient construction for loop diagram with ID 67
       LOOP_FLAVOR(122)=0
       CALL MP_VVVV1L2P0_1(PL(0,85),W(16),W(2),GC_6,ZERO,ZERO,PL(0,122)
@@ -770,9 +770,9 @@ C     Coefficient construction for loop diagram with ID 67
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_1_0(WL(1,0,1,85),4,COEFS,4,4,WL(1,0,1
      $ ,124),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,122),1,4,55,2,1,313,H)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,123),1,4,55,2,1,314,H)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,124),1,4,55,2,1,315,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,122),1,4,47,2,1,313,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,123),1,4,47,2,1,314,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,124),1,4,47,2,1,315,H)
 C     Coefficient construction for loop diagram with ID 68
       LOOP_FLAVOR(125)=LOOP_FLAVOR(120)
       CALL MP_FFV2L2_1(PL(0,120),W(3),GC_11,MDL_MB,ZERO,PL(0,125)
@@ -784,7 +784,7 @@ C     Coefficient construction for loop diagram with ID 68
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_4_0(WL(1,0,1,125),4,COEFS,4,4,WL(1,0,1
      $ ,126),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,126),4,4,56,1,1,316,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,126),4,4,49,1,1,316,H)
 C     Coefficient construction for loop diagram with ID 69
       LOOP_FLAVOR(127)=LOOP_FLAVOR(94)
       CALL MP_FFV1L2_1(PL(0,94),W(2),GC_5,MDL_MB,ZERO,PL(0,127),COEFS)
@@ -796,7 +796,7 @@ C     Coefficient construction for loop diagram with ID 69
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_4_0(WL(1,0,1,127),4,COEFS,4,4,WL(1,0,1
      $ ,128),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,128),4,4,57,1,1,317,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,128),4,4,50,1,1,317,H)
 C     Coefficient construction for loop diagram with ID 70
       LOOP_FLAVOR(129)=W(25)%FLV_INDEX
       CALL MP_FFV1L3_1(PL(0,11),W(25),GC_5,MDL_MT,MDL_WT,PL(0,129)
@@ -804,7 +804,7 @@ C     Coefficient construction for loop diagram with ID 70
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_0_1(WL(1,0,1,11),4,COEFS,4,4,WL(1,0,1
      $ ,129),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,129),1,4,58,1,1,318,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,129),1,4,5,1,1,318,H)
 C     Coefficient construction for loop diagram with ID 71
       LOOP_FLAVOR(130)=W(26)%FLV_INDEX
       CALL MP_FFV1L3_2(PL(0,62),W(26),GC_5,MDL_MT,MDL_WT,PL(0,130)
@@ -812,7 +812,7 @@ C     Coefficient construction for loop diagram with ID 71
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_0_1(WL(1,0,1,62),4,COEFS,4,4,WL(1,0,1
      $ ,130),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,130),1,4,59,1,1,319,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,130),1,4,23,1,1,319,H)
 C     Coefficient construction for loop diagram with ID 72
       LOOP_FLAVOR(131)=LOOP_FLAVOR(0)
       CALL MP_FFV1L1_2(PL(0,0),W(1),GC_5,MDL_MT,MDL_WT,PL(0,131),COEFS)
@@ -829,7 +829,7 @@ C     Coefficient construction for loop diagram with ID 72
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_1_1(WL(1,0,1,132),4,COEFS,4,4,WL(1,0,1
      $ ,133),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,133),2,4,60,1,1,320,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,133),2,4,51,1,1,320,H)
 C     Coefficient construction for loop diagram with ID 73
       LOOP_FLAVOR(134)=W(25)%FLV_INDEX
       CALL MP_FFV1L3_1(PL(0,26),W(25),GC_5,MDL_MT,MDL_WT,PL(0,134)
@@ -837,7 +837,7 @@ C     Coefficient construction for loop diagram with ID 73
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_1_1(WL(1,0,1,26),4,COEFS,4,4,WL(1,0,1
      $ ,134),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,134),2,4,61,1,1,321,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,134),2,4,12,1,1,321,H)
 C     Coefficient construction for loop diagram with ID 74
       LOOP_FLAVOR(135)=LOOP_FLAVOR(0)
       CALL MP_FFV1L2_1(PL(0,0),W(1),GC_5,MDL_MB,ZERO,PL(0,135),COEFS)
@@ -853,7 +853,7 @@ C     Coefficient construction for loop diagram with ID 74
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_1_1(WL(1,0,1,136),4,COEFS,4,4,WL(1,0,1
      $ ,137),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,137),2,4,62,1,1,322,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,137),2,4,52,1,1,322,H)
 C     Coefficient construction for loop diagram with ID 75
       LOOP_FLAVOR(138)=LOOP_FLAVOR(0)
       CALL MP_FFV1L1_2(PL(0,0),W(1),GC_5,MDL_MB,ZERO,PL(0,138),COEFS)
@@ -874,7 +874,7 @@ C     Coefficient construction for loop diagram with ID 75
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_1(WL(1,0,1,140),4,COEFS,4,4,WL(1,0,1
      $ ,141),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,141),3,4,63,1,1,323,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,141),3,4,53,1,1,323,H)
 C     Coefficient construction for loop diagram with ID 76
       LOOP_FLAVOR(142)=LOOP_FLAVOR(0)
       CALL MP_FFV1L2_1(PL(0,0),W(1),GC_5,MDL_MT,MDL_WT,PL(0,142),COEFS)
@@ -895,21 +895,21 @@ C     Coefficient construction for loop diagram with ID 76
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_1(WL(1,0,1,144),4,COEFS,4,4,WL(1,0,1
      $ ,145),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,145),3,4,64,1,1,324,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,145),3,4,54,1,1,324,H)
 C     Coefficient construction for loop diagram with ID 77
       LOOP_FLAVOR(146)=W(27)%FLV_INDEX
       CALL MP_FFV1L3_2(PL(0,1),W(27),GC_5,MDL_MB,ZERO,PL(0,146),COEFS)
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_0_1(WL(1,0,1,1),4,COEFS,4,4,WL(1,0,1
      $ ,146),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,146),1,4,65,1,1,325,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,146),1,4,1,1,1,325,H)
 C     Coefficient construction for loop diagram with ID 78
       LOOP_FLAVOR(147)=W(28)%FLV_INDEX
       CALL MP_FFV1L3_1(PL(0,32),W(28),GC_5,MDL_MB,ZERO,PL(0,147),COEFS)
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_0_1(WL(1,0,1,32),4,COEFS,4,4,WL(1,0,1
      $ ,147),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,147),1,4,66,1,1,326,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,147),1,4,13,1,1,326,H)
 C     Coefficient construction for loop diagram with ID 79
       LOOP_FLAVOR(148)=0
       CALL MP_FFV1L1P0_3(PL(0,138),W(7),GC_5,ZERO,ZERO,PL(0,148),COEFS)
@@ -921,14 +921,14 @@ C     Coefficient construction for loop diagram with ID 79
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_1_1(WL(1,0,1,148),4,COEFS,4,4,WL(1,0,1
      $ ,149),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,149),2,4,67,1,1,327,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,149),2,4,55,1,1,327,H)
 C     Coefficient construction for loop diagram with ID 80
       LOOP_FLAVOR(150)=W(27)%FLV_INDEX
       CALL MP_FFV1L3_2(PL(0,21),W(27),GC_5,MDL_MB,ZERO,PL(0,150),COEFS)
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_1_1(WL(1,0,1,21),4,COEFS,4,4,WL(1,0,1
      $ ,150),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,150),2,4,68,1,1,328,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,150),2,4,8,1,1,328,H)
 C     Coefficient construction for loop diagram with ID 81
       LOOP_FLAVOR(151)=0
       CALL MP_FFV1L1P0_3(PL(0,131),W(4),GC_5,ZERO,ZERO,PL(0,151),COEFS)
@@ -940,7 +940,7 @@ C     Coefficient construction for loop diagram with ID 81
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_1_1(WL(1,0,1,151),4,COEFS,4,4,WL(1,0,1
      $ ,152),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,152),2,4,69,1,1,329,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,152),2,4,56,1,1,329,H)
 C     Coefficient construction for loop diagram with ID 82
       LOOP_FLAVOR(153)=0
       CALL MP_FFV1L2P0_3(PL(0,143),W(10),GC_5,ZERO,ZERO,PL(0,153)
@@ -953,7 +953,7 @@ C     Coefficient construction for loop diagram with ID 82
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_1(WL(1,0,1,153),4,COEFS,4,4,WL(1,0,1
      $ ,154),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,154),3,4,70,1,1,330,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,154),3,4,57,1,1,330,H)
 C     Coefficient construction for loop diagram with ID 83
       LOOP_FLAVOR(155)=0
       CALL MP_FFV1L1P0_3(PL(0,139),W(4),GC_5,ZERO,ZERO,PL(0,155),COEFS)
@@ -965,14 +965,14 @@ C     Coefficient construction for loop diagram with ID 83
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_1(WL(1,0,1,155),4,COEFS,4,4,WL(1,0,1
      $ ,156),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,156),3,4,71,1,1,331,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,156),3,4,58,1,1,331,H)
 C     Coefficient construction for loop diagram with ID 84
       LOOP_FLAVOR(157)=0
       CALL MP_FFV1L1P0_3(PL(0,39),W(28),GC_5,ZERO,ZERO,PL(0,157),COEFS)
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_0(WL(1,0,1,39),4,COEFS,4,4,WL(1,0,1
      $ ,157),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,157),2,4,72,1,1,332,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,157),2,4,16,1,1,332,H)
 C     Coefficient construction for loop diagram with ID 85
       LOOP_FLAVOR(158)=0
       CALL MP_VVV1L2P0_1(PL(0,136),W(2),GC_4,ZERO,ZERO,PL(0,158),COEFS)
@@ -983,7 +983,7 @@ C     Coefficient construction for loop diagram with ID 85
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_1(WL(1,0,1,158),4,COEFS,4,4,WL(1,0,1
      $ ,159),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,159),3,4,73,1,1,333,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,159),3,4,59,1,1,333,H)
 C     Coefficient construction for loop diagram with ID 86
       LOOP_FLAVOR(160)=0
       CALL MP_VVVV1L2P0_1(PL(0,38),W(14),W(1),GC_6,ZERO,ZERO,PL(0,160)
@@ -1003,16 +1003,16 @@ C     Coefficient construction for loop diagram with ID 86
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_1_0(WL(1,0,1,38),4,COEFS,4,4,WL(1,0,1
      $ ,162),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,160),1,4,74,2,1,334,H)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,161),1,4,74,2,1,335,H)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,162),1,4,74,2,1,336,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,160),1,4,60,2,1,334,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,161),1,4,60,2,1,335,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,162),1,4,60,2,1,336,H)
 C     Coefficient construction for loop diagram with ID 87
       LOOP_FLAVOR(163)=0
       CALL MP_FFV1L2P0_3(PL(0,68),W(26),GC_5,ZERO,ZERO,PL(0,163),COEFS)
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_0(WL(1,0,1,68),4,COEFS,4,4,WL(1,0,1
      $ ,163),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,163),2,4,75,1,1,337,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,163),2,4,26,1,1,337,H)
 C     Coefficient construction for loop diagram with ID 88
       LOOP_FLAVOR(164)=0
       CALL MP_VVV1L2P0_1(PL(0,151),W(2),GC_4,ZERO,ZERO,PL(0,164),COEFS)
@@ -1024,7 +1024,7 @@ C     Coefficient construction for loop diagram with ID 88
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_1(WL(1,0,1,164),4,COEFS,4,4,WL(1,0,1
      $ ,165),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,165),3,4,76,1,1,338,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,165),3,4,61,1,1,338,H)
 C     Coefficient construction for loop diagram with ID 89
       LOOP_FLAVOR(166)=0
       CALL MP_VVVV1L2P0_1(PL(0,38),W(16),W(1),GC_6,ZERO,ZERO,PL(0,166)
@@ -1044,9 +1044,9 @@ C     Coefficient construction for loop diagram with ID 89
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_1_0(WL(1,0,1,38),4,COEFS,4,4,WL(1,0,1
      $ ,168),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,166),1,4,77,2,1,339,H)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,167),1,4,77,2,1,340,H)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,168),1,4,77,2,1,341,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,166),1,4,60,2,1,339,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,167),1,4,60,2,1,340,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,168),1,4,60,2,1,341,H)
 C     Coefficient construction for loop diagram with ID 90
       LOOP_FLAVOR(169)=0
       CALL MP_VVV1L2P0_1(PL(0,144),W(2),GC_4,ZERO,ZERO,PL(0,169),COEFS)
@@ -1058,7 +1058,7 @@ C     Coefficient construction for loop diagram with ID 90
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_3_1(WL(1,0,1,169),4,COEFS,4,4,WL(1,0,1
      $ ,170),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,170),4,4,78,1,1,342,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,170),4,4,62,1,1,342,H)
 C     Coefficient construction for loop diagram with ID 91
       LOOP_FLAVOR(171)=0
       CALL MP_VVV1L2P0_1(PL(0,155),W(2),GC_4,ZERO,ZERO,PL(0,171),COEFS)
@@ -1069,14 +1069,14 @@ C     Coefficient construction for loop diagram with ID 91
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_3_1(WL(1,0,1,171),4,COEFS,4,4,WL(1,0,1
      $ ,172),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,172),4,4,79,1,1,343,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,172),4,4,63,1,1,343,H)
 C     Coefficient construction for loop diagram with ID 92
       LOOP_FLAVOR(173)=W(28)%FLV_INDEX
       CALL MP_FFV1L3_1(PL(0,52),W(28),GC_5,MDL_MB,ZERO,PL(0,173),COEFS)
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_1_1(WL(1,0,1,52),4,COEFS,4,4,WL(1,0,1
      $ ,173),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,173),2,4,80,1,1,344,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,173),2,4,20,1,1,344,H)
 C     Coefficient construction for loop diagram with ID 93
       LOOP_FLAVOR(174)=W(24)%FLV_INDEX
       CALL MP_FFV1L3_1(PL(0,136),W(24),GC_5,MDL_MB,ZERO,PL(0,174)
@@ -1084,7 +1084,7 @@ C     Coefficient construction for loop diagram with ID 93
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_1_1(WL(1,0,1,136),4,COEFS,4,4,WL(1,0,1
      $ ,174),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,174),2,4,81,1,1,345,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,174),2,4,52,1,1,345,H)
 C     Coefficient construction for loop diagram with ID 94
       LOOP_FLAVOR(175)=LOOP_FLAVOR(138)
       CALL MP_FFV1L1_2(PL(0,138),W(2),GC_5,MDL_MB,ZERO,PL(0,175),COEFS)
@@ -1099,7 +1099,7 @@ C     Coefficient construction for loop diagram with ID 94
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_1(WL(1,0,1,176),4,COEFS,4,4,WL(1,0,1
      $ ,177),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,177),3,4,82,1,1,346,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,177),3,4,64,1,1,346,H)
 C     Coefficient construction for loop diagram with ID 95
       LOOP_FLAVOR(178)=LOOP_FLAVOR(135)
       CALL MP_FFV1L2_1(PL(0,135),W(2),GC_5,MDL_MB,ZERO,PL(0,178),COEFS)
@@ -1114,7 +1114,7 @@ C     Coefficient construction for loop diagram with ID 95
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_1(WL(1,0,1,179),4,COEFS,4,4,WL(1,0,1
      $ ,180),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,180),3,4,83,1,1,347,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,180),3,4,65,1,1,347,H)
 C     Coefficient construction for loop diagram with ID 96
       LOOP_FLAVOR(181)=W(26)%FLV_INDEX
       CALL MP_FFV1L3_2(PL(0,79),W(26),GC_5,MDL_MT,MDL_WT,PL(0,181)
@@ -1122,7 +1122,7 @@ C     Coefficient construction for loop diagram with ID 96
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_1_1(WL(1,0,1,79),4,COEFS,4,4,WL(1,0,1
      $ ,181),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,181),2,4,84,1,1,348,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,181),2,4,30,1,1,348,H)
 C     Coefficient construction for loop diagram with ID 97
       LOOP_FLAVOR(182)=W(20)%FLV_INDEX
       CALL MP_FFV1L3_2(PL(0,151),W(20),GC_5,MDL_MT,MDL_WT,PL(0,182)
@@ -1130,7 +1130,7 @@ C     Coefficient construction for loop diagram with ID 97
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_1_1(WL(1,0,1,151),4,COEFS,4,4,WL(1,0,1
      $ ,182),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,182),2,4,85,1,1,349,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,182),2,4,56,1,1,349,H)
 C     Coefficient construction for loop diagram with ID 98
       LOOP_FLAVOR(183)=LOOP_FLAVOR(142)
       CALL MP_FFV1L2_1(PL(0,142),W(2),GC_5,MDL_MT,MDL_WT,PL(0,183)
@@ -1147,7 +1147,7 @@ C     Coefficient construction for loop diagram with ID 98
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_1(WL(1,0,1,184),4,COEFS,4,4,WL(1,0,1
      $ ,185),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,185),3,4,86,1,1,350,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,185),3,4,66,1,1,350,H)
 C     Coefficient construction for loop diagram with ID 99
       LOOP_FLAVOR(186)=LOOP_FLAVOR(131)
       CALL MP_FFV1L1_2(PL(0,131),W(2),GC_5,MDL_MT,MDL_WT,PL(0,186)
@@ -1164,7 +1164,7 @@ C     Coefficient construction for loop diagram with ID 99
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_1(WL(1,0,1,187),4,COEFS,4,4,WL(1,0,1
      $ ,188),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,188),3,4,87,1,1,351,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,188),3,4,67,1,1,351,H)
 C     Coefficient construction for loop diagram with ID 100
       LOOP_FLAVOR(189)=LOOP_FLAVOR(143)
       CALL MP_FFV1L2_1(PL(0,143),W(2),GC_5,MDL_MB,ZERO,PL(0,189),COEFS)
@@ -1181,7 +1181,7 @@ C     Coefficient construction for loop diagram with ID 100
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_3_1(WL(1,0,1,190),4,COEFS,4,4,WL(1,0,1
      $ ,191),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,191),4,4,88,1,1,352,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,191),4,4,68,1,1,352,H)
 C     Coefficient construction for loop diagram with ID 101
       LOOP_FLAVOR(192)=LOOP_FLAVOR(183)
       CALL MP_FFV2L2_1(PL(0,183),W(3),GC_11,MDL_MB,ZERO,PL(0,192)
@@ -1198,7 +1198,7 @@ C     Coefficient construction for loop diagram with ID 101
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_3_1(WL(1,0,1,193),4,COEFS,4,4,WL(1,0,1
      $ ,194),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,194),4,4,89,1,1,353,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,194),4,4,69,1,1,353,H)
 C     Coefficient construction for loop diagram with ID 102
       LOOP_FLAVOR(195)=LOOP_FLAVOR(139)
       CALL MP_FFV1L1_2(PL(0,139),W(2),GC_5,MDL_MT,MDL_WT,PL(0,195)
@@ -1215,7 +1215,7 @@ C     Coefficient construction for loop diagram with ID 102
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_3_1(WL(1,0,1,196),4,COEFS,4,4,WL(1,0,1
      $ ,197),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,197),4,4,90,1,1,354,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,197),4,4,70,1,1,354,H)
 C     Coefficient construction for loop diagram with ID 103
       LOOP_FLAVOR(198)=LOOP_FLAVOR(175)
       CALL MP_FFV2L1_2(PL(0,175),W(3),GC_11,MDL_MT,MDL_WT,PL(0,198)
@@ -1231,7 +1231,7 @@ C     Coefficient construction for loop diagram with ID 103
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_3_1(WL(1,0,1,199),4,COEFS,4,4,WL(1,0,1
      $ ,200),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,200),4,4,91,1,1,355,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,200),4,4,71,1,1,355,H)
 C     Coefficient construction for loop diagram with ID 104
       LOOP_FLAVOR(201)=W(5)%FLV_INDEX
       CALL MP_FFV1L3_2(PL(0,187),W(5),GC_5,MDL_MB,ZERO,PL(0,201),COEFS)
@@ -1243,7 +1243,7 @@ C     Coefficient construction for loop diagram with ID 104
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_3_1(WL(1,0,1,201),4,COEFS,4,4,WL(1,0,1
      $ ,202),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,202),4,4,92,1,1,356,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,202),4,4,72,1,1,356,H)
 C     Coefficient construction for loop diagram with ID 105
       LOOP_FLAVOR(203)=W(4)%FLV_INDEX
       CALL MP_FFV1L3_1(PL(0,179),W(4),GC_5,MDL_MT,MDL_WT,PL(0,203)
@@ -1256,7 +1256,7 @@ C     Coefficient construction for loop diagram with ID 105
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_3_1(WL(1,0,1,203),4,COEFS,4,4,WL(1,0,1
      $ ,204),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,204),4,4,93,1,1,357,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,204),4,4,73,1,1,357,H)
 C     Coefficient construction for loop diagram with ID 106
       LOOP_FLAVOR(205)=0
       CALL MP_VVVV1L2P0_1(PL(0,5),W(2),W(1),GC_6,ZERO,ZERO,PL(0,205)
@@ -1288,9 +1288,9 @@ C     Coefficient construction for loop diagram with ID 106
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_0_1(WL(1,0,1,207),4,COEFS,4,4,WL(1,0,1
      $ ,210),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,208),1,4,94,1,1,358,H)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,209),1,4,94,1,1,359,H)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,210),1,4,94,1,1,360,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,208),1,4,3,1,1,358,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,209),1,4,3,1,1,359,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,210),1,4,3,1,1,360,H)
 C     Coefficient construction for loop diagram with ID 107
       LOOP_FLAVOR(211)=0
       CALL MP_VVVV1L2P0_1(PL(0,0),W(2),W(1),GC_6,ZERO,ZERO,PL(0,211)
@@ -1325,9 +1325,9 @@ C     Coefficient construction for loop diagram with ID 107
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_0_1(WL(1,0,1,213),4,COEFS,4,4,WL(1,0,1
      $ ,216),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,214),1,4,95,2,1,361,H)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,215),1,4,95,2,1,362,H)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,216),1,4,95,2,1,363,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,214),1,4,2,2,1,361,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,215),1,4,2,2,1,362,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,216),1,4,2,2,1,363,H)
 C     Coefficient construction for loop diagram with ID 108
       LOOP_FLAVOR(217)=0
       CALL MP_VVVV1L2P0_1(PL(0,14),W(2),W(1),GC_6,ZERO,ZERO,PL(0,217)
@@ -1362,9 +1362,9 @@ C     Coefficient construction for loop diagram with ID 108
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_0_1(WL(1,0,1,219),4,COEFS,4,4,WL(1,0,1
      $ ,222),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,220),1,4,96,1,1,364,H)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,221),1,4,96,1,1,365,H)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,222),1,4,96,1,1,366,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,220),1,4,6,1,1,364,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,221),1,4,6,1,1,365,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,222),1,4,6,1,1,366,H)
 C     Coefficient construction for loop diagram with ID 109
       LOOP_FLAVOR(223)=0
       CALL MP_VVV1L2P0_1(PL(0,211),W(16),GC_4,ZERO,ZERO,PL(0,223)
@@ -1384,9 +1384,9 @@ C     Coefficient construction for loop diagram with ID 109
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_0_1(WL(1,0,1,213),4,COEFS,4,4,WL(1,0,1
      $ ,225),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,223),1,4,97,2,1,367,H)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,224),1,4,97,2,1,368,H)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,225),1,4,97,2,1,369,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,223),1,4,2,2,1,367,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,224),1,4,2,2,1,368,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,225),1,4,2,2,1,369,H)
 C     Coefficient construction for loop diagram with ID 110
       LOOP_FLAVOR(226)=0
       CALL MP_VVVV1L2P0_1(PL(0,21),W(2),W(1),GC_6,ZERO,ZERO,PL(0,226)
@@ -1418,9 +1418,9 @@ C     Coefficient construction for loop diagram with ID 110
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_1_1(WL(1,0,1,228),4,COEFS,4,4,WL(1,0,1
      $ ,231),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,229),2,4,98,1,1,370,H)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,230),2,4,98,1,1,371,H)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,231),2,4,98,1,1,372,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,229),2,4,9,1,1,370,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,230),2,4,9,1,1,371,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,231),2,4,9,1,1,372,H)
 C     Coefficient construction for loop diagram with ID 111
       LOOP_FLAVOR(232)=0
       CALL MP_GHGHGL2_1(PL(0,0),W(6),GC_4,ZERO,ZERO,PL(0,232),COEFS)
@@ -1438,7 +1438,7 @@ C     Coefficient construction for loop diagram with ID 112
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_1_1(WL(1,0,1,232),1,COEFS,1,1,WL(1,0,1
      $ ,234),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,234),2,1,6,1,1,374,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,234),2,1,2,1,1,374,H)
 C     Coefficient construction for loop diagram with ID 113
       LOOP_FLAVOR(235)=0
       CALL MP_GHGHGL1_2(PL(0,0),W(1),GC_4,ZERO,ZERO,PL(0,235),COEFS)
@@ -1453,14 +1453,14 @@ C     Coefficient construction for loop diagram with ID 113
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_1(WL(1,0,1,236),1,COEFS,1,1,WL(1,0,1
      $ ,237),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,237),3,1,44,1,1,375,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,237),3,1,41,1,1,375,H)
 C     Coefficient construction for loop diagram with ID 114
       LOOP_FLAVOR(238)=0
       CALL MP_GHGHGL1_2(PL(0,236),W(16),GC_4,ZERO,ZERO,PL(0,238),COEFS)
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_1(WL(1,0,1,236),1,COEFS,1,1,WL(1,0,1
      $ ,238),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,238),3,1,47,1,1,376,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,238),3,1,41,1,1,376,H)
 C     Coefficient construction for loop diagram with ID 115
       LOOP_FLAVOR(239)=0
       CALL MP_GHGHGL2_1(PL(0,0),W(1),GC_4,ZERO,ZERO,PL(0,239),COEFS)
@@ -1475,14 +1475,14 @@ C     Coefficient construction for loop diagram with ID 115
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_1(WL(1,0,1,240),1,COEFS,1,1,WL(1,0,1
      $ ,241),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,241),3,1,44,1,1,377,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,241),3,1,41,1,1,377,H)
 C     Coefficient construction for loop diagram with ID 116
       LOOP_FLAVOR(242)=0
       CALL MP_GHGHGL2_1(PL(0,240),W(16),GC_4,ZERO,ZERO,PL(0,242),COEFS)
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_1(WL(1,0,1,240),1,COEFS,1,1,WL(1,0,1
      $ ,242),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,242),3,1,47,1,1,378,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,242),3,1,41,1,1,378,H)
 C     Coefficient construction for loop diagram with ID 117
       LOOP_FLAVOR(243)=LOOP_FLAVOR(0)
       CALL MP_FFV1L2_1(PL(0,0),W(6),GC_5,ZERO,ZERO,PL(0,243),COEFS)
@@ -1500,7 +1500,7 @@ C     Coefficient construction for loop diagram with ID 118
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_1_1(WL(1,0,1,243),4,COEFS,4,4,WL(1,0,1
      $ ,245),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,245),2,4,6,1,4,380,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,245),2,4,2,1,4,380,H)
 C     Coefficient construction for loop diagram with ID 119
       LOOP_FLAVOR(246)=LOOP_FLAVOR(0)
       CALL MP_FFV1L1_2(PL(0,0),W(1),GC_5,ZERO,ZERO,PL(0,246),COEFS)
@@ -1515,14 +1515,14 @@ C     Coefficient construction for loop diagram with ID 119
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_1_FACTOR_FFV1L1_2(WL(1,0,1,247),4
      $ ,COEFS,4,4,WL(1,0,1,248),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,248),3,4,44,1,4,381,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,248),3,4,41,1,4,381,H)
 C     Coefficient construction for loop diagram with ID 120
       LOOP_FLAVOR(249)=LOOP_FLAVOR(247)
       CALL MP_FFV1L1_2(PL(0,247),W(16),GC_5,ZERO,ZERO,PL(0,249),COEFS)
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_1_FACTOR_FFV1L1_2(WL(1,0,1,247),4
      $ ,COEFS,4,4,WL(1,0,1,249),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,249),3,4,47,1,4,382,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,249),3,4,41,1,4,382,H)
 C     Coefficient construction for loop diagram with ID 121
       LOOP_FLAVOR(250)=LOOP_FLAVOR(0)
       CALL MP_FFV1L2_1(PL(0,0),W(1),GC_5,ZERO,ZERO,PL(0,250),COEFS)
@@ -1537,14 +1537,14 @@ C     Coefficient construction for loop diagram with ID 121
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_1_FACTOR_FFV1L2_1(WL(1,0,1,251),4
      $ ,COEFS,4,4,WL(1,0,1,252),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,252),3,4,44,1,4,383,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,252),3,4,41,1,4,383,H)
 C     Coefficient construction for loop diagram with ID 122
       LOOP_FLAVOR(253)=LOOP_FLAVOR(251)
       CALL MP_FFV1L2_1(PL(0,251),W(16),GC_5,ZERO,ZERO,PL(0,253),COEFS)
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_1_FACTOR_FFV1L2_1(WL(1,0,1,251),4
      $ ,COEFS,4,4,WL(1,0,1,253),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,253),3,4,47,1,4,384,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,253),3,4,41,1,4,384,H)
 C     Coefficient construction for loop diagram with ID 123
       LOOP_FLAVOR(254)=LOOP_FLAVOR(0)
       CALL MP_FFV1L2_1(PL(0,0),W(6),GC_5,MDL_MB,ZERO,PL(0,254),COEFS)
@@ -1556,7 +1556,7 @@ C     Coefficient construction for loop diagram with ID 123
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_1_1(WL(1,0,1,254),4,COEFS,4,4,WL(1,0,1
      $ ,255),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,255),2,4,99,1,1,385,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,255),2,4,74,1,1,385,H)
 C     Coefficient construction for loop diagram with ID 124
       LOOP_FLAVOR(256)=LOOP_FLAVOR(254)
       CALL MP_FFV1L2_1(PL(0,254),W(16),GC_5,MDL_MB,ZERO,PL(0,256)
@@ -1564,7 +1564,7 @@ C     Coefficient construction for loop diagram with ID 124
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_1_1(WL(1,0,1,254),4,COEFS,4,4,WL(1,0,1
      $ ,256),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,256),2,4,100,1,1,386,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,256),2,4,74,1,1,386,H)
 C     Coefficient construction for loop diagram with ID 125
       LOOP_FLAVOR(257)=LOOP_FLAVOR(175)
       CALL MP_FFV1L1_2(PL(0,175),W(14),GC_5,MDL_MB,ZERO,PL(0,257)
@@ -1572,7 +1572,7 @@ C     Coefficient construction for loop diagram with ID 125
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_1_FACTOR_FFV1L1_2(WL(1,0,1,175),4
      $ ,COEFS,4,4,WL(1,0,1,257),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,257),3,4,101,1,1,387,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,257),3,4,75,1,1,387,H)
 C     Coefficient construction for loop diagram with ID 126
       LOOP_FLAVOR(258)=LOOP_FLAVOR(175)
       CALL MP_FFV1L1_2(PL(0,175),W(16),GC_5,MDL_MB,ZERO,PL(0,258)
@@ -1580,7 +1580,7 @@ C     Coefficient construction for loop diagram with ID 126
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_1_FACTOR_FFV1L1_2(WL(1,0,1,175),4
      $ ,COEFS,4,4,WL(1,0,1,258),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,258),3,4,102,1,1,388,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,258),3,4,75,1,1,388,H)
 C     Coefficient construction for loop diagram with ID 127
       LOOP_FLAVOR(259)=LOOP_FLAVOR(178)
       CALL MP_FFV1L2_1(PL(0,178),W(14),GC_5,MDL_MB,ZERO,PL(0,259)
@@ -1588,7 +1588,7 @@ C     Coefficient construction for loop diagram with ID 127
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_1_FACTOR_FFV1L2_1(WL(1,0,1,178),4
      $ ,COEFS,4,4,WL(1,0,1,259),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,259),3,4,101,1,1,389,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,259),3,4,75,1,1,389,H)
 C     Coefficient construction for loop diagram with ID 128
       LOOP_FLAVOR(260)=LOOP_FLAVOR(178)
       CALL MP_FFV1L2_1(PL(0,178),W(16),GC_5,MDL_MB,ZERO,PL(0,260)
@@ -1596,7 +1596,7 @@ C     Coefficient construction for loop diagram with ID 128
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_1_FACTOR_FFV1L2_1(WL(1,0,1,178),4
      $ ,COEFS,4,4,WL(1,0,1,260),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,260),3,4,102,1,1,390,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,260),3,4,75,1,1,390,H)
 C     Coefficient construction for loop diagram with ID 129
       LOOP_FLAVOR(261)=LOOP_FLAVOR(0)
       CALL MP_FFV1L2_1(PL(0,0),W(6),GC_5,MDL_MT,MDL_WT,PL(0,261),COEFS)
@@ -1608,7 +1608,7 @@ C     Coefficient construction for loop diagram with ID 129
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_1_1(WL(1,0,1,261),4,COEFS,4,4,WL(1,0,1
      $ ,262),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,262),2,4,103,1,1,391,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,262),2,4,76,1,1,391,H)
 C     Coefficient construction for loop diagram with ID 130
       LOOP_FLAVOR(263)=LOOP_FLAVOR(261)
       CALL MP_FFV1L2_1(PL(0,261),W(16),GC_5,MDL_MT,MDL_WT,PL(0,263)
@@ -1616,7 +1616,7 @@ C     Coefficient construction for loop diagram with ID 130
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_1_1(WL(1,0,1,261),4,COEFS,4,4,WL(1,0,1
      $ ,263),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,263),2,4,104,1,1,392,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,263),2,4,76,1,1,392,H)
 C     Coefficient construction for loop diagram with ID 131
       LOOP_FLAVOR(264)=LOOP_FLAVOR(186)
       CALL MP_FFV1L1_2(PL(0,186),W(14),GC_5,MDL_MT,MDL_WT,PL(0,264)
@@ -1624,7 +1624,7 @@ C     Coefficient construction for loop diagram with ID 131
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_1_FACTOR_FFV1L1_2(WL(1,0,1,186),4
      $ ,COEFS,4,4,WL(1,0,1,264),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,264),3,4,105,1,1,393,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,264),3,4,77,1,1,393,H)
 C     Coefficient construction for loop diagram with ID 132
       LOOP_FLAVOR(265)=LOOP_FLAVOR(186)
       CALL MP_FFV1L1_2(PL(0,186),W(16),GC_5,MDL_MT,MDL_WT,PL(0,265)
@@ -1632,7 +1632,7 @@ C     Coefficient construction for loop diagram with ID 132
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_1_FACTOR_FFV1L1_2(WL(1,0,1,186),4
      $ ,COEFS,4,4,WL(1,0,1,265),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,265),3,4,106,1,1,394,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,265),3,4,77,1,1,394,H)
 C     Coefficient construction for loop diagram with ID 133
       LOOP_FLAVOR(266)=LOOP_FLAVOR(183)
       CALL MP_FFV1L2_1(PL(0,183),W(14),GC_5,MDL_MT,MDL_WT,PL(0,266)
@@ -1640,7 +1640,7 @@ C     Coefficient construction for loop diagram with ID 133
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_1_FACTOR_FFV1L2_1(WL(1,0,1,183),4
      $ ,COEFS,4,4,WL(1,0,1,266),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,266),3,4,105,1,1,395,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,266),3,4,77,1,1,395,H)
 C     Coefficient construction for loop diagram with ID 134
       LOOP_FLAVOR(267)=LOOP_FLAVOR(183)
       CALL MP_FFV1L2_1(PL(0,183),W(16),GC_5,MDL_MT,MDL_WT,PL(0,267)
@@ -1648,7 +1648,7 @@ C     Coefficient construction for loop diagram with ID 134
       CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)
       CALL MP_ML5_0_TERMINAL_WL_2_1_FACTOR_FFV1L2_1(WL(1,0,1,183),4
      $ ,COEFS,4,4,WL(1,0,1,267),WL_ENTRY_INEXACT)
-      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,267),3,4,106,1,1,396,H)
+      CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,267),3,4,77,1,1,396,H)
 
       GOTO 1001
  4000 CONTINUE

@@ -338,7 +338,7 @@ C            component
       INTEGER    NWAVEFUNCS
       PARAMETER (NWAVEFUNCS=10)
       INTEGER    NLOOPGROUPS
-      PARAMETER (NLOOPGROUPS=28)
+      PARAMETER (NLOOPGROUPS=26)
       INTEGER    NCOMB
       PARAMETER (NCOMB=16)
 C     These are constants related to the split orders
@@ -471,7 +471,7 @@ C         Tensor Integral Reduction is used
       INTEGER    NWAVEFUNCS
       PARAMETER (NWAVEFUNCS=10)
       INTEGER    NLOOPGROUPS
-      PARAMETER (NLOOPGROUPS=28)
+      PARAMETER (NLOOPGROUPS=26)
       INTEGER    NCOMB
       PARAMETER (NCOMB=16)
 C     These are constants related to the split orders
@@ -606,7 +606,7 @@ C         Tensor Integral Reduction is used
       INTEGER    NWAVEFUNCS
       PARAMETER (NWAVEFUNCS=10)
       INTEGER    NLOOPGROUPS
-      PARAMETER (NLOOPGROUPS=28)
+      PARAMETER (NLOOPGROUPS=26)
       INTEGER    NCOMB
       PARAMETER (NCOMB=16)
 C     These are constants related to the split orders
@@ -743,7 +743,7 @@ C         Tensor Integral Reduction is used
       INTEGER    NWAVEFUNCS
       PARAMETER (NWAVEFUNCS=10)
       INTEGER    NLOOPGROUPS
-      PARAMETER (NLOOPGROUPS=28)
+      PARAMETER (NLOOPGROUPS=26)
       INTEGER    NCOMB
       PARAMETER (NCOMB=16)
 C     These are constants related to the split orders
@@ -875,7 +875,7 @@ C         Tensor Integral Reduction is used
       INTEGER    NWAVEFUNCS
       PARAMETER (NWAVEFUNCS=10)
       INTEGER    NLOOPGROUPS
-      PARAMETER (NLOOPGROUPS=28)
+      PARAMETER (NLOOPGROUPS=26)
       INTEGER    NCOMB
       PARAMETER (NCOMB=16)
 C     These are constants related to the split orders
