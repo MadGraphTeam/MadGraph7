@@ -2262,6 +2262,8 @@ class MadgraphProcess:
                         name=f"{i}.{channel.name}",
                         histograms=subproc.histograms
                     )
+                    if channel.expected is not None:
+                        channel.event_generator.set_expected(*channel.expected)
                 subprocess_channels[position].append(len(channel_generators))
                 channel_generators.append(channel.event_generator)
 
@@ -2353,7 +2355,11 @@ class MadgraphProcess:
             chan_slice = slice(chan_offset, chan_offset + len(ps.channels))
             for status in channel_status[chan_slice]:
                 mean += status.mean_abs
-                variance += status.error_abs**2
+                # of the current grid: error_abs includes the earlier iterations
+                if status.mean_abs and status.count_opt:
+                    variance += (
+                        (status.mean_abs * status.rel_std_dev)**2 / status.count_opt
+                    )
                 count_opt += status.count_opt
                 second_moment += status.mean_abs * (1. + status.rel_std_dev**2)
             # A subprocess whose matrix element is identically zero (an FCNC
@@ -2479,6 +2485,10 @@ class MadgraphProcess:
                 madnis_phasespaces.append(phasespace)
                 continue
             for channel in phasespace.channels:
+                channel.expected = (
+                    channel.event_generator.expected_abs_integral(),
+                    channel.event_generator.expected_efficiency(),
+                )
                 channel.event_generator = None
 
             config = ms.MadnisConfig()

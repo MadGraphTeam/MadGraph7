@@ -250,9 +250,10 @@ def test_reproducible_step_freeze(tmp_path):
         assert status_a.mean == status_b.mean
 
 
-def test_survey_skips_cleared_iterations(tmp_path):
-    """Only the middle channel iterates again in the survey, so the steps of its
-    earlier iteration are skipped, independently of the threads."""
+def test_survey_drops_events_in_the_steps(tmp_path):
+    """Only the middle channel iterates again in the survey and drops the events of its
+    earlier iteration, which went through the steps already, independently of the
+    threads."""
     results = [
         generate(
             str(tmp_path / str(threads)),
@@ -261,7 +262,7 @@ def test_survey_skips_cleared_iterations(tmp_path):
             threads=threads,
             pt_mins=(20.0, 40.0, 60.0),
             grouped=(0, 1, 2),
-            config_kwargs={"survey_max_iters": 6, "survey_target_precision": 0.02},
+            config_kwargs={"survey_max_iters": 6, "survey_target_precision": 0.014},
         )
         for threads in (1, 4)
     ]

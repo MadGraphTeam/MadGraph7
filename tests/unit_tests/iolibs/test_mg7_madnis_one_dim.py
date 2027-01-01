@@ -141,7 +141,9 @@ class TestMadnisOneDimension(unittest.TestCase):
 
         survey_generator = object()
         z_channel = types.SimpleNamespace(event_generator=survey_generator)
-        zjj_channel = types.SimpleNamespace(event_generator=object())
+        zjj_channel = types.SimpleNamespace(event_generator=mock.Mock(**{
+            'expected_abs_integral.return_value': 5.,
+            'expected_efficiency.return_value': 0.1}))
         z_ps = types.SimpleNamespace(channels=[z_channel])
         zjj_ps = types.SimpleNamespace(channels=[zjj_channel])
         trained_ps = types.SimpleNamespace(
@@ -166,6 +168,9 @@ class TestMadnisOneDimension(unittest.TestCase):
         zjj.build_madnis.assert_called_once_with(zjj_ps)
         self.assertEqual(process.phasespaces, [z_ps, trained_ps])
         self.assertIs(z_channel.event_generator, survey_generator)
+        # the survey plans the first batch of the trained channel
+        self.assertIsNone(zjj_channel.event_generator)
+        self.assertEqual(zjj_channel.expected, (5., 0.1))
         self.assertEqual(trained_ps.channels, ['b'])
         process.build_event_generator.assert_called_once_with([z_ps, trained_ps])
         self.assertTrue(process.madnis_trained)
