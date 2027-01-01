@@ -23,6 +23,8 @@
   ReweightInterface.get_amcatnlo_param_card restores the card it really used.
 * The reweighting runs in several processes that all rewrite the same
   rw_me/Cards/param_card.dat: ReweightInterface.write_card_atomically.
+* Without 'change mode' in the card, an NLO sample gets the NLO weight, and
+  events generated at LO (aMC@LO) the LO one.
 """
 
 from __future__ import absolute_import
@@ -34,6 +36,7 @@ import shutil
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 import madgraph
 import madgraph.various.lhe_parser as lhe_parser
@@ -302,6 +305,133 @@ class TestVirtualScale(unittest.TestCase):
             self.assertIn('UPDATE_AS_PARAM2(SCALE2, ALPHAS)', get_me)
         finally:
             shutil.rmtree(tmpdir)
+
+
+class TestModeOfTheWeights(unittest.TestCase):
+    """The weights computed with each 'change mode' of the reweight_card"""
+
+    def weights(self, mode, nlo_sample=True):
+        """(names of the weights, whether the virtual is generated)"""
+
+        rw = reweight_interface.ReweightInterface.__new__(reweight_interface.ReweightInterface)
+        rw.exitted = True # no summary when the object is deleted
+        rw.multicore = False
+        rw.inc_sudakov = False
+        rw.dedicated_path = {}
+        rw.second_model = rw.second_process = None
+        rw.has_nlo = False
+        rw.rwgt_mode = mode
+        with mock.patch.multiple(rw,
+                load_interface_model=mock.Mock(return_value=(None, {}, None)),
+                create_standalone_tree_directory=mock.Mock(return_value=nlo_sample),
+                create_standalone_virt_directory=mock.DEFAULT) as mocks:
+            rw.create_standalone_directory()
+        self.assertEqual(rw.has_nlo, nlo_sample)
+        return (rw.get_weight_names(),
+                mocks['create_standalone_virt_directory'].called)
+
+    def test_modes(self):
+        """the default ('') is NLO for an NLO sample"""
+
+        self.assertEqual(self.weights(''), (['_nlo'], True))
+        self.assertEqual(self.weights('', nlo_sample=False), ([''], False))
+        self.assertEqual(self.weights('NLO'), (['_nlo'], True))
+        self.assertEqual(self.weights('LO+NLO'), (['_lo', '_nlo'], True))
+        self.assertEqual(self.weights('LO'), ([''], False))
+
+    def default_mode(self, only_born):
+        """the mode after reading a few events of the sample, `only_born` with
+        their Born contributions only, as the ones of aMC@LO"""
+
+        lhe = lhe_parser.EventFile(pjoin(_input, 'ttbar_nlo.lhe.gz'))
+        lhe.parsing = False
+        with tempfile.TemporaryDirectory(prefix='mg7_rwgt_mode_') as tmpdir:
+            path = pjoin(tmpdir, 'events.lhe')
+            nb_event = 0
+            with open(path, 'w') as fsock:
+                fsock.write(lhe.banner)
+                for event in lhe:
+                    lines = [line for line in event if len(line.split()) <= 16
+                             or not only_born
+                             or lhe_parser.OneNLOWeight(
+                                 lhe_parser._fortran_reals(line)).type == 2]
+                    if not any(len(line.split()) > 16 for line in lines):
+                        continue # no Born contribution
+                    fsock.write(''.join(lines))
+                    nb_event += 1
+                    if nb_event == 5:
+                        break
+                fsock.write('</LesHouchesEvents>\n')
+            lhe.close()
+            self.assertEqual(nb_event, 5)
+            rw = reweight_interface.ReweightInterface(path)
+            rw.exitted = True
+            rw.lhe_input.close()
+            self.assertEqual(rw.rwgt_mode_from_sample, only_born)
+            return rw.rwgt_mode
+
+    def test_events_generated_at_lo(self):
+        """the change of the virtual is not for the events of aMC@LO, although
+        their process is an NLO one"""
+
+        self.assertEqual(self.default_mode(only_born=False), '')
+        self.assertEqual(self.default_mode(only_born=True), 'LO')
+
+    def use_directory(self, rwgt_dir, lo_sample, card=None):
+        """the mode of a reweighting with 'change rwgt_dir', of an LO or NLO
+        sample, with 'change mode <card>'; the matrix elements are generated
+        if they are not there, and the directory is saved at the end"""
+
+        rw = reweight_interface.ReweightInterface()
+        rw.exitted = True
+        rw.mother = mock.Mock(options={})
+        rw.banner = mock.Mock(**{'get_detail.return_value': True})
+        rw.rwgt_dir = rwgt_dir
+        rw.id_to_path, rw.processes, rw.second_process = {}, [], None
+        rw.nb_library = 1
+        rw.options.update(rwgt_name=None, allow_missing_finalstate=False,
+                          identical_particle_in_prod_and_decay='average')
+        if lo_sample: # as do_import
+            rw.rwgt_mode, rw.rwgt_mode_from_sample = 'LO', True
+        if card:
+            rw.do_change('mode %s' % card)
+        with mock.patch.object(rw, '_get_revert_merged_for', return_value={}):
+            if os.path.exists(pjoin(rwgt_dir, 'rw_me', 'rwgt.pkl')):
+                rw.load_from_pickle()
+            else:
+                os.makedirs(pjoin(rwgt_dir, 'rw_me'))
+                rw.has_nlo = True
+                rw.rwgt_mode = rw.rwgt_mode or 'NLO'
+                if 'NLO' in rw.rwgt_mode:
+                    os.mkdir(pjoin(rwgt_dir, 'rw_mevirt'))
+            rw.save_to_pickle()
+        return rw.rwgt_mode
+
+    def test_directory_shared_by_lo_and_nlo_samples(self):
+        """the default of an LO sample is not the one of the next sample that
+        uses the same rwgt_dir; the mode of a card is"""
+
+        with tempfile.TemporaryDirectory(prefix='mg7_rwgt_dir_') as tmpdir:
+            path = pjoin(tmpdir, 'nlo_first')
+            self.assertEqual([self.use_directory(path, lo) for lo in
+                              (False, True, False)], ['NLO', 'LO', 'NLO'])
+
+            path = pjoin(tmpdir, 'card')
+            self.assertEqual(self.use_directory(path, False, 'LO+NLO'), 'LO+NLO')
+            self.assertEqual(self.use_directory(path, True), 'LO')
+            self.assertEqual(self.use_directory(path, False), 'LO+NLO')
+            self.assertEqual(self.use_directory(path, True, 'LO'), 'LO')
+            self.assertEqual(self.use_directory(path, False), 'LO')
+
+            # no virtual there: refused, and still usable for LO samples
+            path = pjoin(tmpdir, 'lo_first')
+            self.assertEqual(self.use_directory(path, True), 'LO')
+            for card in (None, 'NLO'):
+                with self.assertRaisesRegex(
+                        reweight_interface.ReweightInterface.InvalidCmd, 'change rwgt_dir'):
+                    self.use_directory(path, False, card)
+            self.assertEqual(self.use_directory(path, False, 'LO'), 'LO')
+            self.assertEqual(self.use_directory(path, True), 'LO')
 
 
 if __name__ == '__main__':
