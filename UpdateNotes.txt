@@ -1184,6 +1184,11 @@ ANNOUNCEMENT:
          with a bound state is refused before the model is reloaded, and '--gauge=' after
          '[QCD]' gets the refusal it gets before the bracket (the line loaded loop_sm and
          stopped on 'No particle --gauge=unitary').
+       - Bug fix: loop_sm_onia has main's fixes of loop_sm (mg5amcnlo issue 506), which are
+         here too: in the Feynman gauge, the R2 counterterms of g g G+ G- were 4 times too
+         large, and c~ d G+ and t~ d G+ had neither R2 nor UV counterterm ('d~ b > t~ t
+         [virt=QCD]' of loop_sm_onia-ckm was 31 % off the unitary gauge). No process
+         without a charged Goldstone is affected.
        - Bug fix: an off-shell external leg ('z*', as MadSpin writes the decaying
          particles of the production with spinmode madspin) next to a bound state took
          its mass from another particle's momentum when it came after the bound state

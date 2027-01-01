@@ -86,6 +86,41 @@ class TestLoopSmOniaModel(unittest.TestCase):
         self.assertIn('dual_mass_scheme = True', init)
         self.assertIn('arXiv:2510.26773', init)
 
+    def test_goldstone_counterterms(self):
+        """The QCD counterterms of the charged Goldstones (Feynman gauge), in
+        loop_sm and loop_sm_onia (mg5amcnlo issue 506): R2_GGGpGm_xy is
+        |V_xy|^2 (R2_GGG0G0_x + R2_GGG0G0_y), the SU(2) relation (it was 4
+        times that), and every q q' G+- vertex of the tree has an R2 and, for a
+        massive quark, a UV counterterm (c~ d G+ and t~ d G+ had none: the
+        finite part of d~ b > t~ t was 31 % off the unitary gauge's)"""
+        import madgraph.models.import_ufo as import_ufo
+        import madgraph.models.model_reader as model_reader
+        for name in ('loop_sm', 'loop_sm_onia'):
+            model = model_reader.ModelReader(import_ufo.import_model(name + '-full', prefix=False))
+            model.set_parameters_and_couplings()
+            c, p = model.get('coupling_dict'), model.get('parameter_dict')
+            masses = dict((q, complex(p['yb' if q == 'b' else 'yc' if q == 'c' else 'yt'])) for q in 'cbt')
+            self.assertTrue(all(abs(m) > 0 for m in masses.values()), name)
+            neutral = dict((q, c['R2_GGG0G0_' + q]) for q in 'cbt')
+            for i, x in enumerate('uct'):
+                for j, y in enumerate('dsb'):
+                    if x == 'u' and y != 'b':
+                        continue        # two massless quarks
+                    want = abs(p['CKM%dx%d' % (i + 1, j + 1)]) ** 2 * (neutral.get(x, 0) + neutral.get(y, 0))
+                    have = c['R2_GGGpGm_' + x + y]
+                    self.assertAlmostEqual(abs(have / want), 1., 10, (name, x, y, have, want))
+            ufo = import_ufo.ufomodels.load_model(os.path.join(_model_dir, name))
+
+            def vertices(kind):
+                return set(frozenset(q.pdg_code for q in v.particles) for v in kind)
+            charged = [v for v in vertices(ufo.all_vertices) if len(v) == 3 and v & {251, -251}]
+            self.assertTrue(frozenset([-6, 1, 251]) in charged and frozenset([-4, 1, 251]) in charged)
+            for kind in ('R2', 'UV'):
+                have = vertices(v for v in ufo.all_CTvertices if v.type.startswith(kind))
+                missing = [sorted(v) for v in charged if v not in have and
+                           all(abs(i) in (1, 2, 3, 4, 5, 6, 251) for i in v)]
+                self.assertEqual(missing, [], (name, kind))
+
     def test_constituents_are_particles_of_the_model(self):
         """Every constituent is a particle of loop_sm under the name a MadGraph
         session gives it: loop_sm calls the muon and tau m- and tt-, a session
