@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
+import madgraph.various.mcatnlo_weights as mcatnlo_weights
 from tests.unit_tests.fks.mint_fixture import mint_runtime_modules
 
 
@@ -63,8 +64,26 @@ class TestMintChannels(unittest.TestCase):
         for factor, expected in zip(factors, (1., 5., 10., 11.)):
             self.assertGreaterEqual(factor, expected)
             self.assertLessEqual(factor, expected * 1.0203)
-        # no limit; the points of the first quarter do not count
+        # no limit; the points of the first iteration do not count
         self.assertEqual(factors[4:], [1., 1.])
+
+    def test_rejected_iteration_does_not_raise_the_bound(self):
+        # One point far above the others in the fifth iteration. With 1e5 MINT
+        # does not include the iteration in the results, with 200 it does.
+        for case, rejected in (('bad_rejected', True), ('bad_accepted', False)):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                result = subprocess.run([str(self.path / 'check'), case],
+                                        cwd=directory, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual('Large fluctuation' in result.stdout, rejected)
+                log = pathlib.Path(directory) / 'log_MINT1.txt'
+                log.write_text(result.stdout)
+                factor = mcatnlo_weights.bound_factor(log)
+                if rejected:
+                    self.assertEqual(factor, 1.)
+                else:
+                    self.assertGreater(factor, 20.)
+                    self.assertLess(factor, 200.)
 
     def test_rms_allocation_and_unbiased_channel_compensation(self):
         probability, integral = self.run_case('rms')
@@ -192,6 +211,8 @@ logical :: envelope_case=.false.,virtual_point=.false.
 integer :: virtual_calls=0
 logical :: saw_three=.false., saw_tail=.false.
 logical :: zero_integrand=.false., cut_all=.false.
+integer :: step1_points=0
+double precision :: bad_point=0d0
 double precision :: virtual_share=0d0
 end module
 
@@ -295,7 +316,6 @@ case('overweight')
  do i=1,6
   overweight_hist=0d0
   overweight_points=0
-  overweight_epoch=1024
   ymax=1d0
   ymax_virt=1d0
   virtual_fraction(1)=.25d0
@@ -307,10 +327,12 @@ case('overweight')
    do j=1,1000
     call monitor_overweight(1d0)
    enddo
+   call accept_overweight
+   f(1)=.5d0
+   f(5)=2d0
    do j=1,4000
-    f(1)=.5d0
-    f(5)=2d0
     call monitor_overweight(1d0)
+    if (mod(j,2000).eq.0) call accept_overweight
    enddo
   else
    do j=1,910
@@ -320,12 +342,30 @@ case('overweight')
     f(5)=4d0*f(1)
     call monitor_overweight(1d0)
    enddo
+   call accept_overweight
   endif
   call limit_overweight
   point=product(ymax(1,1:ndim,1))
   if (abs(point-ymax_virt(1)).gt.1d-9*point) error stop 'different factors for the two streams'
   write (*,*) 'CHECK',point
  enddo
+case('bad_rejected','bad_accepted')
+ fixed_order=.false.
+ nlo_ps=.true.
+ nchans=1
+ wgt_mult=1d0
+ ncalls0=-1
+ itmax=6
+ accuracy=.1d0
+ call mint(integrand)
+ bad_point=200d0
+ if (mode.eq.'bad_rejected') bad_point=1d5
+ max_overweight=.01d0
+ imode=1
+ ncalls0=-1
+ itmax=12
+ accuracy=.02d0
+ call mint(integrand)
 case('envelope_seed','envelope_recover')
  nchans=1
  envelope_case=.true.
@@ -536,6 +576,8 @@ double precision :: x(ndimmax),vol,f(nintegrals),point
 point=1d0+x(1)
 if(seed_only.and.ichan.eq.2) point=0d0
 if(zero_integrand) point=0d0
+if(imode.eq.1.and.ifl.eq.0) step1_points=step1_points+1
+if(bad_point.gt.0d0.and.step1_points.eq.9000) point=bad_point
 f=0d0
 f(1)=point*vol
 f(2)=f(1)

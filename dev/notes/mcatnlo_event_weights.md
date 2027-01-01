@@ -74,6 +74,13 @@ has its own bound.
 - `monitor_overweight` compares each point of step 1 with the bound it meets, before
   it can raise it. The bounds still improve during step 1, so only the last points
   count (at least the second half).
+- The points of an iteration count only once it is accepted. MINT rejects an iteration
+  with an error above 30 %, but it cannot undo the increase of the bounds, which is
+  at most 2 for one point. The factor of `limit_overweight` has no such maximum: one
+  bad point of 1e5 times the average would make the event generation endless.
+- A bad point in an accepted iteration, or in the virtual (which does not enter in
+  the 30 %), still counts, as it does in the cross section. A factor above 100 gives a
+  warning at the end of step 1 (`check_bound_factors`).
 - It is an estimate on a finite sample: a peak that step 1 did not see can still give
   more than the limit in step 2.
 - Raising only the MINT cells where the bound was exceeded is cheaper but does not

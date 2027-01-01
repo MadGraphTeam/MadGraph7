@@ -5,7 +5,9 @@ import random
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
+import madgraph.interface.amcatnlo_run_interface as run_interface
 import madgraph.various.mcatnlo_weights as mcatnlo_weights
 
 HEADER = '''<LesHouchesEvents version="3.0">
@@ -64,6 +66,36 @@ class TestEventWeights(unittest.TestCase):
                             (-1.23456789e-5, b'-.12345679E-04'),
                             (0.999999999999, b'0.10000000E+01')):
             self.assertEqual(mcatnlo_weights.format_weight(value), text)
+
+    def test_factor_of_the_bounds(self):
+        """read from the log file of a channel; no line without a limit"""
+        path = os.path.join(self.root, 'log_MINT1.txt')
+        for text, factor in (('', 1.),
+                             (' Upper bound raised by a factor  2.500E+00\n'
+                              ' Upper bound of the virtual raised by a factor  1.370E+02\n', 137.)):
+            with open(path, 'w') as stream:
+                stream.write(text)
+            self.assertEqual(mcatnlo_weights.bound_factor(path), factor)
+
+    def test_warning_for_a_slow_event_generation(self):
+        command = object.__new__(run_interface.aMCatNLOCmd)
+        command.stop_for_runweb = True
+        command.run_card = {'max_overweight_truncation': 0.01}
+        command.me_dir = self.root
+        jobs = []
+        for channel, factor in enumerate((3., 5310., 200., 40.)):
+            path = os.path.join(self.root, 'SubProcesses', 'P0_gg_ttx', 'GF%i' % channel)
+            os.makedirs(path)
+            with open(os.path.join(path, 'log_MINT1.txt'), 'w') as stream:
+                stream.write(' Upper bound raised by a factor  %.3E\n' % factor)
+            jobs.append({'dirname': path})
+        with mock.patch.object(run_interface.logger, 'warning') as warning:
+            command.check_bound_factors([jobs[0], jobs[3]])
+            warning.assert_not_called()
+            command.check_bound_factors(jobs)
+        message = warning.call_args[0][0]
+        self.assertIn('2 of the 4 channels', message)
+        self.assertIn('5.31e+03 (P0_gg_ttx/GF1)', message)
 
     def test_streams_channels_and_split_jobs(self):
         """each stream of a channel keeps its absolute sum, over all its jobs"""

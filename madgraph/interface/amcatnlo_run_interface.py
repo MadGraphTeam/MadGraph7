@@ -2079,6 +2079,8 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                 self.update_status(status, level='parton')
                 self.run_all_jobs(jobs_to_run,mint_step,fixed_order=False)
                 self.collect_log_files(jobs_to_run,mint_step)
+                if mint_step == 1 and nevents:
+                    self.check_bound_factors(jobs_to_run)
                 jobs_to_run,jobs_to_collect=self.collect_the_results(options,req_acc,jobs_to_run, \
                                 jobs_to_collect,mint_step,mode,mode_dict[mode],fixed_order=False)
                 if mint_step+1==2 and nevents==0:
@@ -4177,6 +4179,22 @@ RESTART = %(mint_mode)s
                                nRemainingLogs, 's ' if nRemainingLogs>1 else '')
                            
         return message, debug_msg
+
+
+    def check_bound_factors(self, jobs, threshold=100.):
+        """Warn if max_overweight_truncation can make the event generation of a
+        channel very slow. This is known at the end of the MINT step 1."""
+        factors = [(mcatnlo_weights.bound_factor(pjoin(job['dirname'], 'log_MINT1.txt')),
+                    os.path.relpath(job['dirname'], pjoin(self.me_dir, 'SubProcesses')))
+                   for job in jobs]
+        slow = sorted((entry for entry in factors if entry[0] > threshold), reverse=True)
+        if slow:
+            logger.warning('The event generation can be very slow for %i of the %i channels: '
+                           'max_overweight_truncation = %s raises an upper bound by up to %.3g '
+                           '(%s). A larger value in the run_card (or 0: no limit) avoids it; the '
+                           'grids have to be computed again.'
+                           % (len(slow), len(factors),
+                              self.run_card['max_overweight_truncation'], *slow[0]))
 
 
     def set_event_weights(self, event_norm):

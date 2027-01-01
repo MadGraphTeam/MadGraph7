@@ -109,10 +109,11 @@ module mint_module
   double precision, public :: max_overweight=0d0
   ! |f| of the points of imode=1 in bins of log(|f|/bound); bin 0: below the
   ! bound. (:,1,:) are the points without the virtual, (:,2,:) the virtual, and
-  ! (:,:,1:2) the previous and the current epoch
+  ! (:,:,1:3) the previous and the current epoch, and the current iteration
   integer, parameter, private :: overweight_bins=1000,overweight_bins_per_e=50
-  double precision, private :: overweight_hist(0:overweight_bins,2,2)=0d0
-  integer(int64), private :: overweight_points=0,overweight_epoch=1024
+  double precision, private :: overweight_hist(0:overweight_bins,2,3)=0d0
+  ! Number of points before the current epoch, in it, and in the iteration
+  integer(int64), private :: overweight_points(3)=0
   integer(int64), private :: issued_draws=0,calibration_draws=0,cohorts_evaluated=0
   integer, private :: peak_cohort=0
   integer, dimension(maxchannels), public :: iconfigs
@@ -280,7 +281,7 @@ module mint_module
        &,check_for_special_channels_loop &
        &,combine_results_channels_special_loop,get_amount_of_points &
        &,add_point_to_grids,add_point_to_bounding_envelope &
-       &,monitor_overweight,limit_overweight &
+       &,monitor_overweight,accept_overweight,limit_overweight &
        &,accumulate_the_point,compute_integrand,get_random_x &
        &,start_iteration,reset_accumulated_grids_for_updating &
        &,check_evenly_random_numbers,finalise_mint,write_results &
@@ -1369,6 +1370,7 @@ contains
     call update_channel_sampling
     call check_fractional_uncertainty(efrac)
     if (reset) return ! iteration was not accurate enough: do not include it
+    if (imode.eq.1) call accept_overweight
     call bootstrap_virtual_envelopes
     call combine_iterations
     call combine_final_three_iterations
@@ -1715,7 +1717,8 @@ contains
 ! skip the increase of the upper bounding envelope. So, simply
 ! continue here. Note that no matter how large the integrand for the
 ! PS point, the upper bounding envelope is at most increased by a
-! factor 2, so this should be fine).
+! factor 2, so this should be fine). The points do not count for
+! limit_overweight.
        reset=.true.
 ! double the number of points for the next iteration
        if (double_events) ncalls0=ncalls0*2
@@ -1958,17 +1961,10 @@ contains
 
   subroutine monitor_overweight(bound)
 ! Compare a point of imode=1 with the bounds before the point can raise them, as
-! in the event generation. The bounds still improve: only the last points count.
-! An epoch ends when the number of points has doubled, and two are kept, i.e. at
-! least the second half of the points.
+! in the event generation. The points count once their iteration is accepted.
     implicit none
     double precision, intent(in) :: bound
-    overweight_points=overweight_points+1
-    if (overweight_points.gt.overweight_epoch) then
-       overweight_hist(:,:,1)=overweight_hist(:,:,2)
-       overweight_hist(:,:,2)=0d0
-       overweight_epoch=2*overweight_epoch
-    endif
+    overweight_points(3)=overweight_points(3)+1
     call fill(1,f(1),bound)
     call fill(2,f(5)*virtual_fraction(ichan),ymax_virt(ichan))
   contains
@@ -1980,9 +1976,30 @@ contains
       bin=0
       if (value.gt.limit) bin=1+int(min(dble(overweight_bins-1), &
            overweight_bins_per_e*log(value/limit)))
-      overweight_hist(bin,stream,2)=overweight_hist(bin,stream,2)+value
+      overweight_hist(bin,stream,3)=overweight_hist(bin,stream,3)+value
     end subroutine fill
   end subroutine monitor_overweight
+
+  subroutine accept_overweight
+! Include the points of the current iteration. This is not done for an iteration
+! that is rejected for a large fluctuation: the increase of the bounds in
+! limit_overweight is not limited, so that a single bad point could make the
+! event generation endless.
+! The bounds still improve during step 1: only the last points count. An epoch
+! ends when it has as many points as there were before it, and two are kept, i.e.
+! at least the second half of the points.
+    implicit none
+    if (overweight_points(2).ge.overweight_points(1)) then
+       overweight_hist(:,:,1)=overweight_hist(:,:,2)
+       overweight_hist(:,:,2)=0d0
+       overweight_points(1)=overweight_points(1)+overweight_points(2)
+       overweight_points(2)=0
+    endif
+    overweight_hist(:,:,2)=overweight_hist(:,:,2)+overweight_hist(:,:,3)
+    overweight_points(2)=overweight_points(2)+overweight_points(3)
+    overweight_hist(:,:,3)=0d0
+    overweight_points(3)=0
+  end subroutine accept_overweight
 
   subroutine limit_overweight
 ! Raise the bounds of the channel such that the points above them carry at most
@@ -2003,10 +2020,10 @@ contains
        factor=exp(dble(bin)/overweight_bins_per_e)
        if (stream.eq.1) then
           ymax(:,1:ndim,1)=ymax(:,1:ndim,1)*factor**(1d0/ndim)
-          write (*,'(1x,a,f10.3)') 'Upper bound raised by a factor',factor
+          write (*,'(1x,a,es11.3)') 'Upper bound raised by a factor',factor
        else
           ymax_virt(1)=ymax_virt(1)*factor
-          write (*,'(1x,a,f10.3)') 'Upper bound of the virtual raised by a factor',factor
+          write (*,'(1x,a,es11.3)') 'Upper bound of the virtual raised by a factor',factor
        endif
     enddo
   end subroutine limit_overweight
@@ -2306,6 +2323,8 @@ contains
     else
        ! Start MINT1 with a fresh iteration-rejection flag.
        reset=.false.
+       overweight_hist(:,:,3)=0d0
+       overweight_points(3)=0
     endif
     vtot(1:nintegrals,0:nchans)=0d0
     etot(1:nintegrals,0:nchans)=0d0
@@ -2446,7 +2465,6 @@ contains
     call reset_upper_bounding_envelope
     overweight_hist=0d0
     overweight_points=0
-    overweight_epoch=1024
     ans_chan(1:nchans)=ans(1,1:nchans)
     ans_chan(0)=sum(ans(1,1:nchans))
   end subroutine setup_imode_1

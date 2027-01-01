@@ -35,6 +35,7 @@ WEIGHT_FILE = 'event_weights.dat'
 # <event>, then NUP, IDPRUP and XWGTUP (written with e14.8)
 _WEIGHT = re.compile(rb'\s*\d+\s+-?\d+\s+(\S+)')
 _SPLIT_JOB = re.compile(r'^(G[FB][^_]*)_\d+$')
+_BOUND_FACTOR = re.compile(r'Upper bound( of the virtual)? raised by a factor\s+(\S+)')
 
 
 class EventWeightError(Exception):
@@ -82,6 +83,14 @@ def channel(path):
     directory, gdir = os.path.split(os.path.dirname(os.path.abspath(path)))
     match = _SPLIT_JOB.match(gdir)
     return directory, match.group(1) if match else gdir
+
+
+def bound_factor(path):
+    """The largest factor by which max_overweight_truncation raises the bounds of
+    a channel, from the log file of its step 1"""
+    with open(path, errors='replace') as stream:
+        return max([float(match.group(2)) for match in
+                    _BOUND_FACTOR.finditer(stream.read())], default=1.)
 
 
 def read_weight_file(path):
