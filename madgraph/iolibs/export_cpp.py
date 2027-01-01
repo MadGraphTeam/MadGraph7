@@ -932,13 +932,6 @@ class OneProcessExporterCPP(object):
         finally:
             self.restore_original_numbering()
 
-    def generate_process_files_madevent(self, proc_id, config_map, subproc_number):
-
-
-        self.include_multi_channel = config_map
-        self.generate_process_files() 
-#        raise Exception("working fine but not fully implemented so far")
-
     def restore_original_numbering(self):
         for wf, number in self._original_wf_numbers:
             wf.set('number', number)

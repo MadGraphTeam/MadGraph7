@@ -1339,12 +1339,11 @@ PARAMETER(MAX_SPIN_EXTERNAL_PARTICLE=%(max_spin_external_particle)d)
         writer.writelines(proc_include)
                                 
     def generate_subprocess_directory(self, matrix_element, fortran_model,
-                                      me_number=None, second_exporter=None):
+                                      me_number=None):
         """ To overload the default name for this function such that the correct
         function is used when called from the command interface """
         # 3rd positional slot is the subprocess number (base-class convention);
         # loop_interface.ML5export omits it, madgraph_interface.export passes it.
-        assert second_exporter is None
         self.unique_id +=1
         return self.generate_loop_subprocess(matrix_element,fortran_model,
                                                             unique_id=self.unique_id)
@@ -4347,13 +4346,10 @@ class LoopInducedExporterMEGroup(LoopInducedExporterME,
         LoopInducedExporterME.finalize(self,*args,**opts)
         
     def generate_subprocess_directory(self, subproc_group,
-                                                    fortran_model,group_number,
-                                                    second_exporter=None,
-                                                    second_helas=None):
+                                                    fortran_model,group_number):
         """Generate the Pn directory for a subprocess group in MadEvent,
         including the necessary matrix_N.f files, configs.inc and various
         other helper files"""
-        assert second_exporter is None
         # Generate the MadLoop files
         calls = 0
         matrix_elements = subproc_group.get('matrix_elements')
@@ -4517,15 +4513,10 @@ class LoopInducedExporterMENoGroup(LoopInducedExporterME,
         # care of MadLoop virtuals initialization
         LoopInducedExporterME.finalize(self, *args, **opts)
 
-    def generate_subprocess_directory(self, matrix_element, fortran_model, me_number,
-                                      second_exporter=None, second_helas=None):
+    def generate_subprocess_directory(self, matrix_element, fortran_model, me_number):
         """Generate the Pn directory for a subprocess group in MadEvent,
         including the necessary matrix_N.f files, configs.inc and various
         other helper files"""
-        # export_processes always forwards these; no second exporter is
-        # supported for the loop-induced output (same as the grouped case)
-        assert second_exporter is None
-
         self.unique_id += 1
         # Then generate the MadLoop files
         calls = self.generate_loop_subprocess(matrix_element,fortran_model,                           
