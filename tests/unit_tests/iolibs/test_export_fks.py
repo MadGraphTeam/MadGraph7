@@ -1018,6 +1018,9 @@ class IOExportFKSTest(IOTests.IOTestManager):
                 interface.exec_cmd(cmd, errorhandling=False, printcmd=False, 
                                precmd=True, postcmd=True)
 
+        # The names of the flavour tables (FLV_<number>) count the ones made in
+        # this process: start again, for the same files alone and after others.
+        base_objects.FLV_Coupling.nb = 0
         interface = MGCmd.MasterCmd()
         # The archived virtual loop sources include the guarded terminal updaters.
         interface.options['loop_optimized_tensor_ops'] = True
