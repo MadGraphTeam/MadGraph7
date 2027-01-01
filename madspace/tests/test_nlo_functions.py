@@ -122,6 +122,19 @@ def test_cs_channel_integrands():
         assert streams == {False, True}
 
 
+@pytest.mark.parametrize(
+    "fraction, minimum, start",
+    [(1.0, 0.005, 0.2), (0.1, 0.005, 0.1), (1.0, 1.0, 1.0), (0.1, 0.5, 0.5)],
+)
+def test_start_virtual_fraction(fraction, minimum, start):
+    """The first iteration takes the virtual at VirtualFraction of the points, at
+    most a fifth and at least MinVirtualFraction of them."""
+    from madgraph.mg7.nlo.core import start_virtual_fraction
+
+    params = dict(VirtualFraction=fraction, MinVirtualFraction=minimum)
+    assert start_virtual_fraction(params) == start
+
+
 def test_generator_integrand():
     """The generator integrand of a channel draws its random numbers and
     configurations, its weights those of the channel integrand there with

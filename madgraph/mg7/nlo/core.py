@@ -41,7 +41,9 @@ channels of one subprocess (a P* directory of the output) and
 
 The integration follows the fixed-order run of MadFKS (driver_mintFO.f with
 mint) in EventGenerator.integrate: every iteration adapts the grids, the
-choice and the virtual trick of each channel to its points. After the grid
+choice and the virtual trick of each channel to its points, which starts with
+the virtual at a fifth of the points (start_virtual_fraction), not at all of them
+as that of mint. After the grid
 iterations the integration iterations add up their points, each iteration
 with its own variance, the points of an iteration shared among the channels
 by their standard deviations. Towards req_acc_FO the grid iterations start
@@ -185,8 +187,8 @@ class Runtime:
 VEGAS_ALPHA = 1.5
 
 # the points per dimension of the first grid iteration of a run towards an
-# accuracy, those of mint (setup_basic_mint of mint_module.f90). The virtual is
-# taken at all of them, so they set most of the calls of the virtual.
+# accuracy, those of mint (setup_basic_mint of mint_module.f90). They take the
+# virtual at START_VIRTUAL_FRACTION of them.
 GRID_POINTS = 80
 
 
@@ -429,6 +431,22 @@ def read_param_card(path):
             elif block:
                 blocks[block][" ".join(fields[:-1])] = float(fields[-1])
     return blocks
+
+
+# the largest fraction of the points of the first iteration with the virtual.
+# Its approximation by the logarithms of the Born (NLOIterationState) needs few
+# points, and the later iterations adapt the fraction. In MadFKS it is 1.
+START_VIRTUAL_FRACTION = 0.2
+
+
+def start_virtual_fraction(fks_params):
+    """The fraction of the points of the first iteration that take the virtual:
+    VirtualFraction of FKS_params.dat, at most START_VIRTUAL_FRACTION and at least
+    MinVirtualFraction. With MinVirtualFraction 1 all points take it."""
+    return max(
+        min(fks_params["VirtualFraction"], START_VIRTUAL_FRACTION),
+        fks_params["MinVirtualFraction"],
+    )
 
 
 def read_fks_params(path):
@@ -1363,7 +1381,7 @@ class NLORun:
         integrands, generators = [], []
         for number, channel in enumerate(self.channels):
             flow, discrete = (None, None) if flows is None else flows[number]
-            fraction = self.fks_params["VirtualFraction"]
+            fraction = start_virtual_fraction(self.fks_params)
             if fractions is not None:
                 fraction = fractions[number]
             integrand = channel.integrand.generator_integrand(
