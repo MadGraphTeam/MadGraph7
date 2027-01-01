@@ -106,6 +106,12 @@ pub(super) fn load_on_the_fly_native_runtime(
             "on-the-fly execution metadata does not identify its decoded process seed",
         ));
     }
+    // The allowed closed-trace groupings of lines-and-traces colour sectors
+    // come from the authenticated selector policy; binding them changes the
+    // seed's semantic identity (and so its families and caches) only for such
+    // processes.
+    let seed =
+        seed.with_closed_trace_partitions(&manifest.selector_policy.line_trace_partitions)?;
     let (mut pack, payload_root) = load_prepared_pack(artifact, manifest)?;
     let raw_templates = pack.recurrence_template.take().ok_or_else(|| {
         RusticolError::compatibility(
@@ -217,6 +223,10 @@ pub(super) fn load_on_the_fly_native_runtime(
     if let Some(workspace) = symmetric_group_workspace_for_loaded_color(color_contraction.as_ref())?
     {
         lane.install_symmetric_group_color_workspace(workspace)?;
+    }
+    if let Some(weights) = common.qed_order_weights.as_ref() {
+        let (alpha_s_slot, alpha_ew_slot) = weights.input_slots();
+        lane.enable_qed_order_weights(alpha_s_slot, alpha_ew_slot)?;
     }
     Ok(LoadedOnTheFlyRuntime {
         common,
@@ -464,6 +474,16 @@ fn selector_policy(
             .clone()
             .map(Vec::into_boxed_slice),
         trace_reflections_folded: policy.trace_reflections_folded,
+        line_trace_partitions: policy
+            .line_trace_partitions
+            .iter()
+            .map(|grouping| {
+                grouping
+                    .iter()
+                    .map(|trace| trace.clone().into_boxed_slice())
+                    .collect()
+            })
+            .collect(),
     }
 }
 
@@ -794,7 +814,7 @@ fn build_common_runtime(
         })
         .collect::<Vec<_>>();
     let model_parameter_runtime_slots = runtime_parameter_slots(&model_parameters)?;
-    let model_parameter_values_f64 = model_parameters
+    let mut model_parameter_values_f64 = model_parameters
         .iter()
         .map(|parameter| parameter.default)
         .collect::<Vec<_>>();
@@ -848,6 +868,11 @@ fn build_common_runtime(
             "on-the-fly runtime normalization is not finite",
         ));
     }
+    let qed_order_weights = QedOrderWeights::for_policy(
+        Some(normalization.coupling_policy.as_str()),
+        &model_parameters,
+        &mut model_parameter_values_f64,
+    )?;
     let particle_masses = metadata
         .particle_masses
         .iter()
@@ -869,6 +894,12 @@ fn build_common_runtime(
         stage_count: 0,
         amplitude_output_count: 0,
         lc_topology_replay_enabled: false,
+        zero_color_flows_declared: false,
+        line_trace_sectors_declared: manifest
+            .required_runtime_capabilities
+            .iter()
+            .any(|capability| capability == LINE_TRACE_COLOR_SECTORS_CAPABILITY),
+        zero_color_indices: BTreeSet::new(),
         lc_topology_replay_mappings: Arc::new(Vec::new()),
         lc_topology_replay_public_mappings: Vec::new(),
         lc_topology_replay_routes: Vec::new(),
@@ -909,6 +940,7 @@ fn build_common_runtime(
         normalization_electroweak_coupling_power: normalization
             .electroweak_coupling_power
             .unwrap_or(0) as usize,
+        qed_order_weights,
         model_parameters,
         model_parameter_name_to_index,
         model_parameter_runtime_slots,

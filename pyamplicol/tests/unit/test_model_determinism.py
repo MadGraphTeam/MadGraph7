@@ -230,17 +230,18 @@ def test_canonical_forms_round_trip_and_ignore_symbol_order():
 
 def test_misaligned_canonical_blocks_are_refused():
     """A block of canonical symbols that does not start at a multiple of 2^16
-    ids would order its symbols by their absolute ids: refused, for a block
-    off by one id and by one byte."""
+    ids would order its symbols by their absolute ids: refused, typed
+    (``SymbolTableError``), for a block off by one id and by one byte."""
 
     from symbolica import Expression, S
 
     from pyamplicol._internal.physics.canonical_order import _check_block
+    from pyamplicol.api.errors import SymbolTableError
 
     for shift in (1, 256):
         padding = -len(Expression.get_all_symbol_names()) % (1 << 16) + shift
         for k in range(padding):
             S(f"pyamplicol_test_misaligned::pad{shift}_{k}")
         block = [S(f"pyamplicol_test_misaligned::c{shift}_{k}") for k in range(1 << 16)]
-        with pytest.raises(RuntimeError, match="not ordered by their block offset"):
+        with pytest.raises(SymbolTableError, match="misaligned"):
             _check_block(block)

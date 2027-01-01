@@ -117,7 +117,7 @@ using namespace madspace;
     // job in this workflow), back into a single result: for shard i, loads
     // its original events from shard_event_paths[i] (via
     // load_lhe_binary()) and its reweighted columns from
-    // "<shard_weight_prefixes[i]>_<weight_id>.npy" per entry of
+    // weight_file_path(shard_weight_prefixes[i], weight_id) per entry of
     // launch_names, in order (via load_weights_binary()), reattaches them
     // as that shard's events' wgts_, then appends all n_shards shards'
     // events, in order, into one combined REX::tea::reweightor.
@@ -437,7 +437,7 @@ using namespace madspace;
         // it detected a binary source), in which case output_path is
         // instead used as a path_prefix for one streamed weight-only
         // binary file per launch name (open_weights_sink_binary()), the
-        // same "<output_path>_<weight_id>.npy" convention
+        // same weight_file_path(output_path, weight_id) convention
         // save_weights_binary()/write_weights() use -- this requires
         // warehouse().launch_names() to be non-empty (eg via
         // load_param_reweighting() or warehouse().set_launch_names()),

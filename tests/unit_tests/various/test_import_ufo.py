@@ -38,6 +38,87 @@ _file_path = os.path.split(os.path.dirname(os.path.realpath(__file__)))[0]
 
 
 #===============================================================================
+# TestNLOFlavorGrouping
+#===============================================================================
+class TestNLOFlavorGrouping(unittest.TestCase):
+    """Import policy and coupling-shape coverage for loop-capable models."""
+
+    def test_nlo_model_flavor_grouping_policy(self):
+        """Perturbation couplings alone are not a reason to suppress the
+        existing merged-particle transformation, while the explicit user
+        opt-out must remain authoritative.
+        """
+        grouped = import_ufo.import_model(
+            'loop_sm', options={'apply_flavor_grouping': True})
+        self.assertEqual(grouped.get('merged_particles'), {
+            81: [1, 2, 3, 4],
+            83: [12, 14, 16],
+            92: [11, 13],
+        })
+        self.assertEqual(grouped.get_particle(82).get('name'), 'gh')
+        self.assertEqual(grouped.get_particle(82).get_color(), 8)
+
+        ungrouped = import_ufo.import_model(
+            'loop_sm', options={'apply_flavor_grouping': False})
+        self.assertEqual(ungrouped.get('merged_particles'), {})
+
+        # Loop models can place a coupling at a non-(0,0) color/Lorentz key.
+        # This is still a supported flavor table, not a reason to disable NLO
+        # grouping or assume one distinguished coupling key.
+        loop_ew_path = os.path.abspath(os.path.join(
+            _file_path, os.pardir, 'input_files',
+            'LoopSMEWTest'))
+        loop_ew = import_ufo.import_model(
+            loop_ew_path, options={'apply_flavor_grouping': True})
+        self.assertEqual(
+            sorted(loop_ew.get('merged_particles').values()),
+            sorted([[1, 2, 3, 4, 5], [11, 13, 15], [12, 14, 16]]))
+        interaction = [interaction for interaction in loop_ew['interactions']
+                       if [particle.get_pdg_code()
+                           for particle in interaction['particles'][:2]] ==
+                       [-81, 81] and
+                       (0, 2) in interaction.get('couplings')][0]
+        self.assertIn((0, 2), interaction.get('couplings'))
+        self.assertIsInstance(
+            interaction.get('couplings')[(0, 2)],
+            base_objects.FLV_Coupling)
+
+        unsupported_path = os.path.abspath(os.path.join(
+            _file_path, os.pardir, 'input_files', 'fourfermion_UFO'))
+        unsupported = import_ufo.import_model(
+            unsupported_path, options={'apply_flavor_grouping': True})
+        self.assertEqual(unsupported.get('merged_particles'), {})
+        self.assertIn(
+            'more than two fermions',
+            unsupported.get_flavor_grouping_unsupported_reason())
+
+    def test_merged_pseudo_pdg_collision_labels(self):
+        """Fallback pseudo-PDGs keep semantic process/directory labels."""
+        grouped = import_ufo.import_model(
+            'loop_sm', options={'apply_flavor_grouping': True})
+        self.assertEqual(grouped.get('merged_particles')[92], [11, 13])
+        self.assertEqual(grouped.get_merged_particle_kind(92), 'lepton')
+        self.assertEqual(grouped.get_merged_particle_label(92), 'L')
+        self.assertEqual(grouped.get_merged_particle_label(-92), 'Lx')
+
+        # loop_sm's ghost occupies 82, moving the merged lepton to 92.  The
+        # fallback number must not leak into user-visible P*/V* names.
+        process = base_objects.Process({
+            'legs': base_objects.LegList([
+                base_objects.Leg({'id': 92, 'number': 1, 'state': False,
+                                  'flavor': [11, 13]}),
+                base_objects.Leg({'id': -92, 'number': 2, 'state': False,
+                                  'flavor': [-11, -13]}),
+                base_objects.Leg({'id': 24, 'number': 3, 'state': True}),
+                base_objects.Leg({'id': -24, 'number': 4, 'state': True}),
+            ]),
+            'model': grouped,
+        })
+        self.assertEqual(process.base_string(), 'L Lx > w+ w-')
+        self.assertEqual(process.shell_string(), '0_LLx_wpwm')
+
+
+#===============================================================================
 # TestImportUFO
 #===============================================================================
 class TestOrganizeModelExpression(unittest.TestCase):
@@ -105,7 +186,6 @@ class TestImportUFO(unittest.TestCase):
         """Test that the expansion_order is set"""
         self.assertEqual(self.base_model.get('expansion_order'),
                          {'QCD': 99, 'QED': 99, 'HIG':1, 'HIW': 1})
-        
 
     def test_get_symmetric_lorentz(self):
 
@@ -647,6 +727,14 @@ class TestImportUFO(unittest.TestCase):
         self.assertEqual(expr[rotated], '(complex(0,1))*(%s)' % base['GC_1'])
         # a different rotation is a different coupling
         self.assertNotEqual(converter.rotate_coupling('GC_1', -1), rotated)
+
+        # each new coupling is defined once (a duplicate name is declared
+        # twice in the generated code: SMEFTatNLO p p > t t~ NP<=1 in FD gauge)
+        summed = converter.sum_couplings('GC_1', 'GC_2')
+        names = [c.name for c in converter.additional_couplings]
+        for name in (rotated, summed):
+            self.assertEqual(names.count(name), 1, name)
+        self.assertEqual(len(names), len(set(names)))
 
 
     def test_goldstone_mass_mismatches(self):

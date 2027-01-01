@@ -29,7 +29,9 @@ import sys
 import time
 
 from madgraph.iolibs.template_files.mg7 import combine_cluster
+from madgraph.mg7 import gridpack_madspin
 from madgraph.mg7 import launch
+from madgraph.mg7.bootstrap import INSTALL_DIR as _MADSPACE_INSTALL_DIR
 from madgraph.various.banner import RunCardMG7
 from madgraph.iolibs.template_files.mg7 import merge_gridpacks
 from madgraph.various import cluster as cluster_module
@@ -173,7 +175,7 @@ class ClusterRun:
     def find_unfinished_run(self, digest: str):
         """The newest run directory of this run name, when it was left
         unfinished by a run with the same cards."""
-        prefix = os.path.join("Events", self.card["run"]["run_name"] + "_")
+        prefix = os.path.join("Events", self.card["output"]["run_name"] + "_")
         runs = sorted((d for d in glob.glob(prefix + "*") if d[len(prefix):].isnumeric()),
                       key=lambda d: int(d[len(prefix):]))
         if not runs:
@@ -194,7 +196,7 @@ class ClusterRun:
         digest = card_hash()
         run_path = self.find_unfinished_run(digest)
         if run_path is None:
-            run_path = launch.new_run_path(self.card["run"]["run_name"])
+            run_path = launch.new_run_path(self.card["output"]["run_name"])
             os.makedirs(os.path.join(run_path, "cluster"))
             seed = launch.resolve_seed(self.card["run"]["seed"])
             unit_count = len(self.process.merged_subprocess_data
@@ -372,8 +374,8 @@ class ClusterRun:
             ("run.seed", job["seed"]),
             ("run.device", self.devices["train"]),
             ("run.verbosity", "log"),
-            ("run.make_plots", False),
-            ("run.postprocessing_histograms", False),
+            ("histograms.make_plots", False),
+            ("histograms.postprocessing_histograms", False),
             ("run.cpu_thread_pool_size", threads),
             ("gridpack.save_gridpack", True),
             ("gridpack.run_mode", "fix_max_weight" if fix_max_weight else "minimal"),
@@ -462,6 +464,17 @@ class ClusterRun:
             gridpack_path, card, self.backends["deploy"],
             self.process.custom_function_paths, self.process.subprocess_data,
             run_mode)
+        # MadSpin, prepared on a sample of the merged gridpack: every
+        # generation job then decays its own events with it
+        if gridpack_madspin.madspin_wanted(
+                self.card, getattr(self.process, "madspin_switch", None)):
+            try:
+                gridpack_madspin.add_madspin(
+                    gridpack_path, self.state["seed"], None,
+                    str(_MADSPACE_INSTALL_DIR),
+                    self.card["run"]["cpu_thread_pool_size"])
+            except gridpack_madspin.GridpackMadSpinError as error:
+                raise ClusterRunError(str(error)) from error
         return gridpack_path
 
     @staticmethod
@@ -498,6 +511,15 @@ class ClusterRun:
         program = os.path.join(gridpack_path, "bin", "generate_events")
         threads = self.thread_count("deploy", self.cluster_type)
         self.cancel_earlier_jobs("deploy")
+        output_format = self.card["output"]["output_format"]
+        if output_format != "lhe" and os.path.isdir(
+                os.path.join(gridpack_path, gridpack_madspin.MS_DIR)):
+            # the gridpack decays the events of each job, and the runner
+            # refuses an npy output with MadSpin: the decayed events are LHE
+            # (it hands MadSpin lhe_npy events internally)
+            logger.info("generation pass: the jobs write LHE events (not %s), "
+                        "which the MadSpin of the gridpack decays", output_format)
+            output_format = "lhe"
         jobs = []
         for job in self.state["deploy_jobs"]:
             job_dir = self.job_dir("deploy", job["index"])
@@ -509,7 +531,7 @@ class ClusterRun:
                 "--seed", str(job["seed"]), "--events", str(job["events"]),
                 "--output_dir", job_dir, "--done_file", os.path.join(job_dir, "done"),
                 "--verbosity", "log", "--temp_output_dir", "auto",
-                "--output_format", self.card["run"]["output_format"],
+                "--output_format", output_format,
                 "--cpu_thread_pool_size", str(threads),
                 "--device", *self.devices["deploy"],
             ]
@@ -573,15 +595,19 @@ class ClusterRun:
         self.deploy(gridpack_path)
         self.set_stage("combine")
         info = self.combine()
-        # the steering process has no systematics calculator: the jobs' weights
-        launch.run_lhe_postprocessing(self.process, native_weight_count=len(
-            info.get("systematics", {}).get("variations", [])))
+        launch.run_lhe_postprocessing(self.process)
         self.set_stage("done")
         self.clean_deploy_data()
         process = info["process"]
         logger.info(
             "cluster run done: %d events, cross section %.6g +- %.2g pb, in %s",
             process["count_unweighted"], process["mean"], process["error"], self.run_path)
+        if "decayed" in info:
+            logger.info(
+                "the events were decayed with MadSpin in each job: cross section "
+                "x BR %.6g +- %.2g pb, in %s", info["decayed"]["mean"],
+                info["decayed"]["error"],
+                os.path.join(self.run_path, combine_cluster.DECAYED_FILE))
 
     def finish_gridpack_only(self, gridpack_path: str) -> None:
         final_path = os.path.join(self.run_path, "gridpack")
@@ -595,10 +621,19 @@ class ClusterRun:
         logger.info("cluster run done: the merged gridpack is in %s", final_path)
 
 
-def check_supported(switch, reweight) -> None:
+def check_supported(switch, reweight, card=None) -> None:
     """The cluster mode only generates the events (and the post-processing of
-    the run card): the tools run on them afterwards."""
+    the run card): the tools run on them afterwards. MadSpin is the exception
+    when the merged gridpack carries it ([gridpack] include_madspin): each
+    generation job decays its own events."""
     tools = launch.selected_tools(switch or {})
+    if "MadSpin" in tools and card is not None:
+        try:
+            carried = gridpack_madspin.madspin_wanted(card, True)
+        except gridpack_madspin.GridpackMadSpinError as error:
+            raise ClusterRunError(str(error)) from error
+        if carried:
+            tools.remove("MadSpin")
     if tools:
         raise ClusterRunError(
             "cluster mode does not run " + ", ".join(tools) + " yet: switch "
@@ -611,9 +646,12 @@ def check_supported(switch, reweight) -> None:
 
 def run_cluster(switch=None, reweight=None) -> None:
     """Run the generation of this process directory on a batch system."""
-    check_supported(switch, reweight)
+    check_supported(switch, reweight,
+                    RunCardMG7(os.path.join("Cards", "run_card.toml")))
     launch.compute_auto_widths()
     process = launch.MadgraphProcess.for_steering()
+    if switch:
+        process.madspin_switch = not launch._off(switch.get("madspin"))
     if process.run_card["cluster"]["mode"] == "full" and \
             process.run_card["generation"]["events"] <= 0:
         raise ClusterRunError("[generation] events must be positive in cluster mode")

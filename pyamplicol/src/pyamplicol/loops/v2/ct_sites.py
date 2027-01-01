@@ -213,6 +213,18 @@ class CountertermCompletenessError(ValueError):
     refusal_key = "counterterm-completeness"
 
 
+class ConjugateVertexError(NotImplementedError):
+    """A vertex not closed under conjugation that the root closure cannot read
+    through its conjugate rule (``ConjugateVertices.named``): no unique
+    conjugate rule at its coupling orders (a model without the Hermitian
+    partner of a counterterm vertex), several colour structures or a ghost
+    leg; or a counterterm root site whose conjugate rule the program leaves
+    inert (``assemble._conjugate_site_entries``)."""
+
+    # The listed internal refusal (``refusals.LOOP_INTERNAL_REFUSALS``).
+    refusal_key = "conjugate-vertex"
+
+
 # --------------------------------------------------------------------------- records
 
 
@@ -952,7 +964,7 @@ class ConjugateVertices:
             content = _loop_content(entries)
             found = [item for item in found if _loop_content(item[1]) == content]
         if len(found) != 1:
-            raise NotImplementedError(
+            raise ConjugateVertexError(
                 f"{first.vertex_name} [{' '.join(first.particle_names)}] is not "
                 f"closed under conjugation and has {len(found)} conjugate rules "
                 f"[{' '.join(names)}] at its coupling orders; its tree reading "
@@ -960,14 +972,14 @@ class ConjugateVertices:
             )
         name, conjugate = found[0]
         if self._ghosts.intersection(first.particle_names):
-            raise NotImplementedError(
+            raise ConjugateVertexError(
                 f"{first.vertex_name} [{' '.join(first.particle_names)}] is not "
                 "closed under conjugation and has a ghost leg, whose reading "
                 "through the conjugate rule is not established"
             )
         for group in (entries, conjugate):
             if len({entry.color_index for entry in group}) != 1:
-                raise NotImplementedError(
+                raise ConjugateVertexError(
                     f"{group[0].vertex_name} is read through its conjugate rule "
                     "and has several colour structures, whose pairing with the "
                     "conjugate's is not established"

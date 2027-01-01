@@ -4,6 +4,8 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
+#include <unordered_map>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -224,6 +226,10 @@ public:
      * Thread-safe.
      */
     void compute(EventBuffer& buffer, std::vector<double>& weights) const;
+    /// Let `thread_count` threads, indexed by ThreadPool::thread_index(), call
+    /// @ref compute concurrently: grows the context's per-thread matrix
+    /// element instances. Not thread-safe.
+    void reserve_threads(std::size_t thread_count);
     /// The reweighting inputs of one event of `buffer`.
     LOReweightInfo reweight_info(EventBuffer& buffer, std::size_t event_index) const;
     /// Accumulate the cross sections of every variation over `buffer`'s
@@ -267,12 +273,12 @@ private:
     // batched PDF evaluation of one grid (nominal or member): x f(x, q) for the
     // PIDs used by the events, addressed by their slot in `pids`
     struct PdfEvaluator {
-        RuntimePtr runtime;
+        std::size_t function_index; // into _functions
         std::vector<int> pids;
         std::size_t alpha_s_index; // alpha_s grid of the set
     };
     struct MatrixElementData {
-        RuntimePtr runtime;
+        std::size_t function_index; // into _functions
         std::size_t particle_count;
         std::vector<me_int_t> flavor_remap;
     };
@@ -285,20 +291,28 @@ private:
     bool _mur_supported;
 
     ContextPtr _context;
+    std::size_t _id;
     std::string _prefix;
     std::optional<PdfEvaluator> _nominal_pdf;  // has_pdf only
     std::optional<PdfEvaluator> _nominal_pdf2; // second beam, if its set differs
     std::vector<PdfEvaluator> _member_pdfs;    // one per member
-    std::vector<RuntimePtr> _alpha_s_runtimes; // index 0: nominal set
     std::vector<std::optional<MatrixElementData>> _matrix_elements;
-    mutable std::mutex _runtime_mutex;
+    // PDF, alpha_s and matrix element functions. Each calling thread builds its own
+    // runtimes, so concurrent combine threads do not serialize on shared ones.
+    std::vector<Function> _functions;
+    std::vector<std::size_t> _alpha_s_functions; // index 0: nominal set
+    mutable std::mutex _thread_runtimes_mutex;
+    mutable std::unordered_map<std::thread::id, std::vector<RuntimePtr>>
+        _thread_runtimes;
 
-    std::mutex _accumulate_mutex;
+    mutable std::mutex _accumulate_mutex;
     double _nominal_sum = 0.;
     std::vector<double> _variation_sums;
     std::size_t _event_count = 0;
 
     void build_variations();
+    std::size_t add_function(const Function& function);
+    TensorVec run_function(std::size_t index, const TensorVec& inputs) const;
     PdfEvaluator make_pdf_evaluator(
         const PdfGrid& grid,
         const std::vector<int>& pids,

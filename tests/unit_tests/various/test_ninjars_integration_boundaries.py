@@ -15,7 +15,7 @@ from madgraph import MadGraph5Error
 from madgraph.core import base_objects
 from madgraph.loop import loop_exporters
 from madgraph.madevent.sum_html import RunStatistics
-from madgraph.various import ninjars_install, process_checks, rust_dependency_notices
+from madgraph.various import cargo_build, ninjars_install, process_checks, rust_dependency_notices
 
 
 class TestNinjaRSIntegrationBoundaries(unittest.TestCase):
@@ -23,6 +23,10 @@ class TestNinjaRSIntegrationBoundaries(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.work = Path(self.tmp.name)
+        # No Cargo configuration is visible to the installer.
+        directories_patch = mock.patch.object(cargo_build, 'cargo_directories', return_value=None)
+        directories_patch.start()
+        self.addCleanup(directories_patch.stop)
         self.lib = self.work/'installed/lib'
         self.lib.mkdir(parents=True)
         self.config = {'abi_version':ninjars_install.ABI_VERSION,
@@ -168,13 +172,17 @@ class TestNinjaRSIntegrationBoundaries(unittest.TestCase):
                 ninjars_install.install(self.work,prefix)
             self.assertFalse((prefix/'ninjars').exists())
             self.assertFalse((prefix/'lib').exists())
-            failed_stage = build_directories[0].parent
-            self.assertTrue((failed_stage/'install.log').is_file())
+            failed_logs = list(prefix.glob('.ninjars-build-*/install.log'))
+            self.assertEqual(len(failed_logs),1)
             result = ninjars_install.install(self.work,prefix)
         self.assertEqual(len(smoke_attempts),2)
-        self.assertNotEqual(build_directories[0],build_directories[1])
-        self.assertTrue(failed_stage.exists())  # Failure diagnostics survive retry.
-        self.assertFalse(build_directories[1].parent.exists())
+        # Both attempts build at one fixed path, so a Cargo build-dir keyed on the
+        # workspace path is reused; the workspace is removed after success.
+        workspace = prefix.resolve()/ninjars_install.WORKSPACE_NAME
+        self.assertEqual(build_directories,[workspace/'bridge']*2)
+        self.assertFalse(workspace.exists())
+        # Failure diagnostics survive retry; the successful stage is removed.
+        self.assertEqual(list(prefix.glob('.ninjars-build-*/install.log')),failed_logs)
         self.assertEqual(result,str(prefix/'ninjars/lib'))
         self.assertTrue(ninjars_install.supports_quad_precision(result))
         self.assertEqual((prefix/'lib/libninjars.a').read_text(),'validated archive')

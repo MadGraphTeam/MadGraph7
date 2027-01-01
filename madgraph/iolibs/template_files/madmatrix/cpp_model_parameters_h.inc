@@ -65,6 +65,7 @@ namespace madmatrix
     double zero, ZERO;
 
     %(independent_parameters)s
+    double ewReference() const { return %(ew_reference)s; }
 
     %(independent_couplings)s
 
@@ -149,10 +150,10 @@ namespace madmatrix
 
   // Generic readers for initProc: dereference an array of pointer-to-Parameters-member
   // (a per-process compile-time table) into a matching array of tIPD/tIPC values.
-  template<int N>
-  inline void gatherFptype( const Parameters* pars, double Parameters::* const ( &members )[N], fptype ( &out )[N] )
+  template<int N, typename T>
+  inline void gatherFptype( const Parameters* pars, double Parameters::* const ( &members )[N], T ( &out )[N] )
   {
-    for( int i = 0; i < N; ++i ) out[i] = (fptype)( pars->*members[i] );
+    for( int i = 0; i < N; ++i ) out[i] = (T)( pars->*members[i] );
   }
 
   template<int N>

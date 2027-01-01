@@ -23,6 +23,12 @@ c     18/6/2012 tjs promoted to integer*8 to avoid overflow for iseed > 60K
 c------
       integer*8       iseed
       common /to_seed/iseed
+c     The RANMAR seeds of this job, kept so that auxiliary streams
+c     (sample_bstrahl.f) can be seeded from the same job identity
+c     without drawing from, and so shifting, the integration stream.
+c     ijkl_job_set is 1 once they are filled.
+      integer ij_job, kl_job, ijkl_job_set
+      common /ranmar_job_seed/ ij_job, kl_job, ijkl_job_set
 c
 c     Data
 c
@@ -65,7 +71,10 @@ c
          do while (kl .gt. 30081)
             kl = kl - 30081
          enddo
-        call rmarin(ij,kl)         
+         ij_job = ij
+         kl_job = kl
+         ijkl_job_set = 1
+        call rmarin(ij,kl)
       endif
       call ranmar(x)
       do while (x .lt. 1d-16)

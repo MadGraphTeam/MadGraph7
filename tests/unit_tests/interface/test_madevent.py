@@ -520,6 +520,7 @@ class TestPythia8MergingPlugin(unittest.TestCase):
         cmd.to_store = []
         cmd.options = {'run_mode': 2, 'pythia8_path': pythia8_path}
         cmd.proc_characteristic = {'max_n_matched_jets': 2}
+        cmd.get_me_alphas_mz = lambda: 0.118
         cmd.run_card = self.banner_mod.RunCardLO()
         for name, value in run_card.items():
             cmd.run_card[name] = value
@@ -546,7 +547,7 @@ class TestPythia8MergingPlugin(unittest.TestCase):
 class TestPythia8MLMConeRadius(unittest.TestCase):
     """The MLM jet matching clusters the showered event with the D the events
     were clustered with at generation: JetMatching:coneRadius follows the
-    hidden run_card d of madevent and beam.jet_radius of mg7. A value set in
+    hidden run_card d of madevent and merging.jet_radius of mg7. A value set in
     the pythia8 card is kept; it used to stop the shower setup with "You can
     not change it"."""
 
@@ -560,7 +561,7 @@ class TestPythia8MLMConeRadius(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmpdir, ignore_errors=True)
 
-    def setup_card(self, run_card, user_lines=''):
+    def setup_card(self, run_card, user_lines='', alphas_mz=0.118):
         """the card of an MLM shower, as do_pythia8 sets it up"""
         class FakeCmd(object):
             pass
@@ -569,6 +570,7 @@ class TestPythia8MLMConeRadius(unittest.TestCase):
         cmd.to_store = []
         cmd.options = {'run_mode': 2, 'pythia8_path': self.tmpdir}
         cmd.proc_characteristic = {'max_n_matched_jets': 2}
+        cmd.get_me_alphas_mz = lambda: alphas_mz
         cmd.run_card = run_card
         card = self.banner_mod.PY8Card(self.template)
         card.read(self.template + user_lines, setter='user')
@@ -589,10 +591,10 @@ class TestPythia8MLMConeRadius(unittest.TestCase):
 
     def test_mg7_jet_radius(self):
         run_card = self.banner_mod.RunCardMG7()
-        run_card.set('beam.dynamical_scale_choice', 'mlm')
-        run_card.set('phasespace.xqcut', 30.0)
+        run_card.set('scale.dynamical_scale_choice', 'mlm')
+        run_card.set('merging.xqcut', 30.0)
         self.assertEqual(self.setup_card(run_card)['JetMatching:coneRadius'], 1.0)
-        run_card.set('beam.jet_radius', 0.7)
+        run_card.set('merging.jet_radius', 0.7)
         self.assertEqual(run_card['d'], 0.7)
         self.assertEqual(self.setup_card(run_card)['JetMatching:coneRadius'], 0.7)
 
@@ -616,6 +618,38 @@ class TestPythia8MLMConeRadius(unittest.TestCase):
         self.assertNotIn('JetMatching:scheme', warned)
         self.assertEqual(len(logs.output), 2, logs.output)
 
+    def test_automatic_qcut(self):
+        """qCut = max(xqcut + 20 GeV, 1.5 xqcut) without one in the
+        pythia8 card; a value the card sets is kept."""
+        run_card = self.madevent_run_card()
+        for xqcut, qcut in ((20.0, 40.0), (30.0, 50.0), (40.0, 60.0), (60.0, 90.0)):
+            run_card['xqcut'] = xqcut
+            self.assertEqual(self.setup_card(run_card)['JetMatching:qCut'], qcut)
+        run_card['xqcut'] = 30.0
+        card = self.setup_card(run_card, 'JetMatching:qCut = 47.0\n')
+        self.assertEqual(card['JetMatching:qCut'], 47.0)
+
+    def test_shower_alphas_follows_the_matrix_element(self):
+        """The shower radiates with the alpha_s(MZ) of the matrix element
+        (with its tune's 0.1365, the merged d01 of t t~ + 0,1j steps by -20 %
+        at qCut); a value the pythia8 card sets is kept; an unknown one leaves
+        the shower's own, with a warning."""
+        run_card = self.madevent_run_card()
+        card = self.setup_card(run_card, alphas_mz=0.13)
+        self.assertEqual(card['TimeShower:alphaSvalue'], 0.13)
+        self.assertEqual(card['SpaceShower:alphaSvalue'], 0.13)
+        self.assertIn('timeshower:alphasvalue', card.system_set)
+        card = self.setup_card(run_card, 'TimeShower:alphaSvalue = 0.1365\n',
+                               alphas_mz=0.13)
+        self.assertEqual(card['TimeShower:alphaSvalue'], 0.1365)
+        self.assertEqual(card['SpaceShower:alphaSvalue'], 0.13)
+        with self.assertLogs('madevent.stdout', level='WARNING') as logs:
+            card = self.setup_card(run_card, alphas_mz=None)
+        self.assertIn('alpha_s(MZ) of the matrix element is unknown',
+                      ' '.join(logs.output))
+        self.assertNotIn('timeshower:alphasvalue', card.system_set)
+        self.assertNotIn('timeshower:alphasvalue', card.user_set)
+
     def test_pythia8_card_value_equal_to_d_is_silent(self):
         run_card = self.madevent_run_card()
         run_card['d'] = 0.7
@@ -623,3 +657,55 @@ class TestPythia8MLMConeRadius(unittest.TestCase):
             card = self.setup_card(run_card, 'JetMatching:coneRadius = 0.7\n')
         self.assertEqual(card['JetMatching:coneRadius'], 0.7)
         warning.assert_not_called()
+
+
+class TestMatrixElementAlphasMZ(unittest.TestCase):
+    """get_me_alphas_mz: the alpha_s(MZ) of the run's PDF set, the one the
+    MLM shower then radiates with."""
+
+    def setUp(self):
+        import madgraph.various.banner as banner_mod
+        self.banner_mod = banner_mod
+        self.tmpdir = tempfile.mkdtemp(prefix='mg5_me_alphas')
+        for setid, name, alphas in ((331900, 'NNPDF40_lo_as_01180', '0.118'),
+                                    (247000, 'NNPDF23_lo_as_0130_qed', '0.130')):
+            os.makedirs(pjoin(self.tmpdir, name))
+            with open(pjoin(self.tmpdir, name, '%s.info' % name), 'w') as fsock:
+                fsock.write('SetDesc: "a set"\nAlphaS_MZ: %s\nAlphaS_OrderQCD: 1\n' % alphas)
+            with open(pjoin(self.tmpdir, 'pdfsets.index'), 'a') as fsock:
+                fsock.write('%d %s 1\n' % (setid, name))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmpdir, ignore_errors=True)
+
+    def alphas(self, run_card):
+        class FakeCmd(object):
+            BUILTIN_PDF_ALPHAS_MZ = mecmd.MadEventCmd.BUILTIN_PDF_ALPHAS_MZ
+            get_lhapdf_pdfsetsdir = lambda me: self.tmpdir
+        cmd = FakeCmd()
+        cmd.run_card = run_card
+        with mock.patch.dict(os.environ, {'LHAPDF_DATA_PATH': ''}):
+            return mecmd.MadEventCmd.get_me_alphas_mz(cmd)
+
+    def test_builtin_pdf(self):
+        run_card = self.banner_mod.RunCardLO()
+        run_card['pdlabel'] = 'nn23lo1'
+        self.assertEqual(self.alphas(run_card), 0.130)
+        run_card['pdlabel'] = 'nn23lo'
+        self.assertEqual(self.alphas(run_card), 0.119)
+
+    def test_lhapdf_id(self):
+        """a member id finds its set: the largest first id not above it"""
+        run_card = self.banner_mod.RunCardLO()
+        run_card['pdlabel'] = 'lhapdf'
+        run_card['lhaid'] = 331900
+        self.assertEqual(self.alphas(run_card), 0.118)
+        run_card['lhaid'] = 247000
+        self.assertEqual(self.alphas(run_card), 0.130)
+
+    def test_mg7_set_name(self):
+        run_card = self.banner_mod.RunCardMG7()
+        run_card.set('beam.pdf1', 'NNPDF40_lo_as_01180')
+        self.assertEqual(self.alphas(run_card), 0.118)
+        run_card.set('beam.pdf1', 'NotInstalled')
+        self.assertIsNone(self.alphas(run_card))

@@ -1,0 +1,18 @@
+/* Keep the pyAmpliCol banner logo legible on Furo's dark theme and responsive
+ * on narrow viewports (mirrors pyamplicol/docs/assets/css/just-the-docs-dark.scss). */
+article[role="main"] img[alt="pyAmpliCol"] {
+  max-width: 100%;
+  height: auto;
+}
+
+body[data-theme="dark"] article[role="main"] img[alt="pyAmpliCol"] {
+  filter: brightness(2) saturate(1.1)
+    drop-shadow(0 0 1px rgba(255, 255, 255, 0.65));
+}
+
+@media (prefers-color-scheme: dark) {
+  body:not([data-theme="light"]) article[role="main"] img[alt="pyAmpliCol"] {
+    filter: brightness(2) saturate(1.1)
+      drop-shadow(0 0 1px rgba(255, 255, 255, 0.65));
+  }
+}

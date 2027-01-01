@@ -385,17 +385,17 @@ c     first iteration for gridpack runs
 C     OM 02/2015 Added maxwgt (target of the secondary unweight) to allow split
 C        generation of event.
       if (icor .eq. 0) then
-         write(66,'(3e12.5,2i9,i5,i9,e10.3,e12.5,3e13.5,i9)')tmean,tsigma, 0.0,
+         write(66,'(3e24.15,2i10,i5,i10,e10.3,e24.15,3e24.15,i10)')tmean,tsigma, 0.0,
      &     kevent, nw, cur_it-1, nun, nun/max(tmean,1d-99), twgt, trmean, 
      &     maxwgt, th_maxwgt, th_nunwgt
       else
-         write(66,'(3e12.5,2i9,i5,i9,e10.3,e12.5,3e13.5,i9)')tmean,0.0,tsigma,
+         write(66,'(3e24.15,2i10,i5,i10,e10.3,e24.15,3e24.15,i10)')tmean,0.0,tsigma,
      &     kevent, nw, cur_it-1, nun, nun/max(tmean,1d-99), twgt, trmean, 
      &     maxwgt, th_maxwgt, th_nunwgt
       endif
 c      do i=1,cur_it-1
       do i=cur_it-itsum,cur_it-1
-         write(66,'(i4,5e15.5)') i,xmean(i),xsigma(i),xeff(i),xwmax(i),xrmean(i)
+         write(66,'(i4,5e24.15)') i,xmean(i),xsigma(i),xeff(i),xwmax(i),xrmean(i)
       enddo
 c     Write out MadLoop statistics, if any
       call output_run_statistics(66)
@@ -404,9 +404,9 @@ c     Write out MadLoop statistics, if any
       close(66, status='KEEP')
       else
          open(unit=66,file='results.dat',status='unknown')
-         write(66,'(3e12.5,2i9,i5,i9,5e10.3,i9)')0.,0.,0.,kevent,nw,
+         write(66,'(3e12.5,2i10,i5,i10,5e10.3,i10)')0.,0.,0.,kevent,nw,
      &     1,0,0.,0.,0.,0.,0.,0
-         write(66,'(i4,5e15.5)') 1,0.,0.,0.,0.,0.
+         write(66,'(i4,5e24.15)') 1,0.,0.,0.,0.,0.
 c        Write out MadLoop statistics, if any
          call output_run_statistics(66)
          call output_subprocess_weights(66)
@@ -2622,9 +2622,9 @@ c 23   close(22)
  222  format(a10,I3,3x,a6,e10.4,a16,e10.3,e12.3,3x,f5.1,a1)
 
       open(unit=66,file='results.dat',status='unknown')
-      write(66,'(3e12.5,2i9,i5,i9,5e10.3,i9)')0.,0.,0.,0,0,
+      write(66,'(3e12.5,2i10,i5,i10,5e10.3,i10)')0.,0.,0.,0,0,
      &     0,1,0.,0.,0.,0.,0.,0
-      write(66,'(i4,5e15.5)') 1,0.,0.,0.,0.,0.
+      write(66,'(i4,5e24.15)') 1,0.,0.,0.,0.,0.
 c     Write out MadLoop statistics, if any
       call output_run_statistics(66)
       call output_subprocess_weights(66)

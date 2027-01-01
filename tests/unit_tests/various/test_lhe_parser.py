@@ -58,7 +58,7 @@ class TestEvent(unittest.TestCase):
          13    1    1    2    0    0  0.14853818370E+02  0.17995227830E+02 -0.17330067716E+03  0.17475253998E+03  0.00000000000E+00 0. -1.
 <clustering>
 </clustering>
-<beamstrahlung>  0.9814200E+00  0.9993100E+00 </beamstrahlung>
+<beamstrahlung>  9.99999987654321E-01  9.99310000000000E-01 </beamstrahlung>
 </event>"""
 
     def test_parse_beamstrahlung(self):
@@ -66,12 +66,20 @@ class TestEvent(unittest.TestCase):
         parse/write round trip: the shower interface reads them from the
         file after MadSpin/reweight have passed the events along."""
 
+        # rw_events.f writes the fractions as 1P,E22.14: 1-x_BS = 1.2e-8 here,
+        # which the former E15.7 stored as exactly 1
         event = lhe_parser.Event(self.bstrahl_event)
         self.assertEqual(event.parse_beamstrahlung(),
-                         [0.98142, 0.99931])
+                         [0.999999987654321, 0.99931])
         # reading them must not consume the block
         self.assertIn('<beamstrahlung>', str(event))
         self.assertEqual(lhe_parser.Event(str(event)).parse_beamstrahlung(),
+                         [0.999999987654321, 0.99931])
+        # files written with the former E15.7 still read back
+        old = self.bstrahl_event.replace(
+            '9.99999987654321E-01  9.99310000000000E-01',
+            '0.9814200E+00  0.9993100E+00')
+        self.assertEqual(lhe_parser.Event(old).parse_beamstrahlung(),
                          [0.98142, 0.99931])
 
     def test_parse_beamstrahlung_absent(self):
@@ -80,6 +88,29 @@ class TestEvent(unittest.TestCase):
 
         event = lhe_parser.Event(self.mgrwt_event)
         self.assertIsNone(event.parse_beamstrahlung())
+
+    def test_nlo_weight_letterless_exponent(self):
+        """Fortran writes a D field with an exponent beyond 99 without its
+        letter (0.389379660000-190, e.g. the negligible weight of the soft
+        Born that aMC@NLO adds to some S events): <mgrwgt> must still parse."""
+
+        self.assertEqual(lhe_parser._fortran_reals(' 0.12D-03 -.5-120 21 -6 1.0e+100'),
+                         ' 0.12e-03 -.5e-120 21 -6 1.0e+100')
+        lhe = lhe_parser.EventFile(pjoin(MG5DIR, 'tests', 'input_files',
+                                         'ttbar_nlo.lhe.gz'))
+        try:
+            event = next(iter(lhe))
+        finally:
+            lhe.close()
+        start, stop = event.tag.index('<mgrwgt>'), event.tag.index('</mgrwgt>')
+        lines = event.tag[start:stop].split('\n')
+        icontr = next(i for i, line in enumerate(lines) if len(line.split()) > 16)
+        lines[icontr] = lines[icontr].replace(lines[icontr].split()[0],
+                                              '0.389379660000-190', 1)
+        event.tag = event.tag[:start] + '\n'.join(lines) + event.tag[stop:]
+        wgts = [w for cevent in event.parse_nlo_weight().cevents for w in cevent.wgts]
+        self.assertTrue(any(abs(w.pwgt[0] * w.bias_wgt / 3.8937966e-191 - 1) < 1e-12
+                            for w in wgts))
 
     def test_reconstruct_lo_weight(self):
         """The LO reweighting info (<mgrwt>) can be reconstructed from the event

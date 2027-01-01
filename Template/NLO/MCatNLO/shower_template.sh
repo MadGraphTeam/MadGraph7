@@ -132,5 +132,7 @@ elif [ "$OUTPUT" == "TOP" ] || [ "$OUTPUT" == "HWU" ]; then
     # analysis job report a tar error, even when its output was present.
     shopt -s nullglob
     histograms=( *.top *.TOP *.HwU *.hwu *.HWU )
-    tar -cf "$NAME.tar" -T /dev/null "${histograms[@]}" > tarlog.txt 2>&1
+    # COPYFILE_DISABLE: macOS tar would add an AppleDouble ._ member for
+    # every file with extended attributes, which then reads as a histogram
+    COPYFILE_DISABLE=1 tar -cf "$NAME.tar" -T /dev/null "${histograms[@]}" > tarlog.txt 2>&1
 fi

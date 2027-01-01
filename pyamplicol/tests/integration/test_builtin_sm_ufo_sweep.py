@@ -10,9 +10,10 @@ quark lines at explicit coupling orders. The committed reference
 (``tests/fixtures/tree/builtin-sm-ufo-sm.json``, MG5 sm with its no_masses
 restriction, the built-in masses, widths and couplings) gives the UFO value
 at two points, null where the UFO sm has no tree amplitude, or the typed
-refusal the UFO sm raises for a process it cannot serve (``refusal``;
-``"refused: dirac-weyl-closure"``: a massive top on a line with a massless
-b, an engine-wide limitation of the tree lanes). Each lane of the built-in
+refusal the UFO sm raises for a process it cannot serve (``refusal``; the
+four processes with a massive top on a line with a massless b, refused with
+``dirac-weyl-closure`` before the W projected such lines, now have values;
+the reference has no refusal at present). Each lane of the built-in
 SM must reproduce every value to 1e-10 relative and refuse every other entry
 as the UFO sm does. The nightly variant runs each of the 901 relabelling
 representatives of the 2 -> 2 processes in every lane against the live UFO
@@ -55,48 +56,16 @@ def _served(reference: dict[str, list[float] | str | None]) -> dict[str, list[fl
     }
 
 
-_QUARKS = frozenset({"d", "u", "s", "c", "b", "t"})
-_RECURRENCE_REFUSAL = (
-    "no exact closure for physical LC sector|local-color view requires a direct"
-)
-
-
-def _recurrence_refuses(entry: str) -> bool:
-    """Four quarks without a gluon exchange: the recurrence lane refuses them.
-
-    Four quarks of four flavours (lines that can only exchange a W) or a
-    request at QCD = 0. The recurrence builder asks for a closure in every
-    quark-antiquark pairing of the colour plan, which the first leave empty,
-    and needs a colour reducer the second lack; it refuses both with a
-    ``GenerationError`` for UFO models too. The other lanes serve them.
-    """
-
-    process, orders = split_entry(entry)
-    quarks = [name.rstrip("~") for name in process.replace(">", " ").split()]
-    quarks = [name for name in quarks if name in _QUARKS]
-    return len(quarks) == 4 and (
-        len(set(quarks)) == 4 or (orders is not None and orders.get("QCD") == 0)
-    )
-
-
 def _lane_values(
     entries: list[str], execution_mode: str, root: Path
 ) -> dict[str, list[float]]:
     """The built-in values of ``entries`` (all served), one artifact per set
-    of coupling orders; in the recurrence lane, the entries it refuses
-    (``_recurrence_refuses``) must raise its typed refusal instead."""
+    of coupling orders. Every lane serves every entry: four quarks at
+    QCD = 0, whose W exchange exists for some helicities only, build in the
+    recurrence lane at full colour too (``test_tree_full_colour_helicity_zeros``)."""
 
     groups: dict[str, list[str]] = defaultdict(list)
-    for index, entry in enumerate(entries):
-        if execution_mode == "recurrence" and _recurrence_refuses(entry):
-            process, orders = split_entry(entry)
-            with pytest.raises(GenerationError, match=_RECURRENCE_REFUSAL):
-                Generator(run_config(execution_mode, orders)).generate(
-                    [process],
-                    root / f"refused-{index}",
-                    model=ModelSource.built_in_sm(),
-                )
-            continue
+    for entry in entries:
         process, orders = split_entry(entry)
         groups[json.dumps(orders, sort_keys=True)].append(entry)
     values = {}

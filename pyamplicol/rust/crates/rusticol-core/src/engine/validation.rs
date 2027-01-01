@@ -16,7 +16,7 @@ fn validate_execution_manifest(manifest: &ExecutionManifest) -> RusticolResult<(
         || manifest.kind != "pyamplicol-runtime-execution"
     {
         return Err(RusticolError::compatibility(format!(
-            "unsupported execution manifest kind {} schema {}; regenerate the artifact with pyAmpliCol 0.1.0 or newer",
+            "unsupported execution manifest kind {} schema {}; regenerate the artifact with this pyAmpliCol",
             manifest.kind, manifest.schema_version
         )));
     }
@@ -24,7 +24,7 @@ fn validate_execution_manifest(manifest: &ExecutionManifest) -> RusticolResult<(
         || manifest.runtime_schema.kind != "pyamplicol-runtime-execution-plan"
     {
         return Err(RusticolError::compatibility(format!(
-            "unsupported execution-plan kind {} schema {}; regenerate the artifact with pyAmpliCol 0.1.0 or newer",
+            "unsupported execution-plan kind {} schema {}; regenerate the artifact with this pyAmpliCol",
             manifest.runtime_schema.kind, manifest.runtime_schema.schema_version
         )));
     }

@@ -62,10 +62,31 @@ def _pyamplicol_package():
     return package
 
 
+def _pyamplicol_source_hash() -> str:
+    """The hash of the pyamplicol sources in pyamplicol/."""
+    result = subprocess.run(
+        [sys.executable, str(PYAMPLICOL_DIR / "source_hash.py")],
+        capture_output=True, text=True,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(
+            "cannot compute the hash of the pyamplicol sources:\n"
+            + result.stdout + result.stderr
+        )
+    return result.stdout.strip()
+
+
 def pyamplicol_is_installed() -> bool:
     """True when a compiled pyamplicol is already available to import, in
-    pyamplicol/install or system-wide (``install pyamplicol --system``)."""
-    return (PYAMPLICOL_INSTALL_DIR / "pyamplicol").is_dir() or _pyamplicol_package() is not None
+    pyamplicol/install or system-wide (``install pyamplicol --system``).
+
+    A system-wide one built from other sources (e.g. a pyamplicol from PyPI)
+    does not count: this MadGraph cannot use it, and pyamplicol/install takes
+    precedence over it."""
+    if (PYAMPLICOL_INSTALL_DIR / "pyamplicol").is_dir():
+        return True
+    return (_pyamplicol_package() is not None
+            and installed_pyamplicol()["source_hash"] == _pyamplicol_source_hash())
 
 
 def installed_pyamplicol() -> dict:
@@ -147,6 +168,8 @@ def ensure_pyamplicol(interactive=None, jobs=None) -> None:
     while str(PYAMPLICOL_INSTALL_DIR) in sys.path:
         sys.path.remove(str(PYAMPLICOL_INSTALL_DIR))
     sys.path.insert(0, str(PYAMPLICOL_INSTALL_DIR))
+    # Python remembers that the directory did not exist before the installation
+    importlib.invalidate_caches()
 
 
 def check_pyamplicol_source_hash() -> dict:
@@ -156,16 +179,7 @@ def check_pyamplicol_source_hash() -> dict:
     Must run after :func:`ensure_pyamplicol`.
     """
     installed = installed_pyamplicol()
-    result = subprocess.run(
-        [sys.executable, str(PYAMPLICOL_DIR / "source_hash.py")],
-        capture_output=True, text=True,
-    )
-    if result.returncode != 0:
-        raise RuntimeError(
-            "cannot compute the hash of the pyamplicol sources:\n"
-            + result.stdout + result.stderr
-        )
-    if installed["source_hash"] != result.stdout.strip():
+    if installed["source_hash"] != _pyamplicol_source_hash():
         raise RuntimeError(
             "the installed pyamplicol was not built from the sources in "
             f"{PYAMPLICOL_DIR} (source hash mismatch): run `install pyamplicol` "

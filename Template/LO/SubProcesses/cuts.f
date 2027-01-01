@@ -1284,7 +1284,7 @@ c First of list must be the photon: check this, and drop it
             enddo
             do i=1,nin
               alliso=alliso .and.
-     #          Etsum(i).le.chi_gamma_iso(dble(drlist(isorted(i))),
+     #          Etsum(i).le.chi_gamma_iso(dble(drlist(isorted(i+1))),
      #                                    R0gamma,xn,epsgamma,ptg)
             enddo
 

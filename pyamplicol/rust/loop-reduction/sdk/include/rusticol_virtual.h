@@ -302,6 +302,17 @@ int rusticol_virtual_set_kinematics_improvement_binary64(
 int rusticol_virtual_set_stability_checks(rusticol_virtual_handle *handle,
   uint64_t rotation_count, const char *rotations, uint32_t reduction_direction,
   uint32_t rescaled, uint32_t cross_backend);
+/* Weight of a loop-induced estimate's first-order floor term in later
+ * evaluations (the Python API's VirtualStabilityChecks(floor_weight=);
+ * additive, ABI version 2 kept): 1 the calibrated coverage, 0 the checks
+ * and the second-order term alone, NaN the process's default (by its
+ * highest-point loop: 2^14 floor units up to pentagons, 2^8 for hexagons, 4
+ * from heptagons on; the default before any call); kept by
+ * rusticol_virtual_set_stability_checks. Another value that is not a finite
+ * non-negative number is RUSTICOL_VIRTUAL_INVALID_ARGUMENT and nothing
+ * changes. */
+int rusticol_virtual_set_stability_floor_weight(rusticol_virtual_handle *handle,
+  double weight);
 /* Native threads of later evaluations (the run card's evaluation.threads,
  * the Python API's Runtime.load(threads=); additive, ABI version 2 kept):
  * every executor of the handle runs on at most `threads` workers, clamped to
@@ -380,6 +391,23 @@ int rusticol_virtual_capabilities_json(const rusticol_virtual_handle *handle,
  */
 int rusticol_virtual_evaluate(rusticol_virtual_handle *handle,
   const rusticol_virtual_batch_request *request, rusticol_virtual_result **output);
+/* rusticol_virtual_evaluate at caller-supplied higher-accuracy kinematics
+ * (additive, ABI version 2 kept): `corrections` holds `words` binary64
+ * correction words per momentum component, word-major
+ * (corrections[w * momentum_count + i]); component i of the point is
+ * request->momenta[i] + sum_w corrections[w * momentum_count + i], exactly
+ * (words = 1: a double-double point, hi + lo; more words: any precision).
+ * Every request->momenta[i] must be the binary64 value nearest to its refined
+ * component (round to nearest, ties to even), so that the binary64 evaluation
+ * reads the point the refinement refines; otherwise
+ * RUSTICOL_VIRTUAL_INVALID_ARGUMENT names the point, leg and component, and
+ * nothing is evaluated. The refined point is then the call's exact input:
+ * every carrier evaluates its rounding, the kinematics improvement (and with
+ * it the lane rescue and the reduction's own local rescue) starts from it.
+ * corrections may be NULL only with words = 0 (rusticol_virtual_evaluate). */
+int rusticol_virtual_evaluate_refined(rusticol_virtual_handle *handle,
+  const rusticol_virtual_batch_request *request, const double *corrections,
+  size_t words, rusticol_virtual_result **output);
 int rusticol_virtual_result_free(rusticol_virtual_result *result);
 int rusticol_virtual_result_shape(const rusticol_virtual_result *result,
   rusticol_virtual_result_shape_info *output);
@@ -398,6 +426,13 @@ int rusticol_virtual_result_copy_virtual(const rusticol_virtual_result *, double
 int rusticol_virtual_result_copy_requested_ids(const rusticol_virtual_result *, uint64_t *, size_t);
 int rusticol_virtual_result_copy_successful_ids(const rusticol_virtual_result *, uint64_t *, size_t);
 int rusticol_virtual_result_copy_statuses(const rusticol_virtual_result *, uint32_t *, size_t);
+/* The diagnostics record (JSON). Among its keys, "uncertified" maps the id of
+ * every successful point whose value includes a reduction lane served
+ * without accuracy evidence (a lane that vanishes within the resolution of
+ * its own terms; one outside NinjaRS's rescue domain without refined
+ * kinematics) to its reasons, the Python API's
+ * VirtualLaneDiagnostic.uncertified: such a point keeps its value and
+ * status, its accuracy is not established. Points without one are absent. */
 int rusticol_virtual_result_diagnostics_json(const rusticol_virtual_result *, char *, size_t, size_t *);
 /* Per requested point the relative uncertainty of a RUSTICOL_VIRTUAL_BEST_EFFORT
  * point's value; NaN for every other point and for a best-effort point

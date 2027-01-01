@@ -107,7 +107,7 @@ def backend_of(device_name: str, cpu_mode: str) -> str:
     return cpu_mode if device_type == "cpu" else device_type
 
 
-_PRECISION_2_FPTYPE = {"all64": "d", "all32": "f", "color32": "m", "denom64": "v"}
+_PRECISION_2_FPTYPE = {"all64": "d", "all32": "f", "color32": "m", "denom64": "v", "doubledouble": "dd"}
 
 
 def fptype_of(precision: str) -> str:
@@ -168,7 +168,7 @@ def me_parameters(run_card):
     |M|^2 of an interference (see interference_helicities_summed). That one is
     only sent when asked for: a library made before it existed refuses an
     unknown parameter."""
-    parameters = {"bwcutoff": float(run_card["phasespace"]["bw_cutoff"])}
+    parameters = {"bwcutoff": float(run_card['cuts.bw_cutoff'])}
     if interference_helicities_summed(run_card):
         parameters["interference_helicity_summed"] = 1.
     return parameters
@@ -183,7 +183,7 @@ def mlm_pdf_ladder(run_card, mlm_clustering, is_decay=False, leptonic=False):
     beam = run_card["beam"]
     return bool(
         mlm_clustering and not is_decay and not leptonic
-        and beam["dynamical_scale_choice"] != "ckkwl"
+        and run_card["scale.dynamical_scale_choice"] != "ckkwl"
         and beam["pdf_reweighting"]
         and (beam["scale_scheme"] == "madevent"
              or beam["clustering_mean_pdf_ladder"]))
@@ -193,9 +193,28 @@ def mlm_clustering_history(run_card):
     """The clustering_history of the scale's MLM clustering. Pinned to
     all_diagrams under "ckkwl", keeping that scale a function of the momenta."""
     beam = run_card["beam"]
-    if beam["dynamical_scale_choice"] == "ckkwl":
+    if run_card["scale.dynamical_scale_choice"] == "ckkwl":
         return "all_diagrams"
     return beam["clustering_history"]
+
+
+def mlm_diagram_weight(run_card, amplitudes=True):
+    """How a per-diagram MLM history (clustering_history diagram or madevent)
+    picks the diagram of an event: "amplitude" (|A_i|^2 of the matrix element)
+    or "propagator" (the propagator denominators, drawn by the clustering).
+    amplitudes: whether the matrix element has single-diagram weights, which
+    "auto" uses where it has them; [amplicol] has none. A card without the
+    key gets the run card default, "propagator"."""
+    weight = run_card["beam"].get("clustering_diagram_weight", "propagator")
+    if weight == "auto":
+        return "amplitude" if amplitudes else "propagator"
+    if weight == "amplitude" and not amplitudes:
+        raise RuntimeError(
+            "clustering_diagram_weight = \"amplitude\" needs the single-diagram "
+            "weights of a matrix element with Feynman diagrams, which [amplicol] "
+            "has not: use \"propagator\" (or \"auto\")"
+        )
+    return weight
 
 
 def interference_helicities_summed(run_card):

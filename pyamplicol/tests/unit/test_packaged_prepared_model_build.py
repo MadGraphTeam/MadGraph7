@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -65,6 +67,7 @@ def _overlay(tmp_path: Path) -> Path:
         dependencies / "contributor-lock.toml",
     )
     shutil.copy2(ROOT / "Cargo.toml", overlay / "Cargo.toml")
+    shutil.copy2(ROOT / "pyproject.toml", overlay / "pyproject.toml")
     # Only dependency versions are read for these synthetic bundles. Derive
     # that fixture from tracked inputs, not a developer's ignored Cargo lock.
     with (dependencies / "contributor-lock.toml").open("rb") as stream:
@@ -109,8 +112,14 @@ def _release_overlay(tmp_path: Path) -> Path:
     shutil.copytree(
         ROOT / "src" / "pyamplicol",
         overlay / "src" / "pyamplicol",
+        # No staged native module: with pyproject.toml below, the overlay would
+        # be a source checkout whose runtime has no build record.
         ignore=shutil.ignore_patterns(
-            "__pycache__", "*.pyc", "*.pyamplicol-model", "*.metadata.json"
+            "__pycache__",
+            "*.pyc",
+            "*.pyamplicol-model",
+            "*.metadata.json",
+            "_rusticol*",
         ),
     )
     dependencies = overlay / "dependencies"
@@ -120,6 +129,7 @@ def _release_overlay(tmp_path: Path) -> Path:
         dependencies / "release-lock.toml",
     )
     shutil.copy2(ROOT / "Cargo.toml", overlay / "Cargo.toml")
+    shutil.copy2(ROOT / "pyproject.toml", overlay / "pyproject.toml")
     shutil.copy2(ROOT / "Cargo.lock", overlay / "Cargo.lock")
     _write_fixture_assets(overlay, mode="release")
     return overlay
@@ -158,7 +168,7 @@ def _release_bundle(
         package_root / "models" / "loading.py",
         "MODEL_COMPILER_VERSION",
     )
-    compiler_digest = "a" * 64
+    compiler_digest = prepared_models_module.model_compiler_digest(package_root)
     source_digest = prepared_models_module._built_in_source_digest(
         package_root, model_source
     )
@@ -373,10 +383,11 @@ def test_release_source_ready_asset_uses_only_release_lock_identity(
     assert metadata["producer"]["package_version"] == RELEASE_VERSION
     with (overlay / "dependencies/release-lock.toml").open("rb") as stream:
         release = tomllib.load(stream)
-    assert metadata["dependencies"]["symbolica_version"] == release["symbolica"][
-        "python_version"
-    ]
-    assert metadata["dependencies"]["symjit_version"] == "2.28.3"
+    assert (
+        metadata["dependencies"]["symbolica_version"]
+        == release["symbolica"]["python_version"]
+    )
+    assert metadata["dependencies"]["symjit_version"] == "2.28.5"
     assert bundle_path.read_bytes() == source_bundle.read_bytes()
 
 
@@ -741,3 +752,170 @@ def test_release_payload_fails_closed_in_candidate_mode(tmp_path: Path) -> None:
 
     with pytest.raises(RuntimeError, match="not the active 'candidate'"):
         stage_packaged_prepared_models(overlay, "candidate")
+
+
+@pytest.mark.parametrize("claim", ["embedded-stale", "sidecar-disagrees"])
+def test_release_staging_refuses_a_bundle_of_another_compiler(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, claim: str
+) -> None:
+    """An old bundle (its compiled model built by another model compiler)
+    beside metadata claiming the current compiler is refused in release
+    staging; so is metadata that disagrees with its bundle's compiler."""
+
+    overlay = _release_overlay(tmp_path)
+    original_contract = prepared_models_module._load_prepared_contract(
+        overlay / "src/pyamplicol/models/prepared.py"
+    )
+    old = "0" * 64
+    current = prepared_models_module.model_compiler_digest(
+        overlay / "src" / "pyamplicol"
+    )
+
+    def load_from_another_compiler(path: Path) -> object:
+        bundle = original_contract.load_prepared_model_bundle(path)
+        compiled_model = dict(bundle.compiled_model)
+        producer = dict(compiled_model["producer"])
+        producer["model_compiler_sha256"] = old
+        compiled_model["producer"] = producer
+        return SimpleNamespace(
+            backend=bundle.backend,
+            compiled_model=compiled_model,
+            kernel_pack=bundle.kernel_pack,
+            manifest=bundle.manifest,
+        )
+
+    if claim == "embedded-stale":
+        asset_root = overlay / "src/pyamplicol/assets/prepared_models"
+        for metadata_path in asset_root.glob("*.metadata.json"):
+            metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+            metadata["producer"]["model_compiler_sha256"] = old
+            metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+        match = (
+            rf"built by model compiler '{old}', not by the current sources "
+            rf"\('{current}'\)"
+        )
+    else:
+        match = rf"records model compiler '{current}', its bundle was built by '{old}'"
+    monkeypatch.setattr(
+        prepared_models_module,
+        "_load_prepared_contract",
+        lambda _path: SimpleNamespace(
+            load_prepared_model_bundle=load_from_another_compiler
+        ),
+    )
+    with pytest.raises(RuntimeError, match=match):
+        stage_packaged_prepared_models(overlay, "release")
+
+
+# Stages an overlay as an isolated build does: the interpreter sees neither
+# site-packages nor the checkout (``-I -S``).
+_BARE_STAGING = """
+import importlib.util, sys
+
+overlay, backend, installed = sys.argv[1:]
+sys.path.insert(0, backend)
+if installed:
+    sys.path.insert(0, installed)
+    import pyamplicol._internal.versions
+else:
+    assert importlib.util.find_spec("pyamplicol") is None
+from pathlib import Path
+
+from prepared_models import stage_packaged_prepared_models
+
+
+def loaded():
+    return {n: m for n, m in sys.modules.items() if n.split(".")[0] == "pyamplicol"}
+
+
+before = loaded()
+try:
+    stage_packaged_prepared_models(Path(overlay), "release")
+finally:
+    after = loaded()
+    assert after.keys() == before.keys()
+    assert all(after[name] is before[name] for name in before)
+print("staged")
+"""
+
+
+def _stage_bare(
+    tmp_path: Path, *, installed: int | None = None, source: int | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Stage the shipped packs in a bare interpreter; ``installed`` and
+    ``source`` are the runtime physics numbers of another, importable
+    ``pyamplicol`` and of the tree being built (default: its own)."""
+
+    overlay = _release_overlay(tmp_path)
+    shutil.copytree(ROOT / "release_assets", overlay / "release_assets")
+    # MadGraph7 tracks no packs: this build's are in the package assets.
+    for pack in (ROOT / "src/pyamplicol/assets/prepared_models").glob("built-in-*"):
+        shutil.copy2(pack, overlay / "release_assets" / "prepared_models" / pack.name)
+    assert project_release_packaged_prepared_model_store(overlay, require_store=True)
+    if source is not None:
+        versions = overlay / "src/pyamplicol/_internal/versions.py"
+        text, count = re.subn(
+            r"(?m)^RUNTIME_PHYSICS_SCHEMA_VERSION = \d+$",
+            f"RUNTIME_PHYSICS_SCHEMA_VERSION = {source}",
+            versions.read_text(encoding="utf-8"),
+        )
+        assert count == 1
+        versions.write_text(text, encoding="utf-8")
+    site = ""
+    if installed is not None:
+        package = tmp_path / "site" / "pyamplicol"
+        (package / "_internal").mkdir(parents=True)
+        (package / "__init__.py").write_text("", encoding="utf-8")
+        (package / "_internal" / "__init__.py").write_text("", encoding="utf-8")
+        (package / "_internal" / "versions.py").write_text(
+            f"RUNTIME_PHYSICS_SCHEMA_VERSION = {installed}\n"
+            "def package_version():\n    return 'another build'\n",
+            encoding="utf-8",
+        )
+        site = str(package.parent)
+    return subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-S",
+            "-c",
+            _BARE_STAGING,
+            str(overlay),
+            str(ROOT / "build_backend"),
+            site,
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize("installed", [None, 1], ids=["absent", "another-installed"])
+def test_release_staging_needs_no_installed_pyamplicol(
+    tmp_path: Path, installed: int | None
+) -> None:
+    """The shipped packs are checked against the sources being built, without
+    ``pyamplicol`` importable and beside another build's."""
+
+    result = _stage_bare(tmp_path, installed=installed)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "staged"
+
+
+def test_release_staging_refuses_packs_of_another_runtime_physics(
+    tmp_path: Path,
+) -> None:
+    """The number of the sources being built decides, not the installed
+    build's, which here is the packs' own; the refusal, too, leaves the
+    imported modules as they were."""
+
+    current = prepared_models_module._literal_assignment(
+        ROOT / "src/pyamplicol/_internal/versions.py",
+        "RUNTIME_PHYSICS_SCHEMA_VERSION",
+    )
+    assert isinstance(current, int)
+    result = _stage_bare(tmp_path, installed=current, source=current + 1)
+    assert result.returncode != 0
+    assert f"with runtime physics version {current}" in result.stderr
+    assert "AssertionError" not in result.stderr

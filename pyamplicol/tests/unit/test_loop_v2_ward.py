@@ -19,8 +19,9 @@ max(1e-12 of the scale, E) and within 10 E; the Born 1e-12 / 1e-24).
   kernels are physically the production slice's; native inputs = Python
   inputs on the non-gauge control (a literal vector on the loop side, where
   nothing vanishes) in double-double, and the Python-input Ward evaluation
-  meets the criterion; the refusals (transverse kernels, a stored process,
-  a quark leg, a rotation estimate).
+  meets the criterion; the refusals (a wrong count of Ward values, a quark
+  leg, a rotation estimate); every slice, a stored production process
+  included, is on the full kernels and serves the mode.
 * Nightly: the ladder ``tools/loop_v2_ward.py`` campaigns of
   ``tools/loop_benchmark`` processes up to seven legs (g g > g g g, quark
   lines with every gluon leg in turn, massive tops, g g > g g g g,
@@ -33,6 +34,7 @@ max(1e-12 of the scale, E) and within 10 E; the Born 1e-12 / 1e-24).
 from __future__ import annotations
 
 import json
+import math
 from fractions import Fraction
 from pathlib import Path
 
@@ -67,8 +69,9 @@ def _point(name: str) -> tuple[list, str]:
 
 @pytest.fixture(scope="module")
 def slices(loop_sm_compiled_model, loop_native):
-    """The Ward slice (full tree kernels) of a default process, generated once;
-    ``kernels="transverse"`` the ordinary one."""
+    """The Ward slice of a default process, generated once;
+    ``kernels="production"`` the ordinary one (both on the full tree
+    kernels, the only ones)."""
 
     from pyamplicol.loops.v2.assemble import LoopSlice
     from pyamplicol.models.loading import load_compiled_model
@@ -115,7 +118,11 @@ def test_ward_identity_on_native_inputs(slices, name):
     the first legacy point: the binary64 virtual at most 1.6e-15 (g g > g g)
     and 6.0e-13 (u u~ > g g g) of the physical scale, within 1.5 and 0.8
     times its estimate; double-double 1.8e-31 and 1.7e-28; the Born ratio
-    below 3e-17 (binary64) and 3e-33 (double-double)."""
+    below 3e-17 (binary64) and 3e-33 (double-double). In double-double the
+    generic engine serves some vanishing Ward lanes below the resolution of
+    their own terms, uncertified and with no bound (its ladder's records
+    give no check budget): such a row is INCONCLUSIVE, never a pass, and
+    every other row passes; binary64 decides every row."""
 
     slice_ = slices(name)
     legs = DEFAULT[name][3]
@@ -129,13 +136,21 @@ def test_ward_identity_on_native_inputs(slices, name):
         assert [(row["leg"], row["factor"]) for row in check["rows"]] == [
             (leg, factor) for leg in legs for factor in ward.WARD_FACTORS
         ]
-        assert check["passed"] is True, (carrier, check["rows"])
+        if carrier == "double":
+            assert check["passed"] is True, (carrier, check["rows"])
+            continue
+        for row in check["rows"]:
+            assert row["passed"] is True or (
+                row["passed"] is None
+                and "without accuracy evidence" in row["inconclusive"]
+            ), (carrier, row)
+        assert any(row["passed"] is True for row in check["rows"]), check["rows"]
 
 
 @pytest.mark.parametrize("name", tuple(DEFAULT))
 def test_ward_slice_is_the_production_slice_physically(slices, name):
-    """The Ward check runs on the full tree kernels; physically (no Ward
-    value) they are the production slice's transverse kernels: every
+    """The Ward check runs on its own slice; physically (no Ward value) it
+    is the production slice, on the same full tree kernels: every
     component, sector and Laurent coefficient and the Born agree to 1e-25
     of the physical scale in double-double, native inputs (measured:
     bitwise on g g > g g and u u~ > g g g; binary64 5.6e-13 of the scale on
@@ -143,12 +158,12 @@ def test_ward_slice_is_the_production_slice_physically(slices, name):
 
     point, scale = _point(name)
     results = {}
-    for kernels in ("full", "transverse"):
+    for kernels in ("full", "production"):
         executor = NativeExecutor(slices(name, kernels), inputs="native", forward=False)
         results[kernels], _ = _evaluate(
             executor, point, scale, [], "double-double", checks=False
         )
-    full, production = results["full"], results["transverse"]
+    full, production = results["full"], results["production"]
     size = ward.ward_scales(production)
     for part in COMPONENTS:
         assert full.components[part].keys() == production.components[part].keys()
@@ -227,25 +242,14 @@ def test_native_loop_side_inputs_match_python(slices):
 
 
 def test_ward_mode_refusals(slices, loop_native):
-    """The Ward mode fails closed: a slice on the transverse kernels, a stored
-    process of such a slice (its record carries no kernel variant; one stored
-    from a full-kernel slice serves the mode, ``test_loop_v2_2to6``), a Ward
-    value per point of the wrong count, a quark leg (no vector source; both
-    input paths), and a criterion read from a rotation check."""
-
-    from pyamplicol.loops.v2.native_process import NativeProcess
+    """The Ward mode fails closed: a Ward value per point of the wrong
+    count, a quark leg (no vector source; both input paths), and a criterion
+    read from a rotation check. Every slice, a production one and its stored
+    process included, is on the full tree kernels the mode needs."""
 
     point, scale = _point("uux_ggg")
     one = ward.gauge_ward(3, (1, 0), point)
-    transverse = NativeExecutor(
-        slices("uux_ggg", "transverse"), inputs="native", forward=False
-    )
-    assert slices("uux_ggg", "transverse").blocks.kernel_variant == "transverse"
-    with pytest.raises(ValueError, match="full tree kernels"):
-        transverse.evaluate([point], [scale], parameters=PARAMETERS, ward=one)
-    stored = NativeProcess.of(transverse).executor(loop_native)
-    with pytest.raises(ValueError, match="stored process"):
-        stored.evaluate([point], [scale], parameters=PARAMETERS, ward=one)
+    assert slices("uux_ggg", "production").blocks.kernel_variant == "full"
     executor = NativeExecutor(slices("uux_ggg"), inputs="native", forward=False)
     with pytest.raises(ValueError, match="one Ward value per point"):
         executor.evaluate([point], [scale], parameters=PARAMETERS, ward=[one, one])
@@ -270,12 +274,54 @@ def test_ward_mode_refusals(slices, loop_native):
         ward.ward_row(physical, result, "double")
 
 
+def test_a_stored_production_process_serves_the_ward_mode(slices, loop_native):
+    """Every slice is on the full tree kernels, so the stored process of a
+    production slice now serves the Ward mode (it was refused while the
+    production slice was on the transverse kernels): u u~ > g g g, gluon leg
+    3, c = 1, binary64, at the first legacy point. Its Ward row passes and its
+    Ward evaluation equals the Ward slice's to 1e-12 of the physical scale."""
+
+    from pyamplicol.loops.v2.native_process import NativeProcess
+
+    point, scale = _point("uux_ggg")
+    one = ward.gauge_ward(3, (1, 0), point)
+    production = NativeExecutor(
+        slices("uux_ggg", "production"), inputs="native", forward=False
+    )
+    executors = {
+        "stored": NativeProcess.of(production).executor(loop_native),
+        "ward slice": NativeExecutor(slices("uux_ggg"), inputs="native", forward=False),
+    }
+    runs = {}
+    for name, executor in executors.items():
+        physical, (result,) = _evaluate(executor, point, scale, [one], "double")
+        assert ward.ward_row(physical, result, "double")["passed"] is True, name
+        runs[name] = (physical, result)
+    size = ward.ward_scales(runs["ward slice"][0])
+    worst = 0.0
+    for part in COMPONENTS:
+        stored = runs["stored"][1].components[part]
+        reference = runs["ward slice"][1].components[part]
+        assert stored.keys() == reference.keys()
+        for sector, laurent in reference.items():
+            for k, value in enumerate(laurent.coefficients):
+                deviation = (
+                    abs(complex(value) - complex(stored[sector].coefficients[k]))
+                    / size[k]
+                )
+                worst = max(worst, deviation)
+                assert deviation <= 1e-12, (part, sector, k)
+    print(f"stored production process, Ward value against the Ward slice: {worst:.3e}")
+
+
 def test_ward_criterion_applies_the_o1_rule():
     """``ward.ward_row`` on synthetic results (scale 1, one sector, one
     coefficient): binary64 passes with |V| <= max(1e-12, E) and |V| <= 10 E
     and E <= 1e-9 (O1 rules 2 and 3 and scope), and fails on each alone;
     double-double needs |V| <= 1e-25; the Born ratio has its own bound; a
-    coefficient without a physical scale admits only zero."""
+    coefficient without a physical scale is judged on the Born x alpha /
+    (2 pi) floor where Catani predicts it zero, and admits only zero
+    otherwise."""
 
     from types import SimpleNamespace
 
@@ -317,12 +363,121 @@ def test_ward_criterion_applies_the_o1_rule():
     for virtual, passed in (((9e-26,), True), ((2e-25,), False)):
         row = ward.ward_row(physical, point(virtual), "double-double")
         assert row["passed"] is passed
-    # A coefficient no physical component has (scale 0) admits only zero.
+    # A coefficient no physical component has (scale 0): with Catani's
+    # prediction exactly zero for it (it vanishes physically) it is judged
+    # on the floor |Born| x alpha / (2 pi): rounding passes, a residue above
+    # 1e-25 of the floor fails; without a prediction it admits only zero.
     unscaled = point((0.0, 0.0), scale=(1.0, 0.0))
-    for virtual, passed in (((0.0, 0.0), True), ((0.0, 1e-40), False)):
+    unscaled.ir_poles = {sector: (0.0, 0.0)}
+    floor = ward.scale_floor(unscaled)
+    assert floor == pytest.approx(ward.SCALE_FLOOR_COUPLING / (2 * math.pi))
+    for virtual, passed in (
+        ((0.0, 0.0), True),
+        ((0.0, 1e-40), True),
+        ((0.0, 0.5e-25 * floor), True),
+        ((0.0, 2e-25 * floor), False),
+    ):
         result = point(virtual, scale=(1.0, 0.0))
         row = ward.ward_row(unscaled, result, "double-double")
+        assert row["passed"] is passed, virtual
+        assert row["scale_floor"] == [False, True]
+    unpredicted = point((0.0, 0.0), scale=(1.0, 0.0))
+    for virtual, passed in (((0.0, 0.0), True), ((0.0, 1e-40), False)):
+        result = point(virtual, scale=(1.0, 0.0))
+        row = ward.ward_row(unpredicted, result, "double-double")
         assert row["passed"] is passed
+        assert row["scale_floor"] == [False, False]
+
+
+def test_ward_criterion_reads_the_uncertified_lanes_bound():
+    """``ward.ward_row`` with lanes served without accuracy evidence
+    (``PointResult.uncertified_bound``, scale 1, one sector):
+
+    * the external reviewer's case: the fast engine's bubble
+      ``N = 2^400 (1 + 2 q0) + i`` serves an exact zero, uncertified, in the
+      direct and the reversed frame (estimate 1e-30) while its true finite
+      part has |Im| = 1.3435472012813139; its bound (2^300 of the bubble's
+      terms, ``v2_reduce::tests::a_vanishing_lane_carries_a_bound_that_
+      covers_its_true_value``) makes the row inconclusive, never a pass,
+      while the true value fails it;
+    * a physical vanishing Ward lane, bound 1e-30 of the scale: passes;
+    * a bound straddling the criterion, or infinite (a lane of the generic
+      engine's ladder, which exports no bound: the reviewer's k = 1018
+      bubble, ``v2_reduce::tests::a_generic_ladder_lane_exports_no_bound``):
+      inconclusive;
+    * the physical normalization's own uncertified bound gives the scale an
+      interval: a row passes only if it passes at every scale in it, fails
+      only if it fails at every one (the reviewer's scale 1 +- 2 with a
+      2e-12 residue, 1,000 lanes and E = 1e-30: inconclusive);
+    * double-double keeps its rule 3 (10 E) with no resolution floor."""
+
+    import math
+    from types import SimpleNamespace
+
+    from pyamplicol.loops.v2.stability import REDUCTION
+
+    sector = ("QCD", 6)
+
+    def laurent(*values):
+        return SimpleNamespace(coefficients=tuple(values))
+
+    def point(virtual, estimate=(1e-30,), bound=None, scale=(1.0,)):
+        components = {name: {sector: laurent(*scale)} for name in COMPONENTS}
+        components["virtual"] = {sector: laurent(*virtual)}
+        stability = SimpleNamespace(
+            budgets={REDUCTION: {}}, absolute={sector: laurent(*estimate)}
+        )
+        return SimpleNamespace(
+            components=components,
+            born={sector: 1.0},
+            loop_born={sector: 0.0},
+            stability=stability,
+            uncertified_bound={} if bound is None else {sector: bound},
+        )
+
+    physical = point((1.0,))
+    wrong = point((0.0,), bound=(2.0**300,))
+    row = ward.ward_row(physical, wrong, "double")
+    assert row["passed"] is None and "inconclusive" in row, row
+    truth = point((1.3435472012813139,))
+    assert ward.ward_row(physical, truth, "double")["passed"] is False
+    # Without the bound the same two matching zeros would pass: the case.
+    assert ward.ward_row(physical, point((0.0,)), "double")["passed"] is True
+    vanishing = point((3e-17,), bound=(1e-30,))
+    assert ward.ward_row(physical, vanishing, "double")["passed"] is True
+    straddling = point((5e-17,), bound=(1e-12,))
+    assert ward.ward_row(physical, straddling, "double")["passed"] is None
+    unbounded = point((0.0,), bound=(math.inf,))
+    assert ward.ward_row(physical, unbounded, "double")["passed"] is None
+    # A violation far above the bound fails whatever the uncertified lanes.
+    violated = point((1e-3,), bound=(1e-10,))
+    assert ward.ward_row(physical, violated, "double")["passed"] is False
+    # The physical normalization's interval (its own uncertified lanes'
+    # bound): the reviewer's case, scale 1 +- 2, residue 2e-12, 1,000 lanes,
+    # E = 1e-30, fails at scale 1 but passes at scale 3: inconclusive.
+    uncertain_scale = point((1.0,), bound=(2.0,))
+    loose = point((2e-12,))
+    loose.families = {k: None for k in range(1000)}
+    assert ward.ward_row(physical, loose, "double")["passed"] is False
+    row = ward.ward_row(uncertain_scale, loose, "double")
+    assert row["passed"] is None and "normalization" in row["inconclusive"], row
+    # A normalization uncertainty that changes no verdict decides it.
+    tight = point((1.0,), bound=(1e-6,))
+    assert ward.ward_row(tight, vanishing, "double")["passed"] is True
+    assert ward.ward_row(tight, violated, "double")["passed"] is False
+    # Double-double: |V| <= 1e-25 and rule 3 at 10 E, no floor.
+    assert (
+        ward.ward_row(physical, point((5e-27,), estimate=(1e-28,)), "double-double")[
+            "passed"
+        ]
+        is False
+    )
+    assert (
+        ward.ward_row(physical, point((5e-27,), estimate=(1e-27,)), "double-double")[
+            "passed"
+        ]
+        is True
+    )
 
 
 # ------------------------------------------------------------ nightly ladder

@@ -14,10 +14,10 @@
 ################################################################################
 """Ingredients of the NLO-accurate reweighting of aMC@NLO samples.
 
-* The soft counter-terms are eikonal sums of colour-linked Borns, i.e. the real
-  emission in the soft limit. ReweightInterface.get_soft_limit_event builds
-  that configuration: the counter-term's Born kinematics plus the FKS parton
-  with a vanishing energy, along its direction in the real-emission kinematics.
+* The soft counter-terms are eikonal sums of colour-linked Borns, rescaled
+  with the ratio of those sums. ReweightInterface.get_soft_direction gives the
+  direction of the soft FKS parton for their eikonal factors: its direction in
+  the real-emission kinematics, in the frame of the Born momenta.
 * aMC@NLO evaluates its matrix elements with zero width for the external
   particles, while the banner keeps the param_card as given:
   ReweightInterface.get_amcatnlo_param_card restores the card it really used.
@@ -27,6 +27,7 @@
 
 from __future__ import absolute_import
 import copy
+import logging
 import math
 import os
 import shutil
@@ -79,67 +80,59 @@ def _boost_to_cm(moms):
     return out
 
 
-class TestSoftLimitEvent(unittest.TestCase):
-    """the configuration whose real emission rescales a soft counter-term"""
+def _boost(p, b):
+    b2 = sum(x * x for x in b)
+    if not b2:
+        return list(p)
+    g = 1 / math.sqrt(1 - b2)
+    bp = sum(b[i] * p[i + 1] for i in range(3))
+    return [g * (p[0] + bp)] + [p[i + 1] + (g - 1) / b2 * bp * b[i] + g * b[i] * p[0]
+                                for i in range(3)]
+
+
+class TestSoftDirection(unittest.TestCase):
+    """the direction of the soft parton of a soft counter-term"""
 
     def setUp(self):
         self.contribs = _soft_counterterms()
         self.assertTrue(self.contribs)
 
-    def test_kinematics(self):
-        """momentum conservation, masses, the soft parton's energy and
-        direction, and the Born recovered for lam -> 0"""
+    def test_direction(self):
+        """light-like, of unit energy in the partonic centre-of-mass frame of
+        the Born, along the soft parton of the real emission (initial-state
+        j_fks), or at the FKS angle y_ij from the Born j_fks (final-state
+        j_fks)"""
 
-        get = reweight_interface.ReweightInterface.get_soft_limit_event
+        get = reweight_interface.ReweightInterface.get_soft_direction
+        cos = lambda a, b: sum(a[m] * b[m] for m in (1, 2, 3)) / \
+              math.sqrt(sum(x * x for x in a[1:]) * sum(x * x for x in b[1:]))
+        nfinal = 0
         for nlo, w in self.contribs:
             i_fks, j_fks = [k - 1 for k in w.to_merge_pdg]
-            soft = get(nlo, w, lam=1e-6)
-            self.assertIsNotNone(soft)
-            self.assertEqual(soft.pdgs, list(w.pdgs))
-            self.assertEqual(len(soft), w.nexternal)
-            p = [list(q.get_tuple()) for q in soft]
-            shat = (p[0][0] + p[1][0])**2 - (p[0][3] + p[1][3])**2
-            for mu in range(4):
-                self.assertAlmostEqual(p[0][mu] + p[1][mu] - sum(q[mu] for q in p[2:]), 0,
-                                       delta=1e-9 * math.sqrt(shat))
-            # beams along z, massless
-            for q in p[:2]:
-                self.assertAlmostEqual(q[1], 0); self.assertAlmostEqual(q[2], 0)
-                self.assertAlmostEqual(abs(q[3]), q[0], delta=1e-9 * q[0])
-
-            # the Born, in its rest frame
+            k, reason = get(nlo, w)
+            self.assertIsNone(reason)
+            self.assertAlmostEqual(k[0]**2 - sum(x * x for x in k[1:]), 0,
+                                   delta=1e-12 * k[0]**2)
+            # the Born in its rest frame, and k with it
             born = _config(nlo, w, w.born_related)
             sign = 1 if j_fks >= 2 else -1
             born[j_fks] = [born[j_fks][mu] + sign * born[i_fks][mu] for mu in range(4)]
-            born = [q for k, q in enumerate(born) if k != i_fks]
-            born = _boost_to_cm(born)
-            sborn = (born[0][0] + born[1][0])**2
-            # the soft parton: energy lam*sqrt(shat_Born), massless. Its
-            # direction is the one of the real emission (rest frame of the
-            # real) for an initial-state j_fks; for a final-state one the FKS
-            # angle y_ij is kept, measured from the Born j_fks (the mother)
-            k = p[i_fks]
-            self.assertAlmostEqual(k[0], 1e-6 * math.sqrt(sborn), delta=1e-12 * math.sqrt(sborn))
-            self.assertAlmostEqual(k[0]**2 - sum(x * x for x in k[1:]), 0, delta=1e-12 * sborn)
+            P = [born[0][mu] + born[1][mu] for mu in range(4)]
+            b = [-P[i + 1] / P[0] for i in range(3)]
+            k = _boost(k, b)
+            self.assertAlmostEqual(k[0], 1, delta=1e-12)
             real = _boost_to_cm(_config(nlo, w, w.real_related))
-            cos = lambda a, b: sum(a[m] * b[m] for m in (1, 2, 3)) / \
-                  math.sqrt(sum(x * x for x in a[1:]) * sum(x * x for x in b[1:]))
             if j_fks < 2:
                 self.assertAlmostEqual(cos(k, real[i_fks]), 1, delta=1e-9)
             else:
-                self.assertAlmostEqual(cos(k, p[j_fks]), cos(real[i_fks], real[j_fks]),
-                                       delta=1e-5)
-            # the other momenta are the Born up to O(lam)
-            others = [q for n, q in enumerate(p) if n != i_fks]
-            for q, b in zip(others, born):
-                self.assertAlmostEqual(q[0]**2 - sum(x * x for x in q[1:]),
-                                       b[0]**2 - sum(x * x for x in b[1:]), delta=1e-6 * sborn)
-                for mu in range(4):
-                    self.assertAlmostEqual(q[mu], b[mu], delta=1e-5 * math.sqrt(sborn))
+                nfinal += 1
+                self.assertAlmostEqual(cos(k, _boost(born[j_fks], b)),
+                                       cos(real[i_fks], real[j_fks]), delta=1e-9)
+        self.assertTrue(nfinal)
 
     def test_key_follows_the_flavours(self):
         """two contributions sharing their kinematics but not their flavours
-        (several IPROC of one event) get distinct soft configurations"""
+        (several IPROC of one event) get distinct keys, the same direction"""
 
         rw = reweight_interface.ReweightInterface
         swap = {1: 3, 3: 1, 2: 4, 4: 2}
@@ -151,21 +144,37 @@ class TestSoftLimitEvent(unittest.TestCase):
         self.assertNotEqual(other.pdgs, list(w.pdgs))
         self.assertNotEqual(rw.soft_limit_key(w), rw.soft_limit_key(other))
         self.assertEqual(rw.soft_limit_key(w), rw.soft_limit_key(copy.copy(w)))
-        self.assertEqual(rw.get_soft_limit_event(nlo, other).pdgs, other.pdgs)
+        self.assertEqual(rw.get_soft_direction(nlo, other),
+                         rw.get_soft_direction(nlo, w))
 
     def test_not_built(self):
-        """no soft limit for an initial-state or a non-vector FKS parton: the
-        counter-term then follows the Born"""
+        """no direction for an initial-state FKS parton: the reason is given,
+        for the log"""
 
-        get = reweight_interface.ReweightInterface.get_soft_limit_event
+        get = reweight_interface.ReweightInterface.get_soft_direction
         nlo, w = self.contribs[0]
         bad = copy.copy(w)
         bad.to_merge_pdg = [1, w.to_merge_pdg[1]]
-        self.assertIsNone(get(nlo, bad))
-        bad = copy.copy(w)
-        bad.pdgs = list(w.pdgs)
-        bad.pdgs[w.to_merge_pdg[0] - 1] = 2
-        self.assertIsNone(get(nlo, bad))
+        k, reason = get(nlo, bad)
+        self.assertIsNone(k)
+        self.assertTrue(reason)
+
+    def test_fallback_is_reported(self):
+        """a soft counter-term that follows the Born is logged: warned once
+        per reason, then counted"""
+
+        rw = reweight_interface.ReweightInterface.__new__(reweight_interface.ReweightInterface)
+        rw.exitted = True
+        logger = logging.getLogger('decay.stdout')
+        with self.assertLogs(logger, level='WARNING') as logs:
+            rw.report_soft_fallback('no colour-linked Borns')
+            rw.report_soft_fallback('no colour-linked Borns')
+            rw.report_soft_fallback('not a 2 > n process')
+            rw.log_soft_fallbacks()
+        self.assertEqual(len(logs.output), 3)
+        self.assertIn('3 soft counterterm(s)', logs.output[-1])
+        self.assertIn('no colour-linked Borns: 2', logs.output[-1])
+        self.assertFalse(rw.soft_fallbacks)
 
 
 class TestAmcatnloParamCard(unittest.TestCase):
