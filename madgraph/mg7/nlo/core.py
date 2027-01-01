@@ -281,30 +281,45 @@ def real_topology(diagram, masses, nincoming):
     return ms.Topology(real)
 
 
-def born_cuts(born_pdgs, run_card):
+def born_cuts(born_pdgs, run_card, nbody=False):
     """The cuts of the run card on the final-state jets, leptons and photons
     of the Born as madspace Cuts, for the bound on sqrt(s_hat) they imply:
-    ptj on the jets (where the Born has two QCD partons or more, as cuts.f),
-    ptl on the charged leptons, mll_sf on the pairs of a lepton and its
-    antilepton and ptgmin on the photons where they are isolated (gamma_is_j
-    off, cuts.f asks for as many isolated photons as the Born has). None
-    without such cuts."""
+    ptj on the jets (for two of them or more), ptl on the charged leptons,
+    mll_sf on the pairs of a lepton and its antilepton and ptgmin on the photons
+    where they are isolated (gamma_is_j off, cuts.f asks for as many isolated
+    photons as the Born has). None without such cuts.
+
+    With nbody those of the mappings of an n-body part without real emission,
+    whose events all pass the cuts of the Born: every light parton makes a jet of
+    its own, also a single one, so ptj holds for each and jetradius for the
+    distance of their pairs. None for a Born with photons, which can be
+    recombined with a lepton or a quark before the cuts. The bound does without
+    the cut on a single jet: with it the shift of s_hat of the FKS driver is
+    larger, and the error of p p > e+ e- j was too, by a fifth."""
     ms = madspace()
     observable = ms.Observable
     final = list(born_pdgs[2:])
+    if nbody and 22 in final:
+        return None
     items = []
-    jets = [pid for pid in observable.jet_pids if pid in final]
-    qcd = sum(pid in observable.jet_pids for pid in final)
-    if real(run_card["ptj"]) > 0 and qcd > 1:
+    flavors = range(1, integer(run_card["maxjetflavor"]) + 1)
+    light = {21, *flavors, *(-flavor for flavor in flavors)}
+    jets = sorted(light.intersection(final))
+    qcd = sum(pid in light for pid in final)
+    if real(run_card["ptj"]) > 0 and qcd > (0 if nbody else 1):
         cut = observable(born_pdgs, observable.obs_pt, [jets])
         items.append(ms.CutItem(cut, min=real(run_card["ptj"])))
+        if nbody and qcd > 1 and real(run_card["jetradius"]) > 0:
+            cut = observable(born_pdgs, observable.obs_delta_r, [jets])
+            items.append(ms.CutItem(cut, min=real(run_card["jetradius"])))
     leptons = [pid for pid in (11, -11, 13, -13, 15, -15) if pid in final]
     if real(run_card["ptl"]) > 0 and leptons:
         cut = observable(born_pdgs, observable.obs_pt, [leptons])
         items.append(ms.CutItem(cut, min=real(run_card["ptl"])))
     for lepton in (11, 13, 15):
         if real(run_card["mll_sf"]) > 0 and {lepton, -lepton} <= set(final):
-            cut = observable(born_pdgs, observable.obs_pair_mass, [[lepton, -lepton]])
+            pair = [[lepton], [-lepton]]
+            cut = observable(born_pdgs, observable.obs_pair_mass, pair)
             items.append(ms.CutItem(cut, min=real(run_card["mll_sf"])))
     ptgmin = real(run_card.get("ptgmin", PHOTON_CUTS["ptgmin"]))
     gamma_is_j = flag(run_card.get("gamma_is_j", PHOTON_SWITCHES["gamma_is_j"]))

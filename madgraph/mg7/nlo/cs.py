@@ -17,7 +17,11 @@ unresolved parton, as those of the FKS driver on its soft counter-event,
 and the scales are those of the Born. With hadron beams the Born mappings of
 both streams sample s_hat flat below the bound on sqrt(s_hat) of the cuts on
 the Born and falling above it, with the shift of the FKS driver (s_hat_shift
-of PhaseSpaceMapping).
+of PhaseSpaceMapping). Those of the n-body stream take the cuts on the Born
+too (born_cuts with nbody), which all of its events pass: without them the
+grids do not resolve the edge at a small pT of a forward jet, where all parts
+of the stream have their largest weights. The Born of a dipole can fail the
+cuts, so the mappings of the real stream have none.
 
 The I operator is that of CDR with the normalization (4 pi)^eps / Gamma(1 -
 eps) of the virtual of MadLoop at the renormalization scale, with the n_f
@@ -465,6 +469,14 @@ class CSBornIntegrand(CSGeneratorIntegrand):
             if cuts is not None:
                 floor = ms.fks_sqrt_s_hat_min(cuts, self.masses[self.incoming :])
             self.s_hat_shift = floor**2 if floor > 0 else None
+        # the events of the n-body part all pass the cuts of the Born, so its
+        # mappings take them, as those of the LO, and sample the invariants
+        # the cuts bound with the power of the propagators
+        nbody = {}
+        if self.incoming == 2:
+            cuts = born_cuts(self.born_pdgs, run_card, nbody=True)
+            if cuts is not None:
+                nbody = dict(cuts=cuts, invariant_power=1.0)
         self.channel_mappings = [
             ms.PhaseSpaceMapping(
                 born_topology(self.masses, self.incoming, channel),
@@ -472,6 +484,7 @@ class CSBornIntegrand(CSGeneratorIntegrand):
                 leptonic=leptonic,
                 lepton_sampling_power=self.lepton_power,
                 s_hat_shift=self.s_hat_shift,
+                **nbody,
             )
             for channel in self.channels
         ]

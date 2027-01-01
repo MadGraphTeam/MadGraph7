@@ -28,7 +28,8 @@ MADSPACE_FKS_POINTS sets the number of points per channel of an iteration,
 POINTS by default, with which the tests take a few minutes on one core,
 most of it for the real streams of p p > t t~ (66 channels) and e+ e- > j
 j j (112). p p > e+ e- j (672 channels in its real stream, about five
-minutes a run there) runs only with MADSPACE_FKS_SLOW=1.
+minutes a run there) runs only with MADSPACE_FKS_SLOW=1, its n-body stream
+always, with the cuts in its mappings and without.
 """
 
 import copy
@@ -53,7 +54,7 @@ needs_outputs = pytest.mark.skipif(
 )
 POINTS = int(os.environ.get("MADSPACE_FKS_POINTS", "1000"))
 SLOW = os.environ.get("MADSPACE_FKS_SLOW") == "1"
-# the references that run only with MADSPACE_FKS_SLOW=1
+# the references whose real stream runs only with MADSPACE_FKS_SLOW=1
 SLOW_REFERENCES = {"pp_epemj"}
 # the references whose runs take a multiple of POINTS and more grid and
 # integration iterations than 2 and 3: (factor, grid iterations, iterations).
@@ -81,7 +82,7 @@ def dipole_reference(name):
 def make_run(
     name, alpha=1.0, streams=STREAMS, points=POINTS, run_class=CSRun, **options
 ):
-    if name in SLOW_REFERENCES and not SLOW:
+    if name in SLOW_REFERENCES and "real" in streams and not SLOW:
         pytest.skip(f"{name} runs only with MADSPACE_FKS_SLOW=1")
     data = reference(name)
     tag = "_".join([name, str(alpha), *streams, options.get("channels", "pairs")])
@@ -227,6 +228,42 @@ def test_s_hat_shift(monkeypatch):
     ours = run.result()
     for order in ("lo", "nlo"):
         assert abs(pull(ours[order], data[order])) < PULL, (order, ours, data[order])
+
+
+@needs_outputs
+def test_nbody_cuts(monkeypatch):
+    """The mappings of the n-body stream take the cuts of the Born: its cross
+    section for p p > e+ e- j, with a single jet, is the same as without them in
+    the mappings, with less than 0.8 of the error (about 0.4), and the LO is that
+    of MG5aMC."""
+    ms = madspace()
+    mapping = ms.PhaseSpaceMapping
+    data = reference("pp_epemj")
+    results = []
+    for with_cuts in (True, False):
+        taken = []
+
+        def spy(*args, **kwargs):
+            taken.append(kwargs.get("cuts"))
+            if not with_cuts:
+                kwargs.pop("cuts", None)
+                kwargs.pop("invariant_power", None)
+            return mapping(*args, **kwargs)
+
+        monkeypatch.setattr(ms, "PhaseSpaceMapping", spy)
+        run = make_run("pp_epemj", alpha=0.1, streams=("nbody",))
+        # without the pole check, whose Born mapping has no cuts
+        run.fks_params["IRPoleCheckThreshold"] = -1.0
+        run.run()
+        ptj = float(data["run_card"]["ptj"])
+        assert taken and all(sorted(c.pt_min()) == [0, 0, ptj] for c in taken)
+        results.append(run.result())
+        run.close()
+    cut, free = results
+    for order in ("lo", "nlo"):
+        assert abs(pull(cut[order], free[order])) < PULL, (order, cut, free)
+        assert cut[order]["error"] < 0.8 * free[order]["error"], (order, cut, free)
+    assert abs(pull(cut["lo"], data["lo"])) < PULL, (cut["lo"], data["lo"])
 
 
 @needs_outputs

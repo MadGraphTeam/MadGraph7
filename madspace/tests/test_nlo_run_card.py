@@ -6,14 +6,20 @@ elements and PineAPPL grids. The processes the drivers refuse with dressed
 leptons (check_dressed): incoming photons and emission from the initial
 state. The number of incoming particles of an output from its
 proc_characteristics. The accuracy of an MC@NLO run from req_acc and the number
-of events (event_accuracy of madgraph/mg7/nlo/mcatnlo.py).
+of events (event_accuracy of madgraph/mg7/nlo/mcatnlo.py). The cuts of the Born
+for the bound on s_hat and for the mappings of the n-body part (born_cuts).
 """
 
 import json
 import os
 
 import pytest
-from madgraph.mg7.nlo.core import check_dressed, check_run_card, incoming_count
+from madgraph.mg7.nlo.core import (
+    born_cuts,
+    check_dressed,
+    check_run_card,
+    incoming_count,
+)
 from madgraph.mg7.nlo.mcatnlo import event_accuracy
 
 BASE = dict(
@@ -159,3 +165,64 @@ def test_event_accuracy():
     for req_acc, events in ((0.0, 100), (1.5, 100), (-1.0, 0)):
         with pytest.raises(ValueError, match="req_acc"):
             event_accuracy(req_acc, events)
+
+
+CUTS = dict(
+    ptj=20.0,
+    jetradius=0.4,
+    ptl=10.0,
+    mll_sf=30.0,
+    maxjetflavor=4,
+    ptgmin=25.0,
+    gamma_is_j=False,
+)
+
+
+def pairs(table):
+    """The nonzero entries of a table of pairs by their indices."""
+    n = len(table)
+    return {(i, j): table[i][j] for i in range(n) for j in range(i) if table[i][j]}
+
+
+def test_born_cuts_of_jets():
+    """ptj for every jet of the mappings of the n-body part, also a single one,
+    with jetradius between the pairs, and for two jets or more in the bound on
+    s_hat."""
+    one = [21, 21, 6, -6, 21]
+    assert born_cuts(one, CUTS) is None
+    cuts = born_cuts(one, CUTS, nbody=True)
+    assert cuts.pt_min() == [0.0, 0.0, 20.0]
+    assert pairs(cuts.dr_min()) == {}
+    two = [21, 21, 6, -6, 21, 2]
+    assert born_cuts(two, CUTS).pt_min() == [0.0, 0.0, 20.0, 20.0]
+    assert pairs(born_cuts(two, CUTS).dr_min()) == {}
+    cuts = born_cuts(two, CUTS, nbody=True)
+    assert cuts.pt_min() == [0.0, 0.0, 20.0, 20.0]
+    assert pairs(cuts.dr_min()) == {(3, 2): 0.4}
+    assert born_cuts(two, dict(CUTS, ptj=0.0), nbody=True) is None
+
+
+@pytest.mark.parametrize("flavors", [3, 4, 5])
+def test_born_cuts_of_heavy_flavors(flavors):
+    """The quarks up to maxjetflavor are jets."""
+    cuts = born_cuts([2, -2, 4, -4, 5, -5, 21], dict(CUTS, maxjetflavor=flavors), True)
+    c, b = (20.0 if flavors >= n else 0.0 for n in (4, 5))
+    assert cuts.pt_min() == [c, c, b, b, 20.0]
+
+
+def test_born_cuts_of_leptons():
+    """mll_sf holds for the pairs of a lepton and its antilepton, not for those
+    of the same sign."""
+    for nbody in (False, True):
+        cuts = born_cuts([2, -2, 11, -11, 11, -11], CUTS, nbody)
+        assert cuts.pt_min() == [10.0] * 4
+        mass = pairs(cuts.m_inv_min())
+        assert mass == {(1, 0): 30.0, (2, 1): 30.0, (3, 0): 30.0, (3, 2): 30.0}
+
+
+def test_born_cuts_of_photons():
+    """The mappings have no cuts for a Born with photons, which can be
+    recombined, the bound has those of the isolated photons."""
+    pdgs = [2, -2, 11, -11, 22]
+    assert born_cuts(pdgs, CUTS).pt_min() == [10.0, 10.0, 25.0]
+    assert born_cuts(pdgs, CUTS, nbody=True) is None
