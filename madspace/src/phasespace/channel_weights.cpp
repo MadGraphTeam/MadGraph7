@@ -17,6 +17,11 @@ std::vector<me_int_t> first_indices(std::size_t count) {
     return indices;
 }
 
+// one incoming particle for a decay, two for a collision
+std::size_t external_count(const Topology& topology) {
+    return topology.incoming_masses().size() + topology.outgoing_masses().size();
+}
+
 } // namespace
 
 PropagatorChannelWeights::PropagatorChannelWeights(
@@ -27,7 +32,7 @@ PropagatorChannelWeights::PropagatorChannelWeights(
     FunctionGenerator(
         "PropagatorChannelWeights",
         {{"momenta",
-          batch_four_vec_array(topologies.at(0).outgoing_masses().size() + 2)}},
+          batch_four_vec_array(external_count(topologies.at(0)))}},
         {{"channel_weights", batch_float_array([&]() {
               std::size_t channel_count = 0;
               for (auto& perm : permutations) {
@@ -103,7 +108,7 @@ SubchannelWeights::SubchannelWeights(
     FunctionGenerator(
         "SubchannelWeights",
         {{"momenta",
-          batch_four_vec_array(topologies.at(0).at(0).outgoing_masses().size() + 2)},
+          batch_four_vec_array(external_count(topologies.at(0).at(0)))},
          {"channel_weights_in", batch_float_array([&]() {
               std::size_t channel_count = 0;
               for (auto& perm : permutations) {

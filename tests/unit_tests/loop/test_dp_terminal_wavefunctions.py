@@ -550,6 +550,47 @@ class DPTerminalConsumerProofTest(unittest.TestCase):
                 (export / 'Source/make_opts').write_text(text)
                 self.assertEqual(self.validate(fixture), accepted)
 
+    F2PY_COMMANDS = (
+        ('f2py', True),
+        ('/usr/bin/python3 -m numpy.f2py', True),
+        # misc.default_f2py for Homebrew, and a path which needs quotes
+        ('/opt/homebrew/opt/python@3.14/bin/python3.14 -m numpy.f2py', True),
+        ("'/Users/me/my envs/~py/bin/python3' -m numpy.f2py", True),
+        ('$(shell cat hidden.mk)', False),
+        ('`cat hidden.mk`', False),
+        ('f2py \\', False))
+
+    def test_f2py_command_of_make_opts(self):
+        """The f2py command holds the path of the running Python: any path is
+        accepted, but nothing that make would expand."""
+        template = (Path(__file__).resolve().parents[3] /
+                    'Template/LO/Source/.make_opts').read_text()
+        self.assertIn('DEFAULT_F2PY_COMPILER=f2py\n', template)
+        for index, (command, accepted) in enumerate(self.F2PY_COMMANDS):
+            with self.subTest(command=command):
+                export = self.work / ('f2py_export_%d' % index)
+                fixture = self.fixture(directory=export / 'SubProcesses/P0_test')
+                (export / 'Source').mkdir()
+                (export / 'Source/make_opts').write_text(template.replace(
+                    'DEFAULT_F2PY_COMPILER=f2py\n',
+                    'DEFAULT_F2PY_COMPILER=%s\n' % command))
+                self.assertEqual(self.validate(fixture), accepted)
+                # MC@NLO output
+                fixture = self.fks_fixture()
+                path = fixture[0].parents[2] / 'Source/make_opts'
+                text = path.read_text()
+                self.assertIn('DEFAULT_F2PY_COMPILER = f2py\n', text)
+                path.write_text(text.replace('DEFAULT_F2PY_COMPILER = f2py\n',
+                                             'DEFAULT_F2PY_COMPILER = %s\n' % command))
+                self.assertEqual(self.validate(fixture), accepted)
+        # only for this variable
+        export = self.work / 'f2py_export_other'
+        fixture = self.fixture(directory=export / 'SubProcesses/P0_test')
+        (export / 'Source').mkdir()
+        (export / 'Source/make_opts').write_text(template.replace(
+            'DEFAULT_CPP_COMPILER=clang', 'DEFAULT_CPP_COMPILER=/opt/llvm@19/clang'))
+        self.assertFalse(self.validate(fixture))
+
     def test_modified_merger_or_create_consumer_rejected(self):
         changes = (
             ('WL(I,J,I)*CONST', 'WL(I,J,1)*CONST'),

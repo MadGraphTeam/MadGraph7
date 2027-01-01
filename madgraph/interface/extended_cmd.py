@@ -1745,6 +1745,8 @@ class Cmd(CheckCmd, HelpCmd, CompleteCmd, BasicCmd):
 
     def error_handling(self, error, line):
         
+        # remembered so that the non-interactive entry points can report it in the exit code
+        self.last_error = error
         me_dir = ''
         if hasattr(self, 'me_dir'):
             me_dir = os.path.basename(me_dir) + ' '
@@ -1945,9 +1947,8 @@ class Cmd(CheckCmd, HelpCmd, CompleteCmd, BasicCmd):
 
     def compile(self, *args, **opts):
         """ """
-        import multiprocessing
         if not self.options['nb_core'] or self.options['nb_core'] == 'None':
-            self.options['nb_core'] = multiprocessing.cpu_count()
+            self.options['nb_core'] = misc.available_cores()
         return misc.compile(nb_core=self.options['nb_core'], *args, **opts)
 
     def avoid_history_duplicate(self, line, no_break=[]):
@@ -2348,7 +2349,7 @@ class Cmd(CheckCmd, HelpCmd, CompleteCmd, BasicCmd):
             if '_path' in key or '-config' in key or key in ['fastjet', 'lhapdf', 'lhapdf_py3', 'f2py_compiler', 'f2py_compiler_py3']:       
                 # special case need to update path
                 # check if absolute path
-                if not os.path.isabs(value):
+                if value != 'None' and not os.path.isabs(value):
                     value = os.path.realpath(os.path.join(basedir, value))
             new_line = '%s = %s # %s \n' % (key, value, comment)
             if new_line not in already_written: 
@@ -3498,13 +3499,12 @@ class ControlSwitch(SmartQuestion):
             self.inconsistent_details = {} 
         elif isinstance(keys, list):
             for key in keys:
-                if key in self.inconsistent_keys:
-                    del self.inconsistent_keys[keys]
-                    del self.inconsistent_details[keys]                
+                self.remove_inconsistency(key)
         else:
             if keys in self.inconsistent_keys:
                 del self.inconsistent_keys[keys]
-                del self.inconsistent_details[keys]
+                # no details if the key was replaced to solve another conflict
+                self.inconsistent_details.pop(keys, None)
         
     def check_consistency(self, key, value):
         """check the consistency of the new flag with the old ones"""

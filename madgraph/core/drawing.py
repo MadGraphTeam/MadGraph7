@@ -220,8 +220,10 @@ class FeynmanLine(object):
         # merged-flavor particles are drawn with a short readable label
         # (the model name '_quark', ... stays untouched: the interface needs it)
         # ('name' already means 'antiname' for a negative pid, see below)
-        if name == 'name' and pid in MERGED_PARTICLE_DRAW_NAME:
-            return MERGED_PARTICLE_DRAW_NAME[pid]
+        if name == 'name' and abs(pid) in self.model.get('merged_particles'):
+            merged_pid = self.model.get_conventional_merged_pdg(pid)
+            if merged_pid in MERGED_PARTICLE_DRAW_NAME:
+                return MERGED_PARTICLE_DRAW_NAME[merged_pid]
 
         if pid > 0:
             return model_info.get(name)

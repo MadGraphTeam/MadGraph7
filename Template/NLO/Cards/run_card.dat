@@ -35,6 +35,8 @@
  %(req_acc)s = req_acc ! Required accuracy (-1=auto determined from nevents)
  %(nevt_job)s = nevt_job! Max number of events per job in event generation. 
                  !  (-1= no split).
+ %(max_overweight_truncation)s = max_overweight_truncation ! Max fraction of the cross-section
+                 ! carried by events with a larger weight than the others (<=0: no limit)
 #***********************************************************************
 # Output format
 #***********************************************************************

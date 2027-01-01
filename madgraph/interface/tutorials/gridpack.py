@@ -27,6 +27,7 @@ import textwrap
 
 import madgraph.interface.extended_cmd as extended_cmd
 import madgraph.interface.tutorials as tutorials
+import madgraph.various.misc as misc
 from madgraph.interface.tutorials.session import (Step, Tutorial,
                                                   counts_line, output_name,
                                                   run_line, run_order)
@@ -173,7 +174,7 @@ def _grid_run_card(interface=None):
 
 
 def _cores_here():
-    return os.cpu_count() or 2
+    return misc.available_cores()
 
 
 def _cores_word(count):
@@ -786,7 +787,7 @@ Type these lines, then press Enter.
   set events %(events)d                   events in total
   set cluster.events_per_job %(per_job)d    %(gen_jobs)s generation jobs
 
-The jobs share the %(cores)d cores of this machine. `cluster.parallel_jobs`
+The jobs share the %(cores)d cores you can use here. `cluster.parallel_jobs`
 is how many run at once, each on its share of the cores. The default, -1,
 runs one job per core, each on a single core. This run never has more than
 %(at_once)d jobs at once (%(train)d training, %(gen)d generation), so
@@ -1061,7 +1062,7 @@ Four options matter when several jobs share a gridpack.
 `--help` lists all options.
 
 Try it: run two jobs at the same time, each with its own seed and output
-directory, and each on half of the %(cores)d cores of this machine. Each `&`
+directory, and each on half of the %(cores)d cores you can use here. Each `&`
 starts a job in the background, and `wait` waits for both. Their output goes
 to JOB_1.log and JOB_2.log.
 
