@@ -452,6 +452,32 @@ COLOR_MATRIX_ENCODING_TEMPLATES = frozenset((
     'matrix_madevent_group_v4_onia_pwave.inc',
 ))
 
+def onia_helas_calls(calls, npwave=0):
+    """The HELAS calls of a matrix element with bound states, written for its
+    external particles, on the constituents of the bound states: P_ONIA,
+    NHEL_ONIA, IC_ONIA and FLAVOR_ONIA, numbered with both constituents of each.
+    The mass of an off-shell leg ('z*', a decaying particle of MadSpin's
+    production) is that of its momentum, SQRT(P(0,i)**2-P(1,i)**2-...): all
+    four components are P_ONIA's (with P waves, the real part of the dual
+    number). Only the first one was: after a bound state, the others were
+    those of another particle, or beyond the array P (e+ e- > Jpsi(1|3S11) z*
+    was off by 1 %), and with P waves the code did not compile."""
+
+    momentum = 'DBLE(P_ONIA(%d,%s)%%COMP(0))' if npwave else 'P_ONIA(%d,%s)'
+
+    def mass(match):
+        return 'SQRT(%s)' % '-'.join(momentum % (mu, match.group(1)) + '**2'
+                                     for mu in range(4))
+
+    for old, new in [('P(0', 'P_ONIA(0'), ('NHEL(', 'NHEL_ONIA('),
+                     ('IC(', 'IC_ONIA('), ('FLAVOR(', 'FLAVOR_ONIA(')]:
+        calls = calls.replace(old, new)
+    # (after the renaming, which would see the P(0 of COMP(0))
+    calls = re.sub(r'SQRT\(P_ONIA\(0,(\d+)\)\*\*2-P\(1,\1\)\*\*2-P\(2,\1\)\*\*2-P\(3,\1\)\*\*2\)',
+                   mass, calls)
+    return calls
+
+
 # The initial states a dressed-lepton beam (pdlabel='dressed') can be made of.
 # Source/PDF/eepdf.f only provides the lepton densities of an electron or a
 # muon beam (|lpp| = 3 or 4), and only these get a <part><beam>_components
@@ -10018,9 +10044,8 @@ C     fixed points first, so only the legs that must move do
             # A bound state: MATRIX projects its constituents itself, so the
             # HELAS calls run on the constituent kinematics/helicities (the
             # onium template was chosen by get_matrix_template).
-            for old, new in [('P(0', 'P_ONIA(0'), ('NHEL(', 'NHEL_ONIA('),
-                             ('IC(', 'IC_ONIA('), ('FLAVOR(', 'FLAVOR_ONIA(')]:
-                replace_dict['helas_calls'] = replace_dict['helas_calls'].replace(old, new)
+            replace_dict['helas_calls'] = onia_helas_calls(
+                replace_dict['helas_calls'], matrix_element.get_npwave())
             replace_dict['ldme_perturbative'] = self.get_ldme_perturbative(matrix_element)
             replace_dict['ldme_product'] = self.get_ldme_product(matrix_element)
             replace_dict['onia_reshuffle_body'] = self.get_onia_reshuffle_body()
@@ -13023,9 +13048,8 @@ class ProcessExporterFortranME(ProcessExporterFortran):
 
         if matrix_element.get_nonia()>0:
             # the HELAS calls run on the constituents of the bound states
-            for old, new in [('P(0', 'P_ONIA(0'), ('NHEL(', 'NHEL_ONIA('),
-                             ('IC(', 'IC_ONIA('), ('FLAVOR(', 'FLAVOR_ONIA(')]:
-                replace_dict['helas_calls'] = replace_dict['helas_calls'].replace(old, new)
+            replace_dict['helas_calls'] = onia_helas_calls(
+                replace_dict['helas_calls'], matrix_element.get_npwave())
             ldme_perturbative = self.get_ldme_perturbative(matrix_element)
             ldme_product = self.get_ldme_product(matrix_element)
             replace_dict['ldme_perturbative'] = ldme_perturbative

@@ -11621,6 +11621,25 @@ class F2PYSplitterFlavorOrderTest(unittest.TestCase):
 #===============================================================================
 # RunningModelLibraryTest
 #===============================================================================
+class OniaHelasCallsTest(unittest.TestCase):
+    """The HELAS calls of bound states on the constituents (onia_helas_calls)"""
+
+    def test_mass_of_an_offshell_leg(self):
+        """The mass of an off-shell leg ('z*') takes the four components of its
+        own momentum P_ONIA: only P(0 was renamed, and the others were those of
+        another particle, or beyond P (e+ e- > Jpsi(1|3S11) z*, off by 1 %)"""
+        calls = ('CALL IXXXXX(P(0,3),MDL_MC,NHEL(3),-1*IC(3), FLAVOR(3),W(3))\n'
+                 'CALL VXXXXX(P(0,5),SQRT(P(0,5)**2-P(1,5)**2-P(2,5)**2-P(3,5)**2),'
+                 'NHEL(5),+1*IC(5),W(5))')
+        self.assertEqual(export_v4.onia_helas_calls(calls), (
+            'CALL IXXXXX(P_ONIA(0,3),MDL_MC,NHEL_ONIA(3),-1*IC_ONIA(3), FLAVOR_ONIA(3),W(3))\n'
+            'CALL VXXXXX(P_ONIA(0,5),SQRT(P_ONIA(0,5)**2-P_ONIA(1,5)**2-P_ONIA(2,5)**2'
+            '-P_ONIA(3,5)**2),NHEL_ONIA(5),+1*IC_ONIA(5),W(5))'))
+        self.assertIn('SQRT(DBLE(P_ONIA(0,5)%COMP(0))**2-DBLE(P_ONIA(1,5)%COMP(0))**2'
+                      '-DBLE(P_ONIA(2,5)%COMP(0))**2-DBLE(P_ONIA(3,5)%COMP(0))**2)',
+                      export_v4.onia_helas_calls(calls, 1))
+
+
 class RunningModelLibraryTest(unittest.TestCase):
     """The model library of a model with running parameters (running.py) in
     the formats linked as shared libraries (standalone_rw for the tree-level

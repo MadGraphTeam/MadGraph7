@@ -2914,9 +2914,7 @@ As a result, the default card will not be tailored to the process generated.""")
         self.write_pmassonia_file(pmass, matrix_element)
         helas_calls = self.onia_shift_masses(matrix_element, replace_dict['helas_calls'],
                                              fortran_model)
-        for old, new in [('P(0', 'P_ONIA(0'), ('NHEL(', 'NHEL_ONIA('),
-                         ('IC(', 'IC_ONIA('), ('FLAVOR(', 'FLAVOR_ONIA(')]:
-            helas_calls = helas_calls.replace(old, new)
+        helas_calls = export_v4.onia_helas_calls(helas_calls, matrix_element.get_npwave())
         # the LDMEs of the Fock states: quarkonia from Block ldme of the onia
         # card, leptonia from their Coulomb wave function (ldme_perturbative)
         # (decay LDMEs of decaying quarkonia from Block ldme_decay, as

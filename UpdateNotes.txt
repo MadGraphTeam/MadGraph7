@@ -1184,6 +1184,10 @@ ANNOUNCEMENT:
          with a bound state is refused before the model is reloaded, and '--gauge=' after
          '[QCD]' gets the refusal it gets before the bracket (the line loaded loop_sm and
          stopped on 'No particle --gauge=unitary').
+       - Bug fix: an off-shell external leg ('z*', as MadSpin writes the decaying
+         particles of the production with spinmode madspin) next to a bound state took
+         its mass from another particle's momentum when it came after the bound state
+         ('e+ e- > Jpsi(1|3S11) z*' was off by 1 %), and did not compile with P waves.
        - Bug fix: a multiparticle with alternatives ('define v = z | a') was dropped by
          every model import, the loop_sm one of a [QCD] or [virt=QCD] line included (its
          check took a branch for a particle). Such a definition of p or j is still
