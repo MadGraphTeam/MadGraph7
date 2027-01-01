@@ -1713,3 +1713,47 @@ None comes from the flavour grouping.
 ### Not covered
 
 GPU backends, `vector_size` 64 and 256, Condor, folding, the shower of FxFx events, and the timing of the processes of the first campaign on this code. Polarised Born legs stay a refusal by decision.
+
+## Against main: speed and t t̄j at high accuracy (2026-12-31 to 2027-01-01)
+
+Default NLO outputs of both versions: Fortran matrix elements with Ninja on main, MadMatrix with NinjaRS and helicity recycling on this branch.
+
+### Speed
+
+NLO+PS event generation on an AMD EPYC 9655 (AVX-512), 12 cores, wall time in seconds. The wall time depends by about 10 % on which block of 12 cores a job gets, so the versions alternate over the blocks.
+
+| Process | Events | main | branch | Gain |
+|---|---|---|---|---|
+| `p p > e+ e-` | 1M | 127.1 | 102.4 | 1.24 |
+| `p p > t t~` | 200k | 81.7 | 48.9 | 1.67 |
+| `p p > e+ e- j` | 200k | 297.6 | 150.4 | 1.98 |
+| `p p > t t~ j` | 30k | 879.8 | 156.1 | 5.64 |
+| `e+ e- > b b~ mu- mu+ g / h` | 20k | 230.1 | 37.8 | 6.08 |
+| `p p > e+ e- j j` | 20k | 8668 | 1242 | 6.98 |
+| `p p > t t~ j j` (16 cores) | 1k | 55,499 | 8347 ± 120 | 6.6 |
+
+The rows of bb̄μμg and e⁺e⁻jj have two runs per version.
+
+### t t̄j, rates
+
+NNPDF 4.0 NLO (331700), 13 TeV, k_T jets with R = 0.7 and p_T > 10 GeV. Seeds combined with their quoted errors:
+
+| | main | branch | Difference | sd |
+|---|---|---|---|---|
+| Fixed order, 4 seeds each | 658.55 ± 0.42 pb | 658.55 ± 0.43 pb | +0.00 ± 0.09 % | 0.0 |
+| NLO+PS, `req_acc` 0.001, seeds 1 to 4 | 655.0 ± 1.4 | 660.5 ± 1.8 | +0.84 ± 0.35 % | +2.4 |
+| NLO+PS, `req_acc` 0.001, seeds 5 to 12 | 660.0 ± 1.0 | 657.7 ± 1.1 | −0.35 ± 0.22 % | −1.6 |
+| NLO+PS, `req_acc` 0.001, all 12 | 658.44 ± 0.81 | 658.46 ± 0.92 | +0.00 ± 0.19 % | 0.0 |
+| NLO+PS, default accuracy, 23 and 22 seeds | 666.2 ± 2.1 | 657.0 ± 2.2 | −1.4 % | −3.0 |
+
+Seeds 5 to 12 were run to test the difference of the first four, with the criterion (agreement below 2 sd, these seeds alone) fixed before. They pass.
+
+**Open, on main:** at the default accuracy of the event generation its rate is 1.2 % above its own fixed-order rate (3.6 sd). It goes away with `req_acc` 0.001. The branch agrees with fixed order at both accuracies. The cause is not known.
+
+The absolute rate (the sum without signs) of seeds 5 to 12 differs by +0.19 ± 0.06 % with the quoted errors, but the seeds scatter more than these errors (chi2 per degree of freedom 9 on main, 5 on the branch). With the observed scatter it is +0.21 ± 0.16 %.
+
+### t t̄j, distributions at fixed order
+
+Four seeds each, weighted with the error of their total rate. Chi2 per bin: p_T of the top 0.94, of the t t̄ pair 0.76, of the leading jet 1.03, mass of the pair 1.11, rapidity of the top 1.26 and of the leading jet 0.81, number of jets 0.66. The largest difference in a bin is −2.8 sd, in the 149 bins of these seven histograms.
+
+e⁺e⁻jj at fixed order stays open (+0.73 ± 0.30 % with all seeds); its second test waits for one Fortran run.
