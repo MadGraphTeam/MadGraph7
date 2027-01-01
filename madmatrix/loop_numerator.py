@@ -1370,17 +1370,17 @@ class LoopNumeratorWriter(object):
         line_out = 'PL%d, %s' % (number, self.mass_arguments(node)[0])
         if node.mother == 0:
             # the update from the cut is a copy: the vertex writes the wavefunction
-            lines.append('  cxtype_sv WL%d[%d];' % (number, node.in_size * nb * node.out_size))
+            lines.append('  loop::Scratch<%d> WL%d;' % (node.in_size * nb * node.out_size, number))
             lines.append('  ' + self.vertex_call(node, momentum_in, 'WL%d' % number))
         else:
-            lines.append('  cxtype_sv B%d[%d];' % (number, node.in_size * nb * node.out_size))
+            lines.append('  loop::Scratch<%d> B%d;' % (node.in_size * nb * node.out_size, number))
             lines.append('  ' + self.vertex_call(node, momentum_in, 'B%d' % number))
             if not terminal:
-                lines.append('  cxtype_sv WL%d[%d];' % (number, node.lcut * nw * node.out_size))
+                lines.append('  loop::Scratch<%d> WL%d;' % (node.lcut * nw * node.out_size, number))
                 lines.append('  %s_UPDATE<%d, %d>( WL%d, B%d, %s, WL%d );' % (
                     node.routine, node.mother_rank, node.lcut, node.mother, number, line_out, number))
         if closings:
-            lines.append('  cxtype_sv T%d[%d];' % (number, nw))
+            lines.append('  loop::Scratch<%d> T%d;' % (nw, number))
             if terminal:
                 lines.append('  %s_TERMINAL<%d>( WL%d, B%d, %s, T%d );' % (
                     node.routine, node.mother_rank, node.mother, number, line_out, number))

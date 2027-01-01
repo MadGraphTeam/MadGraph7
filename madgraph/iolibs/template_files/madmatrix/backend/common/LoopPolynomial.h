@@ -158,6 +158,21 @@ namespace madmatrix
     inline constexpr Product<RA, RB> product = make_product<RA, RB>();
 
     //--------------------------------------------------------------------------
+    // N complex numbers that are not initialised: the loop wavefunctions, vertex coefficients and
+    // traces of a kernel, which the routines write in full (an array of cxtype_sv would be zeroed)
+    template<int N>
+    class Scratch
+    {
+    public:
+      __host__ __device__ Scratch() {}
+      __host__ __device__ operator cxtype_sv*() { return m_values; }
+    private:
+      union
+      {
+        cxtype_sv m_values[N];
+      };
+    };
+
     // i z
     __host__ __device__ inline cxtype_sv
     times_i( const cxtype_sv& z )
