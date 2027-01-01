@@ -78,6 +78,37 @@ hr_fold_amp( const cxtype_amp_sv& amp,
   return f + nfold;
 }
 
+// The members of a P1N group of three gluons whose peeled leg carries a tensor
+// (GluonKernels.h): x1n is what goes with it, x[i] the slot of member i's.
+template<class W_ACCESS>
+inline void
+hr_p1n_fold_x( const ALOHAOBJ& p1n,
+               const cxtype_amp_sv* x1n,
+               const ALOHAOBJ* aloha_obj,
+               const cxtype_amp_sv ( *x_sv )[6],
+               const HrMember* m,
+               const unsigned int* x,
+               const int nm,
+               const unsigned int* f,
+               const double* c,
+               const int ntab,
+               cxtype_amp_sv* jampAll_sv,
+               cxtype_amp_sv* tabAll_sv,
+               fptype_amp_sv* numAll_sv,
+               const int iParity,
+               const bool storeChannelWeights )
+{
+  const cxtype_amp_sv* _pt = W_ACCESS::kernelAccessConst( p1n.w );
+  for( int i = 0; i < nm; i++ )
+  {
+    const cxtype_amp_sv* _pw = W_ACCESS::kernelAccessConst( aloha_obj[m[i].slot].w );
+    const cxtype_amp_sv* _px = x_sv[x[i]];
+    const cxtype_amp_sv amp = _pt[0] * _pw[0] + _pt[1] * _pw[1] + _pt[2] * _pw[2] + _pt[3] * _pw[3] +
+      x1n[0] * _px[0] + x1n[1] * _px[1] + x1n[2] * _px[2] + x1n[3] * _px[3] + x1n[4] * _px[4] + x1n[5] * _px[5];
+    f = hr_fold_amp( amp, m[i].row, f, m[i].nfold, c, ntab, jampAll_sv, tabAll_sv, numAll_sv, iParity, storeChannelWeights );
+  }
+}
+
 // The members of one P1N group: p1n holds the vertex with the peeled leg left
 // off; each member is its dot product with the member's own wavefunction of
 // that leg, over NCOMP components from FIRST: 1 for a scalar, 4 for a fermion
