@@ -13263,6 +13263,7 @@ class MadSpinInterface(extended_cmd.Cmd):
         call for a whole set of trials. The caller owns the boost in that case
         -- it mutates the decay event in place and must happen exactly once.
         """
+        import numpy
 
         # ------------------------------------------------------------------
         # Load f2py module and build pdg2prefix map if needed (unchanged logic)
@@ -13511,7 +13512,7 @@ class MadSpinInterface(extended_cmd.Cmd):
                     density_dec = density_dec.tensor_product(density_dec_tmp)
 
                 if MEdenom_decay is None:
-                    dec_diag *= float(density_dec_tmp.trace().real)
+                    dec_diag *= numpy.float64(density_dec_tmp.trace().real)
                 density_iden_decay *= color * spin
                 prod_color *= color
                 # |D|^2 of the propagator denominator D = i*m*Gamma at the pole.
@@ -13561,10 +13562,13 @@ class MadSpinInterface(extended_cmd.Cmd):
         # include production identical-final-state symmetry factor
         # ------------------------------------------------------------------
         denominator = iden_p * sym_factor_prod_ident * prod_color * prod_denominators * sym_factor_decay
-        # float: the contraction is a np.float32, and numpy >= 2 keeps this type
+        # float64: the contraction is a np.float32, and numpy >= 2 keeps this type
         # in the operations with python floats. The weight is of the order of
         # 1/(m*width)^2 per decay, above the largest float32 for two taus.
-        me = float(ms_density_real(me, 'the production/decay density contraction'))/ denominator
+        # Not a python float (here and for the two traces): the callers divide
+        # by the traces, and a zero decay density has to give a nan weight, that
+        # the accept/reject refuses, and not a ZeroDivisionError.
+        me = numpy.float64(ms_density_real(me, 'the production/decay density contraction'))/ denominator
         if me_unrestricted is not None:
             me_unrestricted = me_unrestricted * density_iden_prod * density_iden_decay
             self._pi_unrestricted_me = float(
@@ -13580,7 +13584,7 @@ class MadSpinInterface(extended_cmd.Cmd):
         #print(f"production = {production}")
         #print(f"decays = {decays}")
         if MEdenom_prod is None:
-            prod_diag = float(density_prod.trace().real)
+            prod_diag = numpy.float64(density_prod.trace().real)
         else: 
             prod_diag = MEdenom_prod
         if MEdenom_decay is not None:
