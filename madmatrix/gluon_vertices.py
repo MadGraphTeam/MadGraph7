@@ -384,6 +384,8 @@ class GluonCalls(object):
             good = name == self.vertices.lorentz + '_0' and \
                    len(access) == 3 and len(args) == 6
         else:               # legs, coupling, its sign, mass, width, current
+            if len(args) == 6:  # the complex-mass scheme: no width
+                args.insert(5, '0.')
             good = name == self.vertices.lorentz + 'P0_1' and \
                    len(access) == 2 and len(args) == 7 and \
                    args[4:6] == ['0.', '0.']
