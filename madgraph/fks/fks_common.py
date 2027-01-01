@@ -209,8 +209,9 @@ def real_amplitude_identity(process):
     its matrix element: their identity and, for the merged particles (flavour
     grouping), the flavours that the multiparticle labels leave to each leg.
 
-    A leg that comes from a splitting has every flavour, one that the Born has
-    from a label only those of the label. With p = g u c d s and massless b,
+    A leg that comes from a splitting into a pair of fermions has every flavour,
+    one that the Born has from a label only those of the label, also after it
+    emits a gluon or a photon (carry_flavor). With p = g u c d s and massless b,
     the b~ of u b~ > z u b~, from the Born u g > z u, has no place in the real
     of u u~ > z g, although both are Q Q~ > z Q Q~.
     """
@@ -688,6 +689,25 @@ def carry_polarization(mother, split): #test written
     j_leg['polarization'] = copy.copy(pol)
 
 
+def carry_flavor(mother, split):
+    """Carries the flavours that a label leaves to the born leg ij onto the
+    daughter j of one splitting (split is ordered [j, i]), for the merged
+    particles (flavour grouping).
+
+    The emission of a gluon or of a photon keeps the flavour, so the daughter j
+    has the flavours of the mother and not every flavour. With e+ in the label,
+    the e+ that emits the photon of u d~ > e+ ve a is the e+ of the emission off
+    the quarks: the two configurations share one real amplitude (see
+    real_amplitude_identity). In the splittings into a pair of fermions, j is
+    not the same particle as the mother.
+    """
+    flavor = mother.get('flavor')
+    j_leg = split[0]
+    if flavor and j_leg['id'] == mother['id'] and \
+       j_leg['state'] == mother['state']:
+        j_leg['flavor'] = list(flavor)
+
+
 def split_leg(leg, parts, model): #test written
     """Splits the leg into parts, and returns the two new legs.
     """
@@ -726,6 +746,7 @@ def split_leg(leg, parts, model): #test written
     # polarization it carries has to follow it there
     for s in split:
         carry_polarization(leg, s)
+        carry_flavor(leg, s)
     return split
 
 

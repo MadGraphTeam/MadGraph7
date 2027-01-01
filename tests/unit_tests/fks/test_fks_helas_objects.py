@@ -1657,6 +1657,33 @@ class testFKSHelasObjects(unittest.TestCase):
         self.assertEqual(len(rows[False]), 24)
         self.assertEqual(rows[True], rows[False])
 
+    def test_grouped_emissions_share_the_real(self):
+        """The emissions off different legs share one real (K59).
+
+        A label with some members only of a merged group restricts the flavours
+        of its leg. The daughter of this leg after the emission of a gluon or a
+        photon has the same restriction: without it u u~ > d d~ g had one real
+        matrix element per emitter, and the photon emission off the e+ of
+        p p > e+ ve did not share the one off the quarks.
+        """
+        for model, process, reals in [
+                ('loop_sm-no_b_mass', 'u u~ > d d~ [real=QCD]', 3),
+                ('loop_qcd_qed_sm_Gmu',
+                 'p p > e+ ve QED^2=4 QCD^2=0 [real=QED]', 6)]:
+            interface = MGCmd.MasterCmd()
+            interface.options['nlo_flavor_grouping'] = True
+            interface.no_notification()
+            for line in ['set apply_flavor_grouping True --no_save',
+                         'set low_mem_multicore_nlo_generation False --no_save',
+                         'import model ' + model, 'generate ' + process]:
+                interface.exec_cmd(line, errorhandling=False)
+            elements = fks_helas.FKSHelasMultiProcess(
+                interface._fks_multi_proc).get_matrix_elements()
+            with self.subTest(process=process):
+                self.assertEqual(
+                    sum(len(element.real_processes) for element in elements),
+                    reals)
+
     def test_grouped_ew_virtual_splits_rows_with_equal_borns(self):
         """A row whose EW virtual differs keeps its own configurations (K13).
 
