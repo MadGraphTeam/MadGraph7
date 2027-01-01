@@ -10429,19 +10429,17 @@ MadGraph7 that supports quadruple precision (typically g++ based on gcc 4.6+).""
                     continue
                 if data.getcode() != 200:
                     continue
-                
-                break
-                
-            else:
+                lines = [wwwline.decode(errors='ignore').split() for wwwline in data]
+                if any(len(split) != 2 for split in lines):
+                    continue  # not a list of packages
+                # an outdated list, without the HEPTools installer, is replaced by
+                # that of the next server; the user's own server keeps its entries
+                path = {**path, **dict(lines)} if r[0] != 2 else {**dict(lines), **path}
+                if 'HEPToolsInstaller' in path:
+                    break
+            if not path:
                 raise MadGraph5Error('''Impossible to connect any of us servers.
                 Please check your internet connection or retry later''')
-            for wwwline in data:
-                split = wwwline.decode(errors='ignore').split()
-                if len(split)!=2:
-                    if '--source' not in line:
-                        source = {0:'uiuc',1:'ucl'}[index]
-                        return self.do_install(line+' --source='+source, paths=paths, additional_options=additional_options)
-                path[split[0]] = split[1]
 
 ################################################################################
 # TEMPORARY HACK WHERE WE ADD ENTRIES TO WHAT WILL BE EVENTUALLY ON THE WEB

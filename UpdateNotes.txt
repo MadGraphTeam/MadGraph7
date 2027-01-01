@@ -25,7 +25,12 @@
        fastest loop reduction (about ten minutes of compilation). If there is no Rust >= 1.96, a
        private one is downloaded to HEPTools/.rust. The same command updates NinjaRS when its sources
        have changed with a new version of MadGraph7. If the installation fails, Ninja is used.
-   OM: NinjaRS: the C++ virtuals are reduced four at a time (SIMD).
+   OM: install: when the package list of one server is out of date, the one of the other server is
+       used (the installation of the HEPTools stopped with KeyError : 'HEPToolsInstaller').
+   OM: NinjaRS: the integrals of a C++ virtual are reduced in batches, one per vector lane (SIMD).
+   OM: MadMatrix: the three-gluon vertices use shared, faster routines. New option of output mg7,
+       mcatnlo and standalone: --gluon_tensor=True|auto (off by default) computes the four-gluon
+       vertex inside the three-gluon ones. Same matrix element, fewer diagrams.
    OM: output mg7 and standalone (LO): a process with a particle of spin 3/2 or 2 is now refused, its
        matrix element was wrong. Use "output madevent" or "output standalone_fortran". MadSpin
        generates such decays with madevent (spinmode none if the decaying particle has this spin).
