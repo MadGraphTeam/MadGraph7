@@ -861,7 +861,16 @@ Status:
   enables for raised powers, brought every point below the threshold on
   da7902b with the bridge patch v16 (stability profiles in
   `docs/benchmarkfolder/benchmark.pdf`).
-- **Known issue of the pin e4f03f1.** With `#PWaveExtendedPrecision .FALSE.`
+- **Known issue of the pin e4f03f1: S wave with a jet at high energy.** At
+  1 TeV (pT > 50 GeV) TIRust refuses 5732 of 10000 points of `g g > etac g` and
+  of `g g > Jpsi g` in double precision. The quadruple-precision rescue is
+  refused too, so MadLoop reports these points unstable (code 420). No point
+  is refused at 200 to 500 GeV; at 5 TeV nearly all are (`g u > etac u` and
+  `u u~ > etac g` too). 6ba4b53 refused none at 1 TeV. There is no switch for S
+  waves; the fix has to come from TIRust. Numbers:
+  `docs/benchmarkfolder/data/raw/pin_e4f/swave_jet_energy/`.
+- **Known issue of the pin e4f03f1: one P wave with a jet at high energy.** With
+  `#PWaveExtendedPrecision .FALSE.`
   (the default), TIRust e4f03f1 refuses most of these points at 1 TeV, in
   double and in quadruple precision. These are dotted pentagons in DP, and
   unit-power triangles to pentagons in QP whose lines carry P/2 ("the

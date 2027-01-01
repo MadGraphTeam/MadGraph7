@@ -83,8 +83,9 @@ STATUS_LINES = [
     '`6ba4b53`, @pin6ba, and `1c130a81`): every point of @analytic and @tab:mg255 is stable on '
     'it, and the checks rerun on it reproduce their records. Two weak points, both flagged by '
     'MadLoop (code `4xx`): quadruple precision is refused at some points, which costs the default '
-    'mode 0.6–1% of the $g g -> B_c^+ B_c^-$ points of an FKS run, and $chi_(c 0)$ with a jet at '
-    '1 TeV needs the 80-bit switch.',
+    'mode 0.6–1% of the $g g -> B_c^+ B_c^-$ points of an FKS run, and charmonium with a jet is '
+    'refused at high energy. At 1 TeV this loses 57% of the $g g -> J\\/psi thin g$ points (none at '
+    '500 GeV); $chi_(c 0)$ needs the 80-bit switch there.',
     '*Two bound states* ($e^+ e^- -> J\\/psi thin eta_c$): stable on the pin, within '
     '$6 dot 10^(-9)$ of Gong and Wang\'s $K_1$ at full precision, and equal to it to '
     '$1.5 dot 10^(-14)$ in quadruple precision ($b$, $t$ excluded from the loops); the old pin '
@@ -120,7 +121,7 @@ STATUS_LINES = [
     '$10^(-3)$, but its bridge had neither the gate nor the relation tiers: the '
     '$J\\/psi$, $Upsilon$ tail stays (1.9% and 1.7% at 1 TeV), and the P-wave estimates are '
     'those of 48958d1 and 370b632. The bridge v16 of the pin `e4f03f1` has both, but this TIRust '
-    'revision refuses many points of $chi_(c 0)$ with a jet at 1 TeV (@pine4f). The profiles on it '
+    'revision refuses many points of charmonium with a jet at 1 TeV, S waves included (@pine4f). The profiles on it '
     'are not finished.',
     '*80-bit switch for the P waves* (@ep): `#PWaveExtendedPrecision` (off by default) '
     'computes the double-precision passes in extended precision. At 1 TeV it gains about three '
@@ -177,6 +178,10 @@ OPEN_ITEMS = [
     'point (code 420). In an FKS run of `onia_fks` this loses 0.6–1% of the '
     '$g g -> B_c^+ B_c^-$ points. TIRust\'s developers are preparing a fix; some $B_c$ integrals are expected to stay refused, '
     'and for $chi_(c 0) thin h_c$ it is not known. Then the affected points are to be rerun.',
+    '*S wave with a jet at high energy on `e4f03f1`* (@pine4f): 5732 of 10000 points of '
+    '$g g -> eta_c thin g$ and of $g g -> J\\/psi thin g$ at 1 TeV are refused in double precision, and '
+    'the quadruple-precision rescue does not serve them. MadLoop flags them (code 420). `6ba4b53` '
+    'refused none. TIRust has the traces; any FKS run that reaches these energies is affected.',
     '*$chi_(c 0)$ with a jet at high energy on `e4f03f1`* (@pine4f): without '
     '`#PWaveExtendedPrecision`, 1154 of 2000 $u overline(u) -> chi_(c 0) thin g$ points and 1212 of '
     '2000 $g g -> chi_(c 0) thin g$ points at 1 TeV are refused; with it no $u overline(u)$ point '

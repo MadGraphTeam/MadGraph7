@@ -1527,11 +1527,19 @@ differ only in the documentation (`data/raw/pin_e4f`).
     `onia_fks` (2026-12-09), 0.6–1% of the $g g -> B_c^+ B_c^-$ points were unstable
     and not rescued. One of them, at 700 GeV, was traced here: TIRust refuses
     integrals in both precisions, and MadLoop flags the point (code 420).
-- *Weak point 2: $chi_(c 0)$ with a jet at high energy.* At 1 TeV (setup A of
-  @stability) TIRust refuses 1154 of 2000 $u overline(u) -> chi_(c 0) thin g$ points
-  and 1212 of 2000 $g g -> chi_(c 0) thin g$ points in double precision, with
-  `6ba4b53` none.
-  - The quadruple-precision rescue rarely helps. Of 24 points at 1 TeV
+- *Weak point 2: charmonium with a jet at high energy*, S waves included. At 1 TeV
+  (setup A of @stability) TIRust refuses in double precision 5732 of 10000 points of
+  $g g -> eta_c thin g$ and of $g g -> J\/psi thin g$, 1154 of 2000 of
+  $u overline(u) -> chi_(c 0) thin g$ and 1212 of 2000 of $g g -> chi_(c 0) thin g$. With
+  `6ba4b53` it refused none of them.
+  - *S waves, by energy* (`data/raw/pin_e4f/swave_jet_energy`; 48 points each, $p_T >= 50$ GeV).
+    None is refused at 200, 300 and 500 GeV. At 1, 2 and 5 TeV double precision is refused at
+    29, 33 and 47 points for $g g -> eta_c thin g$ and $g g -> J\/psi thin g$, and at
+    4, 18 and 47 for $g u -> eta_c thin u$ and $u overline(u) -> eta_c thin g$.
+  - *S waves, default mode.* The quadruple-precision rescue serves none of the points refused at
+    1 TeV, and 8 of 47 at 5 TeV. The others are reported unstable (code 420). There is no
+    switch for them: they need the TIRust fix.
+  - *$chi_(c 0)$.* The quadruple-precision rescue rarely helps. Of 24 points at 1 TeV
     (2026-12-08), 13 ($u overline(u)$) and 15 ($g g$) end unstable in the default
     mode. Forced quadruple precision is refused at 21 of the 24 ($u overline(u)$).
   - With `#PWaveExtendedPrecision` on (@ep) none of the 2000 $u overline(u)$ points
@@ -1540,9 +1548,9 @@ differ only in the documentation (`data/raw/pin_e4f`).
   - Use the switch for a charmonium P wave with a jet at high energy. It costs 5 to
     6 times the time. FKS outputs do not have it, so their virtuals at high energy
     need the TIRust fix.
-- *Next.* TIRust's developers are preparing a fix for both. Some $B_c$ integrals
-  are expected to stay refused, and whether the fix serves
-  $e^+ e^- -> chi_(c 0) thin h_c$ is not known.
+- *Next.* TIRust's developers are preparing a fix for weak point 1 and for $chi_(c 0)$ with
+  a jet. Some $B_c$ integrals are expected to stay refused. Whether the fix serves
+  $e^+ e^- -> chi_(c 0) thin h_c$ and the S waves with a jet at high energy is not known yet.
 - *Not rerun yet:* the stability profiles and
   $g g -> c overline(c)[""^3 P_2^((8))] thin c overline(c)[""^3 P_1^((8))] thin g$
   (both running); $g g -> chi_(c 0) thin chi_(c 0)$ and
