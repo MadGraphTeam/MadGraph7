@@ -1571,7 +1571,7 @@ class AskRunNLO(cmd.ControlSwitch):
             return True
         value = value.lower()
         if value == 'hadron':
-            return 'ON' if 'ON' in self.get_allowed_madanalysis5 else False
+            return 'ON' if 'ON' in self.get_allowed_madanalysis() else False
         else:
             return False
         
@@ -1778,6 +1778,10 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
         elif options['cluster']:
             self.cluster_mode = 1
         
+        # known by the question below, which registers the run in the results:
+        # without a name it takes a new one, not the one of the previous run
+        self.run_name = options.get('run_name') or ''
+
         if not switch:
             mode = argss[0]
 
@@ -1787,15 +1791,18 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
         else:
             mode = self.ask_run_configuration('auto', options, switch)
 
-        if 'run_name' in list(options.keys()) and options['run_name']:
-            self.run_name = options['run_name']
+        if options.get('run_name'):
             # if a dir with the given run_name already exists
             # remove it and warn the user
             if os.path.isdir(pjoin(self.me_dir, 'Events', self.run_name)):
                 logger.warning('removing old run information in \n'+
                                 pjoin(self.me_dir, 'Events', self.run_name))
                 files.rm(pjoin(self.me_dir, 'Events', self.run_name))
-                self.results.delete_run(self.run_name)
+                # drop what the results have on the old run, and register the
+                # new one again
+                if self.run_name in self.results:
+                    self.results.delete_run(self.run_name)
+                self.results.add_run(self.run_name, self.run_card)
         else:
             self.run_name = ''
             check = 0

@@ -1806,22 +1806,22 @@ class HelasWavefunction(base_objects.PhysicsObject):
         if abs(pdg_out) in model.get('merged_particles'):
             # we need to set the flavor
             vertex = model.get('interaction_dict')[self.get('interaction_id')]
-            coup = next(iter(vertex.get('couplings').values()))
-            if isinstance(coup, str):
-                pdg_vertex = [abs(p.get_pdg_code()) for  p in vertex.get('particles')]
+            if vertex.is_flavor_universal():
                 # This means this is a delta in flavor
                 #find the flavor of the incoming particles
                 index = [i for i, pdg in enumerate(pdg_in) if abs(pdg) in model.get('merged_particles')][0] 
                 self[tag_name] = flav[index]
                 return return_fct(self, True, model, tag_name)
             else:
+                # a flavor missing in one structure can be in another one
+                keys = vertex.get_flavor_keys()
                 merged_input = [(w.get('pdg_code'), w.get(tag_name)) for i, w in enumerate(self.get('mothers')) if abs(w.get_pdg_code()) in model.get('merged_particles')]
                 if merged_input:
                     pdg, flav_input = merged_input[0]
                     pdg_order = [p.get_pdg_code() for  p in vertex.get('particles')]
                     pos_input = pdg_order.index(pdg)
                     pos_output = pdg_order.index(-pdg_out)
-                    for key in coup.get('flavors'):
+                    for key in keys:
                         if key[pos_input] == flav_input:
                             self[tag_name] = key[pos_output]
                             return return_fct(self, True, model, tag_name)
@@ -1833,11 +1833,10 @@ class HelasWavefunction(base_objects.PhysicsObject):
                     # since ta+ is not merged but the neutrino is, 
                     # for this example, we need to find the flavor of the neutrino
                     # A single flavor should be valid from the coupling.
-                    if len(coup.get('flavors')) != 1:
+                    if len(keys) != 1:
                         raise self.AmbiguousFlavorError(
-                            self.ambiguous_flavor_message(model, vertex, coup))
-                    flv_coup = next(iter(coup.get('flavors').keys()))
-                    flav_output = [ f for f in flv_coup if f != 0]
+                            self.ambiguous_flavor_message(model, vertex))
+                    flav_output = [ f for f in keys[0] if f != 0]
                     if len(flav_output) != 1:
                         raise self.FlavorTagError('Flavor propagation for merged particle with no merged input is ambiguous')
                     self[tag_name] = flav_output[0]
@@ -1884,16 +1883,15 @@ class HelasWavefunction(base_objects.PhysicsObject):
                 any(abs(w.get_pdg_code()) in merged for w in self.get('mothers')):
             return None
         vertex = model.get('interaction_dict')[self.get('interaction_id')]
-        coup = next(iter(vertex.get('couplings').values()))
-        if isinstance(coup, str) or len(coup.get('flavors')) == 1:
+        if vertex.is_flavor_universal() or len(vertex.get_flavor_keys()) == 1:
             return None
         return self.AmbiguousFlavorError(
-            self.ambiguous_flavor_message(model, vertex, coup))
+            self.ambiguous_flavor_message(model, vertex))
 
-    def ambiguous_flavor_message(self, model, vertex, coup):
+    def ambiguous_flavor_message(self, model, vertex):
         """The message of the AmbiguousFlavorError of propagate_flavor_tag:
         this wavefunction, of a merged particle, is built from unmerged
-        mothers only through the flavored coupling coup of vertex, which has
+        mothers only through the flavored couplings of vertex, which have
         one key per flavor it can take. Names its flavors, its mothers and
         the vertex of each key with the real particles of the merged ones."""
 
@@ -1910,12 +1908,13 @@ class HelasWavefunction(base_objects.PhysicsObject):
         else:
             pos_output = [i for i, pdg in enumerate(pdg_order) if abs(pdg) in merged][0]
         built, vertices = [], []
-        for key in sorted(coup.get('flavors')):
+        for key in sorted(vertex.get_flavor_keys()):
             built.append(real_name(pdg_out, key[pos_output]))
             names = [real_name(pdg, k) if abs(pdg) in merged
                      else model.get_particle(pdg).get_name()
                      for pdg, k in zip(pdg_order, key)]
-            vertices.append('%s (%s)' % (' '.join(names), coup.get('flavors')[key]))
+            vertices.append('%s (%s)' % (' '.join(names), '/'.join(
+                c for c in vertex.get_couplings_for_flavor(key) if c)))
         mothers = [model.get_particle(w.get_pdg_code()).get_name()
                    for w in self.get('mothers')]
         return ("flavor grouping cannot build a %s from %s alone: the flavored "
@@ -1925,24 +1924,27 @@ class HelasWavefunction(base_objects.PhysicsObject):
                 "it. Generate this process "
                 "without flavor grouping: 'set apply_flavor_grouping False', "
                 "import the model again and generate the process again."
-                % ('/'.join(built), ' '.join(mothers), coup.get('name'),
+                % ('/'.join(built), ' '.join(mothers),
+                   '/'.join(coup.get('name') for coup in
+                            vertex.get('couplings').values()),
                    ', '.join(vertices), len(built)))
 
     def get_coupling_for_flavor(self, model, tag_name='flavortag'):
-        """Return the coupling for the given flavor"""
+        """The couplings of the vertex for the given flavor, one entry per
+        (color, lorentz) structure (see Interaction.get_couplings_for_flavor).
+        All of them are needed: two flavors have the same matrix element only
+        if every structure couples to both in the same way."""
 
         # interaction_id==0 means external particle (no vertex); no coupling to return.
         if self.get('interaction_id') in [0, -1]:
             return None
 
         vertex = model.get('interaction_dict')[self.get('interaction_id')]
-        coup = next(iter(vertex.get('couplings').values()))
-        if isinstance(coup, str):
-            return coup
-        
+        if vertex.is_flavor_universal():
+            return tuple(vertex.get('couplings').values())
         if not self[tag_name]:
             return None
-        
+
         # The flavors of all the merged particles are needed: they are
         # independent in a vertex like quark-lepton-leptoquark.
         flavor_map = self.get('mothers').get_flavor_map(tag_name)
@@ -1950,8 +1952,7 @@ class HelasWavefunction(base_objects.PhysicsObject):
         if abs(pdg_out) in model.get('merged_particles'):
             # the vertex holds the antiparticle of the outgoing wavefunction
             flavor_map.setdefault(-pdg_out, []).append(self[tag_name])
-        # None if there is no valid coupling
-        return coup.get('flavors').get(
+        return vertex.get_couplings_for_flavor(
                               vertex.get_flavor_assignment(flavor_map, model))
 
     def get_external_helas_call_dict(self):
@@ -3611,7 +3612,9 @@ class HelasAmplitude(base_objects.PhysicsObject):
         return (-1) ** nflips
         
     def get_coupling_for_flavor(self, model, tag_name='flavortag'):
-        """Return the coupling for the given flavor"""
+        """The couplings of the vertex for the given flavor, one entry per
+        (color, lorentz) structure (see Interaction.get_couplings_for_flavor).
+        None if the amplitude does not have this flavor."""
 
         # interaction_id==0 or -1 means no real interaction vertex; no coupling to return.
         if self.get('interaction_id') in [0, -1]:
@@ -3621,14 +3624,8 @@ class HelasAmplitude(base_objects.PhysicsObject):
         if not valid:
             return None
         vertex = model.get('interaction_dict')[self.get('interaction_id')]
-        coup = next(iter(vertex.get('couplings').values()))
-        if isinstance(coup, str):
-            return coup
-
-        # 'ZERO' if only another structure of the vertex couples to this flavor
-        flavor = vertex.get_flavor_assignment(
-                      self.get('mothers').get_flavor_map(tag_name), model)
-        return coup.get('flavors').get(flavor, 'ZERO')
+        return vertex.get_couplings_for_flavor(vertex.get_flavor_assignment(
+                      self.get('mothers').get_flavor_map(tag_name), model))
 
 
     def get_aloha_info(self, optimized_output=True):

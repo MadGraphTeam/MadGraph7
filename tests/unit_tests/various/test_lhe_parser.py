@@ -950,6 +950,88 @@ class TestFxFxDecayScales(unittest.TestCase):
                          [-1, -1, 100, 100, 100])
 
 
+class TestDecayOfEnergeticParticle(unittest.TestCase):
+    """The mass of a TeV tau, recomputed from its momentum in the event file
+    (11 digits), is wrong by up to 1e-4 relative: more than the 1e-5 accepted
+    between the decay and the particle."""
+
+    mass = 1.777
+    # E, px, py, pz
+    momenta = [(1137.6313427, -14.763765451, 34.961784474, -1136.9967541),
+               (1248.1092085, -46.601620916, 403.01698643, -1180.330054),
+               (5000.0003158, 3000, 0, 4000)]
+
+    def decay_event(self, mass):
+        """ta- > vt e- ve~ at rest, in the plane x-z"""
+        lines = ['3 1 1 91.188 0.0078 0.118',
+                 '15 -1 0 0 0 0 0 0 0 %.15g %.15g 0 9' % (mass, mass)]
+        for pdg, angle in [(16, 0), (11, 120), (-12, 240)]:
+            lines.append('%i 1 1 1 0 0 %.17g 0 %.17g %.17g 0 0 9' % (pdg,
+                 mass / 3 * math.sin(math.radians(angle)),
+                 mass / 3 * math.cos(math.radians(angle)), mass / 3))
+        return lhe_parser.Event('<event>\n%s\n</event>' % '\n'.join(lines))
+
+    def production_event(self, momentum):
+        E, px, py, pz = momentum
+        return lhe_parser.Event("""<event>
+3 1 1 91.188 0.0078 0.118
+11 -1 0 0 0 0 0 0 6500 6500 0 0 9
+-11 -1 0 0 0 0 0 0 -6500 6500 0 0 9
+15 1 1 2 0 0 %.10e %.10e %.10e %.10e %.10e 0 9
+</event>""" % (px, py, pz, E, self.mass))
+
+    def check_decay(self, decay, momentum):
+        """the decay products have the momentum of the particle in the event"""
+        event = self.production_event(momentum)
+        event.add_decay_to_particle(2, decay)
+        self.assertEqual([p.status for p in event], [-1, -1, 2, 1, 1, 1])
+        total = sum((FourMomentum(p) for p in event[3:]), FourMomentum())
+        for name, value in zip(('E', 'px', 'py', 'pz'), momentum):
+            self.assertAlmostEqual(getattr(total, name), value, delta=5e-6)
+
+    def test_energetic_tau_decay_at_rest(self):
+        """spinmode none: momentum was violated by up to 0.3 GeV"""
+        for momentum in self.momenta:
+            self.assertGreater(abs(FourMomentum(momentum).mass / self.mass - 1), 1e-5)
+            self.check_decay(self.decay_event(self.mass), momentum)
+
+    def test_energetic_tau_decay_already_boosted(self):
+        """spinmode PA: the decay comes boosted with the rounded mass. This
+        stopped with 'inconsistent decay boost'"""
+        for momentum in self.momenta:
+            E, px, py, pz = momentum
+            decay = self.decay_event(self.mass)
+            decay.boost(FourMomentum(E, -px, -py, -pz))
+            self.assertGreater(abs(decay[0].E - E), 1e-5 * E)
+            self.check_decay(decay, momentum)
+
+    def test_muon_decay_at_rest_10TeV(self):
+        """the rounding of the momentum is here larger than the mass"""
+        momentum = (10000.000001, 6000, 0, 8000)
+        self.assertGreater(FourMomentum(momentum).mass, 1.3 * 0.10566)
+        self.check_decay(self.decay_event(0.10566), momentum)
+
+    def test_decay_with_another_momentum_is_refused(self):
+        E, px, py, pz = self.momenta[0]
+        for wrong in [(E, px, py, -pz), (E, px + 0.1, py, pz), (1.01*E, px, py, pz)]:
+            decay = self.decay_event(self.mass)
+            decay.boost(FourMomentum(wrong[0], *[-x for x in wrong[1:]]))
+            self.assertRaises(AssertionError,
+                self.production_event(self.momenta[0]).add_decay_to_particle, 2, decay)
+
+    def test_decay_with_another_virtuality(self):
+        """A mass that is really different is kept as before: the products of
+        a decay at rest are boosted with the velocity of the particle"""
+        momentum = (50., 30., 0., -20.)
+        mass = FourMomentum(momentum).mass
+        self.check_decay(self.decay_event(mass), momentum)
+        event = self.production_event(momentum)
+        event.add_decay_to_particle(2, self.decay_event(1.1 * mass))
+        total = sum((FourMomentum(p) for p in event[3:]), FourMomentum())
+        for name, value in zip(('E', 'px', 'py', 'pz'), momentum):
+            self.assertAlmostEqual(getattr(total, name), 1.1 * value, places=8)
+
+
 class TestMasslessProjection(unittest.TestCase):
     """lhe_parser.project_massless_initial_state.
 
