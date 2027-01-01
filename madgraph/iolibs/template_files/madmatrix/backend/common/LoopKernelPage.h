@@ -105,9 +105,10 @@ namespace madmatrix
       KernelPage()
         : m_w( ALOHAOBJ::nw6 * Kernel::nwavefuncs ), m_pw( 4 * Kernel::nwavefuncs ), m_W( Kernel::nwavefuncs ),
           m_amp( Kernel::nbornamps + 1 ), m_ampl( 3 * Kernel::nctamps + 1 ), m_ct( ncounterterms ), m_ct1( ncounterterms ),
-          m_lc( ncoefficients ), m_lc1( ncoefficients ), m_born( Kernel::nsqsoborn + 1 ), m_born1( Kernel::nsqsoborn + 1 )
+          m_lc( ncoefficients ), m_born( Kernel::nsqsoborn + 1 ), m_born1( Kernel::nsqsoborn + 1 )
       {
         for( int n = 0; n < Kernel::nwavefuncs; n++ ) m_W[n] = ALOHAOBJ( &m_pw[4 * n], &m_w[ALOHAOBJ::nw6 * n] );
+        for( auto& c: m_lc ) c = cxzero_sv();
       }
 
       // One page: the momenta (M_ACCESS's layout), rows[l] the 0-based flavour row of lane l, the
@@ -135,7 +136,7 @@ namespace madmatrix
           for( int i = 0; i < Kernel::nexternal; i++ ) m_flavours[l * Kernel::nexternal + i] = Kernel::flavours[rows[l]][i];
         }
         for( auto& c: m_ct ) c = fptype_sv{};
-        for( auto& c: m_lc ) c = cxzero_sv();
+        if( loops ) used( [this]( const int n ) { m_lc[n] = cxzero_sv(); } );
         for( auto& c: m_born ) c = fptype_sv{};
         // the configurations of each lane, m_take[k * nlanes + l] the k-th of lane l
         int count[nlanes] = {}, passes = 0;
@@ -162,17 +163,19 @@ namespace madmatrix
           for( auto& c: m_ct1 ) c = fptype_sv{};
           Kernel::counterterm_sum( m_amp.data(), m_ampl.data(), fptype( 1 ), m_ct1.data() );
           for( int n = 0; n < ncounterterms; n++ ) m_ct[n] += m * m_ct1[n];
-          for( auto& c: m_lc1 ) c = cxzero_sv();
-          Kernel::template loop_coefficients<W_ACCESS>( m_W.data(), m_amp.data(), rows, couplings, parameters, m_lc1.data() );
-          for( int n = 0; n < ncoefficients; n++ ) m_lc[n] += m * m_lc1[n];
+          // loop_coefficients adds to m_lc what is linear in the Born amplitudes (colour_sums): the
+          // multiplier goes into them
+          for( int n = 0; n < Kernel::nbornamps; n++ ) m_amp[n] = m * m_amp[n];
+          Kernel::template loop_coefficients<W_ACCESS>( m_W.data(), m_amp.data(), rows, couplings, parameters, m_lc.data() );
         }
       }
 
       // What Virtual::evaluate reads of lane l (Event): coefficients[ncoefficients],
-      // counterterms[ncounterterms], momenta[4 * nwavefuncs]
+      // counterterms[ncounterterms], momenta[4 * nwavefuncs]. Of the coefficients, those that a loop
+      // of the process can have: the caller zeroes the others once
       void lane( const int l, std::complex<double>* coefficients, double* counterterms, double* momenta ) const
       {
-        for( int n = 0; n < ncoefficients; n++ ) coefficients[n] = laneOf( m_lc[n], l );
+        used( [&]( const int n ) { coefficients[n] = laneOf( m_lc[n], l ); } );
         for( int n = 0; n < ncounterterms; n++ ) counterterms[n] = laneOf( m_ct[n], l );
         for( int n = 0; n < 4 * Kernel::nwavefuncs; n++ ) momenta[n] = laneOf( m_pw[n], l );
       }
@@ -202,17 +205,16 @@ namespace madmatrix
       // to double, which MadLoop's rescue gives CutTools (MP_COMPUTE_LOOP_COEFS copies its
       // quadruple-precision wavefunctions into the double ones, DPW_COPIED); and momenta_dd[4 *
       // nwavefuncs][2], the same as pairs of doubles, from which Ninja, NinjaRS and TIRust take the
-      // loop momenta in quadruple precision (MP_PL)
+      // loop momenta in quadruple precision (MP_PL). The coefficients as in lane
       void laneQuad( const int l, double* coefficients, double* counterterms, double* momenta, double* momenta_dd ) const
       {
-        for( int n = 0; n < ncoefficients; n++ )
-        {
+        used( [&]( const int n ) {
           const fptype re = realOf( m_lc[n], l ), im = imagOf( m_lc[n], l );
           coefficients[4 * n] = re.hi();
           coefficients[4 * n + 1] = re.lo();
           coefficients[4 * n + 2] = im.hi();
           coefficients[4 * n + 3] = im.lo();
-        }
+        } );
         for( int n = 0; n < ncounterterms; n++ )
         {
           const fptype c = valueOf( m_ct[n], l );
@@ -230,12 +232,27 @@ namespace madmatrix
 #endif
 
     private:
+      // f( n ) for the coefficients n that a loop of the process can have: those of the squared
+      // orders of each group (group_sqso), up to the rank of its loops (group_coefficients). The
+      // others, most of them for a group of low rank, stay zero
+      template<class F>
+      static void used( const F& f )
+      {
+        for( int g = 0; g < Kernel::nloopgroups; g++ )
+          for( int s = 0; s < Kernel::nsqso; s++ )
+            if( Kernel::group_sqso[g][s] )
+            {
+              const int first = ( g * Kernel::nsqso + s ) * Kernel::loopmaxcoefs;
+              for( int n = first; n < first + Kernel::group_coefficients[g]; n++ ) f( n );
+            }
+      }
+
       std::vector<cxtype_sv> m_w;
       std::vector<fptype_momenta_sv> m_pw;
       std::vector<ALOHAOBJ> m_W;
       std::vector<cxtype_sv> m_amp, m_ampl;
       std::vector<fptype_sv> m_ct, m_ct1;
-      std::vector<cxtype_sv> m_lc, m_lc1;
+      std::vector<cxtype_sv> m_lc;
       std::vector<fptype_sv> m_born, m_born1; // the Born per squared order (born_sum), [0] unused
       int m_flavours[nlanes * Kernel::nexternal] = {}; // the flavours of each lane's legs, from its row
       int m_take[Kernel::ncomb * nlanes] = {};         // the configurations each lane takes (run)

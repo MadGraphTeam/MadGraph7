@@ -1218,6 +1218,13 @@ class LoopNumeratorWriter(object):
                             closing['color_id'], closing['group']))
         return self.guard(closing['mask'], lines, indent)
 
+    def mass_arguments(self, node):
+        """The mass of the loop line out of a vertex, and its width when the mass is real"""
+        if self.complex_mass:
+            return [self.complex_mass_argument(node.mass, node.width)]
+        return ['0.' if p.upper() == 'ZERO' else 'PARAM[%d]' % self.parameter_names.index(p)
+                for p in (node.mass, node.width)]
+
     def vertex_call(self, node, momentum_in, B):
         args = [momentum_in]
         args += ['W[%d]' % (m - 1) for m in node.tree_mothers]
@@ -1231,12 +1238,7 @@ class LoopNumeratorWriter(object):
             if condition:
                 value = 'loop::flv_select( %s, %s )' % (condition, value)
             args.append(('-' if sign else '') + value)
-        if self.complex_mass:
-            args.append(self.complex_mass_argument(node.mass, node.width))
-        else:
-            args += ['%s' % ('0.' if p.upper() == 'ZERO' else 'PARAM[%d]' % self.parameter_names.index(p))
-                     for p in (node.mass, node.width)]
-        args += ['PL%d' % node.number, B]
+        args += self.mass_arguments(node) + ['PL%d' % node.number, B]
         return '%s<W_ACCESS>( %s );' % (node.routine, ', '.join(args))
 
     def tree_amplitude_lines(self, tables):
@@ -1364,6 +1366,8 @@ class LoopNumeratorWriter(object):
         momentum_in = 'PL0' if node.mother == 0 else 'PL%d' % node.mother
         lines.append('  fptype_sv PL%d[4];' % number)
         terminal = node.mother != 0 and not children and closings
+        # the momentum and the mass of the line out, for the updaters
+        line_out = 'PL%d, %s' % (number, self.mass_arguments(node)[0])
         if node.mother == 0:
             # the update from the cut is a copy: the vertex writes the wavefunction
             lines.append('  cxtype_sv WL%d[%d];' % (number, node.in_size * nb * node.out_size))
@@ -1373,13 +1377,13 @@ class LoopNumeratorWriter(object):
             lines.append('  ' + self.vertex_call(node, momentum_in, 'B%d' % number))
             if not terminal:
                 lines.append('  cxtype_sv WL%d[%d];' % (number, node.lcut * nw * node.out_size))
-                lines.append('  %s_UPDATE<%d, %d>( WL%d, B%d, WL%d );' % (node.routine, node.mother_rank, node.lcut,
-                                                                        node.mother, number, number))
+                lines.append('  %s_UPDATE<%d, %d>( WL%d, B%d, %s, WL%d );' % (
+                    node.routine, node.mother_rank, node.lcut, node.mother, number, line_out, number))
         if closings:
             lines.append('  cxtype_sv T%d[%d];' % (number, nw))
             if terminal:
-                lines.append('  %s_TERMINAL<%d>( WL%d, B%d, T%d );' % (node.routine, node.mother_rank, node.mother,
-                                                                    number, number))
+                lines.append('  %s_TERMINAL<%d>( WL%d, B%d, %s, T%d );' % (
+                    node.routine, node.mother_rank, node.mother, number, line_out, number))
             else:
                 lines.append('  loop::trace_wl<%d, %d>( WL%d, T%d );' % (node.rank, node.lcut, number, number))
             for index in closings:
@@ -1528,7 +1532,12 @@ class LoopNumeratorWriter(object):
                '  // the squared orders a group has coefficients for: the others are zero and not reduced',
                '  static constexpr bool group_sqso[%d][nsqso] = { %s };'
                % (ngroups, ', '.join(bools(s + 1 in g['sqso'] for s in range(len(self.sqso)))
-                                     for g in self.groups))]
+                                     for g in self.groups)),
+               '  // the coefficients of a group: those up to the highest rank of its loops, the others are zero',
+               '  static constexpr int group_coefficients[%d] = %s;'
+               % (ngroups, ints(max([0] + [ncoef(self.nodes[node].rank) for node in self.nodes
+                                           for i in self.nodes[node].closings if self.closings[i]['group'] == g + 1])
+                                for g in range(ngroups)))]
         # MadLoop's order of the coefficients (q_polynomial.Polynomial): the powers of q0 to q3 of
         # each, which a tensor-integral library (COLLIER) needs
         rank = self.matrix_element.get_max_loop_rank()
