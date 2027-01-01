@@ -1338,8 +1338,7 @@ class MadSpinInterface(extended_cmd.Cmd):
                         raise
                     else:
                         key = line.split()[1]
-                        if key in self.multiparticles_ms:
-                            del self.multiparticles_ms[key]            
+                        self.forget_multiparticle(key)
             elif line.startswith('set') and not set_line_is_gauge(line):
                 try:
                     self.mg5cmd.exec_cmd(line, printcmd=False, precmd=False,
@@ -1687,6 +1686,16 @@ class MadSpinInterface(extended_cmd.Cmd):
         print('        madspin_v1: legacy MadSpin implementation (different reshuffling and no density matrix)')
         print('        onshell_v1: legacy MadSpin implementation (no density matrix) --for debugging only--')
     
+    def forget_multiparticle(self, name):
+        """Remove the multiparticle of a 'define' line that could not be read
+        yet (a bound-state label before the onia model is loaded: 'define Psis =
+        Jpsi psi(2S)'), ignoring case: the multiparticles are stored in lower
+        case, and an earlier 'define Psis = z h' stayed as 'psis' and took the
+        label back later."""
+        name = name.split('=')[0].lower()
+        for key in [k for k in getattr(self, 'multiparticles_ms', {}) if k.lower() == name]:
+            del self.multiparticles_ms[key]
+
     def do_define(self, line):
         """ """
 
@@ -1695,8 +1704,7 @@ class MadSpinInterface(extended_cmd.Cmd):
         except:
             #cleaning if the error is recover later
             key = line.split()[0]
-            if hasattr(self, 'multiparticles_ms') and key in self.multiparticles_ms:
-                del self.multiparticles_ms[key]
+            self.forget_multiparticle(key)
             raise
            
         self.multiparticles_ms = dict([(k,list(pdgs)) for k, pdgs in \

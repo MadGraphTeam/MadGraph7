@@ -460,8 +460,11 @@ class TestMadSpin(unittest.TestCase):
                             stdin=subprocess.DEVNULL)
 
         madgraph('output.mg', ['import model sm_onia-c_mass',
-                               'define psis = Jpsi(1|3S18) psi(2|3S11)',
-                               'generate p p > psis / z h',
+                               # first a multiparticle of the same name, with a capital:
+                               # MadSpin read the label as 'z h' (KeyError)
+                               'define Psis = z h',
+                               'define Psis = Jpsi(1|3S18) psi(2|3S11)',
+                               'generate p p > Psis / z h',
                                'output madevent %s -f -nojpeg' % self.run_dir])
         madgraph('launch.mg', ['launch %s' % self.run_dir, 'set nevents 200',
                                'set onia_card decay 443 9.26e-05',
