@@ -24,9 +24,11 @@ import madgraph.interface.common_run_interface as runcmd
 import madgraph.iolibs.files as files
 import madgraph.various.misc as misc
 import madgraph.madevent.combine_runs as combine_runs
+import tests.unit_tests.madevent.test_overweight_limit as overweight
 import io
 import os
 import readline
+import shutil
 import tempfile
 
 class TestCombineRuns(unittest.TestCase):
@@ -76,4 +78,48 @@ class TestCombineRuns(unittest.TestCase):
         self.assertEqual(fct(1.123456789123456789e-88),'0.1123457E-87')
         self.assertEqual(fct(1.123456789123456789e-128),'0.1123457E-127')
 
-    
+
+class TestCombineSplitJobs(unittest.TestCase):
+    """the split refine jobs of a channel are pooled by sum_multichannel"""
+
+    def setUp(self):
+        self.pdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.pdir, True)
+
+    def combine(self, jobs, nb_event=200):
+        """pool jobs [(cross-section, error)] of nb_event events each; returns
+        the weights of the events of the channel"""
+        channel = os.path.join(self.pdir, 'G1')
+        os.mkdir(channel)
+        with open(os.path.join(channel, 'multijob.dat'), 'w') as fsock:
+            fsock.write('%i\n' % len(jobs))
+        for letter, (cross, error) in zip('abcdefghijklmnopqrstuvwxyz', jobs):
+            job = channel + letter + '0'
+            os.mkdir(job)
+            overweight.write_events(os.path.join(job, 'events.lhe'),
+                                    [cross / nb_event] * nb_event)
+            overweight.write_results(os.path.join(job, 'results.dat'), cross,
+                                     nb_event, err=error)
+        combiner = combine_runs.CombineRuns.__new__(combine_runs.CombineRuns)
+        combiner.sum_multichannel(channel)
+        return combine_runs.read_abs_weights(os.path.join(channel, 'events.lhe'))
+
+    def test_flat_integrand_keeps_all_jobs(self):
+        """h > t t~: the matrix element is constant, the error of a job is 1e-10
+        of its cross-section and the jobs differ by 1e-7. All the jobs but the
+        one with the largest cross-section were removed with their events."""
+
+        cross = 2.9779081
+        jobs = [(cross * (1 + 2e-6), 4e-6)] + \
+               [(cross * (1 + i * 1e-9), 1e-9) for i in range(5)]
+        weights = self.combine(jobs)
+        # the weights differ by 2e-6: at most a few events can be unweighted
+        self.assertGreater(len(weights), 1190)
+        self.assertAlmostEqual(sum(weights) / cross, 1, 2)
+
+    def test_inconsistent_job_is_removed(self):
+        """a job that missed half of the cross-section is still removed"""
+
+        weights = self.combine([(1., 0.001), (1., 0.001), (0.5, 0.001)])
+        self.assertEqual(len(weights), 400)
+        self.assertAlmostEqual(sum(weights), 1., 4)

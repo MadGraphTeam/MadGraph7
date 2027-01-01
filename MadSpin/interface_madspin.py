@@ -4110,6 +4110,121 @@ class MadSpinInterface(extended_cmd.Cmd):
         self.seed = seed % (30081 * 30081) + 1
         return seed
 
+    # _unit_weight_pool: fraction of the partial width that may be carried by the
+    # part of the event weights above the common weight, and relative difference
+    # allowed between the corrections of two decays
+    pool_weight_tolerance = 0.01
+    # a decay is corrected only if it lacks more than this fraction of the width
+    pool_decay_tolerance = 1e-3
+    # and a shortage is corrected only if it is seen in that many overweight
+    # events: with fewer, it is the fluctuation of a few heavy events
+    pool_min_overweight = 8
+
+    @classmethod
+    def _unit_weight_pool(cls, paths):
+        """Make the events of a madevent decay pool (all its files, ``paths``)
+        equally probable, and return their number.
+
+        madevent gives a larger weight to the events of a channel that has too
+        few of them. MadSpin draws the decays without looking at their weight,
+        so such a channel would be too rare: with ``decay h > t t~`` and
+        ``decay h > b b~`` in one pool the branching fractions would be wrong.
+        The events are therefore unweighted here:
+        - to the smallest common weight for which the truncated part of the
+          heavier events is below pool_weight_tolerance of the total;
+        - then per decay (set of final-state particles), so that each one has
+          its share of the total weight. The first step does not ensure this for
+          a rare decay.
+        This removes events of all the other decays, so it is done only for a
+        real shortage: one carried by at least pool_min_overweight events and,
+        for a decay, above pool_decay_tolerance of the total. Otherwise one
+        heavy event of a rare decay would cost most of the pool. To decide this
+        the heaviest events, one less than that number, count as the next one:
+        they can neither make a shortage nor hide the one of the other events.
+        A pool that is within the tolerance is left untouched."""
+
+        tol = cls.pool_weight_tolerance
+
+        nb_heavy = cls.pool_min_overweight - 1
+
+        def outliers(wgts):
+            """by how much the nb_heavy heaviest events exceed the next one
+            (wgts: decreasing)"""
+            if len(wgts) <= nb_heavy:
+                return sum(wgts)
+            return sum(wgts[:nb_heavy]) - nb_heavy * wgts[nb_heavy]
+
+        def scan(path):
+            """(raw event, its weight, its final state, header) of each event"""
+            lhe = lhe_parser.EventFile(path)
+            try:
+                for raw, _, wgt, meta in lhe._iter_raw_events_direct():
+                    pids = []
+                    # the particles follow the header line; meta[2] is NUP
+                    for line in raw[meta[0] + 1: meta[0] + 1 + int(meta[2])]:
+                        pid, status = line.split(None, 2)[:2]
+                        if status == '1':
+                            pids.append(pid)
+                    yield raw, abs(wgt), tuple(sorted(pids)), meta
+            finally:
+                lhe.close()
+
+        weights = collections.defaultdict(list)
+        for path in paths:
+            for _, wgt, key, _ in scan(path):
+                weights[key].append(wgt)
+        all_wgt = sorted((w for ws in weights.values() for w in ws), reverse=True)
+        nb_event = len(all_wgt)
+        total = sum(all_wgt)
+        if not total:
+            return nb_event
+
+        # smallest weight above which at most tol*total is truncated
+        unit, above, heavy = all_wgt[0], 0., outliers(all_wgt)
+        for nb, wgt in enumerate(all_wgt):
+            if nb > nb_heavy and \
+                    above - nb * wgt - heavy > tol * total:
+                break
+            unit = wgt
+            above += wgt
+        # weight / number of events, per decay, once unweighted to unit
+        ratio, largest = {}, 0.
+        for key, ws in weights.items():
+            if not sum(ws):
+                continue
+            ratio[key] = sum(ws) / sum(min(1., w / unit) for w in ws)
+            over = sorted((w - unit for w in ws if w > unit), reverse=True)
+            if sum(over) - outliers(over) > cls.pool_decay_tolerance * total:
+                largest = max(largest, ratio[key])
+        # without any short decay, the first step is enough
+        largest = max(largest, min(ratio.values()))
+        if all_wgt[-1] >= (1 - tol) * unit and \
+                min(ratio.values()) >= (1 - tol) * largest:
+            return nb_event
+
+        nb_keep = 0
+        written = total / nb_event # the mean weight stays the partial width
+        for path in paths:
+            tmp = pjoin(os.path.dirname(path), 'tmp_' + os.path.basename(path))
+            source = lhe_parser.EventFile(path)
+            banner = source.banner
+            source.close()
+            out = lhe_parser.EventFile(tmp, 'w')
+            try:
+                out.write(banner)
+                for raw, wgt, key, meta in scan(path):
+                    if not wgt or random.random() * unit * largest >= \
+                                                  min(wgt, unit) * ratio[key]:
+                        continue
+                    nb_keep += 1
+                    out.write(lhe_parser.EventFile._rewrite_raw_event_weight(
+                                                            raw, written, meta))
+                out.write('</LesHouchesEvents>\n')
+            finally:
+                out.close()
+            os.replace(tmp, path)
+        return nb_keep
+
     def generate_events(self, pdg, nb_event, mg5, restrict_file=None, cumul=False,
                         output_width=False, run_name='run_01'):
         """generate new events for this particle
@@ -4378,16 +4493,31 @@ class MadSpinInterface(extended_cmd.Cmd):
                         width += me5_cmd.results.current['cross']
                     else:
                         width *= me5_cmd.results.current['cross']
-                if run_card["nevents"] > 1.01 * me5_cmd.results.current['nb_event']:
-                    logger.critical('The number of event generated is only %s/%s. This typically indicates that you need specify cut on the decay process.',me5_cmd.results.current['nb_event'], run_card["nevents"])
-                    logger.critical('We strongly suggest that you cancel/discard this run.')
+                nb_generated = me5_cmd.results.current['nb_event']
                 me5_cmd.exec_cmd("exit")
                 if nb_split > 1:
-                    out[i] = _ChainedEvents(lhe_parser.EventFile.unweight_output_paths(
+                    paths = lhe_parser.EventFile.unweight_output_paths(
                         pjoin(decay_dir, "Events", run_name, 'unweighted_events.lhe'),
-                        nb_split))
+                        nb_split)
                 else:
-                    out[i] = lhe_parser.EventFile(pjoin(decay_dir, "Events", run_name, 'unweighted_events.lhe.gz'))
+                    paths = [pjoin(decay_dir, "Events", run_name, 'unweighted_events.lhe.gz')]
+                if nb_generated:
+                    # the weights of the decay events are not used afterwards
+                    nb_kept = self._unit_weight_pool(paths)
+                    if nb_kept < nb_generated:
+                        logger.warning('MadSpin: some decays of %s have too few events in %s: keeping '
+                                       '%s of the %s events to have the correct fraction of each decay.',
+                                       name, decay_dir, nb_kept, nb_generated)
+                        nb_generated = nb_kept
+                if run_card["nevents"] > 1.01 * nb_generated:
+                    logger.critical('Only %s of the %s decay events requested for %s are available (see %s). '
+                                    'More are generated when they run out, but the integration of this decay '
+                                    'was not efficient: check that it does not need a cut.',
+                                    nb_generated, run_card["nevents"], name, decay_dir)
+                if nb_split > 1:
+                    out[i] = _ChainedEvents(paths)
+                else:
+                    out[i] = lhe_parser.EventFile(paths[0])
             else:
                 if not self.seed:
                     if hasattr(self, 'mother'):

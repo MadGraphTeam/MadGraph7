@@ -137,6 +137,10 @@
        of the production with its decays, needs 'set unweighting joint') works again: it stopped
        with "No module named 'all_matrix2py'". A warning says when the check is ignored by the
        sequential unweighting.
+   OM: madevent: for a constant matrix element (h > t t~, z > b b~) most of the events could be
+       lost when many events were asked. MadSpin with 'set decay_generator madevent' (or without
+       madspace) then had wrong fractions for decays generated together (h > t t~ and h > b b~).
+       MadSpin now also corrects the fractions if a decay has too few events for another reason.
    OM: MadSpin, sequential unweighting (the default of spinmode PA, and of madspin with three
        decays or more): wrong mass distribution of a decayed particle if the threshold of its
        decay is inside its Breit-Wigner window (h2 > t t~ with MH2 = 400 GeV: mean mass 26 GeV
