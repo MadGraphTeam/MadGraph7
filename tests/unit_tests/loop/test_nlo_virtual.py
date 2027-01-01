@@ -3,6 +3,7 @@ checked against MadLoop's virtual by tests/input_files/loop_virtual_harness.py, 
 kernel and rescue with the same functions."""
 
 import os
+import re
 import shutil
 import tempfile
 import unittest
@@ -190,9 +191,9 @@ class TestNloVirtual(unittest.TestCase):
         import madgraph.models.import_ufo as import_ufo
         from madmatrix import loop_aloha
         calls = nlo_virtual.updater_calls(
-            'FFV1L1_2<W_ACCESS>( PL0, W[1], P, B0 );\n  FFV1L1_2_UPDATE<1, 4>( WL0, B0, WL1 );\n'
-            'FFV1L1_2_TERMINAL<2>( WL1, B0, T2 );\nFFV1L1_2_TERMINAL<2>( WL3, B0, T4 );\n'
-            'loop::add_coefs<35>( LOOPCOEFS, T2, CST[0] );\nVVV1L2P0_1_UPDATE<0, 4>( WL0, B0, WL1 );\n')
+            'FFV1L1_2<W_ACCESS>( PL0, W[1], P, B0 );\n  FFV1L1_2_UPDATE<1, 4>( WL0, B0, PL1, 0., WL1 );\n'
+            'FFV1L1_2_TERMINAL<2>( WL1, B0, PL2, 0., T2 );\nFFV1L1_2_TERMINAL<2>( WL3, B0, PL4, 0., T4 );\n'
+            'loop::add_coefs<35>( LOOPCOEFS, T2, CST[0] );\nVVV1L2P0_1_UPDATE<0, 4>( WL0, B0, PL1, 0., WL1 );\n')
         self.assertEqual(calls, ['FFV1L1_2_TERMINAL<2>', 'FFV1L1_2_UPDATE<1, 4>', 'VVV1L2P0_1_UPDATE<0, 4>'])
         model = import_ufo.import_model('loop_sm', prefix=True)
         wanted = [(('FFV1',), ('L1',), 2), (('VVV1',), ('L2', 'P0'), 1)]
@@ -215,6 +216,53 @@ class TestNloVirtual(unittest.TestCase):
             defined = [line.strip() for unit in units.values() for line in unit.splitlines()
                        if line.strip().startswith('template ')]
             self.assertEqual(sorted(defined), sorted(declared))
+
+    def test_updater_sums(self):
+        """The updaters of the loop routines compute the products and partial sums that several
+        coefficients have in common once (loop_aloha.shared_sums): the same sums as written out, for a
+        massless and a massive line, a real and a complex mass, with half the operations or less for a
+        fermion line"""
+        import madgraph.models.import_ufo as import_ufo
+        from madmatrix import loop_aloha
+        model = import_ufo.import_model('loop_sm', prefix=True)
+        wanted = [(('FFV1',), ('L1',), 2), (('FFV1',), ('L2',), 1), (('FFV1',), ('L3',), 1), (('FFV1',), ('L3',), 2),
+                  (('FFV1',), ('L1', 'P0'), 3), (('FFV1',), ('L2', 'P0'), 3), (('VVV1',), ('L2', 'P0'), 1),
+                  (('VVVV1',), ('L2', 'P0'), 1), (('FFV2',), ('L1',), 2), (('FFV2',), ('L1',), 3),
+                  (('FFV2', 'FFV3'), ('L2',), 1), (('FFV4',), ('L1',), 2), (('FFV4',), ('L2',), 1),
+                  (('FFS1',), ('L1',), 2), (('FFS1',), ('L3',), 2), (('GHGHG',), ('L2',), 1)]
+        costs = {}
+
+        def check(writer, outputs, target):
+            shared = writer.shared_sums(outputs, lambda m, j: 'out[%d, %d]' % (m, j))
+            self.assertIsNotNone(shared, writer.name)
+            kind = 'terminal' if any(a.startswith('a0') for terms in outputs.values() for a, _ in terms) else 'update'
+            costs[writer.name, kind] = (4 * sum(len(terms) for terms in outputs.values()), shared[0])
+            for values in writer.coefficient_values():
+                a = {name: loop_aloha.VertexValues(name, set())['wV1']
+                     for name in ('a', 'a0', 'a1', 'a2', 'a3')}
+                names = dict(a, B=values.coefficients, P=values['P%d' % writer.outgoing], out=dict.fromkeys(outputs, 0),
+                             M=values['M%d' % writer.outgoing], massive=True, cxmake=complex, fptype=float,
+                             times_i=lambda z: 1j * z)
+                for line in shared[1] + shared[2]:
+                    line = re.sub(r'^\s*(const \w+ )?', '', line).replace('loop::', '').rstrip(';')
+                    if line[0] not in '{}' and not line.startswith(('massive =', 'if( massive )')):
+                        exec(line, names)
+                for key, terms in outputs.items():
+                    parts = [eval(component, names) * values.coefficients[index] for component, index in terms]
+                    self.assertLess(abs(names['out'][key] - sum(parts)), 1e-12 * sum(map(abs, parts)),
+                                    (writer.name, kind, key))
+            return vertex_sums(writer, outputs, target)
+        vertex_sums = loop_aloha.MadMatrixALOHALoopWriter.vertex_sums
+        with mock.patch.object(loop_aloha.MadMatrixALOHALoopWriter, 'vertex_sums', check):
+            for complex_mass in (False, True):
+                costs.clear()
+                text, _ = nlo_virtual.write_loop_helamps(model, wanted, complex_mass)
+                self.assertGreaterEqual(len(costs), 2 * len(wanted))
+                for name, expected in (('FFV1L2_1', (192, 96)), ('FFV1L1_2', (192, 96)), ('FFV1L3_1', (320, 104)),
+                                       ('FFV1L1P0_3', (64, 48))):
+                    self.assertEqual(costs[name, 'update'], expected)
+                self.assertIn('const bool massive = %s;' % ('cxreal( M ) != 0 || cximag( M ) != 0' if complex_mass
+                                                            else 'M != 0'), text)
 
     def test_undefined_routines(self):
         header = 'inline void FFV1_0( const int a ) {}\nvoid VVV1P0_1(int b);\n'

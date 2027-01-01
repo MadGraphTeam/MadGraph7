@@ -546,7 +546,7 @@ namespace madmatrix
           }
           m_ccoup[n] = cxmake( re, im );
         }
-        m_lcs.assign( nl, std::vector<std::complex<double>>( Page::ncoefficients ) );
+        m_lcs.resize( nl, std::vector<std::complex<double>>( Page::ncoefficients ) ); // KernelPage::lane leaves the unused ones zero
         m_cts.assign( nl, std::vector<double>( Page::ncounterterms ) );
         m_pws.assign( nl, std::vector<double>( 4 * Kernel::nwavefuncs ) );
         m_borns.assign( nl, std::vector<double>( ncols ) );

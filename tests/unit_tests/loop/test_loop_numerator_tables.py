@@ -557,6 +557,27 @@ class TestKernelSize(WrittenColour, unittest.TestCase):
         items = len(writer.nodes) + nloops + len(writer.tree_calls) + writer.nctamps
         self.assertLess(len(self.header) / items, 250)
 
+    def test_group_coefficients(self):
+        """Each loop adds to the coefficients that the page of events clears (LoopKernelPage.h: used):
+        those of its group's squared orders, up to group_coefficients, and some loop reaches it"""
+        writer, text = self.writer, self.header
+        sizes = [int(n) for n in re.search(r'group_coefficients\[\d+\] = \{ (.*?) \}', text).group(1).split(',')]
+        self.assertEqual(len(sizes), writer.ngroups)
+        orders = [[flag == 'true' for flag in row.split(', ')]
+                  for row in re.findall(r'\{ ((?:true|false)[^{}]*) \}',
+                                        re.search(r'group_sqso\[\d+\]\[nsqso\] = (.*);', text).group(1))]
+        largest = [0] * writer.ngroups
+        calls = re.findall(r'loop::add_coefs<(\d+)>\( LOOPCOEFS \+ (\d+),', text)
+        self.assertGreater(len(calls), 0)
+        for size, first in ((int(size), int(first)) for size, first in calls):
+            self.assertEqual(first % writer.loop_max_coefs, 0)
+            group, order = divmod(first // writer.loop_max_coefs, len(writer.sqso))
+            self.assertTrue(orders[group][order])
+            largest[group] = max(largest[group], size)
+        self.assertEqual(largest, sizes)
+        for reduction in writer.reductions:
+            self.assertLessEqual(loop_numerator.ncoef(reduction['rank']), sizes[reduction['group'] - 1])
+
     def test_functions_are_bounded(self):
         """No function of the kernel grows with the process: a compiler takes
         more than linear time and memory in the size of one"""

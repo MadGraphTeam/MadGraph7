@@ -422,7 +422,7 @@ def routine_tests(name, rank, nin, nout, nonzero, ncoup, nwf, max_rank):
     zero_mask = ', '.join('1' if (k, m, j) in nonzero else '0'
                           for k in range(nin) for m in range(nb) for j in range(nout))
     lines = ['//--- %s' % name,
-             'static void vertex_%s( VertexInput& in, cxtype_sv* B, std::vector<cplx>* fB )' % name,
+             'static void vertex_%s( VertexInput& in, cxtype_sv* B, std::vector<cplx>* fB, fptype_sv* P )' % name,
              '{',
              '  VertexObjects vo( in );',
              '  %s<HostAccessWavefunctions>( %s );' % (name, ', '.join(call_args)),
@@ -435,6 +435,7 @@ def routine_tests(name, rank, nin, nout, nonzero, ncoup, nwf, max_rank):
              '    fB[l].assign( MAXLWF * VERTMAX * MAXLWF, cplx( 0 ) );',
              '    f_%s( in.pin[l], &in.tw[l][0][0], &in.tp[l][0][0], in.coup[l], in.mw[l], pout, fB[l].data() );'
              % name.lower(),
+             '    for( int j = 0; j < 4; j++ ) P[j] = vo.pout[j];',
              '    for( int j = 0; j < 4; j++ )',
              '      if( std::abs( pout[j] - cplx( lane( vo.pout[j], l ), 0. ) ) > 1e-15 * ( 1 + std::abs( pout[j] ) ) )',
              '      {',
@@ -455,7 +456,8 @@ def routine_tests(name, rank, nin, nout, nonzero, ncoup, nwf, max_rank):
              '    in.fill();',
              '    cxtype_sv B[NIN * NB * NOUT];',
              '    std::vector<cplx> fB[NL];',
-             '    vertex_%s( in, B, fB );' % name,
+             '    fptype_sv P[4]; // the momentum of the line out, for the updaters',
+             '    vertex_%s( in, B, fB, P );' % name,
              '    for( int l = 0; l < NL; l++ )',
              '    {',
              '      double scale = 0;',
@@ -488,13 +490,14 @@ def routine_tests(name, rank, nin, nout, nonzero, ncoup, nwf, max_rank):
               '    in.fill();',
               '    cxtype_sv B[NIN * NB * NOUT];',
               '    std::vector<cplx> fB[NL];',
-              '    vertex_%s( in, B, fB );' % name,
+              '    fptype_sv P[4]; // the momentum of the line out, for the updaters',
+              '    vertex_%s( in, B, fB, P );' % name,
               '    LoopWf<RA, LCUT, NIN> A;',
               '    A.fill();',
               '    cxtype_sv W[LCUT * NW * NOUT], Wd[LCUT * NW * NOUT], T[NW], Td[NW], Tw[NW];',
-              '    %s_UPDATE<RA, LCUT>( A.c, B, W );' % name,
+              '    %s_UPDATE<RA, LCUT>( A.c, B, P, fptype( in.mw[0][0] ), W );' % name,
               '    loop::update_wl<RA, RB, LCUT, NIN, NOUT>( A.c, B, Wd );',
-              '    %s_TERMINAL<RA>( A.c, B, T );' % name,
+              '    %s_TERMINAL<RA>( A.c, B, P, fptype( in.mw[0][0] ), T );' % name,
               '    loop::terminal_wl<RA, RB, LCUT, NIN>( A.c, B, Td );',
               '    loop::trace_wl<RA + RB, LCUT>( W, Tw );',
               '    for( int l = 0; l < NL; l++ )',
@@ -562,7 +565,7 @@ def routine_tests(name, rank, nin, nout, nonzero, ncoup, nwf, max_rank):
               '  for( int n = 0; n < repeat; n++ )',
               '  {',
               '    %s<HostAccessWavefunctions>( %s );' % (name, ', '.join(call_args)),
-              '    %s_UPDATE<RA, LCUT>( A.c, B, W );' % name,
+              '    %s_UPDATE<RA, LCUT>( A.c, B, vo.pout, vo.m, W );' % name,
               '    sink += lane( W[n % 7], 0 ).real();',
               '    asm volatile( "" ::: "memory" ); // the inputs may have changed: no hoisting',
               '  }',
@@ -758,8 +761,6 @@ def generate(directory, model_name='loop_sm', wanted=None, max_rank=5, vertex_ma
     from madgraph.models import import_ufo
     wanted = STEP0_LOOP_ROUTINES if wanted is None else wanted
     os.makedirs(directory, exist_ok=True)
-    model = import_ufo.import_model(model_name)
-    routines = loop_routines(model, wanted)
     if madmatrix_output is None:
         madmatrix_output = pjoin(directory, 'madmatrix_output')
         if not os.path.isdir(madmatrix_output):
@@ -768,6 +769,9 @@ def generate(directory, model_name='loop_sm', wanted=None, max_rank=5, vertex_ma
             cmd.exec_cmd('import model %s' % model_name, errorhandling=False)
             cmd.exec_cmd('generate u u~ > t t~', errorhandling=False)
             cmd.exec_cmd('output standalone %s -f' % madmatrix_output, errorhandling=False)
+    # after the output, which empties ALOHA's kernel
+    model = import_ufo.import_model(model_name)
+    routines = loop_routines(model, wanted)
     fortran_shapes = write_fortran(directory, routines, max_rank, vertex_max_rank)
     cpp_shapes = write_cpp(directory, routines, madmatrix_output, model_name)
     write_driver(directory, cpp_shapes, fortran_shapes, model_name, max_rank, vertex_max_rank)
