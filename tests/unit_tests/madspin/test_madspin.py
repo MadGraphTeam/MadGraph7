@@ -12311,11 +12311,11 @@ class TestDensityContractionIsReal(unittest.TestCase):
         self.assertIn('mw * mw', source)
         self.assertIn('ms_density_real(me', source)
 
-    def test_two_very_narrow_decays_have_a_finite_weight(self):
-        """The contraction is a np.float32, and numpy >= 2 keeps this type in
-        the operations with python floats. For two taus the weight is about
-        1/(m*width)^4 = 4e45, above the largest float32: all the weights were
-        inf, and MadSpin stopped with MadSpinDegenerateWeight."""
+    tau_mass, tau_width = 1.777, 2.267e-12
+
+    def _two_tau_matrix_element(self, decay_traces):
+        """calculate_matrix_element_from_density for two taus, with 1x1
+        densities in single precision, as returned by madmatrix"""
         import numpy as np
         interface = interface_madspin.MadSpinInterface
 
@@ -12347,15 +12347,41 @@ class TestDensityContractionIsReal(unittest.TestCase):
         class Production(list):
             pass
 
-        mass, width = 1.777, 2.267e-12
+        info = [self.tau_width, self.tau_mass, 1, 2]
         me, _, prod_diag, dec_diag, _ = \
             Stub().calculate_matrix_element_from_density(
-                Production(), {15: [None], -15: [None]},
-                {15: [width, mass, 1, 2], -15: [width, mass, 1, 2]},
-                Density(3.5e-3), decay_densities=[Density(4.5e-9)] * 2)
+                Production(), {15: [None], -15: [None]}, {15: info, -15: info},
+                Density(3.5e-3),
+                decay_densities=[Density(trace) for trace in decay_traces])
+        return me, prod_diag, dec_diag
+
+    def test_two_very_narrow_decays_have_a_finite_weight(self):
+        """The contraction is a np.float32, and numpy >= 2 keeps this type in
+        the operations with python floats. For two taus the weight is about
+        1/(m*width)^4 = 4e45, above the largest float32: all the weights were
+        inf, and MadSpin stopped with MadSpinDegenerateWeight."""
+        me, prod_diag, dec_diag = self._two_tau_matrix_element([4.5e-9] * 2)
         weight = me / (prod_diag * dec_diag)
         # density_iden_decay = 2*2: the spins of the two taus
-        self.assertAlmostEqual(weight * (mass * width) ** 4 / 4, 1, places=5)
+        self.assertAlmostEqual(
+            weight * (self.tau_mass * self.tau_width) ** 4 / 4, 1, places=5)
+
+    def test_zero_decay_density_is_a_dead_trial(self):
+        """A decay density that is exactly zero gives a weight 0/0. It has to
+        be a nan, counted as a dead trial, and not a ZeroDivisionError."""
+        import warnings
+        stub = self._dead_trial_stub()
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')     # numpy reports the 0/0
+            for traces in ([0., 4.5e-9], [4.5e-9, 0.], [0., 0.]):
+                me, prod_diag, dec_diag = self._two_tau_matrix_element(traces)
+                self.assertEqual(dec_diag, 0)
+                # the weight, then the one of the pure interference, whose
+                # matrix element is a python float
+                for value in (me, float(me)):
+                    weight = value / (prod_diag * dec_diag)
+                    self.assertTrue(math.isnan(weight))
+                    self.assertEqual(stub._dead_trial(4, weight, 'test'), 5)
 
     # ---------------- what _dead_trial accepts ----------------
 
