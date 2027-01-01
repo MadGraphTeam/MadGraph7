@@ -1058,7 +1058,7 @@ jobs:
             ./tests/test_manager.py test_madspin_onium_octet_decay -pA -t0 -l INFO
             ./tests/test_manager.py test_madspin_onium_decay_2to2 -pA -t0 -l INFO
             ./tests/test_manager.py test_madspin_onium_radiative -pA -t0 -l INFO
-            ./tests/test_manager.py test_madspin_onium_multiparticles -pA -t0 -l INFO
+            ./tests/test_manager.py test_madspin_onium_multiparticles test_madspin_onium_pwave_with_crossings -pA -t0 -l INFO
             ./tests/test_manager.py test_madspin_onium_label_and_card -pA -t0 -l INFO
 
       - name: test fixed-order NLO with bound states (FKS)

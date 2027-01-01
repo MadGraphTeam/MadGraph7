@@ -1152,8 +1152,13 @@ ANNOUNCEMENT:
          line, and refuses after an [amplicol] line instead of erasing it. 'set gauge'
          and 'set complex_mass_scheme' keep the Fock states added with 'add model
          sm_onia --fock_states_only' ('set complex_mass_scheme' also the user's
-         multiparticles, as 'set gauge' does); 'all' follows the gauge (the goldstones of
-         the Feynman gauge), and the gauge switch of 'import model' (a model without the
+         multiparticles, as 'set gauge' does) and the bound-state labels the user defined
+         ('define Jpsi = Jpsi(1|3S11)': 'g g > Jpsi g [real=QCD]' took all the Fock
+         states of the default label; also over the reloads of an NLO line). The default
+         'all' follows the gauge (the goldstones of the Feynman gauge), a user's 'define
+         all = z h' stays (the automatic choice of the gauge dropped it), a '--gauge=X'
+         line takes the 'all' of its own gauge (an AttributeError after 'set gauge
+         Feynman'), and the gauge switch of 'import model' (a model without the
          unitary gauge) keeps the new model's own p, j and Fock states. These reloads
          report the multiparticles as restored, not the definitions of the reload they
          undid. A bound state in a decay only reloads the

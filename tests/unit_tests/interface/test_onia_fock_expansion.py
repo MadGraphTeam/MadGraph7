@@ -1162,6 +1162,101 @@ class TestFockExpansionKeepsTheLine(unittest.TestCase):
                           lines)
             self.assertNotIn(81, cmd._multiparticles['qq'], lines)
 
+    def test_user_all_over_the_reloads(self):
+        """A user's 'define all = z h' survives the internal reloads of the
+        model as any other definition: the automatic choice of the gauge
+        dropped it, and 'w+ w- > z all' also gave w+ w- > z a; the default 'all'
+        follows the model (test_all_follows_the_gauge_of_the_reload)"""
+        for lines, final in (
+                (['generate w+ w- > z all'], 'auto'),
+                (['set gauge Feynman --no_save'], 'gauge'),
+                (['set complex_mass_scheme True --no_save'], 'cms'),
+                (['set apply_flavor_grouping False --no_save', 'set gauge Feynman --no_save'],
+                 'ungrouped'),
+                (['generate u u~ > t t~ [real=QCD]'], 'real'),
+                (['generate u u~ > t t~ [QCD]'], 'loop_sm')):
+            cmd = self.new_cmd('sm')
+            cmd.exec_cmd('define all = z h')
+            for line in lines:
+                cmd.exec_cmd(line, precmd=True, postcmd=True)
+            self.assertEqual(sorted(cmd._multiparticles['all']), [23, 25], final)
+            if final == 'auto':
+                self.assertEqual(
+                    sorted(tuple(sorted(leg['id'] for leg in amp['process']['legs']
+                                        if leg['state'])) for amp in cmd._curr_amps),
+                    [(23, 23), (23, 25)])
+        # grouped again: the user's all, not the rebuilt one with the merged
+        # particles
+        cmd = self.new_cmd('sm', grouping=False)
+        cmd.exec_cmd('define all = z h')
+        cmd.exec_cmd('set apply_flavor_grouping True --no_save')
+        cmd.exec_cmd('set gauge Feynman --no_save')
+        self.assertTrue(cmd._curr_model.get('merged_particles'))
+        self.assertEqual(sorted(cmd._multiparticles['all']), [23, 25])
+
+    def test_gauge_line_with_all(self):
+        """A '--gauge=X' line takes the default 'all' of the model of its
+        gauge: after 'set gauge Feynman' it held the goldstones, and 'e+ e- > h
+        all --gauge=unitary' stopped on an AttributeError; a definition naming
+        a goldstone is unknown to such a line; the session keeps its own"""
+        import madgraph
+        for lines in (['import model sm', 'set gauge Feynman --no_save'],
+                      ['set gauge Feynman --no_save', 'import model sm']):
+            cmd = MGCmd.MasterCmd()
+            cmd.no_notification()
+            cmd.exec_cmd('set automatic_html_opening False --no_save')
+            for line in lines:
+                cmd.exec_cmd(line)
+            default = list(cmd._multiparticles['all'])
+            self.assertEqual(set(default), set(cmd.default_all_multiparticle()))
+            self.assertIn(250, default)
+            cmd.exec_cmd('define vg = z | g0')
+            cmd.exec_cmd('generate e+ e- > h all --gauge=unitary')
+            self.assertEqual([[leg['id'] for leg in amp['process']['legs'] if leg['state']]
+                              for amp in cmd._curr_amps], [[25, 23]])
+            self.assertEqual(cmd._multiparticles['all'], default)
+            self.assertEqual(cmd._multiparticles['vg'], [[23], [250]])
+            with self.assertRaises(madgraph.InvalidCmd) as error:
+                cmd.exec_cmd('add process e+ e- > vg > e+ e- --gauge=unitary',
+                             errorhandling=False)
+            self.assertIn('vg', str(error.exception))
+
+    def test_user_boundstate_labels_over_the_reloads(self):
+        """The bound-state labels a user defines survive the internal reloads
+        of the model with the Fock states: after 'define Jpsi = Jpsi(1|3S11)',
+        'g g > Jpsi g [LOonly=QCD]' took the six Fock states of the default
+        label, and a label of another name was 'No particle' after the switch
+        to loop_sm_onia; 'import model' forgets them"""
+        for line in ('set gauge Feynman --no_save', 'set complex_mass_scheme True --no_save',
+                     'generate e+ e- > w+ w-', 'generate u u~ > t t~ [real=QCD]'):
+            cmd = self.new_cmd()
+            cmd.exec_cmd('define Jpsi = Jpsi(1|3S11)')
+            cmd.exec_cmd('define psis = Jpsi(1|3S11) psi(2|3S11)')
+            cmd.exec_cmd(line, precmd=True, postcmd=True)
+            self.assertEqual(cmd._boundstates['Jpsi'], ['Jpsi(1|3S11)'], line)
+            self.assertEqual(cmd._boundstates['psis'], ['Jpsi(1|3S11)', 'psi(2|3S11)'], line)
+            self.assertEqual(sorted(cmd._user_boundstates), ['Jpsi', 'psis'], line)
+            cmd.exec_cmd('generate g g > Jpsi g')
+            self.assertEqual(len(cmd._curr_amps), 1, line)
+        cmd = self.new_cmd()
+        cmd.exec_cmd('define Jpsi = Jpsi(1|3S11)')
+        cmd.exec_cmd('generate g g > Jpsi g [LOonly=QCD]')
+        self.assertEqual(len(cmd._fks_multi_proc['born_processes']), 1)
+        # the switch to the loop model
+        cmd = self.new_cmd('sm-c_mass')
+        cmd.exec_cmd('add model sm_onia --fock_states_only')
+        cmd.exec_cmd('define etas = etac(1|1S01) etac(2|1S01)')
+        cmd.exec_cmd('generate g g > etas [virt=QCD]')
+        self.assertEqual(cmd._curr_model.get('name'), 'loop_sm-c_mass')
+        self.assertEqual(len(cmd._curr_amps), 2)
+        self.assertEqual(cmd._boundstates['etas'], ['etac(1|1S01)', 'etac(2|1S01)'])
+        # a user's import starts afresh
+        cmd.exec_cmd('import model sm_onia-c_mass')
+        self.assertTrue(len(cmd._boundstates['Jpsi']) > 1)
+        self.assertEqual(cmd._user_boundstates, {})
+        cmd.exec_cmd('set gauge Feynman --no_save')
+        self.assertTrue(len(cmd._boundstates['Jpsi']) > 1)
+
 
 class TestFockStateInBrackets(unittest.TestCase):
     """Brackets hold perturbation orders ([QCD]): 'chib0[3P0(1)]' was read

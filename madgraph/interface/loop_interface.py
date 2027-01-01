@@ -375,6 +375,7 @@ class CommonLoopInterface(mg_interface.MadGraphCmd):
             saved_multiparticles = copy.deepcopy(self._multiparticles)
             merged = dict(self._curr_model.merged_particles)
             saved_fockstates = list(self._fockstates)
+            saved_boundstates = dict(self._user_boundstates)
             history = list(self.history)
             with misc.TMP_variable(self, '_restoring_multiparticles', True):
                 self.exec_cmd(" import model %s" % (model_name), precmd=False)
@@ -388,7 +389,7 @@ class CommonLoopInterface(mg_interface.MadGraphCmd):
             self.report_multiparticle_changes(saved_multiparticles)
             # (the import's own 'define' lines would replay over them)
             self.drop_reload_defines(history)
-            self.keep_fock_states(saved_fockstates)
+            self.keep_fock_states(saved_fockstates, saved_boundstates)
         
         if not isinstance(self._curr_model,loop_base_objects.LoopModel) or \
            self._curr_model['perturbation_couplings']==[] or \
@@ -435,11 +436,16 @@ class CommonLoopInterface(mg_interface.MadGraphCmd):
                     # an internal switch too: the Fock states of the session
                     # survive, if the loop model has their constituents
                     saved_fockstates = list(self._fockstates)
+                    saved_boundstates = dict(self._user_boundstates)
+                    user_all = self.saved_multiparticles().get('all')
                     self.exec_cmd(" import model loop_%s%s" % (add_on,model_name), precmd=False)
                     if active_interface and hasattr(self, 'change_principal_cmd') and \
                         getattr(self, 'current_interface', None) != active_interface:
                         self.change_principal_cmd(active_interface)
-                    self.keep_fock_states(saved_fockstates)
+                    self.keep_fock_states(saved_fockstates, saved_boundstates)
+                    if user_all:
+                        # (an import rebuilds 'all', the user's own included)
+                        self._multiparticles['all'] = user_all
                     #self.history.append(last_command)
                 elif stop:
                     raise self.InvalidCmd(

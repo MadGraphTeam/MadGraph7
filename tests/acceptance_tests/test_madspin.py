@@ -310,6 +310,50 @@ class TestMadSpin(unittest.TestCase):
         br = 4 * (2. / 3) ** 2 * alpha ** 2 * r2 / M ** 2 / 9.26e-05
         self.assertLess(abs(cross / production / br - 1), 1e-3, (cross, production, br))
 
+    def test_madspin_onium_pwave_with_crossings(self):
+        """A production with different numbers of P waves and processes that
+        are crossings of each other: u u~ > z Jpsi(1|3P08) (one P wave) with
+        p p > z j, whose u u~ > z g is folded onto g u > z u. MadSpin writes a
+        library per number of P waves and looks processes up by their pdg
+        codes: it stopped on a KeyError at the first crossed event."""
+
+        if not misc.default_f2py():
+            raise unittest.SkipTest('no f2py')
+
+        def run(exe, name, lines):
+            script = pjoin(self.path, name)
+            with open(script, 'w') as fsock:
+                fsock.write('\n'.join(lines) + '\n')
+            with open(script + '.log', 'w') as log:
+                subprocess.call([pjoin(MG5DIR, *exe), script], cwd=self.path, stdout=log,
+                                stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+
+        html = 'set automatic_html_opening False'
+        run(('bin', 'madgraph'), 'output.mg',
+            [html, 'import model sm_onia-c_mass', 'define p = g u u~', 'define j = g u u~',
+             'generate u u~ > z Jpsi(1|3P08)', 'add process p p > z j',
+             'output madevent %s -f -nojpeg' % self.run_dir])
+        run(('bin', 'madgraph'), 'launch.mg',
+            [html, 'launch %s' % self.run_dir, 'set nevents 100', 'set pdlabel nn23lo1', 'set iseed 17'])
+        shutil.copy(pjoin(self.run_dir, 'Events', 'run_01', 'unweighted_events.lhe.gz'),
+                    pjoin(self.path, 'zj.lhe.gz'))
+        initial = set(tuple(p.pdg for p in event if p.status == -1)
+                      for event in lhe_parser.EventFile(pjoin(self.path, 'zj.lhe.gz')))
+        # crossed processes are in the sample
+        self.assertTrue(any(21 in pdgs for pdgs in initial) and
+                        any(21 not in pdgs for pdgs in initial), initial)
+        run(('MadSpin', 'madspin'), 'card',
+            ['import zj.lhe.gz', 'set spinmode onshell', 'set seed 5', 'decay z > e+ e-', 'launch'])
+        out = pjoin(self.path, 'zj_decayed.lhe.gz')
+        self.assertTrue(os.path.exists(out), open(pjoin(self.path, 'card.log')).read()[-2000:])
+        self.assertTrue(os.path.isdir(pjoin(self.path, 'madspin_me_pw1')))
+        n = 0
+        for event in lhe_parser.EventFile(out):
+            n += 1
+            z = [p for p in event if p.pdg == 23]
+            self.assertEqual(sorted(p.pdg for p in event if p.mother1 is z[0]), [-11, 11])
+        self.assertEqual(n, 100)
+
     def test_madspin_onium_multiparticles(self):
         """Multiparticles in the decay lines of bound states, and P waves in
         the production: p p > etac has the 1P1[8] state (one P wave) besides

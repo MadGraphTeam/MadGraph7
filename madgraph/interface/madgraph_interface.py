@@ -4533,6 +4533,8 @@ class MadGraphCmd(HelpToCmd, CheckValidForCmd, CompleteForCmd, CmdExtended):
         # Variables to store state information
         self._multiparticles = {}
         self._boundstates = {}
+        # those the user defined (define_boundstate_label)
+        self._user_boundstates = {}
         self._fockstates = []
         self.options = {}
         self._generate_info = "" # store the first generated process
@@ -5080,7 +5082,9 @@ This implies that with decay chains:
             # of Fock states
             nb_defs, nb_ranges = len(self._curr_proc_defs), len(self._line_ranges)
             npwave = list(aloha.npwave)
+            multiparticles = self.multiparticles_in_gauge(model)
             with misc.TMP_variable(self, '_curr_model', model), \
+                 misc.TMP_variable(self, '_multiparticles', multiparticles), \
                  misc.TMP_variable(self, '_line_gauge', gauge), \
                  misc.TMP_variable(self, '_auto_gauge_replay', True):
                 MadGraphCmd.do_add(self, line, counter=counter)
@@ -5770,7 +5774,7 @@ This implies that with decay chains:
 
         self.optimize_order(pdg_list)
         self._multiparticles[label] = pdg_list
-        if label in self._boundstates and label in getattr(self, '_user_boundstates', {}):
+        if label in self._boundstates and label in self._user_boundstates:
             # a label is one or the other
             del self._boundstates[label]
             del self._user_boundstates[label]
@@ -5838,8 +5842,6 @@ This implies that with decay chains:
             raise self.InvalidCmd("define %s: no Fock state is left" % label)
         self._multiparticles.pop(label, None)
         self._boundstates[label] = states
-        if not hasattr(self, '_user_boundstates'):
-            self._user_boundstates = {}
         self._user_boundstates[label] = states
         if log:
             logger.info("Defined bound-state label %s" % self.boundstate_string(label))
@@ -9912,6 +9914,7 @@ This implies that with decay chains:
         # imported model must not leak in. Use 'add model X --fock_states_only'
         # to put the bound states of one model on top of another.
         self._boundstates = {}
+        self._user_boundstates = {}
         self.add_default_fockstates()
         if self._fockstates:
             logger.warning('The model contains non-relativistic bound states. Please consider citing arXiv:2510.26773 and arXiv:2607.26739 if relevant.')
@@ -10409,6 +10412,7 @@ This implies that with decay chains:
         saved_multiparticles = copy.deepcopy(self._multiparticles)
         saved_fockstates = list(self._fockstates)
         saved_boundstates = dict(self._boundstates)
+        saved_user_boundstates = dict(self._user_boundstates)
         merged = dict(self._curr_model.get('merged_particles'))
         # the import resets what do_add noted of the line before extracting it:
         # the generate line, which output needs for the proc card
@@ -10439,6 +10443,7 @@ This implies that with decay chains:
         self.drop_reload_defines(history)
         self._fockstates = saved_fockstates
         self._boundstates = saved_boundstates
+        self._user_boundstates = saved_user_boundstates
         for attr, value in saved_line_state.items():
             setattr(self, attr, value)
         # the line's --optimize set the old model up (check_generate): the
@@ -10466,18 +10471,62 @@ This implies that with decay chains:
         self.history[n:] = [line for line in self.history[n:]
                             if not str(line).startswith('define ')]
 
+    def default_all_multiparticle(self, model=None):
+        """The ids of the default 'all' (add_default_multiparticles) of a model
+        (default: the current one): its particles and their antiparticles."""
+
+        ids = []
+        for part in (model or self._curr_model).get('particles'):
+            for pdg in (part.get_pdg_code(), part.get_anti_pdg_code()):
+                if pdg not in ids:
+                    ids.append(pdg)
+        return ids
+
+    def saved_multiparticles(self):
+        """A copy of the multiparticles to put back after an internal reload of
+        the model (restore_multiparticles), without the default 'all': it is
+        the particles of the model, rebuilt by every import (the Feynman gauge
+        adds the goldstones). A user's 'define all = z h' is kept as any other
+        definition: dropped, 'w+ w- > z all' also gave w+ w- > z a when its
+        gauge was chosen automatically."""
+
+        saved = copy.deepcopy(self._multiparticles)
+        if 'all' in saved and \
+                not any(isinstance(ids, list) for ids in saved['all']) and \
+                set(saved['all']) == set(self.default_all_multiparticle()):
+            del saved['all']
+        return saved
+
+    def multiparticles_in_gauge(self, model):
+        """The multiparticles for a '--gauge=X' line, whose processes are
+        generated with the model of that gauge: the default 'all' is the
+        particles of that model, and a definition naming a particle it lacks (a
+        goldstone of the Feynman gauge in a unitary-gauge line) is left out, so
+        that the line using it is refused by name."""
+
+        known = model.get('particle_dict')
+
+        def valid(ids):
+            return all(valid(pdg) if isinstance(pdg, list) else pdg in known
+                       for pdg in ids)
+
+        ours = self.saved_multiparticles()
+        out = dict((name, ids) for name, ids in ours.items() if valid(ids))
+        if 'all' in self._multiparticles and 'all' not in ours:
+            out['all'] = self.default_all_multiparticle(model)
+        return out
+
     def restore_multiparticles(self, saved, merged):
-        """Put the session's multiparticles (saved: a copy taken before an
+        """Put the session's multiparticles (saved: saved_multiparticles before an
         internal reload of the model, 'set gauge' or 'set complex_mass_scheme';
         merged: the merged_particles of the model before) back over those the
         reload rebuilt (add_default_multiparticles drops 'define vv = z | a').
         The reload follows the option apply_flavor_grouping, which may have
         changed since the import: a reload without the grouping turns the
         merged particles into their flavours (unmerge_multiparticles); after a
-        reload with it, the entries the reload rebuilt with the merged
-        particles stay, and everything else comes back (the user's
-        'define p = g u u~' included: the reload had turned it into the
-        default p). A definition naming a particle the reloaded model lacks is
+        reload with it, the user's definitions come back as they were ('define
+        p = g u u~' included: the reload had turned it into the default p). A
+        definition naming a particle the reloaded model lacks is
         left as the reload made it (it held 81 after 'set
         apply_flavor_grouping False': 'generate z > all all' failed)."""
 
@@ -10492,20 +10541,7 @@ This implies that with decay chains:
                 return all(valid(branch) for branch in ids)
             return all(pdg in known for pdg in ids)
 
-        def holds_merged(ids):
-            if ids and isinstance(ids[0], list):
-                return any(holds_merged(branch) for branch in ids)
-            return any(abs(pdg) in new_merged for pdg in ids)
-
-        regrouped = bool(new_merged) and not merged
         for name, ids in saved.items():
-            # 'all' is the particles of the model, rebuilt by every import:
-            # the Feynman gauge adds the goldstones ('e+ e- > h all' lost
-            # 'e+ e- > h g0' after 'set gauge Feynman')
-            if name == 'all':
-                continue
-            if regrouped and holds_merged(self._multiparticles.get(name, [])):
-                continue
             # (a name that is now a particle of the model, as 'import model'
             # drops it: 'define g0 = z a' then 'set gauge Feynman' hid the
             # goldstone)
@@ -10555,13 +10591,16 @@ This implies that with decay chains:
             multiparticles[name] = unmerged(multiparticles[name])
         return multiparticles
 
-    def keep_fock_states(self, fockstates):
+    def keep_fock_states(self, fockstates, boundstates={}):
         """Put back the Fock states of the session (a list saved before an
         internal reload of the model: without flavour grouping, or its loop
         version for an NLO line), which the import replaced by those of the
         reloaded model: Fock states added with 'add model X --fock_states_only'
         were lost. As in add_fock_states, a Fock state is kept if the model has
-        its constituents."""
+        its constituents. boundstates: the user's bound-state labels (a copy of
+        _user_boundstates), lost by the import too: after 'define Jpsi =
+        Jpsi(1|3S11)', 'g g > Jpsi g [real=QCD]' took all the Fock states of the
+        default label."""
 
         particles = self._curr_model['particles']
         known = set(f.get('name') for f in self._fockstates)
@@ -10572,6 +10611,13 @@ This implies that with decay chains:
                 known.add(fock.get('name'))
         if self._fockstates and not self._boundstates:
             self.add_default_boundstates()
+        for label, states in boundstates.items():
+            states = [name for name in states if name in known]
+            if states and not self._curr_model.get_particle(label):
+                self._multiparticles.pop(label, None)
+                self._boundstates.pop(label, None)   # the last one of a name wins
+                self._boundstates[label] = states
+                self._user_boundstates[label] = states
 
     def add_default_fockstates(self):
         """Load the Fock states shipped by the current model (its boundstates.py),
@@ -13718,9 +13764,10 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
             return
         # the multiparticles and the Fock states survive the reload, as over
         # 'set gauge' (add_default_multiparticles drops 'define vv = z | a')
-        multiparticles = copy.deepcopy(self._multiparticles)
+        multiparticles = self.saved_multiparticles()
         merged = dict(self._curr_model.get('merged_particles'))
         fockstates = list(self._fockstates)
+        boundstates = dict(self._user_boundstates)
         history = list(self.history)
         with misc.TMP_variable(self, '_restoring_multiparticles', True):
             self.do_import("model %s" % self._curr_model.get('name'),
@@ -13728,7 +13775,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         self.restore_multiparticles(multiparticles, merged)
         self.report_multiparticle_changes(multiparticles)
         self.drop_reload_defines(history)
-        self.keep_fock_states(fockstates)
+        self.keep_fock_states(fockstates, boundstates)
 
     def help_set2_gauge(self):
         """Help for set gauge command"""
@@ -13876,10 +13923,9 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         # model then (the 5-flavour p of a QED loop model came back as the
         # 4-flavour p of sm, with the Fock states of sm_onia)
         restore = not self._gauge_switch_in_import
-        multiparticles = copy.deepcopy(self._multiparticles)
-        # and so do its Fock states ('add model sm_onia --fock_states_only'
-        # were lost: process_model puts back the model's own)
+        multiparticles = self.saved_multiparticles()
         fockstates = list(self._fockstates)
+        boundstates = dict(self._user_boundstates)
         merged = dict(self._curr_model.get('merged_particles'))
         #re-init all variable
         model_name = self._curr_model.get('modelpath+restriction')
@@ -13911,7 +13957,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                 self.restore_multiparticles(multiparticles, merged)
                 self.report_multiparticle_changes(multiparticles)
                 self.drop_reload_defines(history)
-                self.keep_fock_states(fockstates)
+                self.keep_fock_states(fockstates, boundstates)
         elif log:
             logger.info('Note that you have to reload the model')
 

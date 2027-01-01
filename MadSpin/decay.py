@@ -5674,7 +5674,7 @@ class decay_all_events_onshell(decay_all_events):
             # names the base the crossed tag finds there (get_pdir). A tag a
             # process of its own already has (a beam swap) stays the
             # process's: MadSpin puts the event legs in its order.
-            for matrix_element in mgcmd._curr_matrix_elements.get_matrix_elements():
+            for matrix_element in matrix_elements:
                 base = matrix_element.get('processes')[0]
                 base_order, _ = leg_order(base)
                 for process in crossed_processes_with_decays(matrix_element):
@@ -5894,7 +5894,12 @@ class decay_all_events_onshell(decay_all_events):
                     mgcmd._curr_matrix_elements = helas_objects.HelasMultiProcess()
                     aloha.npwave = sorted(set([0, n]))
                     target = path if n == numbers[0] else '%s_pw%d' % (path, n)
-                    commandline = 'output standalone_fortran %s --prefix=int %s -f' % (target, options)
+                    # a directory of its own for every crossed process: the
+                    # libraries are looked up by the pdg codes of their
+                    # processes (PwaveLibraries), and a crossing folded onto
+                    # its base (u u~ > z g on g u > z u) is not among them
+                    commandline = ('output standalone_fortran %s --prefix=int '
+                                   '--use_crossing=False %s -f' % (target, options))
                     logger.info(commandline)
                     mgcmd.exec_cmd(commandline, precmd=True)
                     mes.extend(mgcmd._curr_matrix_elements.get_matrix_elements())

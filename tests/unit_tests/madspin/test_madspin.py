@@ -15791,6 +15791,49 @@ class TestOniaMultiparticles(unittest.TestCase):
         groups = om.pwave_groups([s_wave, p_wave, two_p, Amp([(1, 0), (2, 1)])])
         self.assertEqual(sorted((n, len(g)) for n, g in groups.items()), [(0, 1), (1, 2), (2, 1)])
 
+    def test_pwave_outputs_unfold_the_crossings(self):
+        """The outputs by number of P waves (output_fortran_by_pwave) have a
+        directory for every crossed process: PwaveLibraries finds a process
+        by its pdg codes, and a crossing folded onto its base was not there
+        (u u~ > z Jpsi(1|3P08) with p p > z j stopped on a KeyError). A single
+        output keeps the crossings folded."""
+        import madgraph.core.diagram_generation as diagram_generation
+
+        class Mes(object):
+            def get_matrix_elements(self):
+                return ['me']
+
+        class Cmd(object):
+            _curr_matrix_elements = Mes()
+
+            def __init__(self, amps):
+                self._curr_amps, self.commands = amps, []
+
+            def exec_cmd(self, line, precmd=True):
+                self.commands.append((line, len(self._curr_amps)))
+                self._curr_matrix_elements = Mes()
+
+        for groups, folded in (({0: ['z j', 'z j2'], 1: ['z psi']}, False), ({0: ['z j']}, True)):
+            stub = type('Stub', (), {})()
+            stub.mscmd = type('MSCmd', (), {'onia': True})()
+            amps = [a for n in sorted(groups) for a in groups[n]]
+            stub.mgcmd = Cmd(amps)
+            original = self.om.pwave_groups, diagram_generation.AmplitudeList
+            self.om.pwave_groups = lambda amplitudes: groups
+            diagram_generation.AmplitudeList = list
+            try:
+                mes = madspin.decay_all_events_onshell.output_fortran_by_pwave(
+                    stub, '/nowhere/me', '--density=1')
+            finally:
+                self.om.pwave_groups, diagram_generation.AmplitudeList = original
+            self.assertEqual(len(stub.mgcmd.commands), len(groups))
+            self.assertEqual(mes, ['me'] * len(groups))
+            for (line, n), key in zip(stub.mgcmd.commands, sorted(groups)):
+                self.assertEqual(n, len(groups[key]))
+                self.assertEqual('--use_crossing=False' in line, not folded, line)
+                self.assertIn('--density=1', line)
+            self.assertEqual(stub.mgcmd._curr_amps, amps)
+
     def test_pwave_libraries(self):
         import numpy
         import tempfile
