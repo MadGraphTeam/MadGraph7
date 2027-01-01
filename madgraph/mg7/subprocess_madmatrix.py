@@ -1476,7 +1476,8 @@ class MadgraphSubprocess:
                 discrete_flavor = ms.DiscreteFlow(
                     option_counts=[len(self.meta["flavors"])],
                     prefix=f"{prefix}.discrete_flow_flavor",
-                    dims_with_prior=[0],
+                    # no PDF prior without PDFs, as in build_discrete
+                    dims_with_prior=[] if self.process.leptonic else [0],
                     condition_dim=cond_dim,
                     subnet_hidden_dim=self.madnis_settings["discrete_hidden_dim"],
                     subnet_layers=madnis_args["discrete_layers"],
