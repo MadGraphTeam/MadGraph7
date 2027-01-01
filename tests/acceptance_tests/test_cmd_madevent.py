@@ -3464,6 +3464,25 @@ C
         self.assertLessEqual(mll['min'] + peak * bin_width, 80.419)
         self.assertGreater(mll['min'] + (peak + 1) * bin_width, 80.419)
 
+    def test_decay_chain_of_a_decay_mg7(self):
+        """mg7 partial width of a decay with two levels:
+        z > ta+ ta-, ta- > vt e- ve~, ta+ > vt~ mu+ vm.
+
+        The phase space had a subchannel with an on-shell W in the decay of the
+        tau, and the weights of the subchannels expected two beams: the run
+        stopped with 'Invalid shape, expected (8, 4), got (7, 4) [in
+        SubchannelWeights]', also as decay generator of MadSpin.
+        madevent: 0.002482 +- 0.000005 GeV.
+        Self-skips where the mg7 runtime stack is unavailable.
+        """
+        datadir = _mg7_datadir_or_skip(self)
+        width, error = _run_mg7_xsec(self,
+            ['set automatic_html_opening False --no_save',
+             'import model sm-full',
+             'generate z > ta+ ta-, ta- > vt e- ve~, ta+ > vt~ mu+ vm'],
+            pjoin(self.path, 'MG7_z_decay_chain'), datadir)
+        self.assertAlmostEqual(width, 0.002482, delta=max(2.5e-5, 5 * error))
+
     def load_result(self, run_name):
         
         import madgraph.iolibs.save_load_object as save_load_object

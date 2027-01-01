@@ -6135,6 +6135,9 @@ class decay_all_events_onshell(decay_all_events):
         ask MadSpin for different parameters, which rewrites ``banner['slha']``
         after checking it against the banner.
 
+        The copy differs from it in the widths that are too small for the
+        precision of the momenta only, see widen_narrow_resonances.
+
         A *copy*, not a symlink: these trees are compiled in place, tarred into
         gridpacks and (under ``ms_dir``) moved to other machines, none of which
         survives a link pointing outside the tree; and the copy left behind is
@@ -6148,9 +6151,11 @@ class decay_all_events_onshell(decay_all_events):
             return
         ms_me_subdir = getattr(self.mscmd, 'ms_me_subdir', 'madspin_me')
         ms_me_decay_subdir = getattr(self.mscmd, 'ms_me_decay_subdir', 'madspin_decay')
-        with open(source, 'rb') as fsock:
-            content = fsock.read()
-        for subdir in (ms_me_subdir, ms_me_decay_subdir):
+        with open(source) as fsock:
+            card = fsock.read()
+        for subdir, keep in ((ms_me_subdir, self._decaying_pdgs()),
+                             (ms_me_decay_subdir, ())):
+            content = self.widen_narrow_resonances(card, keep).encode()
             cards = pjoin(self.path_me, subdir, 'Cards')
             if not os.path.isdir(cards):
                 continue
@@ -6165,7 +6170,52 @@ class decay_all_events_onshell(decay_all_events):
                         continue
             except OSError:
                 pass
-            shutil.copyfile(source, target)
+            with open(target, 'wb') as fsock:
+                fsock.write(content)
+
+    # Smallest width / mass of a propagator in the matrix elements of MadSpin.
+    MIN_RELATIVE_WIDTH = 1e-6
+
+    def _decaying_pdgs(self):
+        """The sign-less pdgs that the 'decay' lines of the card decay."""
+        pdgs = set()
+        for label in getattr(self.mscmd, 'list_branches', None) or ():
+            pdgs.update(self.mscmd._label_to_abs_pdgs(label))
+        return pdgs
+
+    @classmethod
+    def widen_narrow_resonances(cls, card, keep=()):
+        """The text of a param_card with the widths of the very narrow
+        particles set to MIN_RELATIVE_WIDTH times their mass.
+
+        The weight of a decay chain is the ratio of a matrix element with the
+        decay boosted to the lab and one with the decay at rest. Both have the
+        propagators of the resonances inside the chain (the tau of z > ta+ ta-,
+        ta- > vt e- ve~). With M Gamma = 4e-12 GeV^2 that propagator depends on
+        the rounding of the momenta: for the events of mg7, which have the tau
+        on its pole to double precision, the ratio was noise over orders of
+        magnitude. The events keep the mass they were generated with, and the
+        width cancels in the ratio.
+
+        keep: the particles MadSpin decays itself. Their propagator is in one of
+        the two matrix elements only, and is divided out with the physical width.
+        """
+        import madgraph.models.check_param_card as check_param_card
+        parsed = check_param_card.ParamCard(card.split('\n'))
+        if not parsed.has_block('mass'):
+            return card
+        masses = dict((abs(item.lhacode[0]), abs(float(item.value)))
+                      for item in parsed['mass'])
+
+        def widen(match):
+            pdg, width = abs(int(match.group(2))), float(match.group(4))
+            minimum = cls.MIN_RELATIVE_WIDTH * masses.get(pdg, 0.)
+            if pdg in keep or not 0. < width < minimum:
+                return match.group(0)
+            return '%s%s%s%.6e' % (match.group(1), match.group(2),
+                                   match.group(3), minimum)
+        return re.sub(r'(?im)^([ \t]*decay[ \t]+)([-+]?\d+)([ \t]+)([-+.\deE]+)',
+                      widen, card)
 
     def persistent_me_dir(self):
         """Whether path_me outlives this run (ms_dir, use_old_dir): only then
