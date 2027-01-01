@@ -6,6 +6,7 @@ so installing never modifies a developer's reference checkouts.
 """
 
 import argparse
+import contextlib
 import hashlib
 import json
 import logging
@@ -385,6 +386,21 @@ def _publish(installed, destination, stage, prefix):
                     (stage, alias_stage) if p is not None))) from error
         raise
     return alias_stage
+
+
+@contextlib.contextmanager
+def temporary_build_files(prefix):
+    """Remove at the end what an installation in this block left in prefix only
+    to build faster the next time: Cargo's target directory (2.4 GB) and the
+    downloaded Rust (0.6 GB). Those that were there before stay."""
+    created = [path for path in (Path(prefix) / '.ninjars-build-cache',
+                                 Path(prefix) / cargo_build.RUST_DIRECTORY)
+               if not path.exists()]
+    try:
+        yield
+    finally:
+        for path in created:
+            shutil.rmtree(path, ignore_errors=True)
 
 
 def install(mg_root, prefix, arguments=(), fortran_compiler=None, jobs=None):

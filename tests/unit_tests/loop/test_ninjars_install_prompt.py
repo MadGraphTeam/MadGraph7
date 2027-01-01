@@ -16,7 +16,9 @@ class NinjaRSInstallPrompt(unittest.TestCase):
     def owner(self, born=True, *, processes=True):
         return SimpleNamespace(
             options={'ninja': '/not/installed/ninja', 'collier': None,
-                     'ninjars': '/installed/ninjars/lib'},
+                     'ninjars': '/installed/ninjars/lib',
+                     'heptools_install_dir': None},
+            heptools_install_target=lambda prefix: (prefix or '/not/there', ''),
             _curr_amps=[{'process': {'has_born': born}}] if processes else [],
             ask=mock.Mock(return_value={}))
 
@@ -176,6 +178,29 @@ class NinjaRSInstallPrompt(unittest.TestCase):
                 self.assertEqual(warning.called, error is not None)
                 commands = [call.args[0] for call in owner.exec_cmd.call_args_list]
                 self.assertEqual(commands, ['install ninja', "set golem ''", 'save options golem'])
+
+    def test_build_files_are_removed(self):
+        """Those of this installation, also when it fails; not those of an
+        'install ninjars', which keeps them for the next one"""
+        for before, error in ((False, None), (False, OSError('disk full')), (True, None)):
+            with self.subTest(before=before, error=error), \
+                    tempfile.TemporaryDirectory() as prefix:
+                made = [os.path.join(prefix, name) for name in ('.ninjars-build-cache', '.rust')]
+                def install(command):
+                    for path in made + [os.path.join(prefix, 'ninjars')]:
+                        os.makedirs(os.path.join(path, 'lib'), exist_ok=True)
+                    if error:
+                        raise error
+                if before:
+                    install('')
+                owner = self.owner()
+                owner.options['heptools_install_dir'] = prefix
+                owner.ask.return_value = {'ninjars': 'install'}
+                owner.do_install = install
+                with mock.patch.object(loop_interface.logger, 'warning'):
+                    self.run_prompt(owner, force=True)
+                self.assertEqual([os.path.exists(path) for path in made], [before] * 2)
+                self.assertTrue(os.path.isdir(os.path.join(prefix, 'ninjars')))
 
     def test_menu_offers_ninjars_only_on_linux(self):
         for platform in ('darwin', 'win32', 'freebsd14'):

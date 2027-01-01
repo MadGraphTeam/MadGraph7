@@ -32,10 +32,11 @@ reduction. On Linux it is installed together with Ninja and COLLIER by::
     install looptools
 
 which is also what the first output of an NLO process proposes. Its compilation
-takes about ten minutes, and if it fails the other tools are used. The same command updates
-NinjaRS when its sources have changed with a new version of MadGraph7. To
-install NinjaRS alone, run ``install ninjars``, and to rebuild it
-``install ninjars --update``.
+takes ten to thirty minutes, and if it fails the other tools are used. The same
+command updates NinjaRS when its sources have changed with a new version of
+MadGraph7. It removes the files of the compilation (3 GB). To install NinjaRS
+alone, run ``install ninjars``, and to rebuild it ``install ninjars --update``:
+these keep them, which makes the next build faster.
 
 The installer builds the pinned sources in ``vendor/ninjars/Cargo.lock``, tests
 the installed Fortran interface in double and quadruple precision, and saves the

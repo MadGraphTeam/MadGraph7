@@ -886,10 +886,12 @@ own and set the path to its library in the MadGraph7 option '%(p)s'.""" % {'p': 
             elif key == 'ninjars' and value in ['install', 'update']:
                 # The other tools can do the reduction: go on without NinjaRS
                 # if its build fails.
-                logger.info("MadGraph7 will now build NinjaRS, the fastest loop reduction tool. This takes about ten "
-                            "minutes, but only needs to be done once.", '$MG:color:GREEN')
+                logger.info("MadGraph7 will now build NinjaRS, the fastest loop reduction tool. This takes ten to "
+                            "thirty minutes, but only needs to be done once.", '$MG:color:GREEN')
                 try:
-                    self.do_install('ninjars --update')
+                    with ninjars_install.temporary_build_files(
+                            self.heptools_install_target(self.options['heptools_install_dir'])[0]):
+                        self.do_install('ninjars --update')
                 except Exception as error:
                     logger.warning("The installation of NinjaRS failed: %s\nThe loop reduction will use %s. "
                         "To try again, use the command 'install ninjars'.", error,

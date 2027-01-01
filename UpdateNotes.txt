@@ -22,8 +22,8 @@
        cannot evaluate gets the Fortran of MadLoop, with a warning that gives the reason. A script
        that reads the Fortran files (check_sa.f, PS.input) needs "output standalone_fortran".
    OM: Linux: "install looptools" and the first output of a NLO process now also install NinjaRS, the
-       fastest loop reduction (about ten minutes of compilation). If there is no Rust >= 1.96, a
-       private one is downloaded to HEPTools/.rust. The same command updates NinjaRS when its sources
+       fastest loop reduction (ten to thirty minutes of compilation). If there is no Rust >= 1.96,
+       a private one is downloaded for the compilation. The same command updates NinjaRS when its sources
        have changed with a new version of MadGraph7. If the installation fails, Ninja is used.
    OM: install: when the package list of one server is out of date, the one of the other server is
        used (the installation of the HEPTools stopped with KeyError : 'HEPToolsInstaller').
