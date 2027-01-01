@@ -54,6 +54,17 @@ class TestFKSOniaGeneration(unittest.TestCase):
     def test_refusals(self):
         """Outside the category of arXiv:2402.19221: clear messages."""
         self.assertRefused('g g > Jpsi(1|3S18) g [QED]', 'QCD corrections only')
+        # no onium beam: an incoming bound state only decays (1 > N)
+        for line in ['chic1(1|3P11) g > u u~ [QCD]', 'chic1(1|3P11) g > u u~ [LOonly]',
+                     'Jpsi(1|3S11) Jpsi(1|3S11) > chib0(1|3P01) [real=QCD]']:
+            self.assertRefused(line, 'initial states are not supported in collider mode')
+        loop = MGCmd.MasterCmd()
+        loop.no_notification()
+        loop.exec_cmd('set automatic_html_opening False --no_save')
+        loop.exec_cmd('import model loop_sm_onia-c_mass')
+        with self.assertRaises(Exception) as ctx:
+            loop.exec_cmd('generate Jpsi(1|3S11) g > g g [virt=QCD]')
+        self.assertIn('initial states are not supported in collider mode', str(ctx.exception))
 
     def test_two_pwaves_onia_as_sisters(self):
         """Several P-wave quarkonia are supported (JHEP_2Pwave). When the

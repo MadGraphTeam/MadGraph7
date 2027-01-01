@@ -87,6 +87,9 @@ c
       ARGC = COMMAND_ARGUMENT_COUNT()
       IF(nincoming.EQ.1) THEN
         SQRTS=PMASS(1)
+      ELSE IF(nexternal.EQ.3) THEN
+c---  2 -> 1: the energy is the mass of the final particle (at rest)
+        SQRTS=PMASS(3)
       ELSE
         SQRTS=1000d0              !CMS energy in GEV
 c---  Allow the energy to be set via command-line argument: ./check <energy> [nb_try] [flavor_idx]
@@ -240,6 +243,13 @@ C         LOCAL
             P(2,2)=0d0
             P(3,2)=-mom
              
+            if(nexternal.eq.3) then
+c---           2 -> 1 (RAMBO needs two final particles): at rest
+               P(0,3)=energy
+               P(1,3)=0d0
+               P(2,3)=0d0
+               P(3,3)=0d0
+            else
             call rambo(nexternal-2,energy,pmass(nincoming+1),prambo,WGT)
             DO I=3, NEXTERNAL
                P(0,I)=PRAMBO(4,I-2) 
@@ -247,6 +257,7 @@ C         LOCAL
                P(2,I)=PRAMBO(2,I-2)
                P(3,I)=PRAMBO(3,I-2) 
             ENDDO
+            endif
              
           elseif(nincoming.eq.1) then 
              

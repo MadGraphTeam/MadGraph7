@@ -788,7 +788,57 @@ ANNOUNCEMENT:
          scale of 2 -> 3 and higher onium processes follows these channels too.
        - an incoming onium with a second incoming particle ("Jpsi(1|3S11) g > g g") is
          accepted by 'output standalone_fortran' only (a matrix element, used for the
-         time-reversal checks).
+         time-reversal checks); the other outputs say that quarkonium and leptonium
+         initial states are not supported in collider mode.
+       - Bug fix: that standalone output stopped in the run card with an IndexError
+         (the four incoming constituent legs of "chic1(1|3P11) g > u u~" or
+         "Jpsi(1|3S11) Jpsi(1|3S11) > chib0(1|3P01)"), and its ./check stopped in
+         the momentum reshuffling ("only possible for a 1->N decay") or, for 2 -> 1,
+         in RAMBO. Both incoming particles are now put on their target masses (m1+m2
+         for an onium) in the rest frame of the final state, which is kept or
+         reshuffled as before.
+       - a Fock state in brackets ("jpsi jpsi > chib0[3P0(1)]") was read as NLO
+         orders ("The model ... cannot handle loop processes"); the error now says
+         how a Fock state is written (chib0(1|3P01)).
+       - 'define' takes bound states: "define psis = Jpsi psi(2S)" or "define X =
+         Jpsi(1|3S11) Jpsi(1|3S18)" is a bound-state label (as Jpsi is), whose Fock
+         states the process lines expand, and "/" removes some ("define X = Jpsi /
+         Jpsi(1|3PJ8)"); it was refused ("No particle jpsi(1 in model"). Bound states
+         and particles cannot be mixed in one define (the error says so). In MadSpin,
+         "decay psis > mu+ mu-" decays each hadron of the label.
+       - MadSpin: multiparticles among the products of the decay of a bound state
+         ("define light = g u u~ d d~ s s~", "decay etac > light light"; "decay chic1 >
+         Jpsi a, Jpsi > l+ l-"): the colour octets, which decay through their hadron and
+         a soft gluon, and the radiative chains take one decay per final state, those
+         without diagrams, phase space or LO width dropped (it stopped with "etac(1|1S01)
+         is produced as a colour octet ... (not 'etac_1_1S01 > light light')").
+       - Bug fix: MadSpin stopped ("The python (f2py) library of this output would mix
+         matrix elements with 0 and 1 P-wave bound states") when the production or the
+         decays had bound states with different numbers of P waves (p p > etac, with
+         its 1P1[8] state): it now writes one density library per number
+         (madspin_me_pw<n>), which answer as one.
+       - Bug fix: a second MadSpin run in one process (several runs of one madevent
+         session, each with MadSpin) used the library of radiative chains and decays of
+         colour octets of the first ("etac_1_1S01 > a a is not in the library of the
+         radiative chains"): each run builds its own (madspin_radiative_<n>), as for the
+         production and decay libraries.
+       - MadSpin: the onia card of the decayed events also has the entries of the bound
+         states that only MadSpin brought into them (the hadron of a decayed colour
+         octet, the daughter of a radiative transition): the onium_mass, LDMEs and
+         width their decays used, marked "added by MadSpin". MadSpin's messages name
+         the bound states as they are written (Jpsi(1|3S11), not Jpsi_1_3S11) and the
+         soft-gluon transitions of colour octets as chromo-E1, chromo-M1, or "L and S
+         kept".
+       - Bug fix: MadSpin dropped events of a production of a quarkonium and its colour
+         octets (p p > etac: "Mixed-pdg production processes have different total BRs",
+         e.g. 0.7829 against 0.7995 for etac > g g). An octet decays through the hadron
+         and a soft gluon, so both have one branching ratio, but the LO width of the
+         octet chain took a one-loop, 4-flavour alpha_s, where the decay events of the
+         hadron take that of MadSpin's decay runs (aS of the param_card, two-loop running,
+         at the mass of the bound state); it now takes the same. The octets also take the
+         branching ratio the hadron gets from its decay events (it differed by the
+         precision of that integration, which was enough to drop events), and the hadron
+         takes the BR lines of the onia card in such a production too, as its octets did.
        - Bug fix: "set onia_card ..." when launching madevent was refused (the merged
          launch question did not offer the onia card).
        - Bug fix: onium production at a hadron collider with the default scale
@@ -1102,7 +1152,11 @@ ANNOUNCEMENT:
          line, and refuses after an [amplicol] line instead of erasing it. 'set gauge'
          and 'set complex_mass_scheme' keep the Fock states added with 'add model
          sm_onia --fock_states_only' ('set complex_mass_scheme' also the user's
-         multiparticles, as 'set gauge' does). A bound state in a decay only reloads the
+         multiparticles, as 'set gauge' does); 'all' follows the gauge (the goldstones of
+         the Feynman gauge), and the gauge switch of 'import model' (a model without the
+         unitary gauge) keeps the new model's own p, j and Fock states. These reloads
+         report the multiparticles as restored, not the definitions of the reload they
+         undid. A bound state in a decay only reloads the
          model before the core process is extracted, so core and decays share one model,
          and a bound state on a '--gauge=X' line reloads the session model before its
          twin is made (the amplitude was built in the session gauge and the grouped
@@ -1110,8 +1164,10 @@ ANNOUNCEMENT:
          processes (its reload erased the [amplicol] definition).
        - Bug fix: 'generate ... --optimize=<param_card>' stopped on an AttributeError
          (a card check that never existed); the card is now read, and a missing one is
-         named. As with --optimize alone, the session model keeps the card's values
-         for the later lines and outputs. The --optimize model keeps its gauge (FD-gauge
+         named; a card that does not fit the model (other blocks, an entry missing) is
+         refused, naming it, and changes nothing in the model, nor does an Auto width
+         (refused as such). As with --optimize alone, the session model keeps the card's
+         values for the later lines and outputs. The --optimize model keeps its gauge (FD-gauge
          outputs of an unrestricted model had TMP(6)).
        - Bug fix: 'set gauge' and 'set complex_mass_scheme' reload the model with the
          current apply_flavor_grouping, which 'set apply_flavor_grouping' changes without
@@ -1134,8 +1190,8 @@ ANNOUNCEMENT:
          internal reload of the model writes ('define p = ... # pass to 4 flavors'),
          after 'set gauge', 'set complex_mass_scheme', a line with a bound state or an NLO
          line: replayed, they gave another p than the session had restored. They are now
-         left out (the line that reloads redoes the restore). Replaced or-definitions of p
-         and j are reported as such.
+         left out (the line that reloads redoes the restore). Or-definitions of p and j
+         replaced at an import are reported as such.
        - Bug fix: 'generate etac(1|1S01) > g g --optimize' (and every onium decay) had no
          diagram: the mass check of --optimize took the decaying particle as one
          constituent and subtracted the other's mass. A decaying bound state now counts as

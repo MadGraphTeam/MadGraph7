@@ -265,8 +265,10 @@ def check_nlo_onia(legs, perturbation_couplings, loop_option, model):
         # decays (loop_onia)
         if len(initial) != 2 or not all(onium_of(l) for l in initial):
             raise OniaNLOError(
-                "A bound state in the initial state (%s) is supported at NLO for its decay "
-                "only, the bound state alone in the initial state (1 > N)." % onium['name'])
+                "Quarkonium and leptonium initial states are not supported in collider "
+                "mode (2 > N): a bound state is no beam. A bound state in the initial "
+                "state (%s) is supported at NLO for its decay only, the bound state alone "
+                "in the initial state (1 > N)." % onium['name'])
     for leg in legs:
         pol = leg.get('polarization') if hasattr(leg, 'get') else None
         if pol:
