@@ -71,6 +71,7 @@ Flavour grouping is the default at LO.
   beams**, in all releases up to 1.0.0 (`apply_flavor_grouping False` was right). OM:
   - mg7: identical particles that decay to different members of a group had the symmetry factor
     of the identical case (`p p > z z, z > l+ l-` was 25% too low);
+  - the same for the crossed processes of the scalar C++ output (`--crossing_table=all`);
   - two processes that differ by which leg has which quark were taken for the same one
     (`e+ e- > z q q~, z > q q~`; `q q > z q{L} q{R}`; beams with some flavours in common only);
   - two decays with the same grouped legs but other diagrams were counted twice (MSSM).
@@ -197,6 +198,9 @@ An existing `ms_dir` is affected by some of these fixes: see the entries below.
   OM: with `inconsistent decay boost` (spinmode PA), or violated momentum conservation by up to
   0.3 GeV (spinmode none), due to the rounding of the momenta in the event file. The default
   spinmode stopped for two taus with MadSpinDegenerateWeight (overflow, numpy >= 2 only).
+- **The offshell spinmodes could stop if a decay could not have the mass drawn for it.**
+  OM: another mass is drawn now. With `decay_output = weighted` or `pure_interference`, which
+  have one draw per event, the event has a zero weight.
 - **`set density_debug True` works again**: it stopped with "No module named 'all_matrix2py'".
   OM: it checks the density matrices against the matrix element of the production with its
   decays and needs `set unweighting joint`. A warning says when the check is ignored by the

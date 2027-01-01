@@ -1628,6 +1628,12 @@ class OneProcessExporterCPP(object):
         ids_base_init = self._cpp_int_array(tables['ids_base'])
         antipid_base_init = self._cpp_int_array(tables['antipid_base'])
         countable_init = self._cpp_int_array(tables['countable'])
+        # identical factor of the decays per flavor class: z z > e+ e- mu+ mu-
+        # has 1, e+ e- e+ e- has 2 (get_ident_resonance_dict in export_v4)
+        ident_resonance = [
+            matrix_element.get_identical_flavor_factor(flavors[0],
+                                                       decays_only=True)
+            for flavors in matrix_element.get_external_flavors_with_iden()]
         cross_tables_decode = (
             "// Crossing symmetry: flavor_id carries a flavor AND a crossing.\n"
             "//   cross    = flavor_id / nflavors  (a row of the crossing table)\n"
@@ -1669,7 +1675,7 @@ class OneProcessExporterCPP(object):
             "if (cross == 0)\n"
             "    return matrix_element * broken_sym(flavor) / denominator;\n"
             "return matrix_element / "
-            "(spincol_cross(cross) * ident_cross(cross, flavor));")
+            "(spincol_cross(cross) * ident_cross(cross, flav_use, flavor));")
 
         ident_cross_function = (
             "//------------------------------------------------------------------\n"
@@ -1726,10 +1732,11 @@ class OneProcessExporterCPP(object):
             "// when the leg changes side) and the same actual flavor. FLAVOR is\n"
             "// not permuted by the crossing, so input slot k reads the base leg\n"
             "// it is fed to: flavor[pinv[k]]. A decay-block leaf (countable 0) is\n"
-            "// skipped, its resonance-level symmetry being the constant\n"
-            "// %(ident_resonance)d, as in the fortran GET_IDENT_CROSS.\n"
-            "int CPPProcess::ident_cross(int cross, const int* flavor)\n"
+            "// skipped: the identical-particle factor of the decays, which a\n"
+            "// crossing does not change, is ident_resonance, for each flavor.\n"
+            "int CPPProcess::ident_cross(int cross, int iflavor, const int* flavor)\n"
             "{\n"
+            "    static const int ident_resonance[nflavors] = %(ident_resonance)s;\n"
             "    static const int ids_base[nexternal] = %(ids_base)s;\n"
             "    static const int antipid_base[nexternal] = %(antipid_base)s;\n"
             "    static const int countable[nexternal] = %(countable)s;\n"
@@ -1740,7 +1747,7 @@ class OneProcessExporterCPP(object):
             "        bpid[k] = (ic[k] == 1) ? ids_base[perm[k]] : antipid_base[perm[k]];\n"
             "    bool used[nexternal];\n"
             "    for (int k = 0; k < nexternal; k++) used[k] = false;\n"
-            "    int fact = %(ident_resonance)d;\n"
+            "    int fact = ident_resonance[iflavor];\n"
             "    for (int k = %(ninitial)d; k < nexternal; k++)\n"
             "    {\n"
             "        if (used[k] || !countable[perm[k]]) continue;\n"
@@ -1763,7 +1770,7 @@ class OneProcessExporterCPP(object):
              'xpinv': xpinv_init, 'xsgni': xsgni_init,
              'xspincol': xspincol_init, 'ids_base': ids_base_init,
              'antipid_base': antipid_base_init, 'countable': countable_init,
-             'ident_resonance': tables['ident_resonance'],
+             'ident_resonance': self._cpp_int_array(ident_resonance),
              'ninitial': ninitial}
 
         return {
@@ -1784,7 +1791,7 @@ class OneProcessExporterCPP(object):
                 '  bool cross_gather(int cross, int* perm, int* ic);\n'
                 '  bool cross_pinv(int cross, int* pinv, int* sgn);\n'
                 '  int spincol_cross(int cross);\n'
-                '  int ident_cross(int cross, const int* flavor);',
+                '  int ident_cross(int cross, int iflavor, const int* flavor);',
             'ident_cross_function': ident_cross_function,
             # C-parity de-duplication for every call: each extended id scans
             # the shared verdict (ntry_csymx). A crossed call keeps the full sum

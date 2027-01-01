@@ -32,7 +32,9 @@ import unittest.mock as mock
 import madgraph.core.diagram_generation as diagram_generation
 import madgraph.core.helas_objects as helas_objects
 import madgraph.interface.reweight_interface as reweight_interface
+import madgraph.iolibs.export_cpp as export_cpp
 import madgraph.iolibs.export_v4 as export_v4
+import madgraph.iolibs.helas_call_writers as helas_call_writers
 from madgraph import InvalidCmd, MG5DIR
 
 import tests.unit_tests.core.test_flavor_restrictions as test_flavor_restrictions
@@ -492,6 +494,58 @@ class TestFlavorSymmetryFactor(FlavorLegSymmetryCase):
             self.assertEqual(
                 [me.get_identical_flavor_factor(flavor, decays_only=True)
                  for flavor in me.get_external_flavors()], decays)
+
+    def crossed_cpp_values(self, line, grouping):
+        """{pdg codes: |M|^2} of the crossed processes in the scalar C++
+        output, all at the same momenta"""
+        res = {}
+        for i, me in enumerate(self.matrix_elements(line, grouping)):
+            path = pjoin(self.tmpdir, '%s_%s' % (grouping, i))
+            model = me.get('processes')[0].get('model')
+            exporter = export_cpp.ProcessExporterCPP(path, {
+                'cpp_compiler': 'g++',
+                'output_options': {'crossing_table': 'all'}})
+            exporter.copy_template(model)
+            directory = pjoin(path, 'SubProcesses',
+                exporter.generate_subprocess_directory(
+                    me, helas_call_writers.CPPUFOHelasCallWriter(model), 0))
+            # the merged couplings are not hashable: one entry per name
+            couplings = dict((c if isinstance(c, str) else c.get('name'), c)
+                             for l in me.get_used_couplings() for c in l)
+            exporter.convert_model(model, list(set(me.get_used_lorentz())),
+                                   list(couplings.values()))
+            exporter.finalize()
+            # the examples with the crossed processes are written, but not run
+            with open(pjoin(directory, 'check_sa.cpp')) as source:
+                text = source.read()
+            self.assertEqual(text.count('if(false){'), 1)
+            with open(pjoin(directory, 'check_sa.cpp'), 'w') as source:
+                source.write(text.replace('if(false){',
+                                          'cout.precision(12); if(true){'))
+            subprocess.run(['make', 'check'], check=True, cwd=directory,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            out = subprocess.run(['./check', '1000'], check=True, cwd=directory,
+                stdout=subprocess.PIPE, universal_newlines=True).stdout
+            for pdgs, value in re.findall(
+                    r'PDG([-\d ]+) FLAV_IDX \d+\n *Matrix element = (\S+)', out):
+                res[tuple(int(pdg) for pdg in pdgs.split())] = float(value)
+        return res
+
+    def test_crossed_cpp_output(self):
+        """The same in the scalar C++ output: the crossed z z > e+ e- mu+ mu-
+        was divided by the 2 of e+ e- e+ e-"""
+        self.tmpdir = tempfile.mkdtemp(prefix='test_mg7')
+        self.addCleanup(shutil.rmtree, self.tmpdir)
+        line = 'generate g u > z z u, z > l+ l-'
+        grouped = self.crossed_cpp_values(line, True)
+        alone = self.crossed_cpp_values(line, False)
+        decays = set(tuple(sorted(abs(pdg) for pdg in pdgs if abs(pdg) > 10
+                                  and pdg != 21)) for pdgs in grouped)
+        self.assertEqual(decays, {(11, 11, 11, 11), (11, 11, 13, 13)})
+        for pdgs, value in grouped.items():
+            self.assertGreater(value, 0.)
+            self.assertAlmostEqual(value / alone[pdgs], 1., places=8,
+                                   msg=str(pdgs))
 
     def test_two_decays_of_one_particle(self):
         """The third z decays to leptons: it is not identical to the others,

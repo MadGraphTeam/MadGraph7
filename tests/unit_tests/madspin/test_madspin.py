@@ -4822,6 +4822,77 @@ class TestUnweightRangeWeightPaths(unittest.TestCase):
         self.assertEqual(stats['nb_pi_reject'], 1)
         self.assertEqual(set(abs(round(w, 9)) for w in wgts), {1.0})
 
+    class _InfeasibleStub(_Stub):
+        """Offshell density modes: each production event decays its two
+        electrons, and the draws with the weight None cannot have the masses
+        drawn. They raise after having changed the production and a decay."""
+
+        def get_decay_from_file(self, production, evt_decayfile, nb_remain):
+            self.decay = lhe_parser.Event(TestUnweightRangeWeightPaths.DECAY)
+            self.decay[0].new_mass = 3.
+            self.decay[0].reshuffle_info = (2., 1., 0., 10.)
+            return {11: [self.decay]}
+
+        def get_onshell_evt_and_wgt(self, prod, decays, decay_dict,
+                                    cached=None, build_event=False):
+            res = super(TestUnweightRangeWeightPaths._InfeasibleStub, self).\
+                get_onshell_evt_and_wgt(prod, decays, decay_dict)
+            if res[1] is None:
+                prod.wgt = 1e6
+                prod[2].E = decays[11][0][1].E = 1e6
+                raise interface_madspin.InfeasibleDecayReshuffle()
+            return res
+
+    # the electron of EVENT, in its rest frame as in the decay files
+    DECAY = """<event>
+ 3  1 +1.0000000e+00 1.00000000e+02 7.54677100e-03 1.30800000e-01
+       11 -1    0    0    0    0 +0.0000000e+00 +0.0000000e+00 +0.0e+00 2.0e+00 2.0e+00 0.0e+00 1.0
+       12  1    1    1    0    0 +0.0000000e+00 +0.0000000e+00 +1.0e+00 1.0e+00 0.0e+00 0.0e+00 1.0
+       13  1    1    1    0    0 +0.0000000e+00 +0.0000000e+00 -1.0e+00 1.0e+00 0.0e+00 0.0e+00 1.0
+</event>"""
+
+    def _run_infeasible(self, stub, **over):
+        """The weights, the largest energy of each event, and the stats"""
+        ctx = self._ctx(density_pole_approximation=False, **over)
+        source = [lhe_parser.Event(self.EVENT % 1.) for _ in range(4)]
+        for event in source:    # the electron decays: it needs a mass
+            event[2].mass, event[2].E = 2., math.sqrt(100.**2 + 2.**2)
+        sink = self._Sink()
+        stats = stub._unweight_range(source, {}, sink, ctx)
+        for event in sink.events:
+            self.assertEqual(len(event), 6)     # with its decay
+        return ([round(event.wgt, 9) for event in sink.events],
+                max(p.E for event in sink.events for p in event), stats)
+
+    def test_an_infeasible_decay_is_redrawn(self):
+        random.seed(7)
+        wgts, energy, stats = self._run_infeasible(
+            self._InfeasibleStub([1., None]))
+        self.assertEqual(wgts, [2.0] * 4)
+        self.assertLess(energy, 1e4)
+        self.assertGreater(stats['nb_try'], 4)
+
+    def test_an_infeasible_decay_has_no_weight_without_redraw(self):
+        """It stopped the run. Weight 0, or nothing written, and the event is
+        not the half reshuffled one."""
+        random.seed(7)
+        wgts, energy, stats = self._run_infeasible(
+            self._InfeasibleStub([0.5, None]), weighted_decay=True)
+        self.assertEqual(wgts, [2.0, 0.0, 2.0, 0.0])
+        self.assertLess(energy, 1e4)
+        self.assertEqual((stats['nb_try'], stats['nb_pi_dead']), (4, 2))
+
+        wgts, energy, stats = self._run_infeasible(self._InfeasibleStub(
+            [0.5, None, -0.5, None], pure_interference='w+ = 0 T'))
+        self.assertEqual(wgts, [2.0, 0.0, -2.0, 0.0])
+        self.assertLess(energy, 1e4)
+
+        wgts, energy, stats = self._run_infeasible(self._InfeasibleStub(
+            [1., None, -1., None], pure_interference='w+ = 0 T'),
+            pure_interference_unweighted=True)
+        self.assertEqual(wgts, [1.0, -1.0])
+        self.assertEqual(stats['nb_pi_reject'], 2)
+
     def test_the_unweighted_interference_path_does_not_test_twice(self):
         """THE regression. Every trial here has |W| = maxwgt, so the |W| test
         accepts all of them; a second, signed test would throw away every
@@ -9425,6 +9496,7 @@ class TestOffshellRecoilFloor(unittest.TestCase):
             .calculate_matrix_element_from_density
         _upfront_production = \
             interface_madspin.MadSpinInterface._upfront_production
+        _set_zero_weight = interface_madspin.MadSpinInterface._set_zero_weight
 
         def __init__(self, mass):
             self.options = interface_madspin.MadSpinOptions()
@@ -9489,6 +9561,23 @@ class TestOffshellRecoilFloor(unittest.TestCase):
         # the production was not reshuffled
         self.assertEqual([p.mass for p in production if p.pid == 23],
                          [self.MZ])
+
+    def test_joint_path_with_an_infeasible_decay(self):
+        """The production can have the mass drawn for the z, its decay cannot:
+        the polarization weights are zero too, not those of the last trial"""
+        stub = self._PathStub(100.0)
+        stub._polarization_weights_enabled = lambda: True
+        stub._polarization_combinations = lambda prod_static: [('pol_0', None)]
+        stub._pol_weight_ratios = {'pol_0': 0.7}
+        decays = self._decays(100.0)
+        for lepton in decays[23][0][1:]:
+            lepton.mass = 60.
+        self.assertRaises(interface_madspin.InfeasibleDecayReshuffle,
+                          stub.calculate_matrix_element_from_density,
+                          self._event(), decays,
+                          {23: [2.4414, 91.188, 1, 3]})
+        self.assertEqual(stub.densities, 0)
+        self.assertEqual(stub._pol_weight_ratios, {'pol_0': 0.0})
 
     def test_sequential_mass_stage_redraws_below_the_floor(self):
         """Offshell up-front mass set: below the floor the set is refused

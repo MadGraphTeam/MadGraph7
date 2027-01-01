@@ -6626,6 +6626,11 @@ class MadSpinInterface(extended_cmd.Cmd):
                     # what the trial does not change is worked out once, on
                     # production (_hoisted_production)
                     prod_trial._ms_hoist_source = production
+                    if no_joint_test:
+                        # a reshuffle which fails half-way has already changed
+                        # some decays, and there is no redraw in these modes
+                        drawn = dict((pdg, [decay.copy() for decay in group])
+                                     for pdg, group in decays.items())
 
                 # Cache the production density to save time.
                 try:
@@ -6635,23 +6640,20 @@ class MadSpinInterface(extended_cmd.Cmd):
                     else:
                         full_evt, wgt, _ = self.get_onshell_evt_and_wgt(
                             prod_trial, decays, decay_dict, prod_density_cached, build_event=build_event)
-                except InfeasibleDecayReshuffle: # decay configuration kinematically impossible for this prod event
-                    # Unweighted events: reject trial and redraw decay event
-                    # event weight is kept track of by nb_try which is already incremented.
+                except InfeasibleDecayReshuffle:
+                    # the decays cannot have the masses drawn for this event
+                    # (only raised with offshell_density)
                     if not no_joint_test:
-                        # bounded: if no mass set ever fits, stop with an error
+                        # rejected: draw again. Bounded, so that the run stops
+                        # with an error if no mass set ever fits
                         dead_trials = self._dead_trial(dead_trials, 0.,
                                                  'the joint accept/reject')
                         continue
-                    # Pure interference / weighted events
-                    # Spyros: I guess we should break ?
-                    # also do something with dead_trials? 
-                    # for the moment I throw an exception until it is implemented properly
-                    else:
-                        raise madspin.MadSpinError(
-                            "Decay configuration kinematically impossible."
-                            "Solution not yet implemented for weighted events."
-                        )
+                    # One draw per production event: a zero weight, as for a
+                    # failed reshuffle of the production. If the event is
+                    # written, it is the one before the reshuffle.
+                    full_evt, wgt = None, 0.
+                    prod_trial, decays = production, drawn
 
                 jac = 1
                 if (density_needs_reshuffle and not offshell_density
@@ -10957,6 +10959,16 @@ class MadSpinInterface(extended_cmd.Cmd):
         except Exception:
             return str(pdg)
 
+    def _set_zero_weight(self, prod_static):
+        """What the matrix element leaves beside its value, for a trial whose
+        masses are impossible: its weight is zero."""
+        if getattr(self, '_pi_probe_c', False):
+            self._pi_unrestricted_me = 0.0
+        if self._polarization_weights_enabled():
+            combinations = self._polarization_combinations(prod_static) or []
+            self._pol_weight_ratios = dict(
+                (wid, 0.0) for wid, _ in combinations) or None
+
     def _add_polarization_weights(self, event, ratios):
         """Write ``nominal * ratio`` into the event's LHEF v3 <rwgt> block.
 
@@ -13364,13 +13376,7 @@ class MadSpinInterface(extended_cmd.Cmd):
                     # rejection for the accept/reject and a zero-weight event
                     # for decay_output = weighted. Nothing was reshuffled, so
                     # the decays are left as they came.
-                    if getattr(self, '_pi_probe_c', False):
-                        self._pi_unrestricted_me = 0.0
-                    if self._polarization_weights_enabled():
-                        combinations = self._polarization_combinations(
-                            prod_static) or []
-                        self._pol_weight_ratios = dict(
-                            (wid, 0.0) for wid, _ in combinations) or None
+                    self._set_zero_weight(prod_static)
                     return 0.0, None, MEdenom_prod, MEdenom_decay, 0.0
                 # reshuffle_production may have resampled a resonance's new_mass
                 # (its jac==-1 retry) so the set of masses fits sqrt(shat). Push the
@@ -13397,6 +13403,7 @@ class MadSpinInterface(extended_cmd.Cmd):
                             # Raise dedicated exception to signal this, so that new masses are
                             # drawn and the production is reshuffled again (not just the decays,
                             # which would be inconsistent).
+                            self._set_zero_weight(prod_static)
                             raise InfeasibleDecayReshuffle()
                 # hand the reshuffling jacobian back to the caller (folded into
                 # the accept/reject weight) instead of discarding it.
