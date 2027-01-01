@@ -390,7 +390,7 @@ class TestLoopInducedOutput(unittest.TestCase):
 
         self.assert_output_refused('standalone_msP')
 
-    def assert_refusal_keeps_directory(self, line):
+    def assert_refusal_keeps_directory(self, line, interface=None, message=''):
         """A refused 'output' must not delete the directory it would write to.
 
         This is why do_output checks ahead of its own rmtree: the factories
@@ -398,12 +398,14 @@ class TestLoopInducedOutput(unittest.TestCase):
         """
 
         out_dir = pjoin(self.tmpdir, 'existing')
-        os.mkdir(out_dir)
+        if not os.path.isdir(out_dir):
+            os.mkdir(out_dir)
         sentinel = pjoin(out_dir, 'sentinel.txt')
         open(sentinel, 'w').write('do not delete me\n')
 
-        interface = get_interface()
-        self.assertRaises(InvalidCmd, interface.exec_cmd, line % out_dir)
+        interface = interface or get_interface()
+        with self.assertRaisesRegex(InvalidCmd, message):
+            interface.exec_cmd(line % out_dir)
         self.assertTrue(os.path.exists(sentinel),
                         '%s wiped the existing directory' % (line % out_dir))
 
@@ -412,13 +414,25 @@ class TestLoopInducedOutput(unittest.TestCase):
 
         self.assert_refusal_keeps_directory('output mg7 %s -f')
 
-    def test_me_exporter_refusal_leaves_an_existing_directory_alone(self):
-        """--me_exporter= writes into the same directory, so it has to be
-        refused by the same early check; testing _export_format alone let it
-        fall through to the factory, which runs after the rmtree."""
+    def test_me_exporter_is_refused_for_madevent(self):
+        """madevent only uses the Fortran matrix elements: --me_exporter=, which
+        used to add those of another output, is refused with a clear message
+        before anything is written, whatever the value. It stays an option of
+        the NLO outputs (TestNLORealFortranOracle)."""
 
-        self.assert_refusal_keeps_directory(
-                                'output madevent %s --me_exporter=mg7 -f')
+        interface = get_interface('g g > t t~', model='sm')
+        for output in ('madevent', 'standalone_fortran', 'mg7'):
+            for value in ('mg7', 'standalone_fortran', 'not_a_format'):
+                line = 'output %s %%s -f --me_exporter=%s' % (output, value)
+                with self.subTest(line=line):
+                    self.assert_refusal_keeps_directory(line, interface,
+                                            'only uses the Fortran matrix elements')
+        # a refused output leaves nothing behind that a next one would read
+        out_dir = pjoin(self.tmpdir, 'me')
+        interface.exec_cmd('output madevent %s -f' % out_dir,
+                           printcmd=False, precmd=True)
+        self.assertTrue(os.path.isfile(pjoin(out_dir, 'SubProcesses',
+                                             'P1_gg_ttx', 'matrix1_orig.f')))
 
     #===========================================================================
     # ... and the routes that already worked must keep working

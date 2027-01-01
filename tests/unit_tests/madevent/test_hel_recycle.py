@@ -641,6 +641,7 @@ class TestCppDialect(unittest.TestCase):
         block at all."""
 
         class FakeObj(object):
+            kinematics = None       # only the copies of a gluon current
             def __init__(self, line, nb_used, guard):
                 self.line, self.nb_used, self.guard = line, nb_used, guard
 

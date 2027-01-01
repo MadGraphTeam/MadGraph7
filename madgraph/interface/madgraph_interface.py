@@ -1057,6 +1057,8 @@ class HelpToCmd(cmd.HelpCmd):
         logger.info("      --hel_recycling_jamp=rows|fold|expanded: [standalone|mg7] how the recycled build makes the color flows: rows (default) stores every amplitude per helicity row and runs the plain color code once per row, as the fortran recycler does; fold adds each amplitude into per-row shared sub-expressions; expanded into every color flow.")
         logger.info("      --hel_recycling_tables=False: [standalone|mg7] write the recycled amplitudes as straight-line code instead of tables (default True; straight-line code stops fitting in the caches on large processes).")
         logger.info("      --hel_recycling_max=<n>: [standalone|mg7] keep the plain code when the recycled block would exceed n statements, which no longer runs from the caches and is slower (default 300000, 0 for no limit).")
+        logger.info("      --gluon_tensor=True|auto: [standalone|mg7] do not compute the diagrams with a four-gluon vertex: the three-gluon vertices make them, from an antisymmetric tensor that each gluon current made of two gluons carries. The matrix element is the same; the single-diagram weights of the multi-channel integration are those of the diagrams that are left. auto: only from five external gluons on, a pair of quarks counting as one, where it is faster on a CPU. Processes it does not apply to (another gluon vertex than the QCD one, FD or axial gauge, split orders, a selection of diagrams) keep the diagrams, with a warning when True (default False).")
+        logger.info("      --gluon_routines=False: [standalone|mg7] write the three-gluon vertices of the recycled code with the ALOHA routines instead of the hand-written ones (default True).")
         logger.info("      --axial_gauge=True: [madevent|standalone_fortran|standalone|mg7] build the polarisation of massless vectors in the axial gauge of another external leg, and quantise the spin of the massive final-state fermions along the reference shared by at least two of the massless vectors they couple to, instead of along their own momentum, so that whole diagrams and helicity configurations vanish (default:False). The two spin states of such a fermion are not helicity states: its helicity is written as 9 (unknown) in the event file.")
         logger.info("      --fermion_reference=False: with --axial_gauge=True, keep the massive fermions in the helicity basis (default:True; always False for a polarised process and with --density).")
         logger.info("      --mask=False: [madevent|standalone_fortran] disable flavor-mask optimization for grouped/merged flavors (default:True).")
@@ -3796,7 +3798,7 @@ class CompleteForCmd(cmd.CompleteCmd):
     @cmd.debug()
     def complete_output(self, text, line, begidx, endidx,
                         possible_options = ['f', 'noclean', 'nojpeg'],
-                        possible_options_full = ['-f', '-noclean', '-nojpeg', '--noeps=True','--hel_recycling=False', '--hel_recycling=True', '--hel_recycling_chunk=', '--hel_recycling_max=', '--hel_recycling_jamp=', '--hel_recycling_tables=False',
+                        possible_options_full = ['-f', '-noclean', '-nojpeg', '--noeps=True','--hel_recycling=False', '--hel_recycling=True', '--hel_recycling_chunk=', '--hel_recycling_max=', '--hel_recycling_jamp=', '--hel_recycling_tables=False', '--gluon_tensor=True', '--gluon_tensor=auto', '--gluon_routines=False',
                                                  '--jamp_optim=', '--jamp_orbit=', '--t_strategy=', '--vector_size=4', '--nb_warp=1',
                                                  '--mask=False', '--prefix=', '--use_crossing=True', '--use_crossing=False',
                                                  '--crossing_table=all', '--axial_gauge=True', '--fermion_reference=False']):
@@ -4427,7 +4429,6 @@ class MadGraphCmd(HelpToCmd, CheckValidForCmd, CompleteForCmd, CmdExtended):
     _curr_matrix_elements = helas_objects.HelasMultiProcess()
     _curr_helas_model = None
     _curr_exporter = None
-    _second_exporter = None
     # UI flag --use_crossing; see do_add. DEFAULT ON: the crossed subprocesses
     # are recorded on their base at generation and reached through its
     # crossing-aware matrix element (the fortran/C++ standalone and mg7 fold
@@ -4533,7 +4534,6 @@ class MadGraphCmd(HelpToCmd, CheckValidForCmd, CompleteForCmd, CmdExtended):
         self._comparisons = None
         self._cms_checks = []
         self._nlo_modes_for_completion = ['all','virt','real','LOonly']
-        self._second_exporter = None
 
         # Load the configuration file,i.e.mg7_configuration.txt
         self.set_configuration()
@@ -5136,9 +5136,6 @@ This implies that with decay chains:
         other = sorted(self.gauges_in_use() - set([self.options['gauge']]))
         if not other:
             return
-        if self._me_curr_exporter:
-            raise self.InvalidCmd('--me_exporter= is not available for processes '
-                                  'in two gauges.')
         exporter.gauge_libraries = dict((gauge, ('_' + gauge.upper(),
                                                  '_' + gauge.lower()))
                                         for gauge in other)
@@ -12999,7 +12996,6 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         self._curr_matrix_elements = helas_objects.HelasMultiProcess()
         self._curr_helas_model = None
         self._curr_exporter = None
-        self._second_exporter = None
         self._done_export = False
         import_ufo._import_once = []
         if able_to_mod:
@@ -13503,7 +13499,6 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         self._curr_amplicol_defs = base_objects.ProcessDefinitionList()
         self._curr_matrix_elements = helas_objects.HelasMultiProcess()
         self._curr_exporter = None
-        self._second_exporter = None
         self.options[args[0]] = args[1]
 
     def help_set2_output_dependencies(self):
@@ -14209,9 +14204,8 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         if self.options.get('merge_quartic_vertices') != 'auto':
             return
 
-        target = options['me_exporter'].get('name', self._export_format)
-        gpu = target in self._gpu_me_formats or \
-            options['me_exporter'].get('exporter', options['exporter']) == 'gpu'
+        target = self._export_format
+        gpu = target in self._gpu_me_formats or options['exporter'] == 'gpu'
         wanted = 'slots' if gpu else 'speed'
         madgraph.merge_quartic_vertices = wanted
 
@@ -14260,6 +14254,13 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         output_use_crossing = self.pop_use_crossing_flag(args)
         self._output_use_crossing = output_use_crossing is not False
 
+        # A leading-order output has one kind of matrix elements, that of its
+        # format; the option is for the NLO outputs (aMCatNLOInterface.do_output)
+        if any(arg.startswith('--me_exporter') for arg in args):
+            raise self.InvalidCmd("--me_exporter is not available for a "
+                "leading-order output: madevent only uses the Fortran matrix "
+                "elements. Use 'output mg7' for the C++ ones.")
+
         # Check Argument validity
         self._export_plugin = None
         self.check_output(args)
@@ -14287,17 +14288,6 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
             flaglist.append('store_model')
         if '--hel_recycling=False' in args:
             flaglist.append('no_helrecycling')
-
-        me_exporter = False
-        if any(arg.startswith('--me_exporter=') for arg in args):
-            #forbid helicity recycling with cpp/cuda mixed mode
-            if "--hel_recycling=False" not in args:
-                args.append('--hel_recycling=False')
-            for arg in args:
-                if arg.startswith('--me_exporter='):
-                    flaglist.append('me_exporter=%s' % arg.split("=",1)[1])
-                    me_exporter = arg.split("=",1)[1]
-                    break
 
         #forbid helicity recycling for spin 3/2 and spin 2
         if any(spin > 3 for spin in self._curr_model.get_all_spin()):
@@ -14332,7 +14322,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         # recycles like True but stays quiet where a directory cannot be
         # recycled. A cuda/hip build of the output is the plain matrix element
         # anyway (backend/gpu/SigmaKin.cc), so nothing is lost on a GPU.
-        # --hel_recycling=False (or the spin>3 / --me_exporter rules above)
+        # --hel_recycling=False (or the spin>3 rule above)
         # keeps the plain one.
         if self._export_format in ('standalone', 'mg7', 'mg7_v5') and \
                                             'hel_recycling' not in line_options:
@@ -14404,19 +14394,6 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         else:
             options = config[self._export_format]
         
-        if me_exporter and me_exporter in config:
-            options['me_exporter'] = config[me_exporter]
-            options['me_exporter']['name'] = me_exporter
-        elif me_exporter:
-            # check for PLUGIN format
-            output_cls = misc.from_plugin_import(self.plugin_path, 'new_output',
-                                                 me_exporter, warning=True, 
-                                                 info='Addition matrix-element will be done with PLUGIN: %(plug)s')
-            options['me_exporter'] = {'check': output_cls.check, 'exporter':output_cls.exporter, 'output':output_cls.output}
-            options['me_exporter']['name'] = me_exporter
-        else:
-            options['me_exporter'] = {}
-
         # A loop-induced process is exported by this tree-level do_output (see
         # create_loop_induced), but only the madevent formats have a
         # loop-induced exporter to route it to. Refuse the others here, ahead
@@ -14443,14 +14420,10 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         # same check, but they run after that cleaning.
         if self._curr_amps and isinstance(self._curr_amps[0],
                                     loop_diagram_generation.LoopAmplitude):
-            # --me_exporter= writes into the same directory, so it has to be
-            # checked here too
-            for format in [self._export_format,
-                           options['me_exporter'].get('name')]:
-                if format and format not in export_v4.LOOP_INDUCED_FORMATS:
-                    raise self.InvalidCmd(
-                        export_v4.loop_induced_not_supported_msg(
-                            format, self._curr_amps[0].get('process')))
+            if self._export_format not in export_v4.LOOP_INDUCED_FORMATS:
+                raise self.InvalidCmd(
+                    export_v4.loop_induced_not_supported_msg(
+                        self._export_format, self._curr_amps[0].get('process')))
 
         # A tree x tree interference ('left [treextree] right') needs the
         # selection of squared split orders in the generated code: other
@@ -14458,17 +14431,14 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         # (a decay-chain amplitude has no 'process', and is never one)
         interference = [amp for amp in self._curr_amps if 'process' in amp
             and amp['process'].get_interference_mode() == 'treextree']
-        if interference:
-            for format in [self._export_format,
-                           options['me_exporter'].get('name')]:
-                if format and format not in \
-                           diagram_generation.TREE_INTERFERENCE_FORMATS:
-                    raise self.InvalidCmd(
-                        "The '%s' output format cannot select the "
-                        "interference of a treextree process (it would "
-                        "return |A_left + A_right|^2): use one of %s."
-                        % (format, ', '.join(
-                               diagram_generation.TREE_INTERFERENCE_FORMATS)))
+        if interference and self._export_format not in \
+                               diagram_generation.TREE_INTERFERENCE_FORMATS:
+            raise self.InvalidCmd(
+                "The '%s' output format cannot select the "
+                "interference of a treextree process (it would "
+                "return |A_left + A_right|^2): use one of %s."
+                % (self._export_format, ', '.join(
+                       diagram_generation.TREE_INTERFERENCE_FORMATS)))
 
         # check: never write into the current directory itself (e.g. 'output
         # matrix auto', for the formats without an automatic directory name),
@@ -14543,38 +14513,11 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
             self._curr_exporter = export_cpp.ExportCPPFactory(self, group_subprocesses=group_processes,
                                                               cmd_options=line_options)
 
-        if options['me_exporter'] and options['me_exporter']['exporter'] != options['exporter']:
-
-            if options['me_exporter']['exporter'] == 'v4':
-                with misc.TMP_variable(self, '_export_format', options['me_exporter']['name']):
-                    self._me_curr_exporter = export_v4.ExportV4Factory(self, noclean, 
-                                                group_subprocesses=group_processes,
-                                                cmd_options=line_options)
-            elif options['me_exporter']['exporter']  in ['cpp','gpu']:
-                # check for PLUGIN format
-                output_cls = misc.from_plugin_import(self.plugin_path, 'new_output',
-                                                 options['me_exporter']['name'], warning=True, 
-                                                 info='Output will be done with PLUGIN: %(plug)s')
-                if output_cls:
-                    self._export_plugin = output_cls
-
-
-                with misc.TMP_variable(self, '_export_format', options['me_exporter']['name']):
-                    self._me_curr_exporter = export_cpp.ExportCPPFactory(self, group_subprocesses=group_processes,
-                                                                cmd_options=line_options)
-        else:           
-            self._me_curr_exporter = False
-            
-
         self._curr_exporter.pass_information_from_cmd(self)
-        if self._me_curr_exporter:
-            self._me_curr_exporter.pass_information_from_cmd(self)
         self.set_exporter_gauges(self._curr_exporter)
         
         if options['output'] == 'Template':
             self._curr_exporter.copy_template(self._curr_model)
-            if self._me_curr_exporter:
-                self._me_curr_exporter.copy_template(self._curr_model)
         elif options['output'] == 'dir' and not os.path.isdir(self._export_dir):
             os.makedirs(self._export_dir)
 
@@ -14946,7 +14889,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
     def export(self, nojpeg=False, group_processes=True, args=[]):
         """Export a generated amplitude to file."""
 
-        self.set_color_basis_mode(self._curr_exporter, self._me_curr_exporter)
+        self.set_color_basis_mode(self._curr_exporter)
         try:
             out = self._export(nojpeg, group_processes, args)
             self.report_ddm_fallbacks()
@@ -15016,24 +14959,6 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                 self._curr_exporter.gauge_models = dict(
                     (gauge, self.model_for_gauge(gauge))
                     for gauge in self._curr_exporter.gauge_libraries)
-
-        # Define the helas call  writer if a second exporter is needed
-        self._me_curr_helas_model = False
-        if self._me_curr_exporter:
-            if self._curr_exporter.exporter == self._me_curr_exporter.exporter:
-                self._me_curr_helas_model = self._curr_helas_model 
-            else:
-                if hasattr(self._me_curr_exporter, 'helas_exporter') and self._me_curr_exporter.helas_exporter:
-                    self._me_curr_helas_model = self._me_curr_exporter.helas_exporter(self._curr_model, options=self.options)
-                elif self._me_curr_exporter.exporter == 'cpp':       
-                    self._me_curr_helas_model = helas_call_writers.CPPUFOHelasCallWriter(self._curr_model)
-                elif self._me_curr_exporter.exporter == 'gpu':       
-                    self._me_curr_helas_model = helas_call_writers.GPUFOHelasCallWriter(self._curr_model)
-                elif self._model_v4_path:
-                    assert self._me_curr_exporter.exporter == 'v4'
-                    self._me_curr_helas_model = helas_call_writers.FortranHelasCallWriter(self._curr_model)
-                else:                    
-                    self._me_curr_helas_model = helas_call_writers.FortranUFOHelasCallWriter(self._curr_model)
 
         def generate_matrix_elements(self, group_processes=True):
             """Helper function to generate the matrix elements before
@@ -15262,12 +15187,6 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
             return ndiags, cpu_time2 - cpu_time1
 
 
-        if self._me_curr_exporter:
-            self._curr_exporter.grouped_mode = 'gpu'
-            # temporary should be passed to
-            # self._curr_exporter.grouped_mode = self._me_curr_exporter.grouped_mode
-            # or the most restricted of the two
-
         # When the flavor-mask optimization is disabled (`--mask=False`) the
         # matrix element must be directly evaluable for *every* flavor
         # combination, not just one representative per permutation class.  Ask
@@ -15343,51 +15262,8 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
 
         # MadEvent
         if self._export_format == 'madevent':
-            if self._me_curr_exporter:
-                second_exporter = self._me_curr_exporter
-                second_helas = self._me_curr_helas_model
-                self._second_exporter = second_exporter
-                self._second_exporter.in_madevent_mode = True
-            else:
-                second_exporter = None
-                second_helas = None
-
             calls += self._curr_exporter.export_processes(self._curr_matrix_elements,
-                                                         self._curr_helas_model,
-                                                         second_exporter=second_exporter,
-                                                         second_helas=second_helas
-                                                         )
-            # if self._me_curr_exporter:
-            #     # grouping mode
-            #     if isinstance(self._curr_matrix_elements, group_subprocs.SubProcessGroupList) and\
-            #         self._me_curr_exporter.grouped_mode:
-            #         misc.sprint("group mode")
-            #         modify, self._curr_matrix_elements = self._me_curr_exporter.modify_grouping(self._curr_matrix_elements)
-            #         if modify:
-            #             matrix_elements = self._curr_matrix_elements.get_matrix_elements()
-
-            #         for me_number, me in enumerate(self._curr_matrix_elements):
-            #             calls = calls + \
-            #                 self._me_curr_exporter.generate_subprocess_directory(\
-            #                     me, self._me_curr_helas_model, me_number)               
-                
-            #     # ungroup mode
-            #     else:
-            #         misc.sprint("ungroup mode")
-            #         modify, self._curr_matrix_elements = self._me_curr_exporter.modify_grouping(self._curr_matrix_elements)
-            #         misc.sprint(modify, type(self._curr_matrix_elements))
-            #         for nb,me in enumerate(self._curr_matrix_elements[:]):
-            #             new_calls = self._me_curr_exporter.generate_subprocess_directory(\
-            #                         me, self._curr_helas_model, nb)
-            #             if  isinstance(new_calls, int):
-            #                 if new_calls ==0:
-            #                     self._curr_matrix_elements.remove(me)
-            #                 else:
-            #                     calls = calls + new_calls
-
-
-
-            
+                                                         self._curr_helas_model)
                 #try:
                 #    cmd.Cmd.onecmd(self, 'history .')
                 #except Exception:
@@ -15553,10 +15429,6 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                     with aloha.gauge_scope(gauge):
                         self._curr_exporter.write_aloha_library(
                             self.model_for_gauge(gauge), lorentz, gauge=gauge)
-                if hasattr(self, '_me_curr_exporter') and self._me_curr_exporter:
-                    self._me_curr_exporter.convert_model(self._curr_model, 
-                                               wanted_lorentz,
-                                               wanted_couplings)
 
             # exporting the files related to bound states
             if self._export_format in self._onia_formats:
@@ -15590,14 +15462,10 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                          to_keep={'mg5_path':MG5DIR})
 
         # Dedicated finalize function.
-        add_options = {}
-        if self._second_exporter:
-            add_options['second_exporter'] = self._second_exporter
         self._curr_exporter.finalize(self._curr_matrix_elements,
                                     self.history,
                                     self.options,
-                                    flaglist,
-                                    **add_options)
+                                    flaglist)
 
         # Record into the generated directory the references that are already
         # known at generation time (framework, model, ALOHA/HELAS, UFO format).
