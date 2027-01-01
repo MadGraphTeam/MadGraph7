@@ -161,6 +161,9 @@
        'inconsistent decay boost' (spinmode PA), or violated momentum conservation by up to
        0.3 GeV (spinmode none), due to the rounding of the momenta in the event file. The default
        spinmode stopped for two taus with MadSpinDegenerateWeight (overflow, numpy >= 2 only).
+   OM: mg7: the MadNIS training stopped with 'keys and values must have the same size' without PDFs
+       (lepton beams, decays) if the subprocess has several quark flavors, with flavor grouping
+       (e+ e- > q qx g g g at 100k events). Shorter runs are often not trained and did not stop.
        
 - 1.0.0 (16/12/26)
    MG7: First release of MG7
