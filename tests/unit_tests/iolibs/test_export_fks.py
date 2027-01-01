@@ -1369,6 +1369,21 @@ class TestFKSOutput(unittest.TestCase):
         self.assertEqual(glob.glob(os.path.join(output, 'SubProcesses', 'P*', 'V*')), [])
         self.assert_same_output(new, output)
 
+    def test_gluon_tensor_nlo_gen(self):
+        """The four-gluon vertex is made by the three-gluon ones in the reals
+        and not in the Born, whose diagrams are the weights of the channels,
+        and both generation modes number the couplings alike."""
+        new, output = self.output_both_modes(['generate g g > g g [real=QCD]'], 'J')
+        def calls(name):
+            return [open(path).read() for path in glob.glob(os.path.join(
+                output, 'SubProcesses', name, 'EvaluateDiagrams.inc'))]
+        born, reals = calls('PMM_*_B'), calls('PMM_*_R*')
+        self.assertTrue(born and reals)
+        self.assertTrue(all('VVVV' in text and 'x_sv' not in text for text in born))
+        self.assertFalse(any('VVVV' in text for text in reals))
+        self.assertTrue(any('x_sv' in text for text in reals))
+        self.assert_same_output(new, output)
+
     def test_w_nlo_standalone_fks_mg7_has_no_virtual(self):
         """output standalone_fortran --fks --me_exporter=mg7: its checks
         (check_fks, test_soft_col_limits) never call the virtual, so it

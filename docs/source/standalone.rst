@@ -177,22 +177,23 @@ external particle that is zero has no derivative: the evaluation returns an erro
 Four-gluon vertices
 -------------------
 
-``--gluon_tensor=True`` (``standalone`` and ``mg7`` outputs, off by default) removes
-the diagrams with a four-gluon vertex. Each gluon current made of two other gluons
+The ``standalone`` and ``mg7`` outputs and the real emission of an NLO output do not
+compute the diagrams with a four-gluon vertex. Each gluon current made of two other gluons
 then also carries their antisymmetric product, and the next three-gluon vertex uses
 it to add the four-gluon one, which has the same colour factor. The matrix element
 is unchanged, with fewer amplitudes to compute: 15 instead of 45 for gg > 3g, 105
-instead of 510 for gg > 4g. ``--gluon_tensor=auto`` does it from five external
-gluons on, a pair of quarks counting as one: below, there is little to gain on a
-CPU.
+instead of 510 for gg > 4g. ``--gluon_tensor=False`` computes all the
+diagrams; ``--gluon_tensor=auto`` does so below five external gluons, a pair of
+quarks counting as one.
 
-The diagrams are kept, with a message in the log, when the gluon vertices of the
+The diagrams are kept when the gluon vertices of the
 model are not exactly those of QCD, in the FD and axial gauges, with split
 amplitude orders, when the process keeps only some of its diagrams (a required
 or forbidden gluon propagator), and when a diagram with a four-gluon vertex is an
 integration channel (every diagram has a contact vertex). The single-diagram weights of the multi-channel
 integration are those of the diagrams that remain, so the integration of an
-``mg7`` output is not the same point by point; its result is.
+``mg7`` output is not the same point by point; its result is. The Born of an NLO
+process keeps its diagrams: they give the weights of the integration channels.
 
 Reference momenta of the external wavefunctions
 -----------------------------------------------

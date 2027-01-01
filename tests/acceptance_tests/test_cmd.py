@@ -3637,14 +3637,13 @@ int main(int argc, char** argv){
         self._hel_recycling_vs_plain('g g > t t~ g', recycled_flag='')
 
     def test_madmatrix_gluon_tensor_vs_diagrams(self):
-        """--gluon_tensor=True (the four-gluon diagrams removed, the
-        three-gluon routines of GluonKernels.h making them) must not change
-        |M|^2, event by event.
+        """The four-gluon diagrams removed, the three-gluon routines of
+        GluonKernels.h making them (the default) must not change |M|^2, event
+        by event.
 
         Each side is compared with an output that has the diagrams: the
         recycled build with the plain ALOHA one, and the plain build with the
-        recycled one that has the hand-written three-gluon vertices only (the
-        default). g g > g g g has currents with a tensor on one, two and three
+        recycled one that has the hand-written three-gluon vertices only. g g > g g g has currents with a tensor on one, two and three
         legs of an amplitude, g g > t t~ g g also in the current of a current,
         and gluons made by a quark line, which have none.
 
@@ -3656,7 +3655,7 @@ int main(int argc, char** argv){
         conserved exactly the two agree to the last digit in double-double.
         """
         import glob
-        tensor = ' --gluon_tensor=True'
+        diagrams = ' --gluon_tensor=False'
 
         def compare(process, recycled_flag, plain_flag):
             plain, recycled = self._hel_recycling_vs_plain(
@@ -3669,12 +3668,12 @@ int main(int argc, char** argv){
                 plain_calls = fsock.read()
             # one side has the diagrams, the other the tensor
             for text, flag in ((calls, recycled_flag), (plain_calls, plain_flag)):
-                self.assertEqual('x_sv' in text, bool(flag))
-                self.assertEqual('VVVV' in text, not flag)
+                self.assertEqual('x_sv' in text, not flag)
+                self.assertEqual('VVVV' in text, bool(flag))
 
         for process in ('g g > g g g', 'g g > t t~ g g'):
-            compare(process, tensor, '')
-        compare('g g > g g g', '', tensor)
+            compare(process, '', diagrams)
+        compare('g g > g g g', diagrams, '')
 
     def test_madmatrix_fd_hel_recycling_vs_plain(self):
         """--hel_recycling in the FD gauge must not change |M|^2 either.

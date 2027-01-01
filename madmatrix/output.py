@@ -683,7 +683,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             primed.append((fks_matrix_element.born_me,
                            dict(nlo_born_data=born['data']['header'])))
             # its EW Sudakov amplitudes (_generate_ewsudakov_units)
-            primed += [(entry['matrix_element'], {})
+            primed += [(entry['matrix_element'], dict(library_unit=True))
                        for entry in nlo_ewsudakov.units(born['sudakov'])]
             # its extra counterterms (generate_extra_counterterm)
             for extra in fks_matrix_element.extra_cnt_me_list:
@@ -699,6 +699,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
                 matrix_element, cpp_helas_call_writer, **options)
             process_exporter.priming = True
             try:
+                process_exporter.set_gluon_vertices()
                 process_exporter.write_process_cc_file(False)
             finally:
                 process_exporter.restore_original_numbering()

@@ -11,10 +11,12 @@ stays as it is.
 
 Options of `output standalone` and `output mg7`:
 
-- `--gluon_tensor=True|auto|False`, default `False`: remove the four-gluon
-  diagrams. `auto` is from 5 gluons on.
+- `--gluon_tensor=True|auto|False`, default `True` since 2027-01-01: remove the
+  four-gluon diagrams. `auto` is from 5 gluons on. The Born of an NLO process
+  always keeps them: its `|A_i|^2` are the channel weights of the integration,
+  and it gains nothing (t t~ j j: real 61028 -> 40023 CPU s, Born 4063 -> 4040).
 - `--gluon_routines=True|False`, default `True`: the hand-written three-gluon
-  routines in the recycled code, diagrams unchanged. The plain code keeps the
+  routines in the recycled code. The plain code keeps the
   ALOHA routines unless the diagrams are removed.
 
 | where | what |
@@ -27,7 +29,7 @@ Options of `output standalone` and `output mg7`:
 Time per event, default build (`FPTYPE=v`, `simd_128`, Apple M5 Pro, one core),
 gain over main:
 
-| gluons | process | routines only (default) | `--gluon_tensor=True` |
+| gluons | process | routines only | `--gluon_tensor=True` |
 |---|---|---|---|
 | 4 | `g g > 2g` | x1.10 | x1.08 |
 | 4 | `g g > t t~ g` | x1.03 | x1.13 |
@@ -283,6 +285,10 @@ Default channel weights, `sde_strategy = "diagrams"`:
 | `p p > j j j j` | 12 | 28.0 -> 25.5(2.3) | x1.17(21) | x1.08(5) | x1.38(25) | -0.7 sigma |
 | `g g > t t~ 2g`, MadNIS | 8 | 0.928 -> 0.930(9) | x0.99(4) | x1.07(8) | x1.05(9) | -0.3 sigma |
 | `g g > t t~ 2g`, MLM | 10 | 2.55 -> 2.48(8) | x1.02(7) | x1.03(2) | x1.06(8) | -0.2 sigma |
+
+With four gluons (Apple M5 Pro, 2027-01-01, 10 seeds of 20000 events per version): RSD
+ratio 1.001(5) for `g g > t t~ g` and 0.999(4) for `g g > g g`, unweighting efficiency
+x0.99(1) and x1.01(2), cross sections equal to 0.05 %.
 
 `sde_strategy = "denominators"`: the weights do not see the matrix element, so
 both versions give the same points and events, and only the speed moves.

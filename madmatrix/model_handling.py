@@ -2845,12 +2845,18 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
     def set_gluon_vertices(self):
         """Decide how the three-gluon vertices of this matrix element are
         written (gluon_vertices.GluonCalls), and take the four-gluon diagrams
-        out when the three-gluon routines make them (--gluon_tensor).
+        out when the three-gluon routines make them (--gluon_tensor, the
+        default). The Born of an NLO process always keeps them: its
+        single-diagram weights are those of the integration channels, and
+        nearly all the time that the tensor saves is in the reals.
         restore_original_numbering puts them back, so this is only called
-        where that is sure to follow (generate_process_files)."""
+        where that is sure to follow (generate_process_files, and the priming
+        of the low-memory generation, which numbers the same couplings)."""
         from madmatrix import gluon_vertices
         matrix_element = self.matrix_elements[0]
-        wanted = self.gluon_option('gluon_tensor', False)
+        wanted = self.gluon_option('gluon_tensor', True)
+        if self.nlo_born_data is not None:
+            wanted = False
         vertices = refusal = None
         if not self.gluon_option('gluon_routines', True):
             refusal = '--gluon_routines=False'
@@ -2866,10 +2872,14 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
             tensor = None
             if wanted:
                 refusal = self.gluon_tensor_refusal(vertices, wanted)
+                quartic = ()
                 if not refusal:
                     tensor = gluon_vertices.GluonTensor(matrix_element, vertices)
                     refusal = tensor.missing_terms()
-                if not refusal and tensor.quartic_diagrams().intersection(
+                    quartic = tensor.quartic_diagrams()
+                    if not quartic:
+                        tensor = None # nothing to replace
+                if not refusal and quartic and quartic.intersection(
                         idiag for diagrams in self.multi_channel_map.values()
                         for idiag in diagrams):
                     # when no diagram is made of three-point vertices only
@@ -2886,7 +2896,10 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
             self.gluon_calls = gluon_vertices.GluonCalls(
                                         vertices, self.gluon_tensor is not None)
         if wanted and refusal:
-            (logger.warning if wanted is True else logger.debug)(
+            # a warning only for who asked for it
+            asked = wanted is True and 'gluon_tensor' in (
+                getattr(self.helas_call_writer, 'cmd_options', None) or {})
+            (logger.warning if asked else logger.debug)(
                 '--gluon_tensor is not used for %s: %s.',
                 self.processes[0].base_string(), refusal)
 

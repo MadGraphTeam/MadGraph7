@@ -207,12 +207,13 @@ class TestGluonExport(unittest.TestCase):
     def setUpClass(cls):
         cls.model = import_ufo.import_model('sm')
 
-    def export(self, ids, element=None, **options):
+    def export(self, ids, element=None, nlo_born_data=None, **options):
         """{file: text} of the P directory of a process, plain code."""
         element = element or matrix_element(self.model, ids)
         writer = model_handling.MadMatrixUFOHelasCallWriter(self.model)
         writer.cmd_options = options
-        exporter = model_handling.OneProcessExporterMadMatrix(element, writer)
+        exporter = model_handling.OneProcessExporterMadMatrix(
+            element, writer, nlo_born_data=nlo_born_data)
         with tempfile.TemporaryDirectory(prefix='madmatrix-gluon-') as path:
             exporter.path = path
             exporter.generate_process_files()
@@ -223,23 +224,42 @@ class TestGluonExport(unittest.TestCase):
                         files[name] = stream.read()
         return files
 
-    def test_off_by_default(self):
-        """The plain code has the four-gluon diagrams and the ALOHA routines
-        unless --gluon_tensor is given; 'auto' starts at five gluons."""
+    def test_on_by_default(self):
+        """The four-gluon diagrams are only written with --gluon_tensor=False,
+        where the plain code has the ALOHA routines; 'auto' starts at five
+        gluons."""
         five, four = (21, 21, 21, 21, 21), (21, 21, 21, 21)
-        plain = self.export(five)
+        plain = self.export(five, gluon_tensor='False')
         self.assertNotIn('gluon_', plain['EvaluateDiagrams.inc'])
         self.assertEqual(plain['EvaluateDiagrams.inc'].count('VVVV'), 30)
-        self.assertEqual(self.export(five, gluon_tensor='False'), plain)
-        tensor = self.export(five, gluon_tensor='True')['EvaluateDiagrams.inc']
+        tensor = self.export(five)['EvaluateDiagrams.inc']
+        self.assertEqual(self.export(five, gluon_tensor='True')
+                         ['EvaluateDiagrams.inc'], tensor)
         self.assertNotIn('VVV', tensor)
         self.assertEqual(tensor.count('gluon_vertex1<'), 15)
         self.assertEqual(self.export(five, gluon_tensor='auto')
                          ['EvaluateDiagrams.inc'], tensor)
         self.assertIn('VVVV', self.export(four, gluon_tensor='auto')
                       ['EvaluateDiagrams.inc'])
-        self.assertNotIn('VVVV', self.export(four, gluon_tensor='True')
-                         ['EvaluateDiagrams.inc'])
+        self.assertNotIn('VVVV', self.export(four)['EvaluateDiagrams.inc'])
+
+    def test_no_four_gluon_diagram(self):
+        """A process without a four-gluon diagram is written as with
+        --gluon_tensor=False: there is nothing to replace."""
+        ids = (21, 21, 6, -6)
+        self.assertEqual(self.export(ids), self.export(ids, gluon_tensor='False'))
+
+    def test_nlo_born_keeps_its_diagrams(self):
+        """The single-diagram weights of an NLO Born are those of the
+        integration channels: it has its four-gluon diagrams, with or without
+        the option, and says nothing about it."""
+        ids = (21, 21, 21, 21)
+        plain = self.export(ids, gluon_tensor='False')['EvaluateDiagrams.inc']
+        for options in ({}, {'gluon_tensor': 'True'}):
+            with mock.patch.object(model_handling.logger, 'warning') as warning:
+                born = self.export(ids, nlo_born_data='', **options)
+            warning.assert_not_called()
+            self.assertEqual(born['EvaluateDiagrams.inc'], plain)
 
     def test_complex_mass_scheme(self):
         """The ALOHA calls have no width in the complex-mass scheme: the
@@ -247,19 +267,19 @@ class TestGluonExport(unittest.TestCase):
         ids = (21, 21, 21, 21, 21)
         real = self.export(ids, gluon_tensor='True')['EvaluateDiagrams.inc']
         with mock.patch.object(aloha, 'complex_mass', True):
-            plain = self.export(ids)['EvaluateDiagrams.inc']
+            plain = self.export(ids, gluon_tensor='False')['EvaluateDiagrams.inc']
             complex_mass = self.export(ids, gluon_tensor='True')['EvaluateDiagrams.inc']
         self.assertRegex(plain, r'VVV1P0_1<[^(]*\([^,]*,[^,]*,[^,]*, 1\.0, 0\., aloha_obj')
         self.assertEqual(complex_mass, real)
 
     def test_exported_twice(self):
         """The matrix element is as it was after an export: another one of the
-        same object, without the option, writes what it always wrote."""
+        same object, with all the diagrams, writes what it always wrote."""
         ids = (21, 21, 6, -6, 21)
-        before = self.export(ids)
+        before = self.export(ids, gluon_tensor='False')
         element = matrix_element(self.model, ids)
-        self.export(ids, element, gluon_tensor='True')
-        self.assertEqual(self.export(ids, element), before)
+        self.export(ids, element)
+        self.assertEqual(self.export(ids, element, gluon_tensor='False'), before)
 
     def test_split_orders(self):
         """A squared-order constraint that leaves one amplitude order: the

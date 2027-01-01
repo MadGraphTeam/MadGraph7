@@ -376,7 +376,7 @@ jobs:
       # measured again at other parameters than the output's (the launch card)
       # gives the plain |M|^2 there (b b~ > t t~ QCD=0 at ymb = 0); the rows
       # mode at every crossed flavour id of a folded crossing with flavour masks;
-      # --gluon_tensor (no four-gluon diagrams) against the diagrams, recycled
+      # no four-gluon diagrams (--gluon_tensor) against the diagrams, recycled
       # and plain (g g > g g g, g g > t t~ g g)
       - name: "acceptancetest_mg7_hel_recycling: madmatrix --hel_recycling vs plain"
         if: ${{ !cancelled() }}
