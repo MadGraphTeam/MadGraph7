@@ -48,6 +48,8 @@ class ExtLauncher(object):
     executable = ''  # path from program_dir
     
     force = False
+    # extra options of the card question (common_run_interface.AskforEditCard)
+    card_question_options = {}
     
     def __init__(self, cmd, running_dir, card_dir='', **options):
         """ initialize an object """
@@ -75,7 +77,8 @@ class ExtLauncher(object):
         if self.cards:
             common_run_interface.CommonRunCmd.ask_edit_card_static(self.cards,
                              mode='fixed',
-                             timeout=0, ask=self.cmd_int.ask, force=self.force)
+                             timeout=0, ask=self.cmd_int.ask, force=self.force,
+                             **self.card_question_options)
              
         #for card in self.cards:
         #    self.treat_input_file(card, default = 'n')
@@ -419,12 +422,13 @@ class MadLoopLauncher(ExtLauncher):
             if n%1 != 0:
                     raise ValueError("Problem in the dimension of the density matrix.")
             rho_square = [[0. for o in range(n)] for _ in range(n)]
+            # rho[i][k] = M_i conj(M_k), as DensityMatrixObservables.square_matrix
+            # (not called here since it needs numpy): the upper triangle is the
+            # RHO line as stored, the lower triangle its conjugate.
             for i in range(n):
                     for k in range(n):
-                            if k > i:
-                                    rho_square[i][k] = res['RMatrix'][i*n + k - i*(i + 1)//2].conjugate()
-                            elif k == i:
-                                    rho_square[i][k] = res['RMatrix'][i*n + k - i*(i + 1)//2] #this line is just here because the diagonal elements should not be conjugated (they are real anyway)
+                            if k >= i:
+                                    rho_square[i][k] = res['RMatrix'][i*n + k - i*(i + 1)//2]
                             else:
                                     rho_square[i][k] = rho_square[k][i].conjugate()
                     str_lines.append(('|  ' + str(rho_square[i]), main_color))          
@@ -611,6 +615,12 @@ class FKSSALauncher(ExtLauncher):
     # points, all FKS configurations, first diagram
     limits_input = "2\n-2 -2\n100 100\n0\n" + "-1\n" * 50
 
+    # Closing the card question must leave the cards as 'launch -f' does,
+    # so that both give the same check: in particular, keep the alpha_s of
+    # the param_card (check_fks uses it) instead of the one of the run_card's
+    # PDF, which 'update dependent' would otherwise set.
+    card_question_options = {'alphas_from_pdf': False}
+
     def __init__(self, cmd_int, running_dir, **options):
         """initialize the FKS standalone version"""
         ExtLauncher.__init__(self, cmd_int, running_dir, './Cards', **options)
@@ -643,6 +653,7 @@ class FKSSALauncher(ExtLauncher):
         logger.info(
             'Compiling Source libraries for the FKS standalone check...')
         misc.compile(cwd=pjoin(me_dir, 'Source'))
+        self._set_hel_recycling(me_dir)
 
         sub_path = pjoin(me_dir, 'SubProcesses')
         born_dirs = sorted(pjoin(sub_path, p) for p in os.listdir(sub_path)
@@ -695,21 +706,57 @@ class FKSSALauncher(ExtLauncher):
     @staticmethod
     def _set_nlo_real_backend(me_dir):
         """For an output made with --me_exporter=mg7, compile the run_card
-        nlo_real_backend into the real-emission wrapper, as the aMC@NLO run
-        interface does. The run_card is the only source of the backend."""
+        nlo_real_backend into the real-emission wrapper, with the rules of
+        the aMC@NLO run interface (check_real_backend): auto is the best CPU
+        backend, fortran is refused, and so is a GPU backend for real matrix
+        elements with several squared orders or with parameters that
+        running.py evolves. The run_card is the only source of the backend."""
         if not misc.glob(pjoin(me_dir, 'SubProcesses', 'P*',
                                'nlo_real_offload.mk')):
             return
+        import madgraph.interface.amcatnlo_run_interface as amcatnlo_run
         run_card_path = pjoin(me_dir, 'Cards', 'run_card.dat')
-        backend = 'fortran'
+        backend = 'auto'
         if os.path.isfile(run_card_path):
             backend = banner_mod.RunCardNLO(run_card_path)['nlo_real_backend']
+        if backend == 'fortran':
+            raise MadGraph5Error(
+                'nlo_real_backend = fortran: a MadMatrix (mg7) output has no '
+                'Fortran real matrix elements. Choose a MadMatrix backend (auto '
+                'by default), or make the output without --me_exporter=mg7.')
+        subprocesses = pjoin(me_dir, 'SubProcesses')
+        p_dirs = [os.path.basename(path)
+                  for path in misc.glob('P*', subprocesses)]
+        backend = amcatnlo_run.resolve_nlo_real_backend(
+            subprocesses, p_dirs, backend)
+        for p_dir, manifest in amcatnlo_run.nlo_real_manifests(
+                subprocesses, p_dirs).items():
+            refusal = amcatnlo_run.gpu_refusal(manifest, backend, p_dir)
+            if refusal:
+                raise MadGraph5Error(refusal)
         import madgraph.interface.common_run_interface as common_run_interface
         common_run_interface.CommonRunCmd.update_make_opts_full(
             pjoin(me_dir, 'Source', 'make_opts'),
-            {'NLO_REAL_RUNTIME_BACKEND': backend})
+            {'NLO_REAL_RUNTIME_BACKEND': backend,
+             'NLO_BORN_RUNTIME_BACKEND': amcatnlo_run.resolve_nlo_born_backend(
+                 subprocesses, p_dirs, backend)})
         logger.info('NLO real-emission backend (run_card nlo_real_backend): '
                     '%s' % backend)
+
+    @staticmethod
+    def _set_hel_recycling(me_dir):
+        """For an output made with --me_exporter=mg7, write its MadMatrix
+        libraries with or without helicity recycling, as the run_card asks for
+        (hel_recycling_real, hel_recycling_born) and as the aMC@NLO run
+        interface does (update_hel_recycling)."""
+        if not misc.glob(pjoin(me_dir, 'SubProcesses', 'PMM_*')):
+            return
+        import madgraph.interface.amcatnlo_run_interface as amcatnlo_run
+        run_card_path = pjoin(me_dir, 'Cards', 'run_card.dat')
+        run_card = banner_mod.RunCardNLO(
+            run_card_path if os.path.isfile(run_card_path) else None)
+        amcatnlo_run.update_hel_recycling(
+            me_dir, run_card, gpu_reals=run_card['nlo_real_backend'] in ('cuda', 'hip'))
 
     def _run_limits(self, born_path):
         """build and run test_soft_col_limits; True if no check FAILED."""
@@ -726,10 +773,6 @@ class FKSSALauncher(ExtLauncher):
                 stdout=stdout, stderr=subprocess.STDOUT)
         with open(log, errors='replace') as fsock:
             content = fsock.read()
-        if returncode:
-            logger.error('%s: test_soft_col_limits exited with status %d; '
-                         'see %s' % (pdir, returncode, log))
-            return False
         if 'incoming j_fks, but fixed shat' in content:
             # an initial-state FKS parton needs a varying momentum fraction,
             # i.e. PDF beams; for incoming leptons ([QED]) that means lepton
@@ -737,6 +780,10 @@ class FKSSALauncher(ExtLauncher):
             logger.error('%s: soft/collinear limit test NOT RUN: an FKS '
                 'parton is in the initial state, which needs PDF beams '
                 '(set lpp1/lpp2 in Cards/run_card.dat). See %s' % (pdir, log))
+            return False
+        if returncode:
+            logger.error('%s: test_soft_col_limits exited with status %d; '
+                         'see %s' % (pdir, returncode, log))
             return False
         npass, nfail = content.count('PASSED'), content.count('FAILED')
         if nfail or not npass:
@@ -804,6 +851,15 @@ class FKSSALauncher(ExtLauncher):
         print(sep + '\n')
 
 
+def madmatrix_p_dirs(subproc_dir):
+    """The process directories of an `output standalone` (P<number>_...): not
+    PMM_V, what the C++ virtuals of one-loop processes share."""
+
+    return sorted(d for d in os.listdir(subproc_dir)
+                  if re.match(r'P\d', d) and
+                  os.path.isdir(pjoin(subproc_dir, d)))
+
+
 class AskMadMatrixBuild(extended_cmd.ControlSwitch):
     """Switches for building/running the `output standalone` (madmatrix)
     check_sa.exe: the backend, the P* subfolder and the number of make jobs."""
@@ -820,9 +876,7 @@ class AskMadMatrixBuild(extended_cmd.ControlSwitch):
                                                                   *args, **opt):
         self.me_dir = opt['mother_interface'].me_dir
         self.subproc_dir = pjoin(self.me_dir, 'SubProcesses')
-        self.p_dirs = sorted(d for d in os.listdir(self.subproc_dir)
-                             if d.startswith('P') and
-                             os.path.isdir(pjoin(self.subproc_dir, d)))
+        self.p_dirs = madmatrix_p_dirs(self.subproc_dir)
         super(AskMadMatrixBuild, self).__init__(self.to_control,
                                     opt['mother_interface'], *args, **opt)
 
@@ -837,6 +891,10 @@ class AskMadMatrixBuild(extended_cmd.ControlSwitch):
             return self.allowed_backend
         self.allowed_backend = [b for b in self.backends
                                 if b not in ('cuda', 'hip')]
+        if any(os.path.exists(pjoin(self.subproc_dir, d, 'LoopNumerator.h'))
+               for d in self.p_dirs):
+            # the C++ virtual of a one-loop process is for CPU backends
+            return self.allowed_backend
         if misc.which('nvcc'):
             self.allowed_backend.append('cuda')
         if misc.which('hipcc'):
@@ -877,7 +935,7 @@ class AskMadMatrixBuild(extended_cmd.ControlSwitch):
     #   NB_CORE
     #
     def get_allowed_nb_core(self):
-        ncpu = os.cpu_count() or 1
+        ncpu = misc.available_cores()
         return [str(n) for n in sorted(set([1, 2, 4, 8, ncpu])) if n <= ncpu]
 
     def check_value_nb_core(self, value):
@@ -902,7 +960,8 @@ class AskMadMatrixEditCard(common_run.AskforEditCardWithSwitch,
 
     switch_class = AskMadMatrixBuild
     always_cards = ['param_card.dat']
-    optional_cards = ['onia_card.dat']
+    # (MadLoopParams.dat: the C++ virtuals of one-loop processes)
+    optional_cards = ['onia_card.dat', 'MadLoopParams.dat']
     switch_cards = []
 
 
@@ -968,9 +1027,7 @@ class MadMatrixLauncher(ExtLauncher):
 
         backend = self.switch['backend']
         sub_path = pjoin(self.running_dir, 'SubProcesses')
-        p_dirs = sorted(d for d in os.listdir(sub_path)
-                        if d.startswith('P') and
-                        os.path.isdir(pjoin(sub_path, d)))
+        p_dirs = madmatrix_p_dirs(sub_path)
         if self.switch['subprocess'] != 'all':
             p_dirs = [self.switch['subprocess']]
 
@@ -1023,10 +1080,9 @@ class aMCatNLOLauncher(ExtLauncher):
         mode = str(self.cluster)
         nb_node = 1
         if mode == "2":
-            import multiprocessing
-            max_node = multiprocessing.cpu_count()
+            max_node = misc.available_cores()
             if max_node == 1:
-                logger.warning('Only one core is detected on your computer! Pass in single machine')
+                logger.warning('Only one core is available! Pass in single machine')
                 self.cluster = 0
                 self.launch_program()
                 return
@@ -1123,10 +1179,9 @@ class MELauncher(ExtLauncher):
         mode = str(self.cluster)
         nb_node = 1
         if mode == "2":
-            import multiprocessing
-            max_node = multiprocessing.cpu_count()
+            max_node = misc.available_cores()
             if max_node == 1:
-                logger.warning('Only one core is detected on your computer! Pass in single machine')
+                logger.warning('Only one core is available! Pass in single machine')
                 self.cluster = 0
                 self.launch_program()
                 return

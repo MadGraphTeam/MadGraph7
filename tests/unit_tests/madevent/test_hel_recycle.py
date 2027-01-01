@@ -641,6 +641,7 @@ class TestCppDialect(unittest.TestCase):
         block at all."""
 
         class FakeObj(object):
+            kinematics = None       # only the copies of a gluon current
             def __init__(self, line, nb_used, guard):
                 self.line, self.nb_used, self.guard = line, nb_used, guard
 
@@ -1912,10 +1913,9 @@ class TestHelRecyclingWarmupDispatch(unittest.TestCase):
         self.assertEqual(self.warmups, [])
         # generation builds nothing: the probe is for the launch
         self.assertEqual(calls, [])
-        # the output keeps the probe driver for the launch to build from
-        self.assertEqual(sorted(os.listdir(os.path.join(exporter.dir_path, 'SubProcesses',
-                                                        hrf.PROBE_SOURCES))),
-                         ['check_sa.cc', 'hrprobe.mk', 'nvtx.h', 'timer.h', 'timermap.h'])
+        # the output keeps the makefile of the probes for the launch
+        self.assertTrue(os.path.exists(os.path.join(exporter.dir_path, 'SubProcesses',
+                                                    hrf.PROBE_MAKEFILE)))
         # nothing is measured or built in the P* directory: it records that its
         # filter is not measured yet, and is the plain code until a launch
         self.assertEqual(os.listdir(own), [hrf.STATE])
@@ -2022,14 +2022,14 @@ class TestHelRecyclingFilter(unittest.TestCase):
         root = os.path.join(self.tmp, 'out')
         pdir = os.path.join(root, 'SubProcesses', 'P1_x')
         os.makedirs(pdir)
-        os.makedirs(os.path.join(root, 'SubProcesses', self.hrf.PROBE_SOURCES))
-        open(os.path.join(root, 'SubProcesses', self.hrf.PROBE_SOURCES,
-                          self.hrf.PROBE_MAKEFILE), 'w').close()
+        open(os.path.join(root, 'SubProcesses', self.hrf.PROBE_MAKEFILE), 'w').close()
         with open(os.path.join(pdir, self.hrf.RECIPE), 'w') as fsock:
             fsock.write('{"helicities": [[1], [2]]}')
         for name in self.hrf.GENERATED:
             open(os.path.join(pdir, name), 'w').close()
         os.makedirs(os.path.join(pdir, 'build.simd_128_d'))
+        for name in ('SigmaKin.o', 'HelRecyclingChunks_2.o', 'umami.o'):
+            open(os.path.join(pdir, 'build.simd_128_d', name), 'w').close()
         self.cards = {}
         for name, value in (('a', 1), ('b', 2), ('c', 3)):
             self.cards[name] = os.path.join(self.tmp, name + '.dat')
@@ -2044,6 +2044,13 @@ class TestHelRecyclingFilter(unittest.TestCase):
                         '"me_path": "lib/libmadmatrix_sm_P1_x_{device}_{fptype}.so"}]')
         return root, pdir
 
+    def objects(self, pdir):
+        """The objects of the build: SigmaKin.o and the chunks are those of a
+        filter, umami.o is that of any"""
+        return sorted(os.listdir(os.path.join(pdir, 'build.simd_128_d')))
+
+    ANY_FILTER, ONE_FILTER = ['umami.o'], ['HelRecyclingChunks_2.o', 'SigmaKin.o', 'umami.o']
+
     def update(self, root, cards, measured):
         """update() with the probe answering `measured`; (result, number of
         probe measurements, rewrites)."""
@@ -2052,8 +2059,10 @@ class TestHelRecyclingFilter(unittest.TestCase):
         def write_build(pdir, recipe, good, zeros):
             written.append((good, zeros))
             return None if good is None else len(good)
-        with mock.patch.object(self.hrf.ProbeTree, 'measure',
-                               return_value=measured) as measure, \
+        with mock.patch.object(self.hrf.ProbeTree, 'measure_all',
+                               side_effect=lambda pdirs, cards:
+                               dict.fromkeys(pdirs, measured or RuntimeError('no filter'))
+                               ) as measure, \
              mock.patch.object(self.hrf, 'write_build', side_effect=write_build):
             result = self.hrf.update(
                 root, cards, ['SubProcesses/P1_x'],
@@ -2068,7 +2077,7 @@ class TestHelRecyclingFilter(unittest.TestCase):
     def test_the_same_cards_measure_nothing(self):
         root, pdir = self.output()
         self.assertEqual(self.update(root, [self.cards['a']], None), ({}, 0, []))
-        self.assertTrue(os.path.isdir(os.path.join(pdir, 'build.simd_128_d')))
+        self.assertEqual(self.objects(pdir), self.ONE_FILTER)
 
     def test_the_same_filter_rewrites_nothing(self):
         root, pdir = self.output()
@@ -2076,7 +2085,7 @@ class TestHelRecyclingFilter(unittest.TestCase):
                                                 ([1, 2], [[1, 3]]))
         self.assertEqual((result, measured, written), ({}, 1, []))
         # the objects are still right, and the cards are recorded
-        self.assertTrue(os.path.isdir(os.path.join(pdir, 'build.simd_128_d')))
+        self.assertEqual(self.objects(pdir), self.ONE_FILTER)
         self.assertEqual(self.update(root, [self.cards['b']], None), ({}, 0, []))
 
     def test_another_filter_has_its_own_library(self):
@@ -2092,7 +2101,7 @@ class TestHelRecyclingFilter(unittest.TestCase):
         with open(os.path.join(pdir, self.hrf.TAG_MK)) as fsock:
             self.assertIn('HRTAG = %s' % tag, fsock.read())
         # the objects of the other filter must not be linked into this library
-        self.assertFalse(os.path.isdir(os.path.join(pdir, 'build.simd_128_d')))
+        self.assertEqual(self.objects(pdir), self.ANY_FILTER)
         # and back to the output's own filter: its own name again
         result, _, written = self.update(root, [self.cards['c']], ([1, 2], [[1, 3]]))
         self.assertEqual(written, [([1, 2], [[1, 3]])])
@@ -2109,8 +2118,9 @@ class TestHelRecyclingFilter(unittest.TestCase):
         root2 = os.path.join(self.tmp, 'out')
         from unittest import mock
         self.hrf.write_state(pdir, dict(self.hrf.read_state(pdir), cards=['x']))
-        with mock.patch.object(self.hrf.ProbeTree, 'measure',
-                               side_effect=RuntimeError('no build')), \
+        with mock.patch.object(self.hrf.ProbeTree, 'measure_all',
+                               side_effect=lambda pdirs, cards:
+                               dict.fromkeys(pdirs, RuntimeError('no build'))), \
              mock.patch.object(self.hrf, 'write_build', return_value=None) as write:
             self.hrf.update(root2, [self.cards['b']], ['SubProcesses/P1_x'])
         write.assert_called_once()
@@ -2143,7 +2153,7 @@ class TestHelRecyclingFilter(unittest.TestCase):
         self.assertRegex(tag, r'^_hr[0-9a-f]{8}$')
         self.assertEqual(result, {'SubProcesses/P1_x':
                                   'lib/libmadmatrix_sm_P1_x%s_{device}_{fptype}.so' % tag})
-        self.assertFalse(os.path.isdir(os.path.join(pdir, 'build.simd_128_d')))
+        self.assertEqual(self.objects(pdir), self.ANY_FILTER)
         # measured there now
         self.assertEqual(self.update(root, [self.cards['a']], None), ({}, 0, []))
 

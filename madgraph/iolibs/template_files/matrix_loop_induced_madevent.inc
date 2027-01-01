@@ -50,12 +50,17 @@ C
 c
 c global (due to reading writing)
 c
-        LOGICAL GOODHEL(NCOMB)
-	INTEGER NTRY
+C   Good-helicity filter per flavor (IFLAV), as in the tree-level output
+        LOGICAL GOODHEL(NCOMB,MAXFLAVPERPROC)
+	INTEGER NTRY(MAXFLAVPERPROC)
         common/BLOCK_GOODHEL/NTRY,GOODHEL
 C  
 C LOCAL VARIABLES 
 C  
+C   The rows of an IFLAV have the same matrix element: MadLoop evaluates the
+C   first of them, ML_FLAV(IFLAV) in its own table (GET_VIRTUAL_FLAVOR)
+    INTEGER ML_FLAV(%(max_flavor)s)
+    DATA ML_FLAV/%(ml_flavors)s/
     INTEGER NHEL(NEXTERNAL,NCOMB)
     REAL*8 T,MATRIX%(proc_id)s
     REAL*8 R,SUMHEL,TS(NCOMB)
@@ -162,7 +167,7 @@ C     This is of course only necessary if the automatic TIR Cache clearing was t
 	  CALL %(ml_prefix)sCLEAR_CACHES()
     ENDIF
 
-	NTRY=NTRY+1
+	NTRY(IFLAV)=NTRY(IFLAV)+1
     DO I=1,NEXTERNAL
        JC(I) = +1
     ENDDO
@@ -195,16 +200,16 @@ C Of course this option can also not be used for polarized beams.
     IF(Force_ML_Helicity_Sum )THEN
 
 	    call cpu_time(t_before)
-        CALL %(ml_prefix)sSLOOPMATRIX_THRES(P,ANS_ML,-1.0d0,PREC_FOUND,ML_RET_CODE)
+        CALL %(ml_prefix)sSLOOPMATRIX_THRES_FLAVOR(P,ML_FLAV(IFLAV),ANS_ML,-1.0d0,PREC_FOUND,ML_RET_CODE)
 		CALL PROCESS_MADLOOP_OUTPUT%(proc_id)s(P,t_before,ANS,ANS_ML(1,0),ANS_ML(2,0),ANS_ML(3,0),PREC_FOUND(0),ML_RET_CODE)
     
 	ELSE
     IF (ISUM_HEL.EQ.0.or.(DS_get_dim_status('Helicity').eq.0)) THEN
            DO I=1,NCOMB
-              IF (GOODHEL(I) .OR. NTRY .LE. MAXTRIES.OR.(ISUM_HEL.NE.0)) THEN
+              IF (GOODHEL(I,IFLAV) .OR. NTRY(IFLAV) .LE. MAXTRIES.OR.(ISUM_HEL.NE.0)) THEN
 	            
 			    call cpu_time(t_before)
-				CALL %(ml_prefix)sSLOOPMATRIXHEL_THRES(P,I,ANS_ML,-1.0d0,PREC_FOUND,ML_RET_CODE)
+				CALL %(ml_prefix)sSLOOPMATRIXHEL_THRES_FLAVOR(P,I,ML_FLAV(IFLAV),ANS_ML,-1.0d0,PREC_FOUND,ML_RET_CODE)
 		        CALL PROCESS_MADLOOP_OUTPUT%(proc_id)s(P,t_before,T,ANS_ML(1,0),ANS_ML(2,0),ANS_ML(3,0),PREC_FOUND(0),ML_RET_CODE)
                 
 				DO JJ=1,JAMP2(0)
@@ -243,19 +248,19 @@ c of an explicit polarisation in the process
 	    call reset_cumulative_variable() ! avoid biais of the initialization
           endif
 	    ELSE
-           IF(NTRY.LE.MAXTRIES)THEN
+           IF(NTRY(IFLAV).LE.MAXTRIES)THEN
              DO I=1,NCOMB
-                IF (.NOT.GOODHEL(I) .AND. (TS(I).GT.ANS*LIMHEL/NCOMB)) THEN
-                   GOODHEL(I)=.TRUE.
+                IF (.NOT.GOODHEL(I,IFLAV) .AND. (TS(I).GT.ANS*LIMHEL/NCOMB)) THEN
+                   GOODHEL(I,IFLAV)=.TRUE.
                    NGOOD = NGOOD +1
                    print *,'Adding good helicity ',I,TS(I)/ANS
                 ENDIF
              ENDDO
           ENDIF
-          IF(NTRY.EQ.MAXTRIES)THEN
+          IF(NTRY(IFLAV).EQ.MAXTRIES)THEN
               ISUM_HEL=MIN(ISUM_HEL,NGOOD)
           ENDIF
-        IF(NTRY.EQ.(MAXTRIES+1)) THEN
+        IF(NTRY(IFLAV).EQ.(MAXTRIES+1)) THEN
            call reset_cumulative_variable() ! avoid biais of the initialization
         ENDIF
 
@@ -265,7 +270,7 @@ C           The helicity configuration was chosen already by genps and put in a 
             I = HEL_PICKED
 	        
 			call cpu_time(t_before) 
-			CALL %(ml_prefix)sSLOOPMATRIXHEL_THRES(P,I,ANS_ML,-1.0d0,PREC_FOUND,ML_RET_CODE)
+			CALL %(ml_prefix)sSLOOPMATRIXHEL_THRES_FLAVOR(P,I,ML_FLAV(IFLAV),ANS_ML,-1.0d0,PREC_FOUND,ML_RET_CODE)
 		    CALL PROCESS_MADLOOP_OUTPUT%(proc_id)s(P,t_before,T,ANS_ML(1,0),ANS_ML(2,0),ANS_ML(3,0),PREC_FOUND(0),ML_RET_CODE)
 
             DO JJ=1,JAMP2(0)

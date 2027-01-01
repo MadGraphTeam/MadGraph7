@@ -203,8 +203,8 @@ end program
       integer vs_residual_order
       double precision amp_split_finite_ML(amp_split_size)
       common /to_amp_split_finite/amp_split_finite_ML
-      double precision ran2
-      external ran2
+      double precision ran2,virtual_decision_uniform
+      external ran2,virtual_decision_uniform
       ichan=1
       timing_sampled=.false.
       use_surrogate=.false.
@@ -222,6 +222,12 @@ end program
       end
       double precision function ran2()
       ran2=0.5d0
+      end
+c the uniform of the virtual trick (mint_module.f90): ran2() outside a cohort
+      double precision function virtual_decision_uniform()
+      double precision ran2
+      external ran2
+      virtual_decision_uniform=ran2()
       end
       subroutine timing_enter(category)
       integer category

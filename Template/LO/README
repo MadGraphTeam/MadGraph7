@@ -82,7 +82,7 @@ run_mode = 0
 
 You can also specify the cluster type (for cluster mode) or your
 preferred number of CPUs (for multicore mode - note that by default,
-the maximum number of cores is used) by setting cluster_type and
+all the cores available to the job are used) by setting cluster_type and
 nb_core.
 
 

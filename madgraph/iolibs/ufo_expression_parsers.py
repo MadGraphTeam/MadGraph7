@@ -53,14 +53,16 @@ class UFOExpressionParser(object):
         """Initialize the lex and yacc"""
 
         self.debugfile = os.path.devnull
-        lex.lex(module=self, debug=0)
+        self.lexer = lex.lex(module=self, debug=0)
         self.y=yacc.yacc(module=self, debug=0, debugfile=self.debugfile,
                   write_tables=0)
         
     def parse(self, buf):
         """Parse the string buf"""
         self.clean()
-        self.y.parse(buf)
+        # with this parser's own lexer: without one, ply takes the module's last
+        # lexer, that of whichever parser (an ALOHA one, say) was built last
+        self.y.parse(buf, lexer=self.lexer)
         return self.parsed_string
 
     # List of tokens and literals
@@ -405,8 +407,8 @@ class UFOExpressionParserFortran(UFOExpressionParser):
                       | ATAN group
                       | BUILTIN group'''
 
-        if p[1] == 'csc': p[0] = '1d0/sin' + p[2]
-        elif p[1] == 'sec': p[0] = '1d0/cos' + p[2]
+        if p[1] == 'csc': p[0] = '(1d0/sin' + p[2] + ')'
+        elif p[1] == 'sec': p[0] = '(1d0/cos' + p[2] + ')'
         elif p[1] == 'acsc': p[0] = 'asin(1./' + p[2] + ')'
         elif p[1] == 'asec': p[0] = 'acos(1./' + p[2] + ')'
         elif p[1] in ['atan', 'cmath.atan'] : p[0] = 'atan(dble' + p[2]+')'
@@ -712,8 +714,8 @@ class UFOExpressionParserMPFortran(UFOExpressionParserFortran):
                       | ATAN group
                       | BUILTIN group'''
         
-        if p[1] == 'csc': p[0] = '1e0_16/cos' + p[2]
-        elif p[1] == 'sec': p[0] = '1e0_16/sin' + p[2]
+        if p[1] == 'csc': p[0] = '(1e0_16/sin' + p[2] + ')'
+        elif p[1] == 'sec': p[0] = '(1e0_16/cos' + p[2] + ')'
         elif p[1] == 'acsc': p[0] = 'asin(1e0_16/' + p[2] + ')'
         elif p[1] == 'asec': p[0] = 'acos(1e0_16/' + p[2] + ')'
         elif p[1] in ['atan', 'cmath.atan'] : p[0] = 'atan(real' + p[2][:-1]+',KIND=16))'
@@ -859,8 +861,8 @@ class UFOExpressionParserCPP(UFOExpressionParser):
                       | REGLOGP group
                       | REGLOGM group
                       | BUILTIN group '''
-        if p[1] == 'csc': p[0] = '1./cos' + p[2]
-        elif p[1] == 'sec': p[0] = '1./sin' + p[2]
+        if p[1] == 'csc': p[0] = '(1./sin' + p[2] + ')'
+        elif p[1] == 'sec': p[0] = '(1./cos' + p[2] + ')'
         elif p[1] == 'acsc': p[0] = 'asin(1./' + p[2] + ')'
         elif p[1] == 'asec': p[0] = 'acos(1./' + p[2] + ')'
         elif p[1] in ['atan', 'cmath.atan']: p[0] = 'atan' +p[2]

@@ -63,6 +63,7 @@ class TestMCHistoryWeights(unittest.TestCase):
                 'double precision :: gfactsf,gfactcl,gfactazi\nend module\n')
             routines = ('compute_native_NLOPS_weights', 'prepare_native_NLOPS_weights', 'compute_real_emission',
                         'compute_real_emission_prepare', 'compute_real_emission_finish', 'assemble_real_emission',
+                        'real_emission_weight',
                         'compute_soft_counter_term', 'compute_collinear_counter_term',
                         'compute_soft_collinear_counter_term', 'add_wgt',
                         'compute_prefactors_n1body', 'isr_bw_active',

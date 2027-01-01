@@ -3,6 +3,7 @@ program check_fks_explicit_sum
   implicit none
   include 'nFKSconfigs.inc'
   include 'run.inc'
+  include 'fks_info.inc'
   integer :: map(0:fks_configs,0:fks_configs),oldmap(0:fks_configs,0:fks_configs)
   integer :: mode,channel,i,j,n,picked,seen(fks_configs),oldseen(fks_configs)
   double precision :: volume
@@ -74,6 +75,30 @@ program check_fks_explicit_sum
     call get_MC_integer(1,map(0,0),picked,volume)
     if(volume.ne.1d0)error stop 'adapted explicit weight'
     write(*,*) 'PASS map and sampling'
+  case('grouped')
+    ! Physical Born classes: S events may only be summed within one class.
+    if(.not.has_physical_fks_classes)error stop 'grouped build'
+    ickkw=0
+    FKSExplicitSum=.false.
+    call setup_proc_map(mode,oldmap,0)
+    if(mode.ne.3.or.oldmap(0,0).ne.4)error stop 'grouped sampled map'
+    FKSExplicitSum=.true.
+    call setup_proc_map(mode,map,0)
+    if(mode.ne.1)error stop 'grouped explicit mode'
+    if(map(0,0).ne.nborn_flavor_configs)error stop 'one list per Born class'
+    seen=0
+    do i=1,map(0,0)
+      ! Classes keep the order and the soft owner of their first group.
+      if(map(i,1).ne.oldmap(i,1))error stop 'grouped soft owner'
+      do j=1,map(i,0)
+        if(born_flavor_index_d(map(i,j)).ne.born_flavor_index_d(map(i,1))) &
+          error stop 'mixed Born classes in one explicit list'
+        seen(map(i,j))=seen(map(i,j))+1
+      enddo
+    enddo
+    if(map(1,0).ne.3.or.map(2,0).ne.3)error stop 'grouped list sizes'
+    if(any(seen(1:6).ne.1).or.seen(7).ne.0)error stop 'grouped sector coverage'
+    write(*,*) 'PASS grouped explicit lists'
   case default
     error stop 'unknown test'
   end select
@@ -106,6 +131,20 @@ double precision function dlum()
   iproc=1
   dlum=1d0
 end function
+
+subroutine setup_physical_proc_map(proc_map,ini_fin_fks)
+  ! Sampled groups as the exporter builds them for physical classes: keyed
+  ! by sector and Born class, soft owner first, classes interleaved.
+  implicit none
+  include 'nFKSconfigs.inc'
+  integer :: proc_map(0:fks_configs,0:fks_configs),ini_fin_fks
+  proc_map=0
+  proc_map(0,0)=4
+  proc_map(1,0:2)=(/2,1,5/)
+  proc_map(2,0:2)=(/2,2,6/)
+  proc_map(3,0:1)=(/1,3/)
+  proc_map(4,0:1)=(/1,4/)
+end subroutine
 
 double precision function ran2()
   error stop 'explicit sum sampled a random sector'

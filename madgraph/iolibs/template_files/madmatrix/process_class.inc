@@ -33,8 +33,19 @@
     // has no effect until this is called again; it is called once automatically by initProc().
     void refreshIndependentParams();
 
-    // The model parameters of this process (not shared with any other CPPProcess)
+    // The model parameters of this process, its own unless shareModelParameters was called
     Parameters& modelParameters() { return *m_pars; }
+    const std::shared_ptr<Parameters>& sharedModelParameters() const { return m_pars; }
+
+    // Instead of initProc: evaluate this process at the model parameters of another one
+    // of the same output (an EW Sudakov amplitude at those of its Born, see
+    // backend/common/EWSudakovUnit.cc). A change of these takes effect here once
+    // refreshIndependentParams() is called.
+    void shareModelParameters( const std::shared_ptr<Parameters>& pars )
+    {
+      m_pars = pars;
+      refreshIndependentParams();
+    }
 
     // The parameters the matrix element of this process is evaluated with: the kernels
     // (sigmaKin and friends) take them as an argument. The good helicities in there are
@@ -83,7 +94,7 @@
     void setIndependentParams( const fptype_denom* tIPD );
     void setIndependentCouplings( const cxtype* tIPC );
     void setFlavorCouplings( const int* tIPF_partner1, const int* tIPF_partner2, const cxtype* tIPF_value );
-    void setBsmIndepParam( const double* values, int n );
+    void setBsmIndepParam( const %(fpmodel)s* values, int n );
     // Re-populate a mass vector from the model parameters, as initProc() does for m_masses
     void refreshExternalMasses( std::vector<fptype>& masses );
 
@@ -91,8 +102,8 @@
     bool m_verbose;
     bool m_debug;
 
-    // Physics model parameters to be read from file (initProc function), owned by this process
-    std::unique_ptr<Parameters> m_pars;
+    // Physics model parameters to be read from file (initProc function), or shared (shareModelParameters)
+    std::shared_ptr<Parameters> m_pars;
     std::vector<fptype> m_masses; // external particle masses
     ProcessParameters m_params{}; // see parameters()
 

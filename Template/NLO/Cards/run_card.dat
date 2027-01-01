@@ -34,7 +34,7 @@
  %(nevents)s = nevents ! Number of unweighted events requested 
  %(req_acc)s = req_acc ! Required accuracy (-1=auto determined from nevents)
  %(nevt_job)s = nevt_job! Max number of events per job in event generation. 
-                 !  (-1= no split).
+                 !  (-1= no split: one job per integration channel).
 #***********************************************************************
 # Output format
 #***********************************************************************

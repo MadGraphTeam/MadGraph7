@@ -15,11 +15,13 @@ C common block.
       use weight_lines
       implicit none
       include 'timing_variables.inc'
+      include 'run.inc'         ! contains 'ickkw'
       include 'nexternal.inc'
       include 'maxconfigs.inc'
       include 'maxparticles.inc'
       include 'nFKSconfigs.inc'
       include 'real_from_born_configs.inc'
+      include 'row_topologies.inc'
       double precision pmass(-nexternal:0,lmaxconfigs,0:fks_configs)
       double precision pwidth(-nexternal:0,lmaxconfigs,0:fks_configs)
       integer iforest(2,-max_branch:-1,lmaxconfigs,0:fks_configs)
@@ -33,24 +35,36 @@ C common block.
       integer iproc,iproc_input,nFKSprocess,ncontexts
       common/c_nFKSprocess/nFKSprocess
       parameter (ncontexts=size(context_providers))
+c The FKS sectors and the folds of a draw share the Born, and the draws
+c of a cohort take turns: keep the MC@NLO scales of the last Borns.
+      integer maxkept,nkey,k
+      parameter (maxkept=32)
+      double precision key(7*nexternal)
+      logical keep_scales
       type clustering_table
+         integer,allocatable::sprop(:,:),tprid(:,:)
+         logical,allocatable::vanishing(:)
          integer,allocatable::ipdg(:),cluster_list(:,:)
          integer,allocatable::cluster_pdg(:,:,:),cluster_type(:),qcd_mask(:,:)
          integer(kind=8),allocatable::config_masks(:,:)
          integer,allocatable::type_pdg(:)
          double precision,allocatable::type_mass(:)
          integer ntypes
+         integer::nkept=0,last=0
+         double precision,allocatable::kept_key(:,:),kept_scales(:,:)
+         integer,allocatable::kept_labels(:,:)
       end type clustering_table
-      type(clustering_table),target,save::tables(ncontexts+fks_configs)
+      type(clustering_table),target,save::tables(ncontexts+2*fks_configs)
       type(clustering_table),pointer::table
-      integer i,j,next,nbr,slot,ibr,id,ico,get_color,qcd_vertex_mask
+      integer i,j,next,nbr,slot,irow,ibr,id,ico,get_color,qcd_vertex_mask
      $     ,cluster_conf,iconf,cluster_ij(max_branch),iord(0:max_branch)
      $     ,nqcdrenscale,iconfig,need_matching(nexternal),qcd_count(0:max_branch)
       double precision cluster_scales(0:max_branch),qcd_fac_scale
      $     ,qcd_ren_scale(0:nexternal),sudakov,expanded_sudakov,pcl(0:3
      $     ,nexternal),mass,get_mass_from_id
       logical skip_first,for_mcatnlo_scale,refresh_types
-      external get_color,get_mass_from_id,qcd_vertex_mask
+      integer uborn_row
+      external get_color,get_mass_from_id,qcd_vertex_mask,uborn_row
 c One <clustering> string per iproc of the current event
       INTEGER MAXFKSLOC
       PARAMETER (MAXFKSLOC=512)
@@ -88,15 +102,43 @@ c One <clustering> string per iproc of the current event
       endif
       nbr=next-3 ! number of clusterings to get to a 2->1 process
 c Native Born topologies are immutable within each context. Real
-c topologies are indexed by their FKS process. Keep their derived tables
-c across context switches, allocating only the entries actually used.
-      if (iproc.eq.0) then
-         slot=max(1,active_context)
-      else
+c topologies are indexed by their FKS process. The flavour rows of a
+c grouped Born share the topologies of its context, but neither the
+c particles in them nor the diagrams that vanish: each row has its own
+c table. Keep the derived tables across context switches, allocating only
+c the entries actually used.
+      irow=0
+      if (iproc.ne.0) then
          slot=ncontexts+iproc
+      else
+         if (iproc_input.eq.0) then
+            irow=uborn_row(nFKSprocess)
+         else
+            irow=uborn_row(abs(iproc_input))
+         endif
+         if (irow.eq.0) then
+            slot=max(1,active_context)
+         else
+            slot=ncontexts+fks_configs+irow
+         endif
       endif
       table=>tables(slot)
       if (.not.allocated(table%ipdg)) then
+         allocate(table%sprop(-max(nbr,1):-1,mapconfig(0,iproc)),
+     $        table%tprid(-max(nbr,1):-1,mapconfig(0,iproc)),
+     $        table%vanishing(mapconfig(0,iproc)))
+         do iconf=1,mapconfig(0,iproc)
+            table%vanishing(iconf)=.false.
+            if (iproc.ne.0) table%vanishing(iconf)=vanishing(iconf,iproc)
+            if (irow.ne.0) table%vanishing(iconf)=uborn_vanishing(iconf,irow)
+            do j=-max(nbr,1),-1
+               table%sprop(j,iconf)=sprop(j,iconf,iproc)
+               table%tprid(j,iconf)=tprid(j,iconf,iproc)
+               if (irow.eq.0 .or. table%vanishing(iconf)) cycle
+               if (table%sprop(j,iconf).ne.0) table%sprop(j,iconf)=uborn_prop(j,iconf,irow)
+               if (table%tprid(j,iconf).ne.0) table%tprid(j,iconf)=uborn_prop(j,iconf,irow)
+            enddo
+         enddo
          allocate(table%ipdg(next),
      $        table%cluster_list(2*nbr,mapconfig(0,iproc)),
      $        table%cluster_pdg(0:2,0:2*nbr,mapconfig(0,iproc)),
@@ -123,9 +165,9 @@ c Links the configurations (given in iforest) to the allowed clusterings
 c (in cluster_list) with their corresponding PDG codes (in cluster_pdg)
          do iconf=1,mapconfig(0,iproc)
 c Empty propagator slices for nbr=0 still need valid base addresses.
-            call iforest_to_list(next,nincoming,nbr,iforest(1,-(nbr+1),iconf,iproc),sprop(-max(nbr,1),iconf,iproc),
-     $     tprid(-max(nbr,1),iconf,iproc),table%ipdg,table%cluster_list(:,iconf),table%cluster_pdg(:,:,iconf),
-     $     table%cluster_type)
+            call iforest_to_list(next,nincoming,nbr,iforest(1,-(nbr+1),iconf,iproc),table%sprop(-max(nbr,1),iconf),
+     $     table%tprid(-max(nbr,1),iconf),table%vanishing(iconf),table%ipdg,table%cluster_list(:,iconf),
+     $     table%cluster_pdg(:,:,iconf),table%cluster_type)
          enddo
 c Index each clustering label by the diagrams containing it. These masks
 c depend only on the topology and can be reused at every phase-space point.
@@ -168,7 +210,11 @@ c without rebuilding the topology lists or querying every propagator.
       enddo
       if (refresh_types) then
          table%cluster_type=0
+c The scales of the kept Borns depend on the internal masses.
+         table%nkept=0
+         table%last=0
          do iconf=1,mapconfig(0,iproc)
+            if (table%vanishing(iconf)) cycle
             do ibr=1,2*nbr
                id=table%cluster_pdg(0,ibr,iconf)
                ico=get_color(id)
@@ -185,13 +231,41 @@ c cluster_ij) with scales (in cluster_scales)
       else
          iconfig=real_from_born_conf(this_config,iproc)
       endif
+      keep_scales=iproc.eq.0 .and. for_mcatnlo_scale .and. ickkw.ne.3
+      if (keep_scales) then
+         if (.not.allocated(table%kept_key)) allocate(
+     $        table%kept_key(size(key),maxkept),
+     $        table%kept_scales(-1:nexternal,maxkept),
+     $        table%kept_labels(0:nexternal,maxkept))
+c Everything but the table that the scales depend on
+         nkey=5*next+2*nbr+1
+         key(1:4*next)=reshape(pcl(:,1:next),[4*next])
+         do i=1,next
+            key(4*next+i)=get_mass_from_id(table%ipdg(i))
+         enddo
+         key(5*next+1:5*next+nbr)=pmass(-nbr:-1,iconfig,0)
+         key(5*next+nbr+1:5*next+2*nbr)=pwidth(-nbr:-1,iconfig,0)
+         key(nkey)=iconfig
+         do k=1,table%nkept
+            if (key(1).ne.table%kept_key(1,k)) cycle
+            if (any(key(2:nkey).ne.table%kept_key(2:nkey,k))) cycle
+            sudakov=1d0
+            expanded_sudakov=0d0
+            nqcdrenscale=table%kept_labels(0,k)
+            need_matching=table%kept_labels(1:,k)
+            qcd_fac_scale=table%kept_scales(-1,k)
+            qcd_ren_scale(0:nqcdrenscale)=table%kept_scales(0:nqcdrenscale,k)
+            if(timing_sampled)call timing_leave(timing_clustering)
+            return
+         enddo
+      endif
       call cluster(next,pcl,mapconfig(0,iproc),nbr
      $     ,table%cluster_list,table%config_masks,table%cluster_pdg,
      $     table%qcd_mask,
      $     iforest(1,-(nbr+1)
      $     ,iconfig,iproc),table%ipdg,pmass(-nbr,iconfig,iproc)
      $     ,pwidth(-nbr,iconfig,iproc),iconfig
-     $     ,sprop(-max(nbr,1),iconfig,iproc)
+     $     ,table%sprop(-max(nbr,1),iconfig),table%vanishing
      $     ,cluster_conf,cluster_scales,cluster_ij,iord,table%cluster_type,
      $     qcd_count)
 c Given the most-likely clustering, it returns the corresponding Sudakov
@@ -204,6 +278,16 @@ c form factor and renormalisation and factorisation scales.
       need_matching(1:nexternal)=-99
       call reweighting(next,nbr,skip_first,cluster_ij,table%ipdg,table%cluster_pdg(:,:,cluster_conf),cluster_scales,iord,
      $     qcd_count,sudakov,expanded_sudakov,nqcdrenscale,qcd_ren_scale,qcd_fac_scale,need_matching(1),for_mcatnlo_scale)
+      if (keep_scales) then
+         table%nkept=min(table%nkept+1,maxkept)
+         k=mod(table%last,maxkept)+1
+         table%last=k
+         table%kept_key(1:nkey,k)=key(1:nkey)
+         table%kept_labels(0,k)=nqcdrenscale
+         table%kept_labels(1:,k)=need_matching
+         table%kept_scales(-1,k)=qcd_fac_scale
+         table%kept_scales(0:nqcdrenscale,k)=qcd_ren_scale(0:nqcdrenscale)
+      endif
 c Clustering history for the LHE event record (FxFx weight calls only;
 c the clustering-only MC@NLO scale calls must not overwrite it):
 c  <clustering type="born|real" iproc="n" step_k="legs;scale;mom=pdg"
@@ -267,7 +351,8 @@ c Returns the PDG code of the mother for clustering step 'iclus'
       
 CCCCCCCCCCCCCCC-- INITIALISATION -- CCCCCCCCCCCCCCCC
 
-      subroutine iforest_to_list(next,ninc,nbr,iforest,sprop,tprid,ipdg,cluster_list,cluster_pdg,cluster_type)
+      subroutine iforest_to_list(next,ninc,nbr,iforest,sprop,tprid,vanishing,ipdg,cluster_list,cluster_pdg,
+     $     cluster_type)
 c Given iforest it returns cluster_list. This is a binary list where the
 c intermediate particle numbers are the sums of the external ones (which
 c go from 1,2,4,8... If 4 and 8 are connected, the label of intermediate
@@ -284,7 +369,7 @@ c codes for particles in the cluster_list as well as their daughters.
      $     ,cluster_type(maskr(next)),iclus,ico,imo
      $     ,get_color
       double precision mass,get_mass_from_id
-      logical s_chan
+      logical s_chan,vanishing
       external get_color,get_mass_from_id
       if (ninc.ne.2) then
          write (*,*) 'clustering only works for 2->X process;'/
@@ -376,7 +461,9 @@ c Set the type of the clustered particle. Use binary coding, since some
 c clustered particles can be multiple types (e.g. gluon/photon splitting
 c to a quark anti-quark pair) and through summing the binary labels, we
 c can keep track of that information. We use this to determine the
-c clustering scale in 'cluster_one_step'.
+c clustering scale in 'cluster_one_step'. The particles of a diagram that
+c vanishes are not possible types.
+      if (vanishing) return
       do ibr=1,nbr*2
          iclus=cluster_list(ibr)
          imo=cluster_pdg(0,ibr)
@@ -432,7 +519,7 @@ CCCCCCCCCCCCCCC-- MAIN CLUSTER ROUTINE -- CCCCCCCCCCCCCCCC
 
       subroutine cluster(next,p,nconf,nbr,cluster_list,config_masks,
      $     cluster_pdg,qcd_mask,itree
-     $     ,ipdg,prmass,prwidth,iconfig,sprop,cluster_conf
+     $     ,ipdg,prmass,prwidth,iconfig,sprop,vanishing,cluster_conf
      $     ,cluster_scales,cluster_ij,iord,cluster_type,qcd_count)
 c Takes a set of momenta and clusters them according to possible diagram
 c configurations (given by cluster_list).  The idea is to perform the
@@ -440,7 +527,8 @@ c clusterings until we have a 2->1 process. Clusterings are only done if
 c there is a diagram that has the same topology as given by the
 c clusterings.  Returns the diagram corresponding to the clustering
 c (cluster_conf), the order of the clusterings (cluster_ij) and the
-c clustering scales (cluster_scales).
+c clustering scales (cluster_scales). The diagrams that vanish for the
+c flavours of this process (in a grouped output) are not possible.
       implicit none
       include 'nexternal.inc'
       include 'maxconfigs.inc'
@@ -460,6 +548,7 @@ c automatic arrays would allocate it on every clustering call.
       integer(kind=8) config_masks((nconf+63)/64,*),
      $     valid_words(ishft(lmaxconfigs+63,-6))
       logical valid_conf(lmaxconfigs),is_bw,cluster_according_to_iconfig
+     $     ,vanishing(nconf)
       parameter (cluster_according_to_iconfig=.false.)
       external djb_clus,get_mass_from_id,get_color,qcd_vertex_mask
       mt_2to2=-1d0
@@ -476,8 +565,9 @@ c fill the type for the external particles
          ico=get_color(ipdg(i))
          call set_particle_type(particle_type(i),ico,mass,.true.)
       enddo
-c Set all diagrams (according to which we cluster) as valid
-      call reset_valid_confs(nconf,nvalid,valid_conf)
+c Set all diagrams (according to which we cluster) as valid, except
+c those that vanish
+      call reset_valid_confs(nconf,vanishing,nvalid,valid_conf)
       if (cluster_according_to_iconfig) 
      $     call limit_cluster_iconfig(nconf,iconfig,nvalid,valid_conf)
 c Remove diagrams (according to which we cluster) that are not
@@ -486,8 +576,8 @@ c point. First check which s-channel particles are a Breit-Wigner
 c (according to the integration channel)
       call IsBreitWigner(next,nbr,p,itree,prwidth,prmass,ipdg,sprop
      $     ,iBWlist)
-      call remove_confs_BW(nconf,nbr,nvalid,valid_conf,iBWlist
-     $     ,cluster_list,cluster_pdg)
+      call remove_confs_BW(nconf,nbr,vanishing(iconfig),nvalid
+     $     ,valid_conf,iBWlist,cluster_list,cluster_pdg)
 c Pack the surviving configurations once. Each chosen label restricts
 c this set with a bitwise intersection instead of rescanning all diagrams.
       nwords=(nconf+63)/64
@@ -778,15 +868,16 @@ c factorisation scale if need be)
 
       
 CCCCCCCCCCCCCCC -- INTERNAL SUBROUTINES AND FUNCTIONS -- CCCCCCCCCCCCCCC
-      subroutine reset_valid_confs(nconf,nvalid,valid_conf)
-c Sets all configurations as valid configurations.
+      subroutine reset_valid_confs(nconf,vanishing,nvalid,valid_conf)
+c Sets all configurations that do not vanish as valid configurations.
       implicit none
       integer iconf,nvalid,nconf
-      logical valid_conf(nconf)
+      logical valid_conf(nconf),vanishing(nconf)
+      nvalid=0
       do iconf=1,nconf
-         valid_conf(iconf)=.true.
+         valid_conf(iconf)=.not.vanishing(iconf)
+         if (valid_conf(iconf)) nvalid=nvalid+1
       enddo
-      nvalid=nconf
       return
       end
 
@@ -905,16 +996,19 @@ c information.
       end
 
       
-      subroutine remove_confs_BW(nconf,nbr,nvalid,valid_conf,iBWlist
-     $     ,cluster_list,cluster_pdg)
+      subroutine remove_confs_BW(nconf,nbr,channel_vanishes,nvalid
+     $     ,valid_conf,iBWlist,cluster_list,cluster_pdg)
 c Given the required s-channels in iBWlist for this phase-space point,
 c it loops over all configurations in the cluster_list and sets all
 c configurations to invalid that do not have the required s-channel
-c propagators.
+c propagators. The s-channels are those of the integration channel. If
+c its diagram vanishes for the flavours of this process
+c (channel_vanishes), an s-channel that no valid configuration has is not
+c a resonance of the process: it is dropped from iBWlist.
       implicit none
       integer iconf,ibw,nbw,nconf,nbr,nvalid,ibwlist(2,0:nbr),ipdg,ibr
      $     ,cluster_list(2*nbr,nconf),cluster_pdg(0:2,0:2*nbr,nconf),icl
-      logical valid_conf(nconf),in_conf
+      logical valid_conf(nconf),in_conf,channel_vanishes
       nbw=ibwlist(1,0) ! number of BWs that are on-shell
       if (nbw.eq.0) then
          ! no BWs to be considered. All configurations remain valid
@@ -923,6 +1017,18 @@ c propagators.
       do ibw=1,nbw
          icl=ibwlist(1,ibw)     ! binary label corresponding to s-channel
          ipdg=ibwlist(2,ibw)    ! PDG-code of the s-channel
+         if (channel_vanishes) then
+            in_conf=.false.
+            do iconf=1,nconf
+               if (valid_conf(iconf)) in_conf=in_conf .or.
+     $              any(cluster_list(1:nbr,iconf).eq.icl .and.
+     $              cluster_pdg(0,1:nbr,iconf).eq.ipdg)
+            enddo
+            if (.not.in_conf) then
+               ibwlist(1,ibw)=0 ! no clustering has this label
+               cycle
+            endif
+         endif
          do iconf=1,nconf
             if (.not.valid_conf(iconf)) cycle
             in_conf=.false.

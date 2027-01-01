@@ -39,18 +39,21 @@ C     Include
 C
       include 'pdf.inc'
 C      
-      integer i,j,ihlast(20),ipart,iporg,ireuse,imemlast(20),iset,imem
-     &     ,i_replace,ii,ipartlast(20),isetlast(20)
-      double precision xlast(20),xmulast(20),pdflast(20)
-      save ihlast,xlast,xmulast,pdflast,imemlast,ipartlast
-      data ihlast/20*-99/
-      data ipartlast/20*-99/
-      data xlast/20*-99d9/
-      data xmulast/20*-99d9/
-      data pdflast/20*-99d9/
-      data imemlast/20*-99/
-      data isetlast/20*-99/
-      data i_replace/20/
+      integer ipart,iset,imem,i,k
+c Values are kept per parton: one phase-space point asks for all flavours
+c of both beams, at the few scales of its events and counterevents. The
+c last nkeep points of each parton are searched, latest one first: enough
+c for both beams with three muF and three dynamical scales (reweighting).
+      integer nkeep
+      parameter (nkeep=20)
+      integer ihlast(nkeep,-7:7),imemlast(nkeep,-7:7)
+     $     ,isetlast(nkeep,-7:7),last(-7:7)
+      double precision xlast(nkeep,-7:7),xmulast(nkeep,-7:7)
+     $     ,pdflast(nkeep,-7:7)
+      save ihlast,imemlast,isetlast,last,xlast,xmulast,pdflast
+c x is positive: no entry matches before it is filled
+      data xlast/300*-99d9/
+      data last/15*nkeep/
 
       if (ih.eq.0) then
 c     Lepton collisions (no PDF). 
@@ -97,53 +100,31 @@ c     Determine the iset used in lhapdf
 c     Determine the member of the set (function of lhapdf)
       call getnmem(iset,imem)
 
-      iporg=ipart
-      ireuse = 0
-      ii=i_replace
-      do i=1,20
-c     Check if result can be reused since any of last twenty
-c     calls. Start checking with the last call and move back in time
-         if (ih.eq.ihlast(ii)) then
-            if (ipart.eq.ipartlast(ii)) then
-               if (x.eq.xlast(ii)) then
-                  if (xmu.eq.xmulast(ii)) then
-                     if (imem.eq.imemlast(ii)) then
-                        if (iset.eq.isetlast(ii)) then
-                           ireuse = ii
-                           exit
-                        endif
-                     endif
-                  endif
-               endif
+      k=last(ipart)
+      do i=1,nkeep
+         if (x.eq.xlast(k,ipart)) then
+            if (xmu.eq.xmulast(k,ipart) .and. ih.eq.ihlast(k,ipart)
+     $           .and. imem.eq.imemlast(k,ipart)
+     $           .and. iset.eq.isetlast(k,ipart)) then
+               pdg2pdf=pdflast(k,ipart)
+               return
             endif
          endif
-         ii=ii-1
-         if (ii.eq.0) ii=ii+20
+         k=k-1
+         if (k.eq.0) k=nkeep
       enddo
 
-c     Reuse previous result, if possible
-      if (ireuse.gt.0) then
-         if (pdflast(ireuse).ne.-99d9) then
-            pdg2pdf=pdflast(ireuse)
-            return 
-         endif
-      endif
-
-c Calculated a new value: replace the value computed longest ago
-      i_replace=mod(i_replace,20)+1
-
-c     Call lhapdf and give the current values to the arrays that should
-c     be saved
+c Calculate a new value and replace the one computed longest ago
+      k=mod(last(ipart),nkeep)+1
+      last(ipart)=k
       call evolvepartm(iset,ipart,x,xmu,pdg2pdf)
       pdg2pdf=pdg2pdf/x
-      pdflast(i_replace)=pdg2pdf
-      xlast(i_replace)=x
-      xmulast(i_replace)=xmu
-      ihlast(i_replace)=ih
-      ipartlast(i_replace)=ipart
-      imemlast(i_replace)=imem
-      isetlast(i_replace)=iset
-c
+      pdflast(k,ipart)=pdg2pdf
+      xlast(k,ipart)=x
+      xmulast(k,ipart)=xmu
+      ihlast(k,ipart)=ih
+      imemlast(k,ipart)=imem
+      isetlast(k,ipart)=iset
       return
       end
 

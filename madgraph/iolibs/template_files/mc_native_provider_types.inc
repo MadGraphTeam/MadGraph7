@@ -14,9 +14,11 @@ integer,save :: real_cache_epoch=-1, real_cache_next=1
 type native_provider_request
    integer(8) :: owner=0, trace_id=0
    integer :: sequence=0, fold=0, alias=0, row=0, evaluator=0, flavour=0, context=0, history=0
-   real(8) :: momenta(0:3,provider_legs), g, e, total, components(provider_orders)
+   ! g_extra: the strong coupling at the extra scale of running.py
+   ! (mg7_nlo_real_extra_scale_g)
+   real(8) :: momenta(0:3,provider_legs), g, g_extra, e, total, components(provider_orders)
    type(BornModelState) :: model
-   logical :: ready=.false., immediate=.false., consumed=.false., fallback=.false.
+   logical :: ready=.false., immediate=.false., consumed=.false.
 end type
 
 type native_provider_point_state
@@ -29,6 +31,7 @@ type native_provider_point_state
    type(real_cache_entry),allocatable :: cache(:)
 end type
 
-real(8),allocatable,save,private :: wave_p(:,:,:),wave_g(:),wave_total(:),wave_components(:,:)
-integer,allocatable,save,private :: wave_index(:)
+real(8),allocatable,save,private :: wave_p(:,:,:),wave_g(:),wave_g_extra(:),wave_total(:), &
+   wave_components(:,:)
+integer,allocatable,save,private :: wave_index(:),wave_rows(:),wave_flavours(:)
 integer(8),allocatable,save,private :: wave_requests(:)

@@ -213,7 +213,7 @@ SLHAReader::get_block_entry( std::string block_name, std::vector<int> indices, d
               << def_val << std::endl;
     return def_val;
   }
-  return _blocks[block_name].get_entry( indices );
+  return _blocks[block_name].get_entry( indices, def_val );
 }
 
 double

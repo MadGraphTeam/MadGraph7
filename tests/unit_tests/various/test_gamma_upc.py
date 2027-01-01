@@ -357,11 +357,13 @@ class TestGammaUPCExporters(unittest.TestCase):
         self.assertIn('IF(' + condition + ')THEN', ''.join(lo.split()))
         # NLO rows can share one topology: only the selected physical photon
         # pair takes the correlated flux, all other rows retain ordinary PDFs.
-        physical = ('PDG_TYPE_D(NFKSPROCESS,1).EQ.22.AND.'
-                    'PDG_TYPE_D(NFKSPROCESS,2).EQ.22.AND.' + condition)
+        physical = ('FKS_ROW_PDG_D(NFKSPROCESS,1,FKS_ROW).EQ.22.AND.'
+                    'FKS_ROW_PDG_D(NFKSPROCESS,2,FKS_ROW).EQ.22.AND.' + condition)
         compact_nlo = ''.join(nlo.replace('$', '').split())
-        self.assertIn('IF(' + physical + ')THEN', compact_nlo)
-        self.assertIn('IF(.NOT.(' + physical + '))THEN', compact_nlo)
+        self.assertIn('IF(' + physical + ')THEN'
+                      'FKS_PDF1=DSQRT(PHOTONPDFSQUARE(XBK(1),XBK(2)))'
+                      'FKS_PDF2=FKS_PDF1ELSE'
+                      'FKS_PDF_PDG1=FKS_ROW_PDG_D(NFKSPROCESS,1,FKS_ROW)', compact_nlo)
         for lines in [lo, nlo]:
             self.assertIn('PHOTONPDFSQUARE(XBK(1),XBK(2))', lines)
 

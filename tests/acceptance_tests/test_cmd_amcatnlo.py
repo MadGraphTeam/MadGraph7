@@ -14,6 +14,7 @@
 ################################################################################
 from __future__ import division
 from __future__ import absolute_import
+import glob
 import subprocess
 import unittest
 import os
@@ -79,8 +80,10 @@ class MECmdShell(IOTests.IOTestManager):
             shutil.rmtree(self.tmpdir)
     
     
-    def generate(self, process, model, multiparticles=[]):
-        """Create a process"""
+    def generate(self, process, model, multiparticles=[], options='',
+                 output_format='', settings=[]):
+        """Create a process, options being those of the output command
+        (output_format: '' is the default, mg7), after the settings"""
 
         def run_cmd(cmd):
             interface.exec_cmd(cmd, errorhandling=False, printcmd=False, 
@@ -95,6 +98,8 @@ class MECmdShell(IOTests.IOTestManager):
         interface = MGCmd.MasterCmd()
         interface.no_notification()
         
+        for setting in settings:
+            run_cmd('set %s --no_save' % setting)
         run_cmd('import model %s' % model)
         for multi in multiparticles:
             run_cmd('define %s' % multi)
@@ -111,7 +116,7 @@ class MECmdShell(IOTests.IOTestManager):
         #    stdout=devnull
         #    stderr=devnull
 
-        interface.onecmd('output %s -f' % self.path)
+        interface.onecmd('output %s %s -f %s' % (output_format, self.path, options))
         proc_card = open('%s/Cards/proc_card_mg5.dat' % self.path).read()
         self.assertTrue('generate' in proc_card or 'add process' in proc_card)
         run_cmd('set automatic_html_opening False --no_save')
@@ -268,12 +273,14 @@ class MECmdShell(IOTests.IOTestManager):
 
 
     def test_split_evt_gen(self):
-        """test that the event generation splitting works"""
+        """test that the event generation splitting works, with generated
+        Fortran matrix elements (mg7: test_generate_events_nlo_hw6_split)"""
         cmd = os.getcwd()
-        self.generate(['p p > e+ ve QED^2=4 QCD^2=0 [QCD] '], 'sm')
+        self.generate(['p p > e+ ve QED^2=4 QCD^2=0 [QCD] '], 'sm',
+                      output_format='mcatnlo_fortran')
         card = open('%s/Cards/run_card_default.dat' % self.path).read()
-        self.assertIn(' -1 = nevt_job', card)
-        card = card.replace(' -1 = nevt_job', '500 = nevt_job')
+        self.assertIn(' 5000 = nevt_job', card)
+        card = card.replace(' 5000 = nevt_job', '500 = nevt_job')
         open('%s/Cards/run_card.dat' % self.path, 'w').write(card)
         self.cmd_line.exec_cmd('set  cluster_temp_path /tmp/ --no_save')
         self.do('generate_events -pf')
@@ -301,6 +308,66 @@ class MECmdShell(IOTests.IOTestManager):
         open('%s/Cards/reweight_card.dat' % self.path, 'w').write(card)
         self.do('reweight run_01 -from_cards')
 
+    def test_ewsudakov_mg7_matches_fortran(self):
+        """The fixed-order run of an output with --ewsudakov is the same with the
+        amplitudes of the Sudakov approximation from MadMatrix and from the
+        Fortran: W pairs have all the kinds of them (Goldstone bosons, their
+        mixing, the neutral and charged SU(2) partners, the derivatives)."""
+        changes = {'ebeam1': 1000, 'ebeam2': 1000, 'pdlabel': 'nn23nlo', 'iseed': 7, 'req_acc_FO': -1,
+                   'npoints_FO_grid': 200, 'niters_FO_grid': 2, 'npoints_FO': 200, 'niters_FO': 2,
+                   'fixed_ren_scale': True, 'fixed_fac_scale': True, 'reweight_scale': False}
+        results = {}
+        for exporter in ('mg7', 'fortran'):
+            self.generate(['u u~ > w+ w- [LOonly=QCD] --ewsudakov'], 'loop_qcd_qed_sm_Gmu_forSudakov',
+                          options='--me_exporter=%s' % exporter)
+            card = banner.RunCard(pjoin(self.path, 'Cards', 'run_card_default.dat'))
+            for name, value in changes.items():
+                card.set(name, value, user=True)
+            card.write(pjoin(self.path, 'Cards', 'run_card.dat'),
+                       pjoin(self.path, 'Cards', 'run_card_default.dat'))
+            # The Fortran picks one helicity row at each point by default, MadMatrix
+            # evaluates them all
+            functions = pjoin(self.path, 'SubProcesses', 'ewsudakov_functions.f')
+            text, count = re.subn(r'(DATA sud_mc_hel */ *)\.true\.', r'\1.false.', open(functions).read())
+            self.assertEqual(count, 1)
+            open(functions, 'w').write(text)
+            self.do('calculate_xsect NLO -f')
+            wrapper = misc.glob('ewsudakov_me_*.f', pjoin(self.path, 'SubProcesses', 'P0_uux_wpwm'))
+            self.assertEqual(bool(wrapper), exporter == 'fortran')
+            path = pjoin(self.path, 'SubProcesses', 'P0_uux_wpwm', 'all_G1', 'res_1.dat')
+            results[exporter] = [float(x) for x in open(path).readline().split()[:4]]
+        self.assertGreater(results['fortran'][0], 0.)
+        for value, reference in zip(results['mg7'], results['fortran']):
+            self.assertAlmostEqual(value / reference, 1., delta=1e-7)
+
+    def test_ewsudakov_cross_section(self):
+        """The Sudakov corrections of an output with --ewsudakov, at fixed
+        order and in the event generation. The reference is main before pull
+        request 512, 0.00966(4) pb at fixed order and 0.00973(9) pb with
+        events. Without the parameter renormalization it is 0.0110 pb, without
+        any Sudakov correction 0.0197 pb."""
+        self.generate(['e+ e- > t t~ [QCD] --ewsudakov'],
+                      'loop_qcd_qed_sm_Gmu_forSudakov')
+        path = '%s/Cards/param_card.dat' % self.path
+        card, changed = re.subn(r'(?m)^(\s*1\s+)\S+(\s*# ntadpole)', r'\g<1>1.0\2',
+                                open(path).read())
+        self.assertEqual(changed, 1)
+        open(path, 'w').write(card)
+        path = '%s/Cards/run_card.dat' % self.path
+        card = banner.RunCardNLO('%s/Cards/run_card_default.dat' % self.path)
+        for name, value in (('ebeam1', 1500), ('ebeam2', 1500), ('nevents', 200),
+                            ('req_acc_fo', 0.005), ('req_acc', 0.01),
+                            ('parton_shower', 'PYTHIA8'), ('reweight_scale', 'False')):
+            card.set(name, value, user=True)
+        card.write(path)
+        for command in ('calculate_xsect NLO -f', 'generate_events aMC@NLO --parton -f'):
+            self.do(command)
+            summaries = glob.glob('%s/Events/*/summary.txt' % self.path)
+            text = open(max(summaries, key=os.path.getmtime)).read()
+            sigma, error = map(float, re.findall(
+                r'Total cross section:\s+(\S+)\s+\+-\s+(\S+)\s+pb', text)[-1])
+            self.assertLess(error, 0.02 * sigma, command)
+            self.assertLess(abs(sigma - 0.00966), 4 * error + 0.0001, command)
 
 
     def test_gen_evt_onlygen(self):
@@ -617,11 +684,15 @@ class MECmdShell(IOTests.IOTestManager):
         self.assertEqual(run_card['mue_over_ref'], 1.)
 
         # generated code: the running routines must not include the vector.inc
-        # of the madevent output, the multiple precision routine follows the
-        # extra scale of the double precision one, and muR is passed to the model
-        couplings = open(pjoin(self.path, 'Source', 'MODEL', 'couplings.f')).read()
-        self.assertNotIn('vector.inc', couplings)
-        self.assertIn('C_RUNNING_1', couplings)
+        # of the madevent output, the multiple precision routine (only with the
+        # Fortran virtuals) follows the extra scale of the double precision one,
+        # and muR is passed to the model
+        fortran = pjoin(self.tmpdir, 'FORTRAN')
+        mg_cmd.run_cmd('output mcatnlo_fortran %s' % fortran)
+        for path in (self.path, fortran):
+            couplings = open(pjoin(path, 'Source', 'MODEL', 'couplings.f')).read()
+            self.assertNotIn('vector.inc', couplings)
+            self.assertIn('C_RUNNING_1', couplings)
         self.assertIn('GOTHER_MP', couplings)
         self.assertIn('CALL MP_C_RUNNING_1(GOTHER_EFF)', couplings)
         setscales = open(pjoin(self.path, 'SubProcesses', 'setscales.f')).read()
@@ -739,7 +810,7 @@ class MECmdShell(IOTests.IOTestManager):
         #change splitevent generation
         self.set_parton_shower('HERWIG6')
         card = open('%s/Cards/run_card.dat' % self.path).read()
-        open('%s/Cards/run_card.dat' % self.path, 'w').write(card.replace(' -1 = nevt_job', ' 1000 = nevt_job'))
+        open('%s/Cards/run_card.dat' % self.path, 'w').write(card.replace(' 5000 = nevt_job', ' 1000 = nevt_job'))
         self.do('generate_events aMC@NLO -fp')        
         
         # test the lhe event file exists
@@ -787,33 +858,122 @@ class MECmdShell(IOTests.IOTestManager):
 
         Reference: MG5 v3.8.0 with its default run card for this process,
         changed only as below (pdlabel nn23nlo, iseed 42, no reweighting)
-        with req_acc_FO 0.001: 2093.77 +/- 1.91 pb.  Grouped flavours are the
-        MG7 default.
+        with req_acc_FO 0.001: 2093.77 +/- 1.91 pb.
+
+        For the default output (mg7); the generated Fortran is in
+        test_calculate_xsect_nlo_grouped_dy_vs_mg5.
         """
         self.generate('p p > e+ e- [QCD]', 'loop_sm')
+        self.assertEqual(self.cmd_line.proc_characteristics['me_exporter'], 'mg7')
+        self.set_dy_run_card(req_acc_FO=0.01)
+        self.do('calculate_xsect NLO -f')
+        self.check_dy_rate()
+
+    # NLO p p > e+ e- [QCD] with MG5 v3.8.0, see
+    # test_calculate_xsect_nlo_dy_vs_mg5
+    dy_nlo_reference = (2093.77, 1.91)
+
+    def set_dy_run_card(self, **options):
+        """The run card of dy_nlo_reference, and options for the rest"""
 
         card_path = pjoin(self.path, 'Cards', 'run_card.dat')
         run_card = banner.RunCardNLO(card_path)
-        run_card.set('pdlabel', 'nn23nlo', user=True)
-        run_card.set('iseed', 42, user=True)
-        run_card.set('req_acc_FO', 0.01, user=True)
-        run_card.set('reweight_scale', False, user=True)
-        run_card.set('reweight_PDF', False, user=True)
+        options.update(pdlabel='nn23nlo', iseed=42, reweight_scale=False,
+                       reweight_PDF=False)
+        for name, value in options.items():
+            run_card.set(name, value, user=True)
         run_card.write(card_path)
         self.assertEqual((run_card['lpp1'], run_card['lpp2']), (1, 1))
 
-        self.do('calculate_xsect NLO -f')
+    def check_dy_rate(self):
+        """The rate of run_01 is dy_nlo_reference within 5 sigma"""
 
         res = open(pjoin(self.path, 'Events', 'run_01', 'res_1.txt')).read()
         totals = re.findall(r'([-\d.eE+]+)\s+\+-\s+([-\d.eE+]+)',
                             res.split('Total ABS')[-1])
         self.assertEqual(len(totals), 2, 'cannot read the totals from res_1.txt')
         xsec, error = float(totals[1][0]), float(totals[1][1])
-        reference, reference_error = 2093.77, 1.91
+        reference, reference_error = self.dy_nlo_reference
         self.assertLess(abs(xsec - reference),
                         5 * math.sqrt(error**2 + reference_error**2),
                         '%s +/- %s pb differs from MG5 v3.8.0 %s +/- %s pb' %
                         (xsec, error, reference, reference_error))
+
+    def generate_grouped_dy(self):
+        """The Fortran output of p p > e+ e- [QCD] with merged flavours"""
+
+        self.generate('p p > e+ e- [QCD]', 'loop_sm',
+                      output_format='mcatnlo_fortran',
+                      settings=['apply_flavor_grouping True',
+                                'nlo_flavor_grouping True'])
+        # One directory for each order of the beams, not one per quark.
+        directories = [name for name in
+                       os.listdir(pjoin(self.path, 'SubProcesses'))
+                       if name.startswith('P0_')]
+        self.assertEqual(sorted(directories), ['P0_QQx_emep', 'P0_QxQ_emep'])
+
+    def test_calculate_xsect_nlo_grouped_dy_vs_mg5(self):
+        """Fixed-order NLO p p > e+ e- [QCD] with merged flavours reproduces
+        the rate of MG5 v3.8.0, which has one directory per flavour."""
+
+        self.generate_grouped_dy()
+        self.set_dy_run_card(req_acc_FO=0.01)
+        self.do('calculate_xsect NLO -f')
+        self.check_dy_rate()
+
+    def test_gen_evt_nlo_grouped_dy_vs_mg5(self):
+        """Parton-level MC@NLO events of p p > e+ e- [QCD] with merged
+        flavours: the rate of MG5 v3.8.0, and physical codes on every line."""
+
+        self.generate_grouped_dy()
+        self.set_dy_run_card(nevents=1000, parton_shower='PYTHIA8')
+        self.do('generate_events aMC@NLO -p -f')
+        self.check_dy_rate()
+
+        events = lhe_parser.EventFile(
+            pjoin(self.path, 'Events', 'run_01', 'events.lhe.gz'))
+        channels = set()
+        count = 0
+        for event in events:
+            count += 1
+            incoming = tuple(sorted(particle.pdg for particle in event
+                                    if particle.status == -1))
+            channels.add(incoming)
+            for particle in event:
+                self.assertIn(abs(particle.pdg), (1, 2, 3, 4, 5, 11, 21, 23))
+        self.assertEqual(count, 1000)
+        # The rarest of these is a few percent of the rate.
+        for channel in ((-2, 2), (-1, 1), (-3, 3), (-4, 4), (2, 21), (1, 21)):
+            self.assertIn(channel, channels)
+
+    def test_limit_test_keeps_the_helicities_mg7(self):
+        """The soft and collinear test of an mg7 output does not fail on a
+        right matrix element.
+
+        A MadMatrix library chooses its helicities on the first events it is
+        called with. With this seed, the first steps of the test towards the
+        soft limit lack two helicities of b~ g > b~ g g. The library dropped
+        them, and 49 of the 100 collinear points of FKS configuration 4
+        failed (dev/notes/nlo_limit_test_helicity_choice.md).
+        """
+        self.generate('b~ g > b~ g [real=QCD]', 'loop_sm-no_b_mass',
+                      options='--me_exporter=mg7',
+                      settings=['nlo_flavor_grouping False'])
+        card_path = pjoin(self.path, 'Cards', 'run_card.dat')
+        run_card = banner.RunCardNLO(card_path)
+        run_card.set('pdlabel', 'nn23nlo', user=True)
+        run_card.write(card_path)
+        with open(pjoin(self.path, 'SubProcesses', 'randinit'), 'w') as stream:
+            stream.write('r=18\n')
+
+        # stops if a limit fails
+        self.do('compile FO -f')
+
+        with open(pjoin(self.path, 'SubProcesses', 'P0_bxg_bxg', 'test_ME.log')) as stream:
+            log = stream.read()
+        self.assertRegex(log, r'with seed +18\b')
+        self.assertRegex(log, r'Collineartest +4 PASSED')
+        self.assertNotIn('FAILED', log)
 
     def test_calculate_xsect_lo(self):
         """test the param_card created is correct"""
@@ -849,9 +1009,10 @@ class MECmdShell(IOTests.IOTestManager):
         interface.no_notification()
         for command in ('set automatic_html_opening False --no_save',
                         'set output_dependencies internal --no_save',
+                        'set nlo_flavor_grouping False --no_save',
                         'import model sm',
                         'generate u d~ > w+ g [real=QCD]',
-                        'output %s -f -nojpeg' % self.path):
+                        'output mcatnlo_fortran %s -f -nojpeg' % self.path):
             interface.exec_cmd(command, errorhandling=False, printcmd=False,
                                precmd=True, postcmd=True)
         proc_dir = pjoin(self.path, 'SubProcesses', 'P0_udx_wpg')

@@ -40,7 +40,9 @@ class NativeIntegrandFixture(unittest.TestCase):
             fortran_routine(TEMPLATE / 'fks_singular.f', 'get_born_flow') +
             fortran_routine(TEMPLATE / 'fks_singular.f', 'get_born_flow_weights') +
             fortran_routine(TEMPLATE / 'driver_mintMC.f', 'sigintF') +
-            fortran_routine(TEMPLATE / 'driver_mintMC.f', 'sigintF_advance'))
+            fortran_routine(TEMPLATE / 'driver_mintMC.f', 'sigintF_advance') +
+            fortran_routine(TEMPLATE / 'driver_mintMC.f', 'setup_native_integrand') +
+            fortran_routine(TEMPLATE / 'driver_mintMC.f', 'native_nbody_sector'))
         # These operations do not participate in the rejection protocol. The
         # fixture below supplies the Born proposals and contribution records.
         noops = ('find_iproc_map', 'setup_event_attributes',
@@ -55,15 +57,17 @@ class NativeIntegrandFixture(unittest.TestCase):
                  'include_bias_wgt', 'sum_identical_contributions',
                  'apply_born_spread_weight','resolve_native_real_scalar','compute_real_emission_finish')
         (work / 'noops.f90').write_text('\n'.join(
-            'subroutine '+name+'\nend subroutine' for name in noops))
+            'subroutine '+name+'\nend subroutine' for name in noops) +
+            '\ndouble precision function channel_weight(p)\ndouble precision p(*)\n'
+            'channel_weight=1d0\nend function\n')
         cls.executable = work / 'check_rejection'
         result = subprocess.run([
             shutil.which('gfortran'), '-O2', '-std=legacy', '-fcheck=all',
             '-ffixed-line-length-none', '-I', str(work),
             str(TEMPLATE / 'FKSParams.f90'),
             str(TEMPLATE / 'mc_context_memory.f90'), str(TEMPLATE / 'weight_lines.f'),
-            str(ROOT / 'tests/input_files/born_flow_rejection_context.f90'),
-            str(TEMPLATE / 'mc_point_state.f'), str(TEMPLATE / 'native_mc_point.f'), str(work / 'routines.f'), str(work / 'noops.f90'),
+            str(TEMPLATE / 'mc_point_state.f'),
+            str(ROOT / 'tests/input_files/born_flow_rejection_context.f90'), str(TEMPLATE / 'native_mc_point.f'), str(work / 'routines.f'), str(work / 'noops.f90'),
             str(ROOT / 'tests/input_files/check_born_flow_rejection.f90'),
             '-o', str(cls.executable)], cwd=work, capture_output=True, text=True)
         if result.returncode:

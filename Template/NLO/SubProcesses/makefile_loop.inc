@@ -39,9 +39,11 @@ PROCESS= $(patsubst %(dotf)s,%(doto)s,$(wildcard polynomial.f)) \
 
 all: cleanlib $(LOOPLIB) 
 
-# The TIRust adapter reads the generated polynomial constants module.
+# Most files read the module of polynomial.f, POLYNOMIAL_CONSTANTS
+ifneq ($(wildcard polynomial.f),)
+$(filter-out polynomial.o,$(PROCESS)): | polynomial.o
 TIRUST_interface.o: polynomial.o
-
+endif
 
 $(LOOPLIB): $(PROCESS)   
 	@ar cr $(LOOPLIB) $(PROCESS)

@@ -26,7 +26,9 @@ import madgraph.interface.amcatnlo_interface as mecmd
 import madgraph.interface.amcatnlo_run_interface as run_interface
 import madgraph.interface.amcatnlo_run_interface as amcatnlo_run
 import madgraph.various.misc as misc
+import glob
 import os
+import sys
 import re
 import shutil
 import tempfile
@@ -187,6 +189,55 @@ class TestMadEventCmd(unittest.TestCase):
         self.assertFalse(check_message("p p > t t~ QED=99 QCD=1 [QCD]"))
 
 
+class record_writes(object):
+    """Record, with an audit hook, the paths (made real) opened for writing
+    while the context is active, also by the processes forked meanwhile (the
+    hook writes to a descriptor they inherit). The paths are read back as a
+    list, the value of the context."""
+
+    _fd = None
+    _installed = False
+
+    @classmethod
+    def install(cls):
+        # an audit hook can never be removed: install one, active only in
+        # the context
+        if not cls._installed:
+            sys.addaudithook(cls._hook)
+            cls._installed = True
+
+    @classmethod
+    def _hook(cls, event, args):
+        if event != 'open' or cls._fd is None:
+            return
+        path, mode, flags = args
+        if isinstance(mode, str):
+            writing = any(c in mode for c in 'wax+')
+        else:
+            writing = bool(flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT))
+        if writing and isinstance(path, (str, bytes, os.PathLike)):
+            path = os.path.abspath(os.fsdecode(path))
+            os.write(cls._fd, os.fsencode(path) + b'\n')
+
+    def __init__(self, logfile):
+        self.logfile = logfile
+        self.paths = []
+
+    def __enter__(self):
+        self.install()
+        type(self)._fd = os.open(self.logfile,
+                                 os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+        return self.paths
+
+    def __exit__(self, *exc):
+        fd, type(self)._fd = type(self)._fd, None
+        os.close(fd)
+        with open(self.logfile) as stream:
+            self.paths.extend(os.path.realpath(line.rstrip('\n'))
+                              for line in stream if line.strip())
+        return False
+
+
 class TestNoFileOutsideOutputDir(unittest.TestCase):
     """Running NLO from the prompt must not write in the directory MG was
     started from: only the output directory belongs to MG."""
@@ -244,6 +295,10 @@ class TestNoFileOutsideOutputDir(unittest.TestCase):
         os.mkdir(libdir)
         born_library = pjoin(libdir, 'libmc_born_support.so')
         open(born_library, 'w').close()
+        # an --me_exporter=mg7 output: the executable links the bridge
+        bridge = pjoin(self.tmpdir, 'SubProcesses', 'P0_gg_ttx',
+                       'libnlo_real_bridge.so')
+        open(bridge, 'w').close()
         cmd.cluster = FakeCluster()
         cmd.get_pdf_input_filename = lambda: ''
         cmd.run_exe('reweight_xsec_events.local', ['events.lhe', '1'],
@@ -259,6 +314,9 @@ class TestNoFileOutsideOutputDir(unittest.TestCase):
         submitted = cmd.cluster.submitted
         self.assertEqual(submitted['cwd'], jobdir)
         self.assertIn(born_library, submitted['input_files'])
+        self.assertIn(os.path.normpath(bridge),
+                      [os.path.normpath(path) for path in
+                       submitted['input_files']])
         # copied back from the node into cwd, so relative to it
         self.assertEqual(submitted['output_files'], job_files)
         self.assertEqual(submitted['required_output'], job_files)
@@ -273,6 +331,50 @@ class TestNoFileOutsideOutputDir(unittest.TestCase):
         interface.change_principal_cmd('MadGraph')
 
         self.assertEqual(os.listdir(self.startdir), [])
+
+    def test_mg7_nlo_output_leaves_no_file(self):
+        """An NLO output with --me_exporter=mg7 writes nothing in the
+        directory MG runs from. The low-memory mode primes the coupling order
+        of the reals with exporters that have no directory (their path is the
+        cwd when export_cpp was imported); priming wrote EvaluateDiagrams.inc
+        there, once per output."""
+        import inspect
+        import madgraph.iolibs.export_cpp as export_cpp
+        record_writes.install()
+        default_path = inspect.signature(
+            export_cpp.OneProcessExporterCPP.__init__).parameters['path'].default
+        # where a cwd-relative file lands: the cwd now, the cwd of the test
+        # runner, and the cwd export_cpp was imported from
+        cwds = set(os.path.realpath(path) for path in
+                   (self.startdir, self.old_cwd, default_path))
+        for low_mem in [True, False]:
+            with self.subTest(low_mem=low_mem):
+                outdir = pjoin(self.tmpdir, 'out_%s' % low_mem)
+                interface = master_cmd.MasterCmd()
+                interface.no_notification()
+                lines = ['set automatic_html_opening False --no_save',
+                         'set low_mem_multicore_nlo_generation %s --no_save' % low_mem,
+                         'import model sm',
+                         'generate u u~ > e+ e- [real=QCD]',
+                         'output %s --me_exporter=mg7 -nojpeg' % outdir]
+                with record_writes(pjoin(self.tmpdir, 'writes_%s' % low_mem)) as writes:
+                    try:
+                        for line in lines:
+                            interface.exec_cmd(line, errorhandling=False,
+                                               printcmd=False, precmd=True,
+                                               postcmd=True)
+                    finally:
+                        interface.exec_cmd(
+                            'set low_mem_multicore_nlo_generation False --no_save',
+                            errorhandling=False, printcmd=False)
+                # the output was written, and seen by the hook
+                self.assertTrue(glob.glob(pjoin(outdir, 'SubProcesses', 'PMM_*')))
+                self.assertTrue(any(path.startswith(os.path.realpath(outdir))
+                                    for path in writes))
+                self.assertEqual(os.listdir(self.startdir), [])
+                stray = [path for path in writes
+                         if os.path.dirname(path) in cwds]
+                self.assertEqual(stray, [])
 
 
 class TestGenerateInfoWithoutModel(unittest.TestCase):
@@ -408,3 +510,83 @@ class TestMergeProcCharacteristics(unittest.TestCase):
         self.assertRaises(madgraph.MadGraph5Error,
                           mecmd.merge_proc_characteristics, proc_charac, workers,
                           [[], [], []])
+
+
+class TestRealBackendCheck(unittest.TestCase):
+    """The run-card real-ME backend is checked for fixed order as well as for
+    MC@NLO: madevent_mintFO and madevent_mintMC share the bridge."""
+
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp(prefix='mg_real_backend_')
+        self.p_dir = pjoin(self.tmpdir, 'SubProcesses', 'P0_uux_ttx')
+        os.makedirs(self.p_dir)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmpdir)
+
+    def check(self, backend, exe, nocompile):
+        cmd = amcatnlo_run.aMCatNLOCmd.__new__(amcatnlo_run.aMCatNLOCmd)
+        cmd.stop_for_runweb = True
+        cmd.me_dir = self.tmpdir
+        cmd.run_card = {'nlo_real_backend': backend}
+        cmd.check_real_backend(
+            sorted(os.listdir(pjoin(self.tmpdir, 'SubProcesses'))), exe, nocompile)
+
+    def test_directory_that_loads_the_born_library_of_another_one(self):
+        """[LOonly] mg7 output: only one of the directories with the same Born
+        has the build fragment, but all of them run on a CPU backend."""
+        builder = pjoin(self.tmpdir, 'SubProcesses', 'P0_ddx_ttx')
+        os.makedirs(builder)
+        Path(builder, 'nlo_real_offload.mk').write_text('')
+        Path(builder, 'nlo_real.mk').write_text('NLO_BORN_DIRS := PMM_B1_B\n')
+        self.check('scalar', 'madevent_mintFO', False)
+        self.check('auto', 'madevent_mintFO', False)
+        for backend in ('fortran', 'cuda'):
+            self.assertRaisesRegex(amcatnlo_run.aMCatNLOError, 'CPU backend',
+                self.check, backend, 'madevent_mintFO', False)
+
+    def test_backend_needs_an_mg7_output(self):
+        for exe in ('madevent_mintFO', 'madevent_mintMC'):
+            self.check('fortran', exe, False)
+            self.assertRaisesRegex(amcatnlo_run.aMCatNLOError,
+                'this output has generated Fortran ones: use auto',
+                self.check, 'simd_128', exe, False)
+
+    def test_nocompile_needs_the_compiled_backend(self):
+        # an --me_exporter=mg7 output is known by its real manifest
+        Path(self.p_dir, 'nlo_real_manifest.json').write_text(
+            '{"real_matrix_elements": []}')
+        Path(self.p_dir, 'nlo_real_backend.inc').write_text(
+            'character(*), parameter :: default_backend="scalar"\n')
+        for exe in ('madevent_mintFO', 'madevent_mintMC'):
+            with self.subTest(exe=exe):
+                self.assertRaisesRegex(amcatnlo_run.aMCatNLOError,
+                    'no Fortran real matrix elements', self.check, 'fortran',
+                    exe, False)
+                # nothing compiled yet, or compiling anyway: no constraint
+                self.check('simd_128', exe, True)
+                Path(self.p_dir, exe).write_text('')
+                self.check('simd_128', exe, False)
+                self.check('scalar', exe, True)
+                self.assertRaisesRegex(amcatnlo_run.aMCatNLOError,
+                    'differs from the run card', self.check, 'simd_128',
+                    exe, True)
+
+    def test_cluster_jobs_stage_the_real_bridge(self):
+        """An integration job of an --me_exporter=mg7 output, run from local
+        disk, gets the real-ME bridge its executable links next to it."""
+        cmd = amcatnlo_run.aMCatNLOCmd.__new__(amcatnlo_run.aMCatNLOCmd)
+        cmd.stop_for_runweb = True
+        cmd.me_dir = self.tmpdir
+        cmd.options = {}
+        cmd.run_card = {}
+        cmd.get_pdf_input_filename = lambda: ''
+        cmd.cluster = amcatnlo_run.cluster.Cluster(cluster_temp_path=None)
+        bridge = pjoin(self.p_dir, 'libnlo_real_bridge.so')
+        Path(bridge).write_text('')
+        # an MC@NLO (F) and a fixed-order (all) job
+        for args, exe in ((['1', 'F', '0', '0'], 'madevent_mintMC'),
+                          (['1', 'all', '0', '0'], 'madevent_mintFO')):
+            input_files = cmd.getIO_ajob('ajob1', self.p_dir, args)[0]
+            self.assertIn(pjoin(self.p_dir, exe), input_files)
+            self.assertIn(bridge, input_files)

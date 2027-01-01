@@ -1,17 +1,28 @@
+! g q > q g h (g): the quark of each FKS process, 0 for the processes of the
+! other checks, and whether the two processes are the rows of a grouped output
+module flavour_rows
+  integer :: quark(2)=0
+  logical :: grouped=.false.
+end module
+
 program check_cluster_optimization
   use fks_phase_space_data
   use mc_native_context
+  use flavour_rows
   implicit none
   include 'maxconfigs.inc'
-  integer :: lpp(2),builds(2),sudakov_calls,this_config,nFKSprocess
+  include 'maxparticles.inc'
+  include 'nFKSconfigs.inc'
+  include 'row_topologies.inc'
+  integer :: lpp(2),ickkw,builds(2),sudakov_calls,clusterings,this_config,nFKSprocess
   double precision :: bwcutoff,d,bmass,gmass,hmass
   double precision :: pmass(-6:0,lmaxconfigs,0:2),pwidth(-6:0,lmaxconfigs,0:2)
   integer :: iforest(2,-4:-1,lmaxconfigs,0:2),sprop(-4:-1,lmaxconfigs,0:2)
   integer :: tprid(-4:-1,lmaxconfigs,0:2),mapconfig(0:lmaxconfigs,0:2)
-  common /test_run/ bwcutoff,lpp
+  common /test_run/ bwcutoff,lpp,ickkw
   common /to_dj/ d
   common /test_model/ bmass,gmass,hmass
-  common /test_counts/ builds,sudakov_calls
+  common /test_counts/ builds,sudakov_calls,clusterings
   common /to_mconfigs/ this_config
   common /c_nFKSprocess/ nFKSprocess
   common /c_configurations/ pmass,pwidth,iforest,sprop,tprid,mapconfig
@@ -22,6 +33,8 @@ program check_cluster_optimization
   call get_command_argument(1,mode)
   lpp=1
   bwcutoff=15d0
+  ickkw=0
+  clusterings=0
   d=1d0
   bmass=4.7d0
   gmass=0d0
@@ -36,6 +49,9 @@ program check_cluster_optimization
   sprop=0
   tprid=0
   mapconfig=0
+  uborn_prop=0
+  vanishing=.false.
+  uborn_vanishing=.false.
   mapconfig(0,:)=2
   call real_tables(1)
   call real_tables(2)
@@ -106,6 +122,11 @@ program check_cluster_optimization
         call compare(context,.false.)
      enddo
      call check_scale_bookkeeping()
+  case ('kept')
+     call check_kept_scales()
+  case ('kept_mass')
+     call check_kept_masses(.false.)
+     call check_kept_masses(.true.)
   case ('candidates')
      call check_candidates(4)
   case ('words')
@@ -113,6 +134,8 @@ program check_cluster_optimization
      call check_many_configurations()
   case ('vertices')
      call check_vertices()
+  case ('rows')
+     call check_rows()
   case default
      error stop 'unknown clustering test mode'
   end select
@@ -205,6 +228,82 @@ contains
     if (any(r1(0:n1).ne.r2(0:n2)).or.f1.ne.f2) error stop 'clustering scales changed'
   end subroutine
 
+  subroutine check_kept_scales()
+    ! The draws of a cohort take turns, each with its own Born, channel and
+    ! contexts. Only the first request for a Born may cluster it.
+    integer,parameter :: ndraw=16
+    integer :: draw,turn,ctx
+    do turn=1,3
+       do draw=1,ndraw
+          call kept_draw(draw)
+          do ctx=1,2
+             call born_tables(ctx)
+             call compare(-ctx,.true.)
+          enddo
+       enddo
+       if (clusterings.ne.2*ndraw) error stop 'the kept shower scales were not used'
+    enddo
+    ! The resonance of the channel and the masses belong to the Born.
+    do turn=1,4
+       call kept_draw(1)
+       call born_tables(1)
+       if (turn.eq.1) pwidth(-1,:,0)=1d0
+       if (turn.eq.1) pmass(-1,:,0)=sqrt((p_born(0,3)+p_born(0,4))**2-sum((p_born(1:3,3)+p_born(1:3,4))**2))
+       if (turn.eq.2) pwidth=0d0
+       if (turn.eq.3) gmass=10d0
+       if (turn.eq.4) hmass=150d0
+       call compare(-1,.true.)
+    enddo
+    if (clusterings.ne.2*ndraw+4) error stop 'the kept shower scales are stale'
+    ! More Borns than are kept, then FxFx, which keeps none.
+    do turn=1,2
+       do draw=1,100
+          call kept_draw(draw)
+          call compare(-1,.true.)
+       enddo
+    enddo
+    clusterings=0
+    ickkw=3
+    call compare(-1,.true.)
+    call compare(-1,.true.)
+    if (clusterings.ne.2) error stop 'FxFx used kept scales'
+  end subroutine
+
+  subroutine check_kept_masses(seen_first)
+    ! g g > g g h with an internal b. Its mass is not part of what identifies
+    ! a Born: a change must forget all of them, whatever the order they are
+    ! asked in, and also if a call that keeps no scales is the first to see
+    ! it (seen_first).
+    logical,intent(in) :: seen_first
+    integer,parameter :: nborn=20
+    integer :: turn,i,draw
+    this_config=2
+    call born_tables(1)
+    sprop(-1,:,0)=-5
+    do turn=1,8
+       bmass=4.7d0*mod(turn,2)
+       call momenta(1,1d0)
+       if (seen_first) call compare(-1,.false.)
+       clusterings=0
+       do i=1,2*nborn
+          draw=1+mod(i-1,nborn)
+          if (mod(turn,2).eq.0) draw=nborn+1-draw
+          call momenta(1,1d0+draw/40d0)
+          call compare(-1,.true.)
+       enddo
+       if (clusterings.ne.nborn) then
+          print *, 'turn',turn,'clusterings',clusterings,'seen first',seen_first
+          error stop 'shower scales kept across a change of an internal mass'
+       endif
+    enddo
+  end subroutine
+
+  subroutine kept_draw(draw)
+    integer, intent(in) :: draw
+    this_config=1+mod(draw,2)
+    call momenta(1+mod(draw/2,2),1d0+draw/40d0)
+  end subroutine
+
   subroutine check_scale_bookkeeping()
     integer :: pdgs(4),cpdg(0:2,0:2),ij(1),iord(0:1),calls,qcd_count(0:1)
     double precision :: scales(0:1),sud,expanded
@@ -238,6 +337,133 @@ contains
     enddo
   end subroutine
 
+  subroutine check_rows()
+    ! The rows of a grouped output, g b > b g h and g d > d g h, share their
+    ! topologies. Each row must cluster like the output of that row alone,
+    ! whatever the row before it.
+    integer :: i,row,channel,channel_alone,step
+    integer,parameter :: rows(4)=[1,2,1,2]
+    double precision :: ren(0:6),fac,ren_alone(0:6),fac_alone,sud,expanded
+    integer :: nren,matching(6),nren_alone,matching_alone(6)
+    quark=[5,1]
+    do i=1,4
+       row=rows(i)
+       nFKSprocess=row
+       do channel=1,2
+          do step=1,4
+             ! the n-body and the real contribution, for the event weight and
+             ! for the shower scale
+             call row_tables(row,.false.)
+             call row_momenta(row)
+             ! the second channel of a grouped output is no channel of row 2
+             channel_alone=channel
+             if (row.eq.2) then
+                channel_alone=1
+                if (step.gt.2) channel_alone=2 ! see real_from_born_configs.inc
+             endif
+             this_config=channel_alone
+             call cluster_and_reweight_fresh(merge(-row,row,step.le.2),sud,expanded, &
+                  nren_alone,ren_alone,fac_alone,matching_alone,mod(step,2).eq.0)
+             call row_tables(row,.true.)
+             this_config=channel
+             call evaluate(merge(-row,row,step.le.2),mod(step,2).eq.0,ren,fac,nren,matching)
+             call same(ren,fac,nren,matching,ren_alone,fac_alone,nren_alone,matching_alone)
+             if (step.le.2) then
+                call evaluate(0,mod(step,2).eq.0,ren,fac,nren,matching)
+                call same(ren,fac,nren,matching,ren_alone,fac_alone,nren_alone,matching_alone)
+                ! The check is void if row 1 has the same scales with the merged
+                ! codes, or row 2 with the diagram that vanishes for it.
+                if (row.eq.1) then
+                   grouped=.false.
+                else
+                   uborn_vanishing=.false.
+                   uborn_prop(:,2,2)=quark(2)
+                endif
+                call cluster_and_reweight_fresh(-row,sud,expanded,nren,ren,fac,matching,.true.)
+                if (nren.eq.nren_alone) error stop 'the fixture does not distinguish the rows'
+             endif
+          enddo
+       enddo
+    enddo
+    ! A resonance of the integration channel is none of the row if the diagram
+    ! vanishes for it.
+    nFKSprocess=2
+    call row_tables(2,.false.)
+    call row_momenta(2)
+    this_config=1
+    call cluster_and_reweight_fresh(-2,sud,expanded,nren_alone,ren_alone,fac_alone,matching_alone,.false.)
+    call row_tables(2,.true.)
+    this_config=2
+    pwidth(-1,2,0)=1d0
+    pmass(-1,2,0)=sqrt((p_born(0,3)+p_born(0,4))**2-sum((p_born(1:3,3)+p_born(1:3,4))**2))
+    call evaluate(-2,.false.,ren,fac,nren,matching)
+    call same(ren,fac,nren,matching,ren_alone,fac_alone,nren_alone,matching_alone)
+  end subroutine
+
+  subroutine row_tables(row,as_grouped)
+    ! Configuration 1 is g* > g h, configuration 2 is q > q h, which vanishes
+    ! for a massless quark: the output of row 2 alone does not have it.
+    integer, intent(in) :: row
+    logical, intent(in) :: as_grouped
+    integer :: q
+    grouped=as_grouped
+    active_context=1
+    native_epoch=native_epoch+1
+    q=quark(row)
+    mapconfig(0,0)=2
+    if (row.eq.2.and..not.as_grouped) mapconfig(0,0)=1
+    mapconfig(0,row)=mapconfig(0,0)
+    iforest(:,-1,1,0)=[4,5]
+    iforest(:,-2,1,0)=[3,-1]
+    iforest(:,-3,1,0)=[1,2]
+    iforest(:,-1,2,0)=[3,4]
+    iforest(:,-2,2,0)=[-1,5]
+    iforest(:,-3,2,0)=[1,2]
+    iforest(:,-2:-1,1:2,row)=iforest(:,-2:-1,1:2,0)
+    iforest(:,-3,1:2,row)=reshape([-2,6,-2,6],[2,2])
+    iforest(:,-4,1:2,row)=reshape([1,2,1,2],[2,2])
+    ! the real has the codes of its row, the shared Born the merged ones
+    sprop(:,:,row)=q
+    sprop(-1,1,row)=21
+    sprop(:,:,0)=merge(81,q,as_grouped)
+    sprop(-1,1,0)=21
+    uborn_prop(:,:,row)=q
+    uborn_prop(-1,1,row)=21
+    if (row.eq.2) then
+       uborn_vanishing(2,row)=.true.
+       vanishing(2,row)=.true.
+       uborn_prop(:,2,row)=0
+       if (as_grouped) sprop(:,2,row)=81
+    endif
+    if (.not.as_grouped) then
+       vanishing=.false.
+       uborn_vanishing=.false.
+    endif
+    pwidth=0d0
+    pmass=0d0
+  end subroutine
+
+  subroutine row_momenta(row)
+    ! The quark (3) and the gluon (4) are close to each other: a row that has
+    ! q > q g followed by q > q h clusters them first.
+    integer, intent(in) :: row
+    double precision :: m
+    m=0d0
+    if (quark(row).eq.5) m=bmass
+    call momenta(1,1d0)
+    p_ev(0:3,4)=[sqrt(1400d0),20d0,10d0,30d0]
+    p_ev(0,3)=sqrt(sum(p_ev(1:3,3)**2)+m**2)
+    p_born=p_ev(:,1:5)
+    p_born(1:3,5)=-sum(p_born(1:3,3:4),dim=2)
+    p_ev(1:3,5)=p_born(1:3,5)-p_ev(1:3,6)
+    p_born(0,5)=sqrt(sum(p_born(1:3,5)**2)+hmass**2)
+    p_ev(0,5)=sqrt(sum(p_ev(1:3,5)**2)+hmass**2)
+    p_born(0,1:2)=sum(p_born(0,3:5))/2d0
+    p_ev(0,1:2)=sum(p_ev(0,3:6))/2d0
+    p_born(3,1:2)=[1d0,-1d0]*p_born(0,1:2)
+    p_ev(3,1:2)=[1d0,-1d0]*p_ev(0,1:2)
+  end subroutine
+
   subroutine check_many_configurations()
     integer :: lst(6,70),cpdg(0:2,0:6,70),qcd_mask(0:6,70),tree(2,-4:-1)
     integer :: ids(6),ctype(63),sp(-3:-1),conf,ij(3),iord(0:3),qcd_count(0:3),k
@@ -268,7 +494,7 @@ contains
     mass=0d0
     width=0d0
     call make_cluster_config_masks(6,3,70,lst,masks)
-    call cluster(6,p,70,3,lst,masks,cpdg,qcd_mask,tree,ids,mass,width,68,sp, &
+    call cluster(6,p,70,3,lst,masks,cpdg,qcd_mask,tree,ids,mass,width,68,sp,spread(.false.,1,70), &
          conf,scales,ij,iord,ctype,qcd_count)
     if (conf.ne.68.or.any(qcd_count.ne.3)) error stop 'lost configuration beyond first word'
   end subroutine
@@ -363,9 +589,17 @@ subroutine count_cluster_builds(tag)
   builds(tag)=builds(tag)+1
 end subroutine
 
+subroutine count_clusterings()
+  implicit none
+  integer :: builds(2),sudakov_calls,clusterings
+  common /test_counts/ builds,sudakov_calls,clusterings
+  clusterings=clusterings+1
+end subroutine
+
 subroutine set_pdg(dummy,proc)
   use mc_native_context, only: active_context
   use weight_lines
+  use flavour_rows
   implicit none
   integer :: dummy,proc
   if (dummy.ne.0.or.proc.lt.1.or.proc.gt.2) error stop 'unexpected process lookup'
@@ -373,13 +607,25 @@ subroutine set_pdg(dummy,proc)
   if (proc.eq.2) pdg(:,0)=[2,-2,5,-5,25,21]
   pdg_uborn(:,0)=[21,21,21,21,25,21]
   if (active_context.eq.2) pdg_uborn(:,0)=[2,-2,5,-5,25,21]
+  if (quark(proc).ne.0) then
+     pdg(:,0)=[21,quark(proc),quark(proc),21,25,21]
+     pdg_uborn(:,0)=pdg(:,0)
+  endif
 end subroutine
+
+integer function uborn_row(process)
+  use flavour_rows
+  implicit none
+  integer :: process
+  uborn_row=0
+  if (grouped) uborn_row=process
+end function
 
 integer function get_color(id)
   implicit none
   integer :: id
   get_color=1
-  if (abs(id).le.6.and.id.ne.0) get_color=3
+  if (abs(id).le.6.and.id.ne.0.or.abs(id).eq.81) get_color=3
   if (id.eq.21) get_color=8
 end function
 

@@ -6,6 +6,7 @@ so installing never modifies a developer's reference checkouts.
 """
 
 import argparse
+import contextlib
 import hashlib
 import json
 import logging
@@ -24,7 +25,45 @@ logger = logging.getLogger('madgraph.ninjars_install')
 CONFIG_NAME = 'ninjars-config.json'
 # Fixed build workspace under the installation prefix (see cargo_build).
 WORKSPACE_NAME = '.ninjars-workspace'
-ABI_VERSION = 4
+ABI_VERSION = 6
+# What a build leaves in vendor/ninjars, which is not part of the sources.
+BUILD_PRODUCTS = ('target', '.git', '__pycache__', '*.o', '*.mod', '*.a', 'build.log',
+                  'ninjars-native-libs.txt', 'ninjars-link-before.txt', 'smoke')
+
+
+def missing_requirement(fortran_compiler=None):
+    """Say why NinjaRS cannot be built on this machine, or return None.
+
+    Rust is not in the list: the installer gets it when it is missing.
+    """
+    if not sys.platform.startswith('linux'):
+        return 'NinjaRS is only available on Linux'
+    for program in ('make', 'm4', 'cc', fortran_compiler or 'gfortran'):
+        if not shutil.which(program):
+            return 'NinjaRS requires %s on PATH' % program
+    return None
+
+
+def bridge_fingerprint(bridge):
+    """Hash of the sources that MadGraph7 builds the library from."""
+    bridge = Path(bridge)
+    sources = [path for pattern in ('Cargo.*', 'Makefile', '*.rs', '*.f90', '*.h', 'src/**/*.rs')
+               for path in bridge.glob(pattern) if path.is_file()]
+    digest = hashlib.sha256()
+    for path in sorted(set(sources)):
+        digest.update(('%s %s\n' % (path.relative_to(bridge).as_posix(), hashlib.sha256(
+            path.read_bytes()).hexdigest())).encode())
+    return digest.hexdigest()
+
+
+def is_outdated(libdir, mg_root=MG5DIR):
+    """Whether a usable library comes from other sources than those of this MadGraph7.
+
+    An installation from local sources (--source) is what its user wants.
+    """
+    config = read_config(Path(MG5DIR) / libdir)
+    return not config.get('local_sources') and config.get('bridge_sha256') != \
+        bridge_fingerprint(Path(mg_root) / 'vendor' / 'ninjars')
 
 
 def read_config(libdir):
@@ -257,6 +296,13 @@ def _run(command, cwd, log, environment):
                                  "See %s" % (error, log)) from error
 
 
+def _provide_rust(bridge, prefix, environment, log):
+    """Select a Rust for the build, after the check of the platform (see the Makefile)."""
+    if not sys.platform.startswith('linux'):
+        raise MadGraph5Error('NinjaRS is only available on Linux.')
+    cargo_build.provide_rust(bridge, prefix, environment, log)
+
+
 def _publish(installed, destination, stage, prefix):
     """Publish the validated tree and owned aliases as one recoverable update."""
     from madgraph.various import rust_dependency_notices
@@ -342,6 +388,21 @@ def _publish(installed, destination, stage, prefix):
     return alias_stage
 
 
+@contextlib.contextmanager
+def temporary_build_files(prefix):
+    """Remove at the end what an installation in this block left in prefix only
+    to build faster the next time: Cargo's target directory (2.4 GB) and the
+    downloaded Rust (0.6 GB). Those that were there before stay."""
+    created = [path for path in (Path(prefix) / '.ninjars-build-cache',
+                                 Path(prefix) / cargo_build.RUST_DIRECTORY)
+               if not path.exists()]
+    try:
+        yield
+    finally:
+        for path in created:
+            shutil.rmtree(path, ignore_errors=True)
+
+
 def install(mg_root, prefix, arguments=(), fortran_compiler=None, jobs=None):
     """Install, smoke-test and publish NinjaRS; return its library directory."""
     try:
@@ -362,17 +423,17 @@ def install(mg_root, prefix, arguments=(), fortran_compiler=None, jobs=None):
                    ('libninjars.a', 'mninjars.mod')):
             raise MadGraph5Error("Incomplete NinjaRS installation: "
                                  "run 'install ninjars --update'.")
-        logger.info("NinjaRS is already installed in %s; use --update to rebuild "
-                    "with this checkout's pinned dependencies.",
-                    destination)
+        logger.info("NinjaRS is already installed in %s%s; use --update to rebuild "
+                    "with this checkout's pinned dependencies.", destination,
+                    ", from the sources of another version of MadGraph7"
+                    if is_outdated(destination / 'lib', mg_root) else '')
         return str(destination / 'lib')
 
     compiler = fortran_compiler or 'gfortran'
-    for program in ('cargo', 'make', compiler):
+    for program in ('make', 'm4', 'cc', compiler):
         if not shutil.which(program):
-            raise MadGraph5Error("Installing NinjaRS requires %s on PATH. "
-                "Install Rust >= 1.96 and a Fortran compiler with REAL(16) support."
-                % program)
+            raise MadGraph5Error("Installing NinjaRS requires %s on PATH, with a Fortran "
+                                 "compiler that supports REAL(16)." % program)
 
     prefix.mkdir(parents=True, exist_ok=True)
     # Cargo's build-dir may be keyed on the workspace path: build at a fixed one.
@@ -391,10 +452,10 @@ def _build_and_publish(mg_root, prefix, destination, options, compiler, jobs, wo
     installed = stage / 'install'
     log = stage / 'install.log'
     cargo_build.copy_tree(Path(mg_root) / 'vendor' / 'ninjars', bridge,
-                          ignore=shutil.ignore_patterns(
-                              'target', '.git', '*.o', '*.mod', '*.a', 'build.log',
-                              'ninjars-native-libs.txt', 'ninjars-link-before.txt', 'smoke'))
+                          ignore=shutil.ignore_patterns(*BUILD_PRODUCTS))
+    fingerprint = bridge_fingerprint(bridge)
     environment = os.environ.copy()
+    _provide_rust(bridge, prefix, environment, log)
     environment['CARGO_BUILD_JOBS'] = str(jobs)
     # By default, keep the target directory under the installation prefix so
     # later installations reuse compiled pinned dependencies. Cargo's build-dir
@@ -427,6 +488,7 @@ def _build_and_publish(mg_root, prefix, destination, options, compiler, jobs, wo
               'link_order_version': 1,
               'compiler_runtime': 'gnu-linux-static-libgcc-before-rust',
               'dependency_notices': notices,
+              'bridge_sha256': fingerprint,
               'build_provenance': _dependency_provenance(bridge)}
     (libdir / CONFIG_NAME).write_text(json.dumps(config, indent=2) + '\n')
     # This exercises the installed Fortran module and both numerical domains.

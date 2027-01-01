@@ -220,6 +220,24 @@ class TestShadowMsDir(unittest.TestCase):
         for name in ('max_wgt', 'madspin_card.dat', 'param_card.dat'):
             self.assertTrue(os.path.exists(pjoin(self.source, name)), name)
 
+    def test_no_madevent_decay(self):
+        """A decay that MadSpin gave to madevent stops the preparation"""
+        events = pjoin(self.path, 'some_events.lhe')
+        card = pjoin(self.path, 'some_card.dat')
+        Path(events).write_text('')
+        Path(card).write_text(_CARD)
+        ms_dir = pjoin(self.path, 'new_ms_dir')
+
+        def run(_command_file):
+            os.makedirs(pjoin(ms_dir, 'decay_6_0'))
+            os.makedirs(pjoin(ms_dir, 'decay_39_1'))
+            Path(ms_dir, 'decay_39_1', 'run.sh').touch()
+
+        with mock.patch.object(gridpack_decay, '_run_madspin', run):
+            self.assertRaisesRegex(gridpack_decay.GridpackDecayError,
+                                   'and decay_39_1 needed madevent',
+                                   gridpack_decay.prepare, card, events, ms_dir)
+
     def test_decay_needs_a_prepared_ms_dir(self):
         os.remove(pjoin(self.source, 'madspin_card.dat'))
         with self.assertRaisesRegex(gridpack_decay.GridpackDecayError,

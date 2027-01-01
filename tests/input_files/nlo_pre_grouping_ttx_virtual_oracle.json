@@ -4,7 +4,9 @@
   "loop_optimized_output": true,
   "model": "loop_sm (default restriction, default param_card)",
   "source_commit": "844829d3ef0b13d294045f34dbbeef3a3d743e9b",
-  "source_process": "p p > t t~ [QCD]"
+  "source_process": "p p > t t~ [QCD]",
+  "finite_source_commit": "57e38011254667fece8140b8e305681627783ed9",
+  "finite_description": "The finite terms are those of an ungrouped MadLoop standalone output (output standalone_fortran, [virt=QCD]) of v1.0.1, at the same momenta; it gives the same Born and poles. Those of source_commit were taken with R2 and UV couplings that were only partly refreshed."
  },
  "virtual": {
   "momenta": [
@@ -38,19 +40,19 @@
     "1eps": -0.48026249069944055,
     "2eps": -0.21946993152278915,
     "born": 1.947698091965676,
-    "finite": 0.2974207764764637
+    "finite": 0.6790354280538582
    },
    "P0_uux_ttx": {
     "1eps": -0.1024638882019717,
     "2eps": -0.04032453514650975,
     "born": 0.805190233320118,
-    "finite": 0.2859087089934105
+    "finite": 0.38247919491776056
    },
    "P0_uxu_ttx": {
     "1eps": -0.00953482309296666,
     "2eps": -0.040324535146509785,
     "born": 0.8051902333201179,
-    "finite": 0.40401195134077195
+    "finite": 0.500582437265122
    }
   }
  }

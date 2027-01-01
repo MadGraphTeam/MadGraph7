@@ -18,6 +18,7 @@ devoted to the treatment of Loop processes"""
 
 from __future__ import absolute_import
 import array
+import contextlib
 import copy
 import logging
 import itertools
@@ -42,6 +43,62 @@ import madgraph.various.misc as misc
 #===============================================================================
 
 logger = logging.getLogger('madgraph.helas_objects')
+
+#===============================================================================
+# The reduction calls of a loop group
+#===============================================================================
+
+def loop_group_reductions(amplitudes, n_flavors):
+    """The reduction calls of the loop group whose amplitudes are amplitudes,
+    its reference first: a list of [amplitude, rows], each reducing the
+    group's coefficients with the external momenta, masses and rank of its
+    amplitude, for the rows of the mask rows (None: those of the amplitude's
+    own flavor_mask, every row when it has none). MadLoop
+    (helas_call_writers.FortranUFOHelasCallWriterOptimized.
+    get_loop_group_reduction_calls) and MadMatrix's C++ virtual
+    (madmatrix/loop_numerator.py) both write these calls.
+
+    The group's coefficients add those of all its amplitudes, each kept for
+    its own rows. The reduction reads the external momenta of the loop from
+    the wavefunctions attached to the amplitude of the call, which are only
+    computed for the rows that amplitude is kept for. In the grouped
+    p p > w+ j of loop_sm-ckm, a u d~ row and a u s~ row attach the W to the
+    quark with two different wavefunctions; without the CKM matrix, u d > u d
+    in the QCD and QED corrections of the grouped u q > u q has the same
+    problem next to u u > u u. So each row is reduced with the first
+    amplitude kept for it, and the rows whose amplitudes attach the same
+    wavefunctions share one call. The amplitudes come in decreasing rank
+    (LoopHelasMatrixElement.identify_loop_groups): the first one kept for a
+    row has the highest rank of that row. With a single mask (or no flavour
+    rows) the group has one call, that of its reference.
+    """
+
+    masks = [lamp['flavor_mask'] if 'flavor_mask' in lamp else None
+             for lamp in amplitudes]
+    if len(set(masks)) == 1 or not n_flavors:
+        return [[amplitudes[0], None]]
+
+    def attached(lamp):
+        """What the call takes its external momenta from."""
+        return (tuple(mother.get('number') for mother in lamp.get('mothers')),
+                tuple(lamp.get('pairing')))
+
+    # An amplitude without a mask is kept for every row.
+    every_row = (1 << n_flavors) - 1
+    calls = []
+    covered = 0
+    for lamp, mask in zip(amplitudes, masks):
+        rows = (every_row if mask is None else mask) & ~covered
+        if not rows:
+            continue
+        covered |= rows
+        for call in calls:
+            if attached(call[0]) == attached(lamp):
+                call[1] |= rows
+                break
+        else:
+            calls.append([lamp, rows])
+    return calls
 
 #===============================================================================
 # LoopUVCTHelasAmplitude
@@ -298,6 +355,88 @@ class LoopHelasAmplitude(helas_objects.HelasAmplitude):
         return super(LoopHelasAmplitude,self).get_sorted_keys()+\
                ['wavefunctions', 'amplitudes','loop_group_id']
 
+    def propagate_flavor_tag(self, model, debug=False, fct=None,
+                             tag_name='flavortag'):
+        """Return True if the external flavours tagged on the mothers can flow
+        around this loop.
+
+        A loop amplitude is no vertex: HelasAmplitude.propagate_flavor_tag
+        accepts it (interaction_id 0), so only the tree parts of a loop diagram
+        were checked. A box whose four external quarks all sit on the loop was
+        then kept for every flavour row: in the grouped u u > u u the u-channel
+        boxes were also evaluated for u d > u d, where their loop quark joins a
+        u to a d. Tag the L-cut particle with each flavour it can have,
+        propagate along the loop wavefunctions, which checks every vertex, and
+        require the loop to close on the flavour it started with.
+        """
+
+        if fct is not None or not self.get('amplitudes') or \
+                not self.get('wavefunctions'):
+            return super(LoopHelasAmplitude, self).propagate_flavor_tag(
+                model, debug=debug, fct=fct, tag_name=tag_name)
+        with contextlib.closing(
+                self._closed_flavors(model, tag_name)) as closed:
+            closes = any(True for _ in closed)
+        self[tag_name] = 1 if closes else 0
+        return closes
+
+    def _closed_flavors(self, model, tag_name):
+        """For each flavour of the L-cut particle with which the loop closes,
+        yield its loop wavefunctions after the L-cut one, tagged with their
+        flavours, or None if this loop line sums over them. Close the iterator
+        when it is not exhausted: it removes the tags at its end."""
+
+        final = self.get_final_loop_wavefunction()
+        chain = [final]
+        while chain[-1].get_loop_mother():
+            chain.append(chain[-1].get_loop_mother())
+        start = chain.pop()
+        chain.reverse()
+        if not chain:
+            yield chain
+            return
+
+        merged = model.get('merged_particles')
+        start_pdg = abs(start.get_pdg_code())
+        flavors = list(range(1, len(merged[start_pdg]) + 1)) \
+            if start_pdg in merged else [1]
+        try:
+            for flavor in flavors:
+                start[tag_name] = flavor
+                if all(wf.propagate_flavor_tag(model, tag_name)
+                       for wf in chain) and final[tag_name] == flavor:
+                    yield chain
+        except helas_objects.HelasWavefunction.FlavorTagError:
+            # A loop line of a merged particle made from unmerged particles
+            # through a coupling with several flavours: its flavour is summed
+            # over, as before this check.
+            yield None
+        finally:
+            # The loop wavefunctions carried no tag before this check.
+            for wf in [start] + chain:
+                if tag_name in wf:
+                    del wf[tag_name]
+
+    def get_coupling_for_flavor(self, model, tag_name='flavortag'):
+        """The couplings around the loop for the external flavours tagged on
+        the mothers, once for each flavour with which the loop closes. Without
+        them two rows whose external quark couples to a Z inside the loop only
+        (g u > z u and g d > z d) would pass for the same matrix element."""
+
+        if not self.get('amplitudes') or not self.get('wavefunctions'):
+            return super(LoopHelasAmplitude, self).get_coupling_for_flavor(
+                                                    model, tag_name=tag_name)
+        with contextlib.closing(
+                self._closed_flavors(model, tag_name)) as closed:
+            # the flavours of the attached wavefunctions where the couplings
+            # are not known: this only separates the rows that differ in them
+            return tuple(
+                tuple(mother[tag_name] for mother in self.get('mothers'))
+                if chain is None else
+                tuple(wf.get_coupling_for_flavor(model, tag_name)
+                      for wf in chain)
+                for chain in closed)
+
     def get_lcut_size(self):
         """ Return the wavefunction size (i.e. number of elements) based on the
         spin of the l-cut particle """
@@ -404,14 +543,18 @@ class LoopHelasAmplitude(helas_objects.HelasAmplitude):
         external_part_ids are all the leg id building the momentum flowing in 
         the loop, i.e:
                D_i=(q+Sum(p_j,j))^2 - m^2
+        The ids are sorted: they come in the order in which the legs were
+        combined, and loops with the legs (1,2) and (2,1) have the same
+        denominators.
         """
         
         denoms=[]
         last_loop_wf=self.get_final_loop_wavefunction()
         last_loop_wf_mother=last_loop_wf.get_loop_mother()
         while last_loop_wf_mother:
-            denoms.append((tuple(last_loop_wf.get_struct_external_leg_ids()),
-                           self.get_loop_mass(last_loop_wf)))
+            denoms.append((
+                     tuple(sorted(last_loop_wf.get_struct_external_leg_ids())),
+                     self.get_loop_mass(last_loop_wf)))
             last_loop_wf=last_loop_wf_mother
             last_loop_wf_mother=last_loop_wf.get_loop_mother()
         denoms.reverse()
@@ -557,6 +700,29 @@ class LoopHelasDiagram(helas_objects.HelasDiagram):
        handle loop amplitudes.
     """
 
+    def check_flavor(self, flavor_id, model, debug=False,
+                     clear_flavor_tag=True):
+        """Also record, in the open_flavors of each loop amplitude, the
+        flavours the diagram is kept for but this loop does not close with.
+
+        One of its amplitudes is enough to keep a diagram, and the
+        counterterms of a diagram can cover more flavours than its loop. With
+        the CKM matrix, the R2 of the W vertex is one diagram for every
+        u_i d~_j, while each of its loops has the couplings of some of them. A
+        counterterm vanishes for the others, but nothing in the output checks
+        that a loop closes on its flavour: in the grouped u s~ > w+ g the
+        vertex loop with the diagonal couplings joined a c to the u.
+        """
+
+        valid = super(LoopHelasDiagram, self).check_flavor(
+            flavor_id, model, debug=debug, clear_flavor_tag=clear_flavor_tag)
+        if valid and len(self.get('amplitudes')) > 1:
+            for lamp in self.get_loop_amplitudes():
+                if not lamp.propagate_flavor_tag(model):
+                    lamp.open_flavors = getattr(lamp, 'open_flavors', set())
+                    lamp.open_flavors.add(tuple(flavor_id))
+        return valid
+
     def get_regular_amplitudes(self):
         """ Quick access to ALL non-loop amplitudes, including those which are
         inside the LoopAmplitudes defined in this diagram."""
@@ -603,8 +769,17 @@ class LoopHelasMatrixElement(helas_objects.HelasMatrixElement):
         Keep zero-mask diagrams as the virtual writers already do, including
         when physical FKS lookup happens before those writers are entered.
         """
+        for ldiag in self.get_loop_diagrams():
+            for lamp in ldiag.get_loop_amplitudes():
+                lamp.open_flavors = set()
         super(LoopHelasMatrixElement, self).populate_flavor_validity(model)
         self._flavor_allow_trimming = False
+
+    def _valid_flavors_per_diagram(self, model, pdgs, to_map):
+        """Every flavour is checked on every diagram: only
+        LoopHelasDiagram.check_flavor finds the flavours a loop is open for."""
+
+        raise self.FlavorTreeUnsupported('loop diagrams')
 
     def default_setup(self):
         """Default values for all properties"""
@@ -730,12 +905,14 @@ class LoopHelasMatrixElement(helas_objects.HelasMatrixElement):
 
     # Customized constructor
     def __init__(self, amplitude=None, optimization=1,
-                 decay_ids=[], gen_color=True, optimized_output=False):
+                 decay_ids=[], gen_color=True, optimized_output=False,
+                 ordered_initial_flavors=None):
         """Constructor for the LoopHelasMatrixElement. For now, it works exactly
            as for the HelasMatrixElement one."""
         self.optimized_output=optimized_output
         super(LoopHelasMatrixElement, self).__init__(amplitude, optimization,\
-                                                     decay_ids, gen_color)
+                                                     decay_ids, gen_color,
+                     ordered_initial_flavors=ordered_initial_flavors)
 
 
     # Comparison between different amplitudes, to allow check for

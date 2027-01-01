@@ -205,12 +205,15 @@ class TestFxFxCatalogue(unittest.TestCase):
         card = Card(nevents=1000, nevt_job=1, ickkw=3)
 
         def command(force):
-            return SimpleNamespace(
+            cmd = SimpleNamespace(
                 me_dir=str(root), options={'nb_core': 2, 'run_mode': 2},
                 force_run=force, run_name='run', run_tag='tag', run_card=card,
+                proc_characteristics={},
                 results=mock.Mock(current={'cross': 1}), cluster=scheduler,
                 split_arg=shlex.split, to_store=[], update_status=mock.Mock(),
                 check_decay_events=lambda args: args.__setitem__(slice(None), [args[0]]))
+            cmd.get_reweight_nevt_job = lambda: common.CommonRunCmd.get_reweight_nevt_job(cmd)
+            return cmd
 
         def interface(path, **kwargs):
             worker = CatalogueDriver(path)

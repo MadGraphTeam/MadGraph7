@@ -23,6 +23,8 @@
   ReweightInterface.get_amcatnlo_param_card restores the card it really used.
 * The reweighting runs in several processes that all rewrite the same
   rw_me/Cards/param_card.dat: ReweightInterface.write_card_atomically.
+* The reweighting generates its own matrix elements: the events of an output
+  with MadMatrix (mg7) matrix elements are reweighted too.
 """
 
 from __future__ import absolute_import
@@ -36,8 +38,10 @@ import threading
 import unittest
 
 import madgraph
+import madgraph.various.banner as banner_mod
 import madgraph.various.lhe_parser as lhe_parser
 import madgraph.models.check_param_card as check_param_card
+import madgraph.interface.common_run_interface as common_run_interface
 import madgraph.interface.reweight_interface as reweight_interface
 
 pjoin = os.path.join
@@ -239,6 +243,44 @@ DECAY 24 2.047600e+00 # ww
         """a LO sample keeps its card"""
         card = check_param_card.ParamCard(self.card.splitlines())
         self.assertIs(self.interface(sample=False).get_amcatnlo_param_card(card), card)
+
+
+class TestReweightingForEveryExporter(unittest.TestCase):
+    """do_reweight generates the matrix elements it needs itself: the events
+    of an output made with --me_exporter=mg7 are reweighted as those of a
+    Fortran one."""
+
+    class _Reached(Exception):
+        """do_reweight went on to the cards of the reweighting."""
+
+    def test_do_reweight(self):
+        test = self
+        me_dir = tempfile.mkdtemp(prefix='rwgt_mg7_')
+        self.addCleanup(shutil.rmtree, me_dir)
+        os.mkdir(pjoin(me_dir, 'Cards'))
+        with open(pjoin(me_dir, 'Cards', 'reweight_card.dat'), 'w') as card:
+            card.write('launch\n')
+
+        class Run(object):
+            do_reweight = common_run_interface.CommonRunCmd.do_reweight
+
+            def __init__(self, me_exporter):
+                self.me_dir = me_dir
+                self.options = {}
+                self.proc_characteristics = banner_mod.ProcCharacteristic()
+                self.proc_characteristics['me_exporter'] = me_exporter
+
+            def keep_cards(self, *args, **opts):
+                raise test._Reached()
+
+            def split_arg(self, line):
+                raise test._Reached()
+
+        for me_exporter in ('mg7', 'fortran'):
+            for line in ('', '-from_cards'):
+                with self.subTest(me_exporter=me_exporter, line=line):
+                    self.assertRaises(self._Reached,
+                                      Run(me_exporter).do_reweight, line)
 
 
 class TestWriteCardAtomically(unittest.TestCase):

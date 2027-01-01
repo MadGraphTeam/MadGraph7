@@ -37,13 +37,19 @@ c     This is the common block that this subroutine fills
       common/cproc_combination/iproc_save,eto,etoi,maxproc_found
 cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
 
-c A grouped FKS directory is already one physical flavour class and owns
-c exactly one local IPROC. The event-generation process map combines only
-c directories with the same physical underlying-Born class, so its local
-c IPROC map is the identity. Keep the legacy all-directory comparison below
-c for ordinary output, where every directory carries all subprocess rows.
+c A grouped FKS configuration is a class of physical rows with identical
+c matrix elements, one IPROC per row. A grouped directory holds several
+c Born classes, and the event code only combines configurations of one
+c Born class (born_flavor_class). Within it, the unique IPROC of a row is
+c the position of its underlying Born row in the Born class, written by
+c the generator (FKS_BORN_ROW_D): there is no need to rebuild the Born
+c flavours from IDUP as below. The generator also checks that every
+c configuration covers each Born row of its class, and that a soft
+c configuration has one row per Born row, in Born-class order.
+c Keep the legacy all-directory comparison below for ordinary output,
+c where every configuration carries all subprocess rows.
       if (HAS_PHYSICAL_FKS_CLASSES) then
-         maxproc_found=1
+         maxproc_found=0
          do i=1,fks_configs
             iproc_save(i)=0
             do j=1,maxproc
@@ -57,15 +63,32 @@ c for ordinary output, where every directory carries all subprocess rows.
             xbk(1)=0.5d0
             xbk(2)=0.5d0
             dummy=dlum()
-            if (iproc.ne.1) then
-               write (*,*) 'Physical FKS class must own one IPROC',
-     $              nFKSprocess,iproc
+            if (iproc.ne.FKS_NPROC_D(nFKSprocess).or.
+     $          niprocs.ne.FKS_NPROC_D(nFKSprocess)) then
+               write (*,*) 'Physical FKS class: wrong number of IPROCs',
+     $              nFKSprocess,iproc,niprocs,FKS_NPROC_D(nFKSprocess)
                stop 1
             endif
-            iproc_save(nFKSprocess)=1
-            eto(1,nFKSprocess)=1
-            etoi(1,nFKSprocess)=1
+            iproc_save(nFKSprocess)=iproc
+            do j=1,iproc
+               eto(j,nFKSprocess)=FKS_BORN_ROW_D(nFKSprocess,j)
+               if (etoi(eto(j,nFKSprocess),nFKSprocess).eq.0)
+     $              etoi(eto(j,nFKSprocess),nFKSprocess)=j
+               maxproc_found=max(maxproc_found,eto(j,nFKSprocess))
+            enddo
+            do j=1,maxval(eto(1:iproc,nFKSprocess))
+               if (etoi(j,nFKSprocess).eq.0) then
+                  write (*,*) 'Physical FKS class misses a Born row',
+     $                 nFKSprocess,j
+                  stop 1
+               endif
+            enddo
          enddo
+c The last configurations can belong to the Born of another subprocess
+c (native aliases): leave a local one active, as below.
+         nFKSprocess=1
+         call fks_inc_chooser()
+         call leshouche_inc_chooser()
          return
       endif
       

@@ -10,6 +10,9 @@ standalone_fortran`` is the Fortran equivalent, as in MG5_aMC@NLO::
     generate g g > t t~ g
     output standalone my_ttxg
 
+A process with a particle of spin 3/2 or 2 (gravitino, graviton) is refused, as it is by
+``output mg7``: use ``output standalone_fortran``.
+
 Each subprocess gets a directory ``SubProcesses/P1_*`` holding the generated code
 (``CPPProcess.cc``, ``EvaluateDiagrams.inc``, the colour data), a ``makefile`` and
 ``check_sa.cc``, the driver.
@@ -134,6 +137,64 @@ the colour flows are made), ``--hel_recycling_tables=False`` (straight-line code
 instead of tables). A ``cuda`` or ``hip`` build of the same output is the plain
 matrix element.
 
+Derivatives with respect to the model parameters
+------------------------------------------------
+
+An output written with ``--derivatives=True`` can also be built with ``DUAL=1``::
+
+    output standalone my_uuxzz --derivatives=True
+
+.. code-block:: bash
+
+    cd my_uuxzz/SubProcesses/P1_uux_zz
+    make lib DUAL=1
+
+This makes a second library (``lib/libmadmatrix_*_dual.so``) next to the plain one,
+which is unchanged. One evaluation of it returns :math:`|M|^2` and its derivative along
+one direction in the inputs of the ``param_card`` (masses, widths, couplings), at fixed
+momenta and fixed :math:`\alpha_s`. The derivative is exact to rounding: no parameter is
+shifted. On top of what the plain library has:
+
+``umami_set_parameter_derivative(handle, name, t)``
+    Component of the direction along the parameter ``name`` (0 for each of them at
+    first). The derivative is :math:`\sum_i t_i\,\partial |M|^2/\partial p_i`; the
+    parameters that the model computes from the :math:`p_i` follow. A parameter that is
+    not an input of the ``param_card``, and ``aS``, are refused.
+
+``UMAMI_OUT_MATRIX_ELEMENT_DERIVATIVE``, ``UMAMI_OUT_SQUARED_ORDERS_DERIVATIVE``
+    Outputs of ``umami_matrix_element``: the derivatives of ``UMAMI_OUT_MATRIX_ELEMENT``
+    and ``UMAMI_OUT_SQUARED_ORDERS``, laid out as these are. With
+    ``UMAMI_IN_HELICITY_INDEX`` they are those of the helicity of each event.
+
+``madmatrix_get_parameter_derivative(handle, name, &re, &im)``
+    The derivative of any parameter or coupling along the direction.
+
+This interface is provisional. ``DUAL=1`` works with the CPU backends and
+``FPTYPE`` ``d``, ``f``, ``m`` and ``v``; it is refused with ``cuda``, ``hip``,
+``FPTYPE=dd`` and ``DENSITY=1``. It does not use helicity recycling. The mass of an
+external particle that is zero has no derivative: the evaluation returns an error.
+
+Four-gluon vertices
+-------------------
+
+The ``standalone`` and ``mg7`` outputs and the real emission of an NLO output do not
+compute the diagrams with a four-gluon vertex. Each gluon current made of two other gluons
+then also carries their antisymmetric product, and the next three-gluon vertex uses
+it to add the four-gluon one, which has the same colour factor. The matrix element
+is unchanged, with fewer amplitudes to compute: 15 instead of 45 for gg > 3g, 105
+instead of 510 for gg > 4g. ``--gluon_tensor=False`` computes all the
+diagrams; ``--gluon_tensor=auto`` does so below five external gluons, a pair of
+quarks counting as one.
+
+The diagrams are kept when the gluon vertices of the
+model are not exactly those of QCD, in the FD and axial gauges, with split
+amplitude orders, when the process keeps only some of its diagrams (a required
+or forbidden gluon propagator), and when a diagram with a four-gluon vertex is an
+integration channel (every diagram has a contact vertex). The single-diagram weights of the multi-channel
+integration are those of the diagrams that remain, so the integration of an
+``mg7`` output is not the same point by point; its result is. The Born of an NLO
+process keeps its diagrams: they give the weights of the integration channels.
+
 Reference momenta of the external wavefunctions
 -----------------------------------------------
 
@@ -183,6 +244,67 @@ process see the same points. Per-event files (``--dump-me``, ``--dump-momenta``,
 ``--momenta``, ``-e <file.lhe>``, ``--alphas``, ``--flavors``, ``--rnd-hel``) read
 or write one raw ``double`` (or ``int``) per event; ``./check_sa.exe --help``
 lists them. ``MG_DUMP_GOODHEL=1`` in the environment prints the good helicities of the warm-up probe build (``HRPROBE=1``).
+
+One-loop processes
+------------------
+
+For a virtual correction, ``output standalone`` writes the C++ virtual of MadMatrix,
+the one of an NLO output with ``--me_exporter=mg7``::
+
+    generate g g > t t~ g [virt=QCD]
+    output standalone my_ttxg_loop
+
+``output standalone_fortran``, and ``output`` without a format, write the Fortran of
+MadLoop. ``output standalone`` writes it too, with a warning that gives the reason, when
+MadMatrix cannot evaluate one of the processes: a loop-induced process (no Born),
+polarised beams, a particle of spin 3/2 or 2, ``--density``, ``loop_optimized_output
+False``, ``loop_color_flows True``, ``-noclean`` on an existing directory. A script that
+reads the Fortran files should ask for ``standalone_fortran``.
+
+Each process has a directory ``SubProcesses/P0_*`` with the generated numerator
+(``LoopNumerator.h``) and couplings (``LoopCouplings.h``); ``PMM_V`` holds what the
+processes share. ``make`` in ``P0_*``, or in ``SubProcesses`` for all of them, builds the
+library and ``check_sa.exe``. The virtual exists for the CPU backends in double precision
+(``FPTYPE=d``, the default here); the points that are unstable in double precision are
+evaluated again in quadruple precision.
+
+The integrand reductions are the libraries that MadLoop would use (CutTools, Ninja,
+COLLIER, and NinjaRS or TIRust when they are installed), and
+``Cards/MadLoopParams.dat`` selects them (``MLReductionLib``) and sets the stability
+threshold (``MLStabThres``), as for the Fortran. It is read when the program starts:
+nothing has to be compiled again.
+
+``check_sa.exe`` evaluates by default one RAMBO point, the one of a tree-level output at
+the same energy, for each flavour of the process::
+
+    ./check_sa.exe                 # 1000 GeV
+    ./check_sa.exe matrix 500
+
+It prints the Born, the finite part and the single and double poles, their ratios to the
+Born times :math:`\alpha_s/(2\pi)`, the relative accuracy, and the return code of MadLoop
+(:doc:`madloop_return_codes`) with the reduction library that gave the answer. The
+renormalisation scale is the centre-of-mass energy (``--scale`` changes it).
+
+``perf`` measures the time per event on one thread, for several numbers of events per
+call, for the sum over the helicities and for one helicity::
+
+    ./check_sa.exe perf --events-per-call 1,2,4,8 --repeat 5
+
+The columns are the total, the numerator and the Born (``kernel``), the reduction
+libraries with their scalar integrals (``reduction``), the points in quadruple precision
+(``rescue``) and the rest (``glue``). NinjaRS and TIRust keep scalar integrals, which
+events at one energy share: ``--energy-max <GeV>`` spreads the energies, as in a run with
+parton densities. ``--momenta <file>`` reads the points and
+``--dump <file>`` writes the results; ``./check_sa.exe --help`` lists the options and the
+formats.
+
+The ``check`` program of the Fortran output prints the result at another point. To compare
+the two, write the momenta in its ``PS.input`` and set ``READPS`` in ``check_sa.f``.
+
+The library has the UMAMI interface of the tree-level ones (``umami.h``). A call of
+``umami_matrix_element`` takes the momenta and the renormalisation scale of each event,
+and returns the Born, the finite part, the poles, the accuracy and the return code;
+``backend/common/LoopUmami.h`` lists its inputs, outputs and parameters.
 
 Calling ``standalone_fortran`` from Python
 ------------------------------------------

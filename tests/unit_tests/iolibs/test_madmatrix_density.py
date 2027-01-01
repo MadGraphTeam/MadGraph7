@@ -246,9 +246,9 @@ class TestMadMatrixDensityFiles(unittest.TestCase):
 
 
 class TestScaleDependenceExport(unittest.TestCase):
-    """ProcessExporterMadMatrixStandalone.scale_dependence: what of a matrix
-    element depends on MU_R beyond alpha_s, from the dependency keys the model
-    files its couplings and parameters under."""
+    """ProcessExporterMadMatrixStandalone.event_scale_dependence: what of a
+    matrix element depends on MU_R beyond alpha_s, from the dependency keys the
+    model files its couplings and parameters under."""
 
     class _Var(object):
         def __init__(self, name):
@@ -260,7 +260,8 @@ class TestScaleDependenceExport(unittest.TestCase):
             dict.__init__(self, couplings={('aS',): [V('GC_11')],
                                            ('aS', 'MU_R'): [V('GC_R')]},
                           parameters={('aS',): [V('mdl_G')],
-                                      ('MU_R',): [V('MT_R')]},
+                                      ('MU_R',): [V('MT_R')],
+                                      ('external',): []},
                           running_elements=list(running))
 
     class _ME(object):
@@ -279,7 +280,7 @@ class TestScaleDependenceExport(unittest.TestCase):
 
     def scale_dependence(self, *args, **opts):
         import madmatrix.output as output
-        return output.ProcessExporterMadMatrixStandalone.scale_dependence(
+        return output.ProcessExporterMadMatrixStandalone.event_scale_dependence(
             self._ME(*args, **opts))
 
     def test_alpha_s_only(self):
@@ -292,5 +293,5 @@ class TestScaleDependenceExport(unittest.TestCase):
         self.assertEqual(self.scale_dependence(self._Model(), ['GC_11'], ['MT_R']), ['MT_R'])
 
     def test_running_model(self):
-        self.assertEqual(self.scale_dependence(self._Model(running=['x']), ['GC_11']),
-                         ['running elements of the model'])
+        # the libraries evolve the parameters of running.py from g_extra
+        self.assertEqual(self.scale_dependence(self._Model(running=['x']), ['GC_11']), [])

@@ -35,7 +35,7 @@ namespace madmatrix
     int IPF_partner1[nIPF];    // flavor couplings (cIPF)
     int IPF_partner2[nIPF];
     fptype IPF_value[nIPF * 2];
-    double bsmIndepParam[nBsm]; // BSM parameters needed by the alphas-dependent couplings
+    fpmodel bsmIndepParam[nBsm]; // BSM parameters needed by the alphas-dependent couplings
     fptype bwcutoff = 15.;     // window (in widths) of the $-excluded propagators, the run card bw_cutoff
     int nGoodHel = 0;          // the good helicities: goodHel[0..nGoodHel) index the helicity table
     int goodHel[ProcessData::ncomb] = {};

@@ -33,14 +33,14 @@ born_support: param_card.inc
 
 $(LIBDIR)librunning.$(libext): RUNNING
 	rm -f $(LIBDIR)librunning.a
-	cd RUNNING; make
+	$(MAKE) -C RUNNING
 
 # Flavor-aware ALOHA routines USE MODEL_OBJECT for FLV_COUPLING. Build the
 # model module before compiling DHELAS; ordinary ungrouped models also follow
 # this dependency without changing their generated code.
 $(LIBDIR)libdhelas.a: DHELAS $(LIBDIR)libmodel.a
 	rm -f $(LIBDIR)libdhelas.a
-	cd DHELAS; make
+	$(MAKE) -C DHELAS
 	if [ -f DHELAS/aloha_object.mod ]; then cp -f DHELAS/aloha_object.mod $(LIBDIR); fi
 
 $(LIBDIR)libgeneric.a: $(GENERIC)
@@ -58,30 +58,30 @@ timing.o: timing_variables.inc
 
 $(LIBDIR)libpdf.a: PDF
 	rm -f $(LIBDIR)libpdf.a
-	cd PDF; make	
+	$(MAKE) -C PDF
 
 # gamma-UPC pdlabels (edff, chff, edpf, edf1n2n, ...) all start with ed or ch,
 # a prefix no other pdlabel uses (checked in tests/unit_tests/various/test_gamma_upc.py)
 ifneq (,$(filter ed% ch%, $(pdlabel)))
 $(LIBDIR)libgammaUPC.$(libext): PDF/gammaUPC
-	cd PDF/gammaUPC; make ; cd ../../
+	$(MAKE) -C PDF/gammaUPC
 else
 $(LIBDIR)libgammaUPC.$(libext): PDF/gammaUPC
-	cd PDF/gammaUPC; make -f makefile_dummy; cd ../../
+	$(MAKE) -C PDF/gammaUPC -f makefile_dummy
 endif
 
 $(LIBDIR)libcernlib.a: CERNLIB
 	rm -f $(LIBDIR)libcernlib.a
-	cd CERNLIB; make	
+	$(MAKE) -C CERNLIB
 
 # fjcore and its MadFKS interface, linked by the P* directories without
 # fastjet-config (see SubProcesses/makefile_fks_dir)
 $(LIBDIR)libfjcore.a: FJCORE
-	cd FJCORE; make
+	$(MAKE) -C FJCORE
 
 $(LIBDIR)libmodel.a: MODEL param_card.inc
 	rm -f $(LIBDIR)libmodel.a
-	cd MODEL; make
+	$(MAKE) -C MODEL
 	if [ -f MODEL/model_object.mod ]; then cp -f MODEL/model_object.mod $(LIBDIR); fi
 
 run_card.inc: ../Cards/run_card.dat
@@ -133,7 +133,7 @@ libdhelas: $(LIBDIR)libdhelas.a
 clean:
 	if [ -f BornSupport/providers.mk ]; then $(MAKE) -C BornSupport clean; fi
 	rm -f *.o
-	rm -f param_card.inc run_card.inc
+	rm -f param_card.inc param_card_compiled.dat param_card_linked.dat run_card.inc
 	cd MODEL; make clean; cd ..
 	cd CERNLIB; make clean; cd ..
 	cd FJCORE; make clean; cd ..

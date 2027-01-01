@@ -416,7 +416,7 @@ def cli_lines(tree, source, case, output):
     # the same loop-induced matrix element through standalone MadLoop.
     process = case['process'].replace('[noborn=QCD]', '[sqrvirt=QCD]')
     lines.extend((f"import model {model}", f"generate {process}",
-                  f"output standalone {output}", "quit"))
+                  f"output standalone_fortran {output}", "quit"))
     # MG persists configuration options in its own input directory even with a
     # private XDG_CONFIG_HOME. Keep every benchmark setting session-local.
     return [line + " --no_save" if line.startswith("set ") else line for line in lines]

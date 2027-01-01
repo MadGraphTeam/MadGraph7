@@ -14,10 +14,10 @@ module scale_module
   ! The H colour assignment and its dipole scales must have the same owner.
   integer,public,allocatable :: event_colour_H(:,:,:,:)
   ! FxFx: so must the real-emission clustering written with the H event.
-  type :: clustering_record
+  type,public :: clustering_record
      character(len=:),allocatable :: line
   end type clustering_record
-  type(clustering_record),allocatable :: event_clustering_H(:,:)
+  type(clustering_record),public,allocatable :: event_clustering_H(:,:)
 !  double precision,public :: SCALUP
   double precision,public :: global_ref_scale
   double precision,private :: shower_scale_factor

@@ -169,6 +169,8 @@ class TestBenchmarkCLI(unittest.TestCase):
                 self.assertTrue(all(line.count("--no_save") == 1 for line in sets))
                 self.assertEqual(any(line.startswith("set tirust ") for line in sets), source == "candidate")
                 self.assertIn("generate g g > h [sqrvirt=QCD]", lines)
+                # the worker replaces check_sa.f; 'output standalone' can be C++, without it
+                self.assertIn("output standalone_fortran /private/output", lines)
                 self.assertEqual(lines[-1], "quit")
                 self.assertFalse(any("--no_save" in line for line in lines if not line.startswith("set ")))
 

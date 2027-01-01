@@ -20,6 +20,8 @@ import io
 import os
 import shutil
 import sys
+import math
+import subprocess
 import tempfile
 import tests.unit_tests as unittest
 
@@ -210,9 +212,77 @@ class TestParamCard(unittest.TestCase):
             self.assertTrue(any('dim64f' in line for line in log.output))
 
             lines = [l.strip().lower() for l in open(out_path) if l.strip()]
-            self.assertIn('mdl__dim62f__scale = 2.000000d+03', lines)
-            self.assertIn('mdl__dim64f__scale = 9.118800d+01', lines)
+            self.assertIn('mdl__dim62f__scale = 2000.0d0', lines)
+            self.assertIn('mdl__dim64f__scale = 91.188d0', lines)
             self.assertEqual(len([l for l in lines if l.startswith('mdl__dim62f__scale')]), 1)
+        finally:
+            shutil.rmtree(tmpdir)
+
+    def test_write_inc_file_keeps_every_digit(self):
+        """ param_card.inc has every digit of the card: an mg7 NLO output
+        evaluates its MadMatrix Borns and reals, which read the card itself,
+        at the e of GAL(1), and the Born loader and the real bridge stop the
+        run unless GAL(1) is the e of the library's model to 1e-14
+        (dev/notes/nlo_mg7_fortran_free_phase3e.md). '%e' kept 7 digits: with
+        aEWM1 = 137.035999 the two differed by 3.6e-9. """
+
+        tmpdir = tempfile.mkdtemp(prefix='mg5_test_digits')
+        try:
+            values = {'aEWM1': ('sminputs', 1, '1.37035999e+02'),
+                      'MDL_Gf': ('sminputs', 2, '1.1663787e-05'),
+                      'MDL_MZ': ('mass', 23, '9.11876e+01'),
+                      'MDL_MT': ('mass', 6, '1.725e+02'),
+                      'MDL_WT': ('decay', 6, '1.50833649e+00')}
+            blocks = {}
+            for name, (block, code, value) in values.items():
+                blocks.setdefault(block, []).append((code, value, name))
+            card_text = ''
+            for block, entries in blocks.items():
+                if block == 'decay':
+                    card_text += ''.join('DECAY %d %s # %s\n' % e for e in entries)
+                else:
+                    card_text += 'Block %s\n' % block + \
+                        ''.join('   %d %s # %s\n' % e for e in entries)
+            card_path = os.path.join(tmpdir, 'param_card.dat')
+            with open(card_path, 'w') as fsock:
+                fsock.write(card_text)
+            ident_path = os.path.join(tmpdir, 'ident_card.dat')
+            with open(ident_path, 'w') as fsock:
+                fsock.write(''.join('%s %d %s\n' % (block, code, name)
+                                    for name, (block, code, _) in values.items()))
+            out_path = os.path.join(tmpdir, 'param_card.inc')
+            writter.ParamCard(card_path).write_inc_file(out_path, ident_path, card_path)
+
+            written = {}
+            for line in open(out_path):
+                if '=' in line:
+                    name, literal = [x.strip() for x in line.split('=')]
+                    written[name.lower()] = literal
+            for name, (_, _, value) in values.items():
+                self.assertEqual(float(written[name.lower()].lower().replace('d', 'e')),
+                                 float(value), name)
+            self.assertEqual(written['aewm1'].lower(), '137.035999d0')
+
+            # GAL(1) as the Fortran model computes it (export_v4) from the
+            # compiled card, against the e of a MadMatrix library
+            # (madmatrix/model_handling.py: sqrt(4 pi/|aEWM1|), the same
+            # IEEE operations as Python's)
+            library_e = (4 * math.pi / 137.035999) ** 0.5
+            def fortran_gal(include):
+                with open(os.path.join(tmpdir, 'gal.f'), 'w') as fsock:
+                    fsock.write('      program gal\n'
+                                '      implicit double precision (a-z)\n'
+                                "      include '%s'\n"
+                                '      write(*,*) 3.5449077018110318d0 / DSQRT(ABS(aEWM1))\n'
+                                '      end\n' % include)
+                subprocess.check_call(['gfortran', '-o', 'gal', 'gal.f'], cwd=tmpdir)
+                return float(subprocess.check_output([os.path.join(tmpdir, 'gal')], cwd=tmpdir))
+            if shutil.which('gfortran'):
+                self.assertLessEqual(abs(fortran_gal('param_card.inc') - library_e),
+                                     1e-14 * library_e)
+                with open(os.path.join(tmpdir, 'seven.inc'), 'w') as fsock:
+                    fsock.write('      aEWM1 = %s\n' % ('%e' % 137.035999).replace('e', 'd'))
+                self.assertGreater(abs(fortran_gal('seven.inc') - library_e), 1e-9 * library_e)
         finally:
             shutil.rmtree(tmpdir)
 

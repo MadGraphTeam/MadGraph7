@@ -13,8 +13,8 @@ name = "madloop_ninjars"
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
-ninjars = { git = "https://github.com/alphal00p/ninjars", rev = "ac66cf6c551465f6c63490e112bb41596c2fd821" }
-ninjars-symbolica = { git = "https://github.com/alphal00p/ninjars", rev = "ac66cf6c551465f6c63490e112bb41596c2fd821", features = ["native-masters"] }
+ninjars = { git = "https://github.com/alphal00p/ninjars", rev = "d58aa96f9703ef5e6d6ad0eae107b22dc9d537cc" }
+ninjars-symbolica = { git = "https://github.com/alphal00p/ninjars", rev = "d58aa96f9703ef5e6d6ad0eae107b22dc9d537cc", features = ["native-masters"] }
 symbolica = { version = "3.0.1", default-features = false, features = ["integer-gmp", "float-mpfr", "bincode", "serde", "tracing_max_level_info"] }
 
 [patch.crates-io]

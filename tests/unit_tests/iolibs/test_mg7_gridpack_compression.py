@@ -62,6 +62,12 @@ class TestGridpackCompression(unittest.TestCase):
             run.assert_called_once_with(
                 ["/usr/bin/pigz", "-p", "3", "-f", path], check=True)
             run.reset_mock()
+            # no pool size: the cores of this job, not all those of the machine
+            with mock.patch.object(self.gridpack, "available_cores", return_value=5):
+                self.gridpack.compress_lhe(path, "auto", -1)
+            run.assert_called_once_with(
+                ["/usr/bin/pigz", "-p", "5", "-f", path], check=True)
+            run.reset_mock()
             self.gridpack.compress_lhe(path, False, 3)
             run.assert_called_once_with(
                 ["/usr/bin/gzip", "-f", path], check=True)

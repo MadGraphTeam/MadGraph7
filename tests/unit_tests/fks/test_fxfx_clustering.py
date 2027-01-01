@@ -31,9 +31,9 @@ class TestFxFxClustering(unittest.TestCase):
         cls.addClassCleanup(cls.tempdir.cleanup)
         work = Path(cls.tempdir.name)
         includes = {
-            'run.inc': ('      integer lpp(2)\n'
+            'run.inc': ('      integer lpp(2),ickkw\n'
                         '      double precision bwcutoff\n'
-                        '      common/test_run/bwcutoff,lpp\n'),
+                        '      common/test_run/bwcutoff,lpp,ickkw\n'),
             'cuts.inc': ('      integer maxjetflavor\n'
                          '      parameter(maxjetflavor=5)\n'),
             'nexternal.inc': ('      integer nexternal,nincoming\n'
@@ -50,7 +50,8 @@ class TestFxFxClustering(unittest.TestCase):
         }
         for filename, contents in includes.items():
             (work / filename).write_text(contents)
-        shutil.copyfile(TEMPLATE / 'timing_variables.inc', work / 'timing_variables.inc')
+        for name in ('timing_variables.inc', 'row_topologies.inc'):
+            shutil.copyfile(TEMPLATE / name, work / name)
         # Exported topology and model data are supplied by the fixture. Retain
         # the production wrapper, clustering, reweighting and kinematic code.
         (work / 'state.f90').write_text(

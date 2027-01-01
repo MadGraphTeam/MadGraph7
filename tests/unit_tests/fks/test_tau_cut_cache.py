@@ -6,6 +6,8 @@ import subprocess
 import tempfile
 import unittest
 
+from madgraph import MadGraph5Error
+from madgraph.iolibs.native_histories import config_props
 from tests.unit_tests.fks.test_momentum_maps import ROOT, TEMPLATE, fortran_routine
 
 
@@ -86,3 +88,19 @@ class TestTauCutCache(unittest.TestCase):
 
     def test_bounded_cache_eviction(self):
         self.check_cache('eviction')
+
+
+class TestConfigurationMasses(unittest.TestCase):
+    def test_selection_of_one_configuration(self):
+        """mc_native_config_props holds the masses of the complete tables."""
+        lines = ['pmass( -1,   1)  = zero', 'pwidth( -1,   1) = zero', 'pow( -1,   1) = 2',
+                 'pmass( -2,   1)  = abs(mdl_mt)', 'pwidth( -2,   1) = abs(mdl_wt)', 'pow( -2,   1) = 1',
+                 'PMASS( -1,  12)  = ZERO', 'PWIDTH( -1,  12) = ZERO', 'POW( -1,  12) = 2']
+        self.assertEqual(config_props(lines), [
+            'select case(iconf)',
+            'case(1)', 'pmass(-1)=zero', 'pwidth(-1)=zero',
+            'pmass(-2)=abs(mdl_mt)', 'pwidth(-2)=abs(mdl_wt)',
+            'case(12)', 'pmass(-1)=ZERO', 'pwidth(-1)=ZERO', 'end select'])
+        self.assertEqual(config_props([]), [])
+        with self.assertRaises(MadGraph5Error):
+            config_props(['call other(pmass)'])

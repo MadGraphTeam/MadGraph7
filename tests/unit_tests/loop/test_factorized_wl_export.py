@@ -55,6 +55,53 @@ class FactorizedWavefunctionExportTest(unittest.TestCase):
         blocks = [vertex+'\n', updater+'\n']
         self.assertEqual(Exporter.factorize_mp_coef_calls(blocks, 'TEST_'), blocks)
 
+    def test_guarded_vertex_and_update_keep_their_guard(self):
+        guard = terminal_tests.GUARD
+        vertex, updater = self.block().splitlines()[:2]
+        factored = updater.replace('UPDATE_WL_2_1(', 'UPDATE_WL_2_1_FACTOR_FFV1L2_1(').replace(
+            'WL(1,0,1,2))', 'WL(1,0,1,2),WL_ENTRY_INEXACT)')
+        before = guard+' '+vertex+'\n'+guard+' '+updater+'\n'
+        self.assertEqual(Exporter.factorize_mp_coef_calls([before], 'TEST_'),
+                         [guard+' '+vertex+'\n'+guard+' '+factored+'\n'])
+        # An update under another guard than its vertex's is left alone.
+        for other in (guard+' '+vertex+'\n'+updater+'\n',
+                      vertex+'\n'+guard+' '+updater+'\n',
+                      'IF (X) '+vertex+'\n'+'IF (X) '+updater+'\n'):
+            with self.subTest(block=other):
+                self.assertEqual(Exporter.factorize_mp_coef_calls([other], 'TEST_'), [other])
+
+    def test_each_private_call_gets_its_own_capture(self):
+        """A grouped virtual guards its private calls: each, guarded or not,
+        gets the IEEE capture just before it, unguarded."""
+        guard = terminal_tests.GUARD
+        capture = 'CALL IEEE_GET_FLAG(IEEE_INEXACT,WL_ENTRY_INEXACT)'
+        for prefix in ('TEST_', ''):
+            with self.subTest(prefix=prefix):
+                terminal = ('CALL MP_%sTERMINAL_WL_1_1(WL(1,0,1,1),4,COEFS,4,4,'
+                            'WL(1,0,1,2),WL_ENTRY_INEXACT)' % prefix)
+                factored = ('CALL MP_%sUPDATE_WL_2_1_FACTOR_FFV1L2_1(WL(1,0,1,2),'
+                            '4,COEFS,4,4,WL(1,0,1,3),WL_ENTRY_INEXACT)' % prefix)
+                full = 'CALL MP_%sUPDATE_WL_1_1(WL(1,0,1,0),4,COEFS,4,4,WL(1,0,1,1))' % prefix
+                vertex = 'CALL MP_FFV1L2_1(PL(0,1),COEFS)'
+                calls = ['\n'.join([guard+' '+vertex, guard+' '+full]),
+                         '\n'.join([guard+' '+vertex, guard+' '+terminal]),
+                         '\n'.join([vertex, factored]),
+                         'IF (.FALSE.) '+terminal]
+                after, found = Exporter.capture_mp_terminal_entry(calls, prefix)
+                self.assertTrue(found)
+                self.assertEqual(after, [
+                    calls[0],
+                    '\n'.join([guard+' '+vertex, capture, guard+' '+terminal]),
+                    '\n'.join([vertex, capture, factored]),
+                    capture+'\nIF (.FALSE.) '+terminal])
+                # Without a private call the batches declare no capture flag.
+                self.assertEqual(Exporter.capture_mp_terminal_entry(
+                    calls[:1], prefix), (calls[:1], False))
+        # Another process's private routine is not this one's.
+        self.assertEqual(Exporter.capture_mp_terminal_entry(
+            [terminal.replace('MP_', 'MP_OTHER_')], ''),
+            ([terminal.replace('MP_', 'MP_OTHER_')], False))
+
     def test_comments_between_vertex_and_updater_preserve_selection(self):
         before = self.block().replace('\nCALL MP_TEST_', '\n# retained comment\nCALL MP_TEST_')
         after = Exporter.factorize_mp_coef_calls([before], 'TEST_')[0]

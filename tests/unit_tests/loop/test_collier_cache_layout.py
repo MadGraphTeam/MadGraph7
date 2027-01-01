@@ -62,6 +62,7 @@ def fixture_sources(rank, groups, old_error_declaration=False):
     constants = f"""      INTEGER NLOOPGROUPS,MAXRANK
       PARAMETER(NLOOPGROUPS={groups},MAXRANK={rank})
       INCLUDE 'loop_max_coefs.inc'
+      INCLUDE 'global_specs.inc'
 """
     layout = """      LAYOUT(1)=LOC(TIR_COEFS_ERROR(0,1))-
      $ LOC(TIR_COEFS_DIRECT_MODE(0,1,1))
@@ -94,8 +95,8 @@ def fixture_sources(rank, groups, old_error_declaration=False):
         ENDDO
         MUST_INIT_EVENT=.FALSE.
         COLLIER_CACHE_ACTIVE=17
-        NCALLS_IN_CACHE=(/11,12,13,14/)
-        NCOLLIERCALLS=(/21,22,23,24/)
+        NCALLS_IN_CACHE=RESHAPE((/11,12,13,14,15,16,17,18/),(/4,2/))
+        NCOLLIERCALLS=RESHAPE((/21,22,23,24,25,26,27,28/),(/4,2/))
       ELSEIF(ACTION.EQ.2) THEN
         COUNTS(1)=COUNT(TIR_COEFS_DIRECT_MODE.NE.(0D0,0D0))
         COUNTS(2)=COUNT(TIR_COEFS_ERROR.NE.0D0)
@@ -103,7 +104,9 @@ def fixture_sources(rank, groups, old_error_declaration=False):
         IF(MUST_INIT_EVENT) COUNTS(4)=1
         IF(COLLIER_CACHE_ACTIVE.NE.17) COUNTS(5)=1
         COUNTS(5)=COUNTS(5)+COUNT(NCALLS_IN_CACHE.NE.
-     $   (/11,12,13,14/))+COUNT(NCOLLIERCALLS.NE.(/21,22,23,24/))
+     $   RESHAPE((/11,12,13,14,15,16,17,18/),(/4,2/)))+
+     $   COUNT(NCOLLIERCALLS.NE.
+     $   RESHAPE((/21,22,23,24,25,26,27,28/),(/4,2/)))
       ENDIF
       END
 
@@ -142,6 +145,9 @@ def fixture_sources(rank, groups, old_error_declaration=False):
         "probes.f": probes,
         "driver.f": driver,
         "MadLoopParams.inc": "",
+        # Two COLLIER flavour slots: the status counters are per slot.
+        "global_specs.inc": ("      INTEGER MAXCOLLIERSLOTS\n"
+                             "      PARAMETER(MAXCOLLIERSLOTS=2)\n"),
         "loop_max_coefs.inc": ("      INTEGER LOOPMAXCOEFS\n"
                                f"      PARAMETER(LOOPMAXCOEFS={ncoef})\n"),
     }

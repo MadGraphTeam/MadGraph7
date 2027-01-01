@@ -99,10 +99,9 @@
       INTEGER NFKSPROCESS,EVALUATOR,EVALUATOR_SECTOR,I
       DOUBLE PRECISION P(0:3,NEXTERNAL),Q(0:3,NEXTERNAL),R(0:3
      $ ,NEXTERNAL)
-      LOGICAL,PARAMETER::SHARE_REAL_FRAME(27)=[.TRUE.,.TRUE.,.TRUE.
+      LOGICAL,PARAMETER::SHARE_REAL_FRAME(15)=[.TRUE.,.TRUE.,.TRUE.
      $ ,.TRUE.,.TRUE.,.TRUE.,.TRUE.,.TRUE.,.TRUE.,.TRUE.,.TRUE.,.TRUE.
-     $ ,.TRUE.,.TRUE.,.TRUE.,.TRUE.,.TRUE.,.TRUE.,.TRUE.,.TRUE.,.TRUE.
-     $ ,.TRUE.,.TRUE.,.TRUE.,.TRUE.,.TRUE.,.TRUE.]
+     $ ,.TRUE.,.TRUE.,.TRUE.]
       R=P
       IF(SHARED_REAL_ACTIVE.AND.SHARE_REAL_FRAME(NFKSPROCESS))THEN
         R=SHARED_REAL_POINT
@@ -136,29 +135,13 @@
         EVALUATOR_SECTOR=5
       CASE(6)
         Q=R
-        EVALUATOR=2
+        EVALUATOR=3
         EVALUATOR_SECTOR=6
       CASE(7)
         Q=R
-        EVALUATOR=2
+        EVALUATOR=3
         EVALUATOR_SECTOR=7
       CASE(8)
-        Q=R
-        EVALUATOR=3
-        EVALUATOR_SECTOR=8
-      CASE(9)
-        Q=R
-        EVALUATOR=3
-        EVALUATOR_SECTOR=9
-      CASE(10)
-        Q=R
-        EVALUATOR=3
-        EVALUATOR_SECTOR=10
-      CASE(11)
-        Q=R
-        EVALUATOR=3
-        EVALUATOR_SECTOR=11
-      CASE(12)
         Q(:,1)=R(:,1)
         Q(:,2)=R(:,2)
         Q(:,3)=R(:,3)
@@ -166,7 +149,7 @@
         Q(:,5)=R(:,5)
         EVALUATOR=2
         EVALUATOR_SECTOR=4
-      CASE(13)
+      CASE(9)
         Q(:,1)=R(:,1)
         Q(:,2)=R(:,2)
         Q(:,3)=R(:,3)
@@ -174,105 +157,31 @@
         Q(:,5)=R(:,5)
         EVALUATOR=2
         EVALUATOR_SECTOR=5
-      CASE(14)
+      CASE(10)
         Q(:,1)=R(:,1)
         Q(:,2)=R(:,2)
         Q(:,3)=R(:,3)
         Q(:,4)=R(:,4)
         Q(:,5)=R(:,5)
-        EVALUATOR=2
+        EVALUATOR=3
         EVALUATOR_SECTOR=6
-      CASE(15)
+      CASE(11)
         Q(:,1)=R(:,1)
         Q(:,2)=R(:,2)
         Q(:,3)=R(:,3)
         Q(:,4)=R(:,4)
         Q(:,5)=R(:,5)
-        EVALUATOR=2
+        EVALUATOR=3
         EVALUATOR_SECTOR=7
-      CASE(16)
-        Q(:,1)=R(:,1)
-        Q(:,2)=R(:,2)
-        Q(:,3)=R(:,3)
-        Q(:,4)=R(:,4)
-        Q(:,5)=R(:,5)
-        EVALUATOR=3
-        EVALUATOR_SECTOR=8
-      CASE(17)
-        Q(:,1)=R(:,1)
-        Q(:,2)=R(:,2)
-        Q(:,3)=R(:,3)
-        Q(:,4)=R(:,4)
-        Q(:,5)=R(:,5)
-        EVALUATOR=3
-        EVALUATOR_SECTOR=9
-      CASE(18)
-        Q(:,1)=R(:,1)
-        Q(:,2)=R(:,2)
-        Q(:,3)=R(:,3)
-        Q(:,4)=R(:,4)
-        Q(:,5)=R(:,5)
-        EVALUATOR=3
-        EVALUATOR_SECTOR=10
-      CASE(19)
-        Q(:,1)=R(:,1)
-        Q(:,2)=R(:,2)
-        Q(:,3)=R(:,3)
-        Q(:,4)=R(:,4)
-        Q(:,5)=R(:,5)
-        EVALUATOR=3
-        EVALUATOR_SECTOR=11
-      CASE(20)
+      CASE(12)
         STOP 'Born-only native alias has no local real evaluator'
-      CASE(21)
+      CASE(13)
         STOP 'Born-only native alias has no local real evaluator'
-      CASE(22)
+      CASE(14)
         STOP 'Born-only native alias has no local real evaluator'
-      CASE(23)
-        STOP 'Born-only native alias has no local real evaluator'
-      CASE(24)
-        STOP 'Born-only native alias has no local real evaluator'
-      CASE(25)
-        STOP 'Born-only native alias has no local real evaluator'
-      CASE(26)
-        STOP 'Born-only native alias has no local real evaluator'
-      CASE(27)
+      CASE(15)
         STOP 'Born-only native alias has no local real evaluator'
       CASE DEFAULT
         STOP 'Invalid native real sector'
       END SELECT
-      END
-      SUBROUTINE MC_EXECUTE_NATIVE_FALLBACK(REQ)
-      USE MC_NATIVE_CONTEXT, ONLY: NATIVE_PROVIDER_REQUEST
-      IMPLICIT NONE
-      INCLUDE 'orders.inc'
-      TYPE(NATIVE_PROVIDER_REQUEST) REQ
-      INTEGER SECTOR,PREVIOUS
-      COMMON/C_NFKSPROCESS/SECTOR
-      PREVIOUS=SECTOR
-      SECTOR=REQ%ROW
-      CALL SMATRIX_REAL_LOCAL(REQ%MOMENTA,REQ%COMPONENTS,REQ%TOTAL)
-      SECTOR=PREVIOUS
-      END
-      SUBROUTINE MC_NATIVE_ORACLE(REQ,TOTAL,COMPONENTS)
-      USE MC_NATIVE_CONTEXT, ONLY: NATIVE_PROVIDER_REQUEST
-      IMPLICIT NONE
-      INCLUDE 'orders.inc'
-      TYPE(NATIVE_PROVIDER_REQUEST) REQ
-      DOUBLE PRECISION TOTAL,COMPONENTS(AMP_SPLIT_SIZE)
-      INTEGER SECTOR,PREVIOUS
-      COMMON/C_NFKSPROCESS/SECTOR
-      PREVIOUS=SECTOR
-      SECTOR=REQ%ROW
-      SELECT CASE(REQ%EVALUATOR)
-      CASE(1)
-        CALL SMATRIX1_AMP(REQ%MOMENTA,COMPONENTS,TOTAL)
-      CASE(2)
-        CALL SMATRIX2_AMP(REQ%MOMENTA,COMPONENTS,TOTAL)
-      CASE(3)
-        CALL SMATRIX3_AMP(REQ%MOMENTA,COMPONENTS,TOTAL)
-      CASE DEFAULT
-        ERROR STOP 'Unknown native oracle evaluator'
-      END SELECT
-      SECTOR=PREVIOUS
       END

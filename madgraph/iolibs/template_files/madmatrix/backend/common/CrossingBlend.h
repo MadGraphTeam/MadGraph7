@@ -19,7 +19,14 @@ namespace madmatrix
   {
     return sp * a + sm * b;
   }
-#ifdef MADMATRIX_SIMD_DENOM64
+#if defined MADMATRIX_DUAL
+  // the momenta have no derivative (and the weights, 0 or 1, none either)
+  inline fptype_momenta_sv
+  xblend( const fptype_sv& sp, const fptype_sv& sm, const fptype_momenta_sv& a, const fptype_momenta_sv& b )
+  {
+    return dualnum::value<fptype_momenta_sv>( dualnum::lift( sp ) ) * a + dualnum::value<fptype_momenta_sv>( dualnum::lift( sm ) ) * b;
+  }
+#elif defined MADMATRIX_SIMD_DENOM64
   inline fptype_momenta_sv
   xblend( const fptype_sv& sp, const fptype_sv& sm, const fptype_momenta_sv& a, const fptype_momenta_sv& b )
   {

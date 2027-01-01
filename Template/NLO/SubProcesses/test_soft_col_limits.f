@@ -16,6 +16,7 @@
          call init_new_loop(fks_loop,bs_min,bs_max,mass_jfks)
          do iconfig=bs_min,bs_max
             call init_iconfig_loop(ilim)
+            call evaluate_ordinary_points()
             softtest=.true.
             colltest=.false.
             ntests=nsofttests
@@ -548,6 +549,47 @@ c sum without a randomly selected flow or a stale Born-flow probability.
       write (*,*) ''
       write (*,*) ''
       write (*,*) ''
+      end
+
+      subroutine evaluate_ordinary_points()
+c A MadMatrix library drops the helicities that do not contribute to the
+c first 16 events it is called with (goodHelScanEvents, SigmaKin.h). In
+c the tests these would be the steps towards the limit of two points
+c only, where helicities that matter elsewhere vanish: the real then
+c fails the collinear test although it is right. As in a run, let the
+c Born and the real of this FKS configuration start with ordinary points.
+c These are the same for every seed, and take no number from the random
+c sequence of the tests. See dev/notes/nlo_limit_test_helicity_choice.md.
+      use fks_phase_space_data, only: p_born,xi_i_fks_ev,y_ij_fks_ev
+      use fks_phase_space, only: generate_momenta
+      use mint_module, only: ndim,iconfig,new_point
+      implicit none
+      include 'nexternal.inc'
+      integer npoints,maxtry,i,j,itry
+      parameter (npoints=16,maxtry=1000)
+      double precision x(99),wgt,fx,born(2),p(0:3,nexternal)
+     $     ,p_lab(0:3,nexternal),p_cms(0:3,nexternal)
+      logical        softtest,colltest
+      common/sctests/softtest,colltest
+c With both false, xi_i_fks and y_ij_fks follow from x, as in a run.
+      softtest=.false.
+      colltest=.false.
+      i=0
+      do itry=1,maxtry
+c sqrt(j+1/2) is irrational for every j: this sequence fills [0,1].
+         do j=1,ndim
+            x(j)=mod(dble(itry)*sqrt(dble(j)+0.5d0),1d0)
+         enddo
+         new_point=.true.
+         wgt=1d0
+         call generate_momenta(ndim,iconfig,wgt,x,p,p_lab,p_cms)
+         if (wgt.lt.0d0.or.p(0,1).le.0d0.or.p_born(0,1).le.0d0) cycle
+         call sborn_frame(p_born,born)
+         call set_cms_stuff(-100)
+         call sreal(p,xi_i_fks_ev,y_ij_fks_ev,fx)
+         i=i+1
+         if (i.eq.npoints) exit
+      enddo
       end
 
       subroutine init_new_loop(fks_loop,bs_min,bs_max,mass_jfks)

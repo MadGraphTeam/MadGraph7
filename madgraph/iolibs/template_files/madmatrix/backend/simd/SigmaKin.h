@@ -11,6 +11,7 @@
 #define SIGMAKIN_H 1
 
 #include <cstddef>
+#include "FlavorPages.h" // mixed_flavor_page_error, for JampsPreamble.h
 #include "MadMatrixConfig.h"
 #include "MadMatrixCxtypes.h" // for cxtype
 #include "MadMatrixVectors.h" // for fptype_amp_sv
@@ -23,7 +24,10 @@ namespace madmatrix
   computeDependentCouplings( const ProcessParameters& params, // input: parameters of the process
                              const fptype* allgs,  // input: Gs[nevt]
                              fptype* allcouplings, // output: couplings[nevt*ndcoup*2]
-                             const int nevt );     // input: #events (for cuda: nevt == ndim == gpublocks*gputhreads)
+                             const int nevt,       // input: #events (for cuda: nevt == ndim == gpublocks*gputhreads)
+                             // input: the parameters that running.py evolves, running[nevt/neppV][nrunning][neppV]
+                             // (RunningEvolution.h), or nullptr for their param card values
+                             const fptype* allrunning = nullptr );
 
   // The events sigmaKin_getGoodHel looks at, which umami_initialize makes for it
   // (choose_good_helicities): one constant, so that the two never disagree.
@@ -57,6 +61,12 @@ namespace madmatrix
   // decay lighter than its products, see scan_points in umami.cc): set before
   // sigmaKin_getGoodHel, which then leaves it out of the good-helicity scan.
   void sigmaKin_setNoPhaseSpace( const int cross );
+
+  // Whether every event of a page must have the same flavor (HelRecyclingBuild.h).
+  // A function, not the macro: it leaves SigmaKin.cc and its chunks the only
+  // sources that depend on the recycled code (madmatrix/hel_recycling_filter.py,
+  // drop_objects).
+  bool sigmaKin_oneFlavorPages();
 
   // The C-parity verdict of the last sigmaKin_getGoodHel scan of this thread (true:
   // a pair differed), and the verdict the next sigmaKin_setGoodHel of this thread
@@ -111,6 +121,21 @@ namespace madmatrix
                    fptype_amp* allDenominators,      // input/output: multichannel denominators[nevt]
                    fptype_amp_sv* jamp2_sv,          // output: jamp2 for the color choice (nullptr if disabled)
                    const int ievt00 );               // input: first event number in the event page
+  // An NLO Born library: the jamps of nrows helicity rows (indices of cHel) of one
+  // event page, jamps[nrows][nParity][njampso], and with storeChannelWeights their
+  // |amp|^2 added to the numerators, as one calculate_jamps call per row gives them
+  void
+  calculate_jamps_of_rows( const ProcessParameters& params,
+                           const int* rows,
+                           const int nrows,
+                           const fptype_momenta* allmomenta,
+                           const fptype* allcouplings,
+                           const unsigned int* iflavorVec,
+                           cxtype_amp_sv* jamps,
+                           const bool storeChannelWeights,
+                           fptype_amp* allNumerators,
+                           fptype_amp* allDenominators,
+                           const int ievt00 );
   const short* getHelicities();
   int broken_symmetry_factor( const int iflavor );
   // With crossing (ProcessTables::use_crossing): the identical-final-state

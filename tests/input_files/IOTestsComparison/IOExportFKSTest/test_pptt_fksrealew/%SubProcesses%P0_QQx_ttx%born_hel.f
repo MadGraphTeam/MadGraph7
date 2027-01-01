@@ -29,6 +29,8 @@
       PARAMETER (NSQAMPSO=3)
       DOUBLE PRECISION WGT_HEL(NSQAMPSO, MAX_BHEL)
       common/c_born_hel_split/wgt_hel
+      double precision virtual_helicity_uniform
+      external virtual_helicity_uniform
       DOUBLE PRECISION SUM_HEL(NSQAMPSO)
       INTEGER I, IHEL
       INTEGER N_NONZERO_ORD
@@ -54,7 +56,7 @@
           SUM_ALL = SUM_ALL + SUM_HEL(I)
         ENDIF
       ENDDO
-      TARGET=RAN2()
+      target=virtual_helicity_uniform()
       IHEL=1
       ACCUM=0D0
       DO I = 1, NSQAMPSO
@@ -105,16 +107,16 @@
       INTEGER NSQAMPSO
       PARAMETER (NSQAMPSO=3)
       INTEGER    THEL
-      PARAMETER (THEL=NCOMB*48)
+      PARAMETER (THEL=NCOMB*24)
       INTEGER NGRAPHS
       PARAMETER (NGRAPHS=   3)
       REAL*8 P1(0:3,NEXTERNAL-1),ANS(0:NSQAMPSO)
       DOUBLE COMPLEX LOC_SAVEAMP(NGRAPHS,MAX_BHEL)
       INTEGER IHEL,IDEN,I,J
       DOUBLE PRECISION T(NSQAMPSO)
-      INTEGER IDEN_VALUES(48)
-      DATA IDEN_VALUES /36, 36, 36, 36, 36, 36, 36, 36, 36, 36, 36, 36  , 36, 36, 36, 36, 36, 36, 36, 36, 36, 36, 36, 36, 36, 36, 36,   36, 36, 36, 36, 36, 36, 36, 36, 36, 36, 36, 36, 36, 36, 36, 36  , 36, 36, 36, 36, 36/
-      LOGICAL GOODHEL(NCOMB,48)
+      INTEGER IDEN_VALUES(24)
+      DATA IDEN_VALUES /36, 36, 36, 36, 36, 36, 36, 36, 36, 36, 36, 36  , 36, 36, 36, 36, 36, 36, 36, 36, 36, 36, 36, 36/
+      LOGICAL GOODHEL(NCOMB,24)
       COMMON /C_GOODHEL/ GOODHEL
       DOUBLE PRECISION SAVEMOM(NEXTERNAL-1,2)
       COMMON/TO_SAVEMOM/SAVEMOM

@@ -264,6 +264,7 @@ namespace
       << "                    synchronise with the default stream.\n"
       << "\n"
       << "Both modes read the parameters, alpha_s included, from ../../Cards/param_card.dat.\n"
+      << "The parameters that running.py evolves keep their param card values.\n"
       << "perf times as MatrixElems (3) only the umami_matrix_element call (UMAMI input/output\n"
       << "handling included); device-to-host copies are listed separately in the timer map.\n"
       << "\n"

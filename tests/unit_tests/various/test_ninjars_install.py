@@ -30,6 +30,10 @@ class TestNinjaRSInstaller(unittest.TestCase):
         directories_patch = mock.patch.object(cargo_build, 'cargo_directories', return_value=None)
         self.cargo_directories = directories_patch.start()
         self.addCleanup(directories_patch.stop)
+        # Neither look for the Rust of this machine nor download one.
+        rust_patch = mock.patch.object(ninjars_install, '_provide_rust')
+        rust_patch.start()
+        self.addCleanup(rust_patch.stop)
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
@@ -228,6 +232,47 @@ source = "git+https://github.com/alphal00p/oneloopmaster.git?rev=bbbbbbbbbbbbbbb
             self.assertIn(json.dumps(str(workspace / 'sources/oneloopmaster')), patches)
         self.assertFalse(workspace.exists())
 
+    def test_installation_from_other_sources_is_outdated(self):
+        with mock.patch.object(ninjars_install.shutil, 'which', return_value='/bin/tool'), \
+                mock.patch.object(ninjars_install, '_run', side_effect=self.fake_build):
+            libdir = ninjars_install.install(self.root, self.prefix, jobs=2)
+            self.assertFalse(ninjars_install.is_outdated(libdir, self.root))
+            # What a build or a run of the tests leaves there is not a source.
+            (self.bridge / 'mninjars.o').write_text('object')
+            (self.bridge / 'target').mkdir()
+            (self.bridge / 'target' / 'lib.rs').write_text('generated')
+            self.assertFalse(ninjars_install.is_outdated(libdir, self.root))
+            (self.bridge / 'src' / 'lanes').mkdir(parents=True)
+            (self.bridge / 'src' / 'lanes' / 'engine.rs').write_text('fn new() {}')
+            self.assertTrue(ninjars_install.is_outdated(libdir, self.root))
+            with self.assertLogs('madgraph.ninjars_install', 'INFO') as logs:
+                ninjars_install.install(self.root, self.prefix)
+            self.assertIn('another version of MadGraph7', logs.output[0])
+            ninjars_install.install(self.root, self.prefix, ['--update'])
+            self.assertFalse(ninjars_install.is_outdated(libdir, self.root))
+        # An installation made before the hash existed, and one of local sources.
+        config_path = Path(libdir) / ninjars_install.CONFIG_NAME
+        config = json.loads(config_path.read_text())
+        del config['bridge_sha256']
+        config_path.write_text(json.dumps(config))
+        self.assertTrue(ninjars_install.is_outdated(libdir, self.root))
+        config['local_sources'] = {'ninjars': {'source': '/my/ninjars'}}
+        config_path.write_text(json.dumps(config))
+        self.assertFalse(ninjars_install.is_outdated(libdir, self.root))
+
+    def test_missing_requirement_names_the_platform_or_the_program(self):
+        with mock.patch.object(ninjars_install.sys, 'platform', 'darwin'):
+            self.assertIn('Linux', ninjars_install.missing_requirement())
+        with mock.patch.object(ninjars_install.sys, 'platform', 'linux'):
+            for missing in (None, 'm4', 'my-gfortran', 'cargo'):
+                with mock.patch.object(ninjars_install.shutil, 'which',
+                                       side_effect=lambda name: name != missing):
+                    reason = ninjars_install.missing_requirement('my-gfortran')
+                if missing in (None, 'cargo'):
+                    self.assertIsNone(reason)
+                else:
+                    self.assertIn(missing, reason)
+
     def test_update_rebuilds_installed_backend_with_current_checkout_pins(self):
         previous = self.previous_install()
         # Simulate a git pull selecting a newer immutable dependency revision.
@@ -250,7 +295,7 @@ source = "git+https://github.com/alphal00p/oneloopmaster.git?rev=bbbbbbbbbbbbbbb
         previous = self.previous_install()
         metadata = previous / 'lib' / ninjars_install.CONFIG_NAME
         config = json.loads(metadata.read_text())
-        config['abi_version'] = 3
+        config['abi_version'] = 5
         metadata.write_text(json.dumps(config))
         before = self.snapshot(previous)
         with mock.patch.object(ninjars_install, '_run') as run:
@@ -261,7 +306,7 @@ source = "git+https://github.com/alphal00p/oneloopmaster.git?rev=bbbbbbbbbbbbbbb
         with mock.patch.object(ninjars_install.shutil, 'which', return_value='/bin/tool'), \
                 mock.patch.object(ninjars_install, '_run', side_effect=self.fake_build) as run:
             libdir = ninjars_install.install(self.root, self.prefix, ['--update'])
-        self.assertEqual(ninjars_install.read_config(libdir)['abi_version'], 4)
+        self.assertEqual(ninjars_install.read_config(libdir)['abi_version'], ninjars_install.ABI_VERSION)
         self.assertEqual(len(run.call_args_list), 3)
         self.assertTrue(run.call_args_list[-1].args[0][0].endswith('/smoke'))
         parser = ninjars_install.build_parser()
@@ -521,7 +566,7 @@ source = "git+https://github.com/alphal00p/oneloopmaster.git?rev=bbbbbbbbbbbbbbb
 
     def test_missing_tool_and_bad_job_count_fail_before_build(self):
         with mock.patch.object(ninjars_install.shutil, 'which', return_value=None):
-            with self.assertRaisesRegex(MadGraph5Error, 'requires cargo'):
+            with self.assertRaisesRegex(MadGraph5Error, 'requires make'):
                 ninjars_install.install(self.root, self.prefix)
         for jobs in (0, -2):
             with self.subTest(jobs=jobs), self.assertRaisesRegex(
@@ -534,7 +579,7 @@ source = "git+https://github.com/alphal00p/oneloopmaster.git?rev=bbbbbbbbbbbbbbb
         lib = self.root / 'lib'
         lib.mkdir()
         config = lib / ninjars_install.CONFIG_NAME
-        for version in (1, 2, 3, 99):
+        for version in (1, 2, 3, 4, 5, 99):
             config.write_text(json.dumps({'abi_version': version, 'native_libs': []}))
             with self.subTest(version=version), self.assertRaisesRegex(
                     MadGraph5Error, 'ABI.*install ninjars --update'):
@@ -614,7 +659,7 @@ source = "git+https://github.com/alphal00p/oneloopmaster.git?rev=bbbbbbbbbbbbbbb
             with self.subTest(exported=exported):
                 self.assertTrue(ninjars_install.is_available(exported))
                 self.assertTrue(ninjars_install.supports_quad_precision(exported))
-                self.assertEqual(ninjars_install.read_config(exported)['abi_version'], 4)
+                self.assertEqual(ninjars_install.read_config(exported)['abi_version'], ninjars_install.ABI_VERSION)
                 for name in ('libninjars.a', 'mninjars.mod', 'ninjars-config.json',
                              'ninjars-native-libs.txt', 'ninjars-link-before.txt',
                              'ninjars.h', 'mninjars.f90'):
@@ -627,7 +672,7 @@ source = "git+https://github.com/alphal00p/oneloopmaster.git?rev=bbbbbbbbbbbbbbb
         (lib / 'libninjars.a').write_bytes(b'!<arch>\nprevious archive metadata')
         (lib / 'mninjars.mod').write_bytes(b'previous Fortran module')
         (lib / ninjars_install.CONFIG_NAME).write_text(json.dumps({
-            'abi_version': 3, 'native_libs': ['-lgmp'],
+            'abi_version': 5, 'native_libs': ['-lgmp'],
             'link_before': ['-lgcc_s'], 'link_order_version': 1,
             'quad_precision': True}))
         (lib / 'ninjars-native-libs.txt').write_text('-lgmp\n')

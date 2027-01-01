@@ -6,10 +6,10 @@
 
 1. With --prefix, runs ``install tirust --prefix=DIR`` through MadGraph. The
    installer builds the bridge and runs its DP, QP and poles-only smoke test.
-2. Exports ``u u~ > z [virt=QCD]`` as standalone output against that
-   installation (``internal`` copies the libraries into the output, which then
-   finds them through relative run paths), builds the check driver, and runs it with MLReductionLib=9
-   (TIRust) and then 1 (CutTools).
+2. Exports ``u u~ > z [virt=QCD]`` with standalone_fortran, the Fortran output of
+   MadLoop, against that installation (``internal`` copies the libraries into the
+   output, which then finds them through relative run paths), builds the check
+   driver, and runs it with MLReductionLib=9 (TIRust) and then 1 (CutTools).
 3. Requires MadLoop return code 213 from TIRust, and agreement of the Born,
    finite part and both poles with CutTools within 1e-9 relative.
 4. Checks, with ``make -n matrix2py.so``, that f2py receives no linker
@@ -99,7 +99,7 @@ def main() -> int:
     madgraph([f"set tirust {libdir} --no_save", "set ninja None --no_save",
               f"set output_dependencies {args.dependencies} --no_save",
               "import model loop_sm", f"generate {PROCESS}",
-              f"output standalone {export} -f"], work / "output.log")
+              f"output standalone_fortran {export} -f"], work / "output.log")
     process = export / "SubProcesses/P0_uux_z"
     make = ["make", "check"]
     if not Path("/bin/bash").exists():

@@ -61,8 +61,9 @@ class TestPrecisionDefault(unittest.TestCase):
             shutil.rmtree(tmpdir)
 
     def test_makefile_default_is_v(self):
-        """madmatrix.mk builds FPTYPE=v without an FPTYPE, in a build
-        directory of its own per FPTYPE."""
+        """madmatrix.mk builds FPTYPE=v without an FPTYPE, or FPTYPE=d for a
+        C++ virtual, which exists in double precision only. Each FPTYPE has
+        its own build directory."""
         import madgraph
         mk = pjoin(os.path.dirname(madgraph.__file__), 'iolibs', 'template_files',
                    'madmatrix', 'madmatrix.mk')
@@ -70,7 +71,8 @@ class TestPrecisionDefault(unittest.TestCase):
             text = f.read()
         default = text[text.index('ifeq ($(FPTYPE),)'):]
         default = default[:default.index('endif')]
-        self.assertIn('override FPTYPE = v', default)
+        self.assertIn('override FPTYPE = $(if $(wildcard LoopNumerator.h LoopBuild.mk),d,v)\n',
+                      default)
         self.assertIn('override MADMATRIX_BUILDDIR = build.$(BACKEND)_$(FPTYPE)', text)
 
     def test_reweighting_fallbacks_are_v(self):

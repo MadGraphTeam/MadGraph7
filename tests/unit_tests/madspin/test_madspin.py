@@ -38,6 +38,7 @@ import collections
 import inspect
 import math
 import random
+import re
 
 import madgraph.core.base_objects as MG
 import madgraph.various.misc as misc
@@ -49,7 +50,8 @@ import madgraph.models.check_param_card as check_param_card
 import madgraph.models.import_ufo as import_ufo
 
 
-from madgraph import MG5DIR, MadGraph5Error
+import madgraph.interface.common_run_interface as common_run_interface
+from madgraph import MG5DIR, MadGraph5Error, MadMatrixRefusal
 
 
 def _borrow_decision_helpers(namespace):
@@ -7329,20 +7331,11 @@ class TestDecayLoopShortcuts(unittest.TestCase):
         stub = self._shortcuts()
         parent = lhe_parser.FourMomentum(250., 30., 40., 120.)
 
-        class Library(madmatrix_density.MadDensityLibrary):
-            def __init__(self, boosted):
-                self.boosted = boosted
-
-            @property
-            def supports_boost(self):
-                return self.boosted
-
-        stub.f2py_module = [None, Library(True)]
+        library = madmatrix_density.MadDensityLibrary.__new__(madmatrix_density.MadDensityLibrary)
+        stub.f2py_module = [None, library]
         self.assertEqual(stub._decay_lab_boost(parent, None), (250., 30., 40., 120.))
-        # a frame_id boost, an old library, the fortran: boosted in python
+        # a frame_id boost, the fortran: boosted in python
         self.assertIsNone(stub._decay_lab_boost(parent, parent))
-        stub.f2py_module = [None, Library(False)]
-        self.assertIsNone(stub._decay_lab_boost(parent, None))
         stub.f2py_module = [None, object()]
         self.assertIsNone(stub._decay_lab_boost(parent, None))
 
@@ -7359,7 +7352,7 @@ class TestDensityFlavourModel(unittest.TestCase):
         cmd = Cmd.MasterCmd()
         cmd.exec_cmd('import model loop_sm')
         cls.grouped = cmd._curr_model
-        cmd.exec_cmd('generate g g > w+ w- [noborn=QCD]')
+        cmd.exec_cmd('generate g g > w+ w- [sqrvirt=QCD]')
         cls.physical = cmd._curr_model
 
     @staticmethod
@@ -7458,7 +7451,8 @@ class TestDensityOutputFallback(unittest.TestCase):
                 scale_dependence=()):
         import tempfile
         import json
-        commands, builds = [], []
+        commands = []
+        builds = []
 
         class Cmd(object):
             options = {'nb_core': 1}
@@ -7539,6 +7533,99 @@ class TestDensityOutputFallback(unittest.TestCase):
         self.assertEqual(backend, 'fortran')
         self.assertEqual(builds, [])
         self.assertTrue(commands[1].startswith('output standalone_fortran '))
+
+
+class TestInvalidCmdReachesTheUser(unittest.TestCase):
+    """An InvalidCmd of MadSpin (a setting it cannot run) reaches the user as
+    one, from do_decay_events and from a forked decay generation."""
+
+    def test_decay_events_raises_the_run_interface_invalid_cmd(self):
+        """MadSpin's InvalidCmd comes back as the one of the run interface,
+        another class, which its error handling reports as a user error."""
+        import tempfile
+        from unittest import mock
+        tmp = tempfile.mkdtemp(prefix='ms_decay_events_')
+        self.addCleanup(shutil.rmtree, tmp, True)
+        os.mkdir(pjoin(tmp, 'Cards'))
+        open(pjoin(tmp, 'Cards', 'madspin_card.dat'), 'w').close()
+        message = 'MadSpin cannot run this setting.'
+
+        class Interface(interface_madspin.MadSpinInterface):
+            def __init__(self, event_path):
+                self.mg5cmd = type('MG5', (), {
+                    'options': {}, 'exec_cmd': lambda *args, **opts: None})()
+
+            def import_command_file(self, path):
+                raise self.InvalidCmd(message)
+
+        class Run(object):
+            do_decay_events = common_run_interface.CommonRunCmd.do_decay_events
+
+            class InvalidCmd(Exception):
+                pass
+
+            def __init__(self):
+                self.me_dir = tmp
+                self.options = {}
+                self.cluster = None
+
+            def update_status(self, *args, **opts):
+                pass
+
+            def help_decay_events(self, skip_syntax=False):
+                pass
+
+            def split_arg(self, line):
+                return line.split()
+
+            def check_decay_events(self, args):
+                args.remove('-from_cards')
+
+        events = pjoin(tmp, 'events.lhe.gz')
+        with mock.patch.object(interface_madspin, 'MadSpinInterface', Interface):
+            with self.assertRaisesRegex(Run.InvalidCmd,
+                                        '^%s$' % re.escape(message)) as caught:
+                Run().do_decay_events('-from_cards %s' % events)
+        self.assertNotIsInstance(caught.exception, Interface.InvalidCmd)
+
+    def test_an_invalid_cmd_crosses_the_generation_fork(self):
+        """_generate_decays forks one process per decaying particle: an
+        InvalidCmd raised there comes back as MadSpin's InvalidCmd, with its
+        message, as without the fork; any other error stays a failure of the
+        generation."""
+        import tempfile
+        tmp = tempfile.mkdtemp(prefix='ms_fork_invalid_')
+        self.addCleanup(shutil.rmtree, tmp, True)
+        interface = interface_madspin.MadSpinInterface
+
+        class Stub(object):
+            InvalidCmd = interface.InvalidCmd
+            _generate_decays = interface._generate_decays
+            _generate_decay_entry = interface._generate_decay_entry
+
+            def __init__(self, error):
+                self.error = error
+                self.path_me = tmp
+                self.options = {'seed': 7}
+                self.seed = 7
+                self.mg5cmd = None
+
+            def _resolve_nb_core(self):
+                return 1
+
+            def generate_events(self, pdg, nb_gen, mg5, cumul=False,
+                                output_width=False):
+                raise self.error
+
+        jobs = dict((pdg, {'nb_gen': 10, 'cumul': False}) for pdg in (6, -6))
+        message = 'MadSpin cannot run this setting.'
+        self.assertRaisesRegex(interface.InvalidCmd, '^%s$' % re.escape(message),
+                               Stub(interface.InvalidCmd(message))._generate_decays,
+                               jobs, None)
+        with self.assertRaisesRegex(
+                Exception, 'the decay generation of pdg 6 failed') as caught:
+            Stub(ValueError('broken'))._generate_decays(jobs, None)
+        self.assertNotIsInstance(caught.exception, interface.InvalidCmd)
 
 
 class TestReusedDirectoryVersion(unittest.TestCase):
@@ -13134,6 +13221,9 @@ class TestMatrixElementParamCard(unittest.TestCase):
 
             def _set_f2py_bwcutoff(self, mymod, prod_or_decay):
                 pass  # nor is the $-propagator window
+
+            def _set_f2py_running(self, mymod, prod_or_decay):
+                pass  # nor the evolution of the running.py parameters
         stub = Stub()
         stub.path_me = self.tmpdir
         stub.ms_me_subdir = 'madspin_me'
@@ -13800,13 +13890,15 @@ class TestMg7IsOnlyDemotedForGridpack(unittest.TestCase):
     whose decay directories are madevent gridpacks keeps madevent.
     """
 
-    def _decision(self, spinmode, nb_core, ms_dir='', madspace=True):
+    def _decision(self, spinmode, nb_core, ms_dir='', madspace=True,
+                  decay_generator='mg7', path_me='/nonexistent', refused=False):
         """Which output format generate_events settles on, without running any
         generation: replay it over a stub and catch the `output` command.
 
         ``madspace`` stands in for whether the compiled extension mg7 needs is
         built; pinned rather than probed so the test says the same thing on a
-        machine that happens to have built it and one that has not."""
+        machine that happens to have built it and one that has not. ``refused``:
+        MadMatrix cannot evaluate the decay."""
         seen = []
         interface = interface_madspin.MadSpinInterface
 
@@ -13817,6 +13909,7 @@ class TestMg7IsOnlyDemotedForGridpack(unittest.TestCase):
             _split_group_tag = interface._split_group_tag
             _DECAY_GROUP_TAG = interface._DECAY_GROUP_TAG
             _is_mg7_decay_gridpack = staticmethod(interface._is_mg7_decay_gridpack)
+            InvalidCmd = interface.InvalidCmd
 
             def _resolve_nb_core(self):
                 return nb_core
@@ -13824,10 +13917,24 @@ class TestMg7IsOnlyDemotedForGridpack(unittest.TestCase):
             def _mg7_available(self):
                 return madspace
 
+            def _next_decay_seed(self):
+                return 1
+
+            # a directory that exists is used, by the runner of its format
+            def generate_events_mg7(self, *args, **opts):
+                seen.append('mg7')
+                raise _Stop()
+
+        class _MadEventRunners(dict):
+            def __contains__(self, decay_dir):
+                seen.append('madevent')
+                raise _Stop()
+
         stub = Stub()
-        stub.options = {'decay_generator': 'mg7', 'ms_dir': ms_dir,
+        stub.me_int = _MadEventRunners()
+        stub.options = {'decay_generator': decay_generator, 'ms_dir': ms_dir,
                         'spinmode': spinmode}
-        stub.path_me = '/nonexistent'
+        stub.path_me = path_me
         stub.list_branches = {'t': ['t > b w+']}
 
         class _P(object):
@@ -13843,16 +13950,19 @@ class TestMg7IsOnlyDemotedForGridpack(unittest.TestCase):
         class _MG5(object):
             def exec_cmd(self, cmd):
                 if cmd.startswith('output '):
+                    if refused and cmd.split()[1] == 'mg7':
+                        raise MadMatrixRefusal('a reason')
                     seen.append(cmd.split()[1])
                     raise _Stop()
 
+        self.warnings = []
         with misc.TMP_variable(interface_madspin.logger, 'warning',
-                               lambda *a, **k: None):
+                               lambda *a, **k: self.warnings.append(a[0] % a[1:])):
             with misc.TMP_variable(interface_madspin.logger, 'info',
                                    lambda *a, **k: None):
                 try:
                     interface.generate_events(stub, 6, 10, _MG5())
-                except Exception:
+                except _Stop:
                     pass
         return seen[0] if seen else None
 
@@ -13880,6 +13990,23 @@ class TestMg7IsOnlyDemotedForGridpack(unittest.TestCase):
                          'madevent')
         self.assertEqual(self._decision('madspin', 1, madspace=False),
                          'madevent')
+
+    def test_madevent_for_a_decay_that_madmatrix_refuses(self):
+        """A particle of spin 3/2 or 2. The next events of the same directory
+        come from madevent too."""
+        import tempfile
+        for ms_dir in ('', '/some/ms_dir'):
+            self.assertEqual(self._decision('madspin', 1, ms_dir=ms_dir,
+                                            refused=True), 'madevent')
+            self.assertEqual(len(self.warnings), 1)
+            self.assertIn('madevent instead', self.warnings[0])
+            self.assertIn('a reason', self.warnings[0])
+        with tempfile.TemporaryDirectory() as path_me:
+            os.makedirs(pjoin(path_me, 'decay_6_0', 'bin'))
+            self.assertEqual(self._decision('madspin', 1, path_me=path_me), 'mg7')
+            open(pjoin(path_me, 'decay_6_0', 'bin', 'madevent'), 'w').close()
+            self.assertEqual(self._decision('madspin', 1, path_me=path_me),
+                             'madevent')
 
     def test_the_probe_looks_for_the_built_extension(self):
         """Not for the directory: a failed build leaves

@@ -62,7 +62,7 @@ C
       INTEGER NBORNAMPS
       PARAMETER (NBORNAMPS=3)
       INTEGER    NLOOPS, NLOOPGROUPS, NCTAMPS
-      PARAMETER (NLOOPS=44, NLOOPGROUPS=28, NCTAMPS=85)
+      PARAMETER (NLOOPS=44, NLOOPGROUPS=26, NCTAMPS=85)
       INTEGER    NLOOPAMPS
       PARAMETER (NLOOPAMPS=129)
       INTEGER    NCOLORROWS
@@ -1637,6 +1637,10 @@ C          accuracies to 1.0
           ENDIF
           IF(MAXVAL(ACC).GE.MLSTABTHRES) THEN
             I_LIB=I_LIB+1
+C           A new library redoes this PS point: it sends other
+C           loops to COLLIER than its global cache recorded, and
+C           COLLIER reads out of bounds past them. Cache off.
+            CALL ML5_0_SET_COLLIER_GLOBAL_CACHE(.FALSE.)
             IF((I_LIB.GT.NLOOPLIB.OR.MLREDUCTIONLIB(I_LIB).EQ.0)
      $       .AND.QP_TOOLS_AVAILABLE)THEN
               I_LIB=INDEX_QP_TOOLS(1)
@@ -1889,7 +1893,7 @@ C
 C     CONSTANTS
 C     
       INTEGER    NLOOPGROUPS
-      PARAMETER (NLOOPGROUPS=28)
+      PARAMETER (NLOOPGROUPS=26)
       INTEGER    NSQUAREDSO
       PARAMETER (NSQUAREDSO=1)
 C     

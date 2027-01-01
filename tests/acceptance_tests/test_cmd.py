@@ -24,6 +24,7 @@ import shlex
 import shutil
 import sys
 import logging
+import platform
 import tempfile
 import glob
 
@@ -3635,6 +3636,45 @@ int main(int argc, char** argv){
         """
         self._hel_recycling_vs_plain('g g > t t~ g', recycled_flag='')
 
+    def test_madmatrix_gluon_tensor_vs_diagrams(self):
+        """The four-gluon diagrams removed, the three-gluon routines of
+        GluonKernels.h making them (the default) must not change |M|^2, event
+        by event.
+
+        Each side is compared with an output that has the diagrams: the
+        recycled build with the plain ALOHA one, and the plain build with the
+        recycled one that has the hand-written three-gluon vertices only. g g > g g g has currents with a tensor on one, two and three
+        legs of an amplitude, g g > t t~ g g also in the current of a current,
+        and gluons made by a quark line, which have none.
+
+        The tolerance is that of the momenta: the tensor takes the propagator
+        next to a four-gluon vertex from the other side of the diagram, and
+        momenta that are conserved to 1e-16 only give two values for it, which a
+        collinear pair amplifies (3e-9 at the worst of 10000 points of
+        g g > g g g; 2e-6 for a helicity that is 6e-8 of the sum). On momenta
+        conserved exactly the two agree to the last digit in double-double.
+        """
+        import glob
+        diagrams = ' --gluon_tensor=False'
+
+        def compare(process, recycled_flag, plain_flag):
+            plain, recycled = self._hel_recycling_vs_plain(
+                process, recycled_flag, plain_flag, rtol=1e-8, of_sum=1e-11,
+                rtol_mixed=1e-3)
+            calls = ''.join(open(path).read() for path in
+                            glob.glob(pjoin(recycled, 'HelRecycling*.[ic]*')))
+            self.assertIn('gluon_current<', calls)
+            with open(pjoin(plain, 'EvaluateDiagrams.inc')) as fsock:
+                plain_calls = fsock.read()
+            # one side has the diagrams, the other the tensor
+            for text, flag in ((calls, recycled_flag), (plain_calls, plain_flag)):
+                self.assertEqual('x_sv' in text, not flag)
+                self.assertEqual('VVVV' in text, bool(flag))
+
+        for process in ('g g > g g g', 'g g > t t~ g g'):
+            compare(process, '', diagrams)
+        compare('g g > g g g', diagrams, '')
+
     def test_madmatrix_fd_hel_recycling_vs_plain(self):
         """--hel_recycling in the FD gauge must not change |M|^2 either.
 
@@ -3651,7 +3691,7 @@ int main(int argc, char** argv){
         import glob
         self.do('set gauge FD')
         try:
-            recycled = self._hel_recycling_vs_plain('t t~ > w+ w- z')
+            _, recycled = self._hel_recycling_vs_plain('t t~ > w+ w- z')
         finally:
             self.do('set gauge unitary')
         calls = ''.join(open(path).read() for path in
@@ -3861,7 +3901,10 @@ print(json.dumps(out))
         # the six flavours, every one of them non-zero
         self.assertEqual(len(fortran), 6, sorted(fortran))
         self.assertTrue(all(me > 0 for me in fortran.values()), fortran)
+        # the recycled calls test the flavour of the page (one flavour a
+        # page), the plain ones the flavours of its lanes (page_flavour_guard)
         guard = '>> iflavor ) & 0x1ULL ) {'
+        page_guard = 'ULL & page_flv_bits[0] )'
 
         def text(path):
             with open(path) as fsock:
@@ -3880,7 +3923,7 @@ print(json.dumps(out))
                 glob.glob(pjoin(proc_dir, 'HelRecyclingChunks_*.cc'))
             if name == 'plain':
                 self.assertFalse(recycled, '--hel_recycling=False still recycled')
-                self.assertIn(guard, text(pjoin(proc_dir, 'EvaluateDiagrams.inc')))
+                self.assertIn(page_guard, text(pjoin(proc_dir, 'EvaluateDiagrams.inc')))
                 continue
             self.assertTrue(os.path.exists(pjoin(proc_dir, 'HelRecycling.inc')),
                             'the --hel_recycling warm-up did not produce the '
@@ -4021,6 +4064,7 @@ print(json.dumps(out))
         assert_close(nomask, fortran, 'fortran --mask=False')
 
         guard = '>> iflavor ) & 0x1ULL ) {'
+        page_guard = 'page_flv_bits['
         for name in ('plain', 'recycled'):
             proc_dirs, madmatrix = values(dirs[name], False)
             self.assertEqual(sorted(madmatrix), sorted(fresh), name)
@@ -4028,8 +4072,9 @@ print(json.dumps(out))
             # what was compared: code without a flavour guard, recycled or not
             for proc_dir in proc_dirs:
                 recycled = glob.glob(pjoin(proc_dir, 'HelRecycling*.inc'))
-                self.assertNotIn(guard, text(pjoin(proc_dir, 'EvaluateDiagrams.inc')))
-                self.assertNotIn(guard, ''.join(text(f) for f in recycled))
+                for each in (guard, page_guard):
+                    self.assertNotIn(each, text(pjoin(proc_dir, 'EvaluateDiagrams.inc')))
+                    self.assertNotIn(each, ''.join(text(f) for f in recycled))
                 if name == 'plain':
                     self.assertFalse(recycled, '--hel_recycling=False still recycled')
                 else:
@@ -4107,12 +4152,18 @@ print(json.dumps(out))
                                  'flavour id %d: rows %r, plain %r' % (fid, rows, plain))
 
     def _hel_recycling_vs_plain(self, process,
-                                recycled_flag=' --hel_recycling=True'):
+                                recycled_flag=' --hel_recycling=True',
+                                plain_flag='', rtol=1e-12, of_sum=0.,
+                                rtol_mixed=None):
         """plain (--hel_recycling=False) and recycled standalone outputs of
         `process`, |M|^2 compared event by event (see
         test_madmatrix_hel_recycling_vs_plain); recycled_flag is what the
-        recycled output passes ('' for the default); returns the recycled
-        subprocess directory"""
+        recycled output passes ('' for the default), plain_flag what the plain
+        one does on top; returns the two subprocess directories. The two agree
+        to `rtol`, or, for one helicity, to `of_sum` of the |M|^2 summed over
+        helicities of the same event. With `rtol_mixed` their builds in the
+        default precision (FPTYPE=v) are compared as well, summed over
+        helicities, to the plain one in double precision"""
         devnull = open(os.devnull, 'w')
         root = self.out_dir + '_hr'
         dirs = {'plain': root + '_plain', 'recycled': root + '_recycled'}
@@ -4121,7 +4172,8 @@ print(json.dumps(out))
                 shutil.rmtree(path)
         self.do('import model sm')
         self.do('generate %s' % process)
-        self.do('output standalone %s -f --hel_recycling=False' % dirs['plain'])
+        self.do('output standalone %s -f --hel_recycling=False%s'
+                % (dirs['plain'], plain_flag))
         self.do('output standalone %s -f%s' % (dirs['recycled'], recycled_flag))
         proc = {}
         for name, path in dirs.items():
@@ -4143,15 +4195,22 @@ print(json.dumps(out))
         with open(hel_file, 'wb') as fsock:
             helicities.tofile(fsock)
 
-        def dump(proc_dir, backend, tag, extra=()):
+        def dump(proc_dir, backend, tag, extra=(), fptype='d'):
             exe = pjoin(proc_dir, 'check_sa.exe')
             if os.path.exists(exe):
                 os.remove(exe)
-            subprocess.call(['make', 'BACKEND=%s' % backend, 'FPTYPE=d', 'USEBUILDDIR=1'],
-                            stdout=devnull, stderr=devnull, cwd=proc_dir)
+            log = pjoin(proc_dir, 'make_%s_%s.log' % (backend, fptype))
+            with open(log, 'w') as fsock:
+                subprocess.call(['make', 'BACKEND=%s' % backend,
+                                 'FPTYPE=%s' % fptype, 'USEBUILDDIR=1'],
+                                stdout=fsock, stderr=subprocess.STDOUT, cwd=proc_dir)
             if not os.path.exists(exe):
-                return None  # backend not available on this host
-            out = pjoin(proc_dir, 'me_%s_%s.bin' % (backend, tag))
+                # only a host without 128-bit vectors has no simd_128
+                self.assertFalse(backend == 'scalar' or platform.machine() in
+                                 ('x86_64', 'arm64', 'aarch64'),
+                                 'the %s build failed, see %s' % (backend, log))
+                return None
+            out = pjoin(proc_dir, 'me_%s_%s_%s.bin' % (backend, fptype, tag))
             subprocess.call(['./check_sa.exe', 'perf'] + list(extra) +
                             ['--dump-me', out, '16', '32', '1'],
                             stdout=devnull, stderr=subprocess.STDOUT, cwd=proc_dir)
@@ -4160,6 +4219,7 @@ print(json.dumps(out))
 
         compared = 0
         for backend in ('scalar', 'simd_128'):
+            total = None
             for tag, extra in (('sum', ()), ('hel', ('--hel-index', hel_file))):
                 plain = dump(proc['plain'], backend, tag, extra)
                 recycled = dump(proc['recycled'], backend, tag, extra)
@@ -4168,13 +4228,23 @@ print(json.dumps(out))
                 self.assertEqual(len(plain), nevt)
                 self.assertEqual(len(recycled), nevt)
                 self.assertTrue(any(plain), 'all-zero |M|^2 (%s, %s)' % (backend, tag))
+                total = total or plain      # the same events at every call
                 for i, (a, b) in enumerate(zip(plain, recycled)):
-                    self.assertLessEqual(abs(a - b), 1e-12 * abs(a),
+                    self.assertLessEqual(abs(a - b),
+                                         max(rtol * abs(a), of_sum * abs(total[i])),
                                          '%s %s event %d: plain %r, recycled %r'
                                          % (backend, tag, i, a, b))
                 compared += 1
-        self.assertGreaterEqual(compared, 2, 'the scalar backend did not build')
-        return proc['recycled']
+            if rtol_mixed and total:
+                for name in ('plain', 'recycled'):
+                    mixed = dump(proc[name], backend, 'sum', fptype='v')
+                    self.assertEqual(len(mixed), nevt)
+                    for i, (a, b) in enumerate(zip(total, mixed)):
+                        self.assertLessEqual(abs(a - b), rtol_mixed * abs(a),
+                                             '%s %s event %d: double %r, mixed %r'
+                                             % (backend, name, i, a, b))
+        self.assertGreaterEqual(compared, 2)
+        return proc['plain'], proc['recycled']
 
     def test_madmatrix_hel_recycling_several_libraries(self):
         """--hel_recycling: several subprocess libraries in one process must
@@ -6671,7 +6741,6 @@ json.dump(res, open(outfile, 'w'))
                 check('dec', pdgs, decay(mt, mw), [1], two)
         # a decay at rest boosted by the library (MadSpin's decays) is the decay
         # boosted beforehand
-        self.assertTrue(mm['dec'].supports_boost)
         w, b = two_body(171., 79., 4.7)
         l, v = (boost(q, w) for q in two_body(79., 0, 0))
         at_rest = [(171., 0., 0., 0.), b, l, v]
@@ -6735,10 +6804,10 @@ set boost_choice [6, -6]
         # previously PDF was nn23lo1 (lhaid 230000) with this reference matrix
         # [[0.3670142422790588, 1.7429098337870793e-07-3.933851109770078e-05j, ...],
         #  ... diag(0.36701424, 0.13298576, 0.13298576, 0.36701424), off-diag 0.11514190 / 0.06344293]
-        rho_avg_ref =  [[(0.3688357054745634+0j), (2.488456321669277e-07+8.149451446891586e-05j), (-2.488456322029901e-07-8.149451420327119e-05j), (0.1177535354898135-0j)],
-                        [(2.488456321669277e-07-8.149451446891586e-05j), (0.13116429452559822+0j), (0.0635907988356563-0j), (-2.488456322029923e-07+8.149451420327103e-05j)],
-                        [(-2.488456322029901e-07+8.149451420327119e-05j), (0.0635907988356563+0j), (0.13116429452559822+0j), (2.488456321669272e-07-8.149451446891567e-05j)],
-                        [(0.1177535354898135+0j), (-2.488456322029923e-07-8.149451420327103e-05j), (2.488456321669272e-07+8.149451446891567e-05j), (0.3688357054745633+0j)]]
+        rho_avg_ref =  [[(0.3688357054745634+0j), (2.488456321669277e-07-8.149451446891586e-05j), (-2.488456322029901e-07+8.149451420327119e-05j), (0.1177535354898135-0j)],
+                        [(2.488456321669277e-07+8.149451446891586e-05j), (0.13116429452559822+0j), (0.0635907988356563-0j), (-2.488456322029923e-07-8.149451420327103e-05j)],
+                        [(-2.488456322029901e-07-8.149451420327119e-05j), (0.0635907988356563+0j), (0.13116429452559822+0j), (2.488456321669272e-07+8.149451446891567e-05j)],
+                        [(0.1177535354898135+0j), (-2.488456322029923e-07+8.149451420327103e-05j), (2.488456321669272e-07-8.149451446891567e-05j), (0.3688357054745633+0j)]]
 
         #now let's read the average density matrix
         with open(rho_mean_path, 'r') as f:

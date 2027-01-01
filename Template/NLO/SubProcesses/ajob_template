@@ -12,8 +12,10 @@ if [ $CLUSTER_LHAPATH ]; then
    export LHAPATH=$CLUSTER_LHAPATH;
 fi
 
+# MadLoopParams.dat is in the archive of every output with a virtual;
+# HelConfigs.dat is not in those of --me_exporter=mg7
 tarCounter=0
-while [[ (-f MadLoop5_resources.tar.gz) && (! -f MadLoop5_resources/HelConfigs.dat) && ($tarCounter < 10) ]]; do
+while [[ (-f MadLoop5_resources.tar.gz) && (! -f MadLoop5_resources/MadLoopParams.dat) && ($tarCounter < 10) ]]; do
     if [[ $tarCounter > 0 ]]; then
 	sleep 2s
     fi
@@ -21,9 +23,9 @@ while [[ (-f MadLoop5_resources.tar.gz) && (! -f MadLoop5_resources/HelConfigs.d
     tarCounter=$[$tarCounter+1]
 done
 
-if [[ (-e MadLoop5_resources.tar.gz) && (! -e MadLoop5_resources/HelConfigs.dat) ]]; then
-    echo "Cannot untar and unzip file `pwd`/MadLoop5_resources.tar.gz." > log.txt
-    exit
+if [[ (-e MadLoop5_resources.tar.gz) && (! -e MadLoop5_resources/MadLoopParams.dat) ]]; then
+    echo "Cannot untar and unzip file `pwd`/MadLoop5_resources.tar.gz." | tee log.txt >&2
+    exit 1
 fi
 
 channel=$1
@@ -95,8 +97,27 @@ TAGTAGTAGTAGTAGTAGTAG for i in 1 ; do
     link1up OLE_order.olc
     link1up param_card.dat
     link1up initial_states_map.dat
-    
-    
+
+    # Output of --me_exporter=mg7, job in a directory of its own on the node:
+    # its MadMatrix libraries and their param card were copied next to this
+    # script (madmatrix_job_files in amcatnlo_run_interface.py)
+    # nlo_real.mk is in every P directory of such an output, and never goes to
+    # the node. Without real emission there is no bridge.
+    if compgen -G '../lib*_*' | grep -E '/lib(nlo_real_bridge|madmatrix_common)' > /dev/null &&
+       [[ ! -e ../nlo_real.mk ]]; then
+        card=${MG7_NLO_REAL_PARAM_CARD##*/}
+        if [[ -z $card || $card == auto ]]; then
+            card=param_card_compiled.dat
+        fi
+        if [[ ! -e ../$card ]] || ! compgen -G '../libmadmatrix_common*' > /dev/null ||
+           ! ls ../libmadmatrix* | grep -v '/libmadmatrix_common' > /dev/null; then
+            echo "ERROR: the MadMatrix libraries or $card were not copied to $(cd .. && pwd)" | tee log.txt >&2
+            exit 1
+        fi
+        export MG7_NLO_REAL_LIBRARY_DIR="$(cd .. && pwd)"
+        export MG7_NLO_REAL_PARAM_CARD="$MG7_NLO_REAL_LIBRARY_DIR/$card"
+    fi
+
     T="$(date +%s)"
     if [[ $run_mode == 'all' || $run_mode == 'born' ]]; then
         ../madevent_mintFO > log.txt <input_app.txt 2>&1

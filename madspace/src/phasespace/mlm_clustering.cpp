@@ -30,7 +30,8 @@ struct LineMeta {
 // Mirrors isjet() in Template/LO/SubProcesses/reweight.f: a final state
 // particle a parton shower would turn into a jet, and hence one that gets its
 // own clustering scale in the LHE output. 81 is the merged-flavor placeholder
-// used by flavor grouping.
+// of a light quark: topology_pid in madgraph/mg7/observables.py gives it that
+// code even in a model that uses another one.
 bool is_jet_pdg(int pdg_id, int max_jet_flavor) {
     int a = std::abs(pdg_id);
     return (a >= 1 && a <= max_jet_flavor) || a == 21 || a == 81;
@@ -75,16 +76,15 @@ constexpr int flavor_class_gluon = 0;
 constexpr int flavor_class_beam1 = 1;
 constexpr int flavor_class_beam2 = 2;
 constexpr int flavor_class_first_absolute = 3;
-// _MERGED_PID_REPRESENTATIVE in launch.py, which is what external_pdg_ids has
+// clean_pids in madgraph/mg7/observables.py picks it, and external_pdg_ids has
 // already been mapped through by the time it gets here.
 constexpr int merged_quark_representative = 1;
 
 // Color representation of a line, as the absolute value of the signed color of
 // the model (1 for a singlet, 3 for a (anti)triplet, 8 for an octet, 6 for a
 // sextet). The
-// merged-flavor placeholders that survive in propagator pdg ids stand for the
-// particles clean_pids() maps them to in launch.py: 81 is a quark, 82 an
-// electron and 83 a neutrino.
+// merged-flavor placeholders that survive in propagator pdg ids are in
+// pdg_color_types too; the 81 of a merged quark is a triplet in any case.
 int color_rep(int pdg_id, const std::unordered_map<int, int>& pdg_color_types) {
     if (auto search = pdg_color_types.find(pdg_id); search != pdg_color_types.end()) {
         return std::abs(search->second);

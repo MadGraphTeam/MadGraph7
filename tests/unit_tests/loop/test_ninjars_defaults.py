@@ -49,7 +49,7 @@ class NinjaRSDefault(unittest.TestCase):
             (self.lib / name).write_text(' '.join(self.config[key]) + '\n')
 
     def owner(self, has_loop_induced=False, available=True, directory=None):
-        owner = SimpleNamespace(has_loop_induced=has_loop_induced,
+        owner = SimpleNamespace(has_loop_induced=has_loop_induced, several_flavors=[],
             tir_available_dict={'ninjars': available}, ninjars_dir=str(self.lib), dir_path=str(directory or self.root / 'output'))
         owner.set_default_reduction_library = MethodType(namespace['set_default_reduction_library'], owner)
         return owner
@@ -85,7 +85,7 @@ class NinjaRSDefault(unittest.TestCase):
         self.assertFalse(install.is_available(self.lib))
 
     def test_invalid_abi_or_native_metadata_are_not_usable(self):
-        for config in ({**self.config, 'abi_version': 3}, {**self.config, 'native_libs': 'invalid'},
+        for config in ({**self.config, 'abi_version': 4}, {**self.config, 'native_libs': 'invalid'},
                 {**self.config, 'link_before': []}):
             (self.lib / 'ninjars-config.json').write_text(json.dumps(config))
             with self.subTest(config=config): self.assertFalse(install.is_available(self.lib))

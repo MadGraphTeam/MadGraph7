@@ -222,10 +222,10 @@ class MECmdShell(IOTests.IOTestManager):
         cmd = os.getcwd()
         self.generate(['p p > e+ e- [real=QCD] '], 'sm')
         card = open('%s/Cards/run_card_default.dat' % self.path).read()
-        self.assertIn('-1 = nevt_job', card)
+        self.assertIn('5000 = nevt_job', card)
         self.assertIn('10000 = nevents', card)
         self.assertIn('-1.0 = req_acc', card)
-        card = card.replace(' -1 = nevt_job', '1 = nevt_job')
+        card = card.replace(' 5000 = nevt_job', '1 = nevt_job')
         card = card.replace('10000 = nevents', '6 = nevents')
         card = card.replace(' -1 = req_acc', '0.1 = req_acc')
         open('%s/Cards/run_card.dat' % self.path, 'w').write(card)
@@ -319,6 +319,14 @@ class MECmdShell(IOTests.IOTestManager):
         card = card.replace('10000 = nevents', '100 = nevents')
         open('%s/Cards/run_card.dat' % self.path, 'w').write(card)
 
+
+    def add_old_channel_files(self):
+        """GF1 is a directory of the run: a file with its name, to check that
+        the old files are cleaned"""
+        pdirs = misc.glob('P0_*', pjoin(self.path, 'SubProcesses'))
+        self.assertTrue(pdirs)
+        for pdir in pdirs:
+            open(pjoin(pdir, 'GF1'), 'w').close()
 
     @set_global()
     def test_short_ppgogo_amcatnlo_nlo(self):
@@ -453,8 +461,7 @@ class MECmdShell(IOTests.IOTestManager):
 
         self.generate_production()
         self.set_parton_shower('HERWIG6')
-        # to check that the cleaning of files work well
-        os.system('touch %s/SubProcesses/P0_udx_epve/GF1' % self.path)
+        self.add_old_channel_files()
         self.do('quit')
         self.cmd_line.run_cmd('generate_events -f')
         # test the lhe event file exists
@@ -513,8 +520,7 @@ class MECmdShell(IOTests.IOTestManager):
         the bin directory works fine"""
         
         self.generate_production()
-        # to check that the cleaning of files work well
-        os.system('touch %s/SubProcesses/P0_udx_epve/GF1' % self.path)
+        self.add_old_channel_files()
         self.do('quit')
         misc.call([sys.executable, pjoin('.','bin','generate_events'), '-fp', '-n myrun'], cwd='%s' % self.path,
                 stdout = open(os.devnull, 'w'))
@@ -600,7 +606,7 @@ class MECmdShell(IOTests.IOTestManager):
         #change splitevent generation
         self.set_parton_shower('HERWIG6')
         card = open('%s/Cards/run_card.dat' % self.path).read()
-        open('%s/Cards/run_card.dat' % self.path, 'w').write(card.replace(' -1 = nevt_job', ' 1000 = nevt_job'))
+        open('%s/Cards/run_card.dat' % self.path, 'w').write(card.replace(' 5000 = nevt_job', ' 1000 = nevt_job'))
         self.do('generate_events aMC@NLO -fp')        
         
         # test the lhe event file exists

@@ -144,6 +144,113 @@ def is_density_reweight_card(text):
                for command in line.split('#')[0].split(';'))
 
 
+def final_initial_state_pids(me_dir):
+    """The PDG codes, as strings, of the particles in the initial and final
+    states of the Born processes of an NLO output: the particles whose
+    widths an NLO run sets to zero (zero_nlo_widths)."""
+    import json
+
+    pids = set()
+    subproc = [l.strip() for l in open(pjoin(me_dir, 'SubProcesses', 'subproc.mg'))]
+    pat = re.compile(r'DATA\s*\(IDUP\((?:ILH|I),\d+\),'
+                     r'\s*(?:ILH|I)=1,\d+\)\s*/([+\-\d,\s]*)/', re.I)
+    for Pdir in subproc:
+        directory = pjoin(me_dir, 'SubProcesses', Pdir)
+        metadata_path = pjoin(directory, 'born_support.json')
+        source = pjoin(directory, 'born_leshouche.inc')
+        if os.path.isfile(metadata_path):
+            with open(metadata_path) as stream:
+                metadata = json.load(stream)
+            if 'born_pdgs' in metadata:
+                pids.update(str(pdg) for process in metadata['born_pdgs']
+                            for pdg in process)
+                continue
+            # Earlier shared-provider outputs keep the immutable IDUP
+            # table in the context metadata rather than in this include.
+            source = pjoin(me_dir, 'Source', 'BornSupport',
+                           'c%d' % metadata['context'], 'metadata.f')
+        with open(source) as stream:
+            text = stream.read()
+        group = pat.findall(text)
+        for particles in group:
+            pids.update(str(int(pdg)) for pdg in particles.split(','))
+
+    return pids
+
+
+def import_internal_ufo(me_dir):
+    """The UFO model of an output (bin/internal/ufomodel) as a module,
+    imported afresh: any module of an earlier UFO import is dropped first,
+    so that the model is the one of me_dir."""
+    if pjoin(me_dir, 'bin', 'internal', 'ufomodel') not in sys.path:
+        sys.path.insert(0, pjoin(me_dir, 'bin', 'internal', 'ufomodel'))
+    if pjoin(me_dir, 'bin', 'internal') not in sys.path:
+        sys.path.insert(0, pjoin(me_dir, 'bin', 'internal'))
+    to_del = [name for name in sys.modules.keys()
+              if name.startswith('internal.ufomodel') or name.startswith('ufomodel')]
+    for name in ['particles', 'object_library', 'couplings', 'function_library', 'lorentz',
+                 'parameters', 'vertices', 'coupling_orders', 'write_param_card',
+                 'CT_couplings', 'CT_vertices', 'CT_parameters'] + to_del:
+        try:
+            del sys.modules[name]
+        except Exception:
+            continue
+    import ufomodel
+    return ufomodel
+
+
+def zero_nlo_widths(param_card, ufomodel, pids, proc_characteristics):
+    """Set in param_card the widths that an NLO run compiles as zero: every
+    width with the EW Sudakov approximation (none in the complex-mass
+    scheme; ntadpole is then set to 1), those of the particles of the Born
+    processes (pids, final_initial_state_pids) in the mixed expansion, and
+    otherwise those of the coloured ones among them, for the gauge
+    cancellations of the real emission. CommonRunCmd.treatcards applies it
+    to every NLO run (but with --keepwidth), and the ME journal replay
+    (madgraph/various/me_journal.py) to the card of its Fortran reference,
+    which compiles the card the same way. ufomodel is the UFO model module
+    (import_internal_ufo)."""
+    zero = ufomodel.parameters.ZERO
+    no_width = []
+
+    if proc_characteristics['ew_sudakov']:
+        # if the sudakov approximation is used, force all particle widths to zero
+        # unless the complex mass scheme is used
+        if not proc_characteristics['complex_mass_scheme']:
+            no_width = [p for p in ufomodel.all_particles if p.width != zero]
+            logger.info('''Setting all particle widths to zero (needed for EW Sudakov approximation).''','$MG:BOLD')
+        # also, check that the model features the 'ntadpole' parameter, and set it to 1
+        try:
+            param_card['tadpole'].get(1).value = 1.
+            logger.info('''Setting the value of ntadpole to 1 (needed for EW Sudakov approximation).''','$MG:BOLD')
+        except KeyError:
+            logger.warning('''The model has no 'ntadpole' parameter. The Sudakov approximation for EW corrections may give wrong results.''')
+
+    elif proc_characteristics['nlo_mixed_expansion']:
+        no_width = [p for p in ufomodel.all_particles
+                    if (str(p.pdg_code) in pids or str(-p.pdg_code) in pids)
+                    and p.width != zero]
+    else:
+        no_width = [p for p in ufomodel.all_particles
+                    if (str(p.pdg_code) in pids or str(-p.pdg_code) in pids)
+                    and p.width != zero and p.color!=1]
+
+    done = []
+    for part in no_width:
+        if abs(part.pdg_code) in done:
+            continue
+        done.append(abs(part.pdg_code))
+        try:
+            param = param_card['decay'].get((part.pdg_code,))
+        except KeyError:
+            continue
+
+        if param.value != 0:
+            logger.info('''For gauge cancellation, the width of \'%s\' has been set to zero.''',
+                        part.name, '$MG:BOLD')
+            param.value = 0
+
+
 #===============================================================================
 # HelpToCmd
 #===============================================================================
@@ -1030,15 +1137,7 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
 
             # add the conversion from the lhaid to the pdf set names
             if amcatnlo and run_card['pdlabel']=='lhapdf':
-                pdfsetsdir=self.get_lhapdf_pdfsetsdir()
-                pdfsets=self.get_lhapdf_pdfsets_list(pdfsetsdir)
-                lhapdfsetname=[]
-                for lhaid in run_card['lhaid']:
-                    if lhaid in pdfsets:
-                        lhapdfsetname.append(pdfsets[lhaid]['filename'])
-                    else:
-                        raise MadGraph5Error("lhaid %s is not a valid PDF identification number. This can be due to the use of an outdated version of LHAPDF, or %s is not a LHAGlue number corresponding to a central PDF set (but rather one of the error sets)." % (lhaid,lhaid))
-                run_card['lhapdfsetname']=lhapdfsetname
+                self.set_lhapdf_set_names(run_card)
             run_card.write_include_file(opt['output_dir'])
 
         if mode in ['MadLoop', 'all']:
@@ -1076,69 +1175,24 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
 
             if amcatnlo and not keepwidth:
                 # force particle in final states to have zero width
-                pids = self.get_pid_final_initial_states()
-                # check those which are charged under qcd
-                if pjoin(self.me_dir,'bin','internal','ufomodel') not in sys.path:
-                    sys.path.insert(0,pjoin(self.me_dir,'bin','internal', 'ufomodel'))     
-                if pjoin(self.me_dir,'bin','internal') not in sys.path:    
-                    sys.path.insert(0,pjoin(self.me_dir,'bin','internal'))
-                
-                #Ensure that the model that we are going to load is the current
-                #one.
-                to_del = [name  for name in sys.modules.keys()
-                                                if name.startswith('internal.ufomodel')
-                                                or name.startswith('ufomodel')]
-                for name in ['particles', 'object_library', 'couplings', 'function_library', 'lorentz', 'parameters', 'vertices', 'coupling_orders', 'write_param_card',
-                             'CT_couplings', 'CT_vertices', 'CT_parameters'] + to_del:
-                    try:
-                        del sys.modules[name]
-                    except Exception:
-                        continue
-                        
-                #raise Exception( sys.path, self.me_dir)              
-                #raise Exception, "%s %s %s" % (sys.path, os.path.exists(pjoin(self.me_dir,'bin','internal', 'ufomodel')), os.listdir(pjoin(self.me_dir,'bin','internal', 'ufomodel')))
-                import ufomodel as ufomodel
-                zero = ufomodel.parameters.ZERO
-                no_width = []
-
-                if self.proc_characteristics['ew_sudakov']:
-                    # if the sudakov approximation is used, force all particle widths to zero
-                    # unless the complex mass scheme is used
-                    if not self.proc_characteristics['complex_mass_scheme']:
-                        no_width = [p for p in ufomodel.all_particles if p.width != zero]
-                        logger.info('''Setting all particle widths to zero (needed for EW Sudakov approximation).''','$MG:BOLD')
-                    # also, check that the model features the 'ntadpole' parameter, and set it to 1
-                    try:
-                        param_card['tadpole'].get(1).value = 1.
-                        logger.info('''Setting the value of ntadpole to 1 (needed for EW Sudakov approximation).''','$MG:BOLD')
-                    except KeyError:
-                        logger.warning('''The model has no 'ntadpole' parameter. The Sudakov approximation for EW corrections may give wrong results.''')
-
-                elif self.proc_characteristics['nlo_mixed_expansion']:
-                    no_width = [p for p in ufomodel.all_particles
-                            if (str(p.pdg_code) in pids or str(-p.pdg_code) in pids)
-                            and p.width != zero]
-                else:
-                    no_width = [p for p in ufomodel.all_particles
-                            if (str(p.pdg_code) in pids or str(-p.pdg_code) in pids)
-                            and p.width != zero and p.color!=1]
-
-                done = []
-                for part in no_width:
-                    if abs(part.pdg_code) in done:
-                        continue
-                    done.append(abs(part.pdg_code))
-                    try:
-                        param = param_card['decay'].get((part.pdg_code,))
-                    except KeyError:
-                        continue
-
-                    if  param.value != 0:
-                        logger.info('''For gauge cancellation, the width of \'%s\' has been set to zero.''',
-                                     part.name,'$MG:BOLD')
-                        param.value = 0
+                zero_nlo_widths(param_card, import_internal_ufo(self.me_dir),
+                                self.get_pid_final_initial_states(),
+                                self.proc_characteristics)
 
             param_card.write_inc_file(outfile, ident_card, default)
+            if amcatnlo:
+                # The card the Fortran compiles, with every digit: the
+                # MadMatrix libraries of an mg7 output read this one, and not
+                # Cards/param_card.dat, which has other widths (see above) and
+                # may have been edited since the compilation (launch -x).
+                # param_card_linked.dat always goes with param_card.inc: each
+                # executable linked from now on keeps a copy of it, which
+                # launch -x gives back to the libraries (see
+                # restore_compiled_card).
+                for name in ('param_card_linked.dat', 'param_card_compiled.dat'):
+                    compiled = pjoin(opt['output_dir'], name)
+                    param_card.write(compiled + '.tmp', precision=17)
+                    os.replace(compiled + '.tmp', compiled)
 
     def get_model(self):
         """return the model related to this process"""
@@ -2171,6 +2225,16 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
         self.update_status('End of systematics computation', level='parton', makehtml=False)
         
         
+    def get_reweight_nevt_job(self):
+        """number of events per process of a multicore reweighting: nevt_job
+        when the run_card changes it, one process per core otherwise (each of
+        them loads the matrix elements again)."""
+
+        if 'nevt_job' in self.run_card and self.run_card['nevt_job'] not in \
+                                 [-1, banner_mod.RunCardNLO.default_nevt_job]:
+            return self.run_card['nevt_job']
+        return max(2500, self.run_card['nevents']/self.options['nb_core'])
+
     ############################################################################
     def do_reweight(self, line):
         """ syntax is "reweight RUN_NAME"
@@ -2400,10 +2464,7 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
                 # prepare multi-core  job:
                 import madgraph.various.lhe_parser as lhe_parser
                 # args now always contain the path to the valid files
-                if 'nevt_job' in self.run_card and self.run_card['nevt_job'] !=-1:
-                    nevt_job = self.run_card['nevt_job']
-                else:
-                    nevt_job = max(2500, self.run_card['nevents']/self.options['nb_core'])
+                nevt_job = self.get_reweight_nevt_job()
                 logger.info("split the event file in bunch of %s events" % nevt_job)
                 nb_file = lhe_parser.EventFile(new_args[0]).split(nevt_job)
                 starttime = time.time()
@@ -3804,35 +3865,7 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
     ############################################################################
     def get_pid_final_initial_states(self):
         """Find the pid of all particles in the final and initial states"""
-        import json
-
-        pids = set()
-        subproc = [l.strip() for l in open(pjoin(self.me_dir,'SubProcesses',
-                                                                 'subproc.mg'))]
-        pat = re.compile(r'DATA\s*\(IDUP\((?:ILH|I),\d+\),'
-                         r'\s*(?:ILH|I)=1,\d+\)\s*/([+\-\d,\s]*)/', re.I)
-        for Pdir in subproc:
-            directory = pjoin(self.me_dir, 'SubProcesses', Pdir)
-            metadata_path = pjoin(directory, 'born_support.json')
-            source = pjoin(directory, 'born_leshouche.inc')
-            if os.path.isfile(metadata_path):
-                with open(metadata_path) as stream:
-                    metadata = json.load(stream)
-                if 'born_pdgs' in metadata:
-                    pids.update(str(pdg) for process in metadata['born_pdgs']
-                                for pdg in process)
-                    continue
-                # Earlier shared-provider outputs keep the immutable IDUP
-                # table in the context metadata rather than in this include.
-                source = pjoin(self.me_dir, 'Source', 'BornSupport',
-                               'c%d' % metadata['context'], 'metadata.f')
-            with open(source) as stream:
-                text = stream.read()
-            group = pat.findall(text)
-            for particles in group:
-                pids.update(str(int(pdg)) for pdg in particles.split(','))
-
-        return pids
+        return final_initial_state_pids(self.me_dir)
 
     ############################################################################
     def get_pdf_input_filename(self):
@@ -3950,8 +3983,7 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
             # self.cluster update at the end of the routine
         elif args[0] == 'nb_core':
             if args[1] == 'None':
-                import multiprocessing
-                self.nb_core = multiprocessing.cpu_count()
+                self.nb_core = misc.available_cores()
                 self.options['nb_core'] = self.nb_core
                 return
             if not args[1].isdigit():
@@ -4067,8 +4099,7 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
             return value
         value = self.options.get('nb_core', None)
         if value in (None, 'None', ''):
-            import multiprocessing
-            return multiprocessing.cpu_count()
+            return misc.available_cores()
         return max(int(value), 1)
 
     @contextlib.contextmanager
@@ -4133,8 +4164,7 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
 
         if run_mode == 2:
             if not self.options['nb_core']:
-                import multiprocessing
-                self.options['nb_core'] = multiprocessing.cpu_count()
+                self.options['nb_core'] = misc.available_cores()
             nb_core = self.options['nb_core']
         elif run_mode == 0:
             nb_core = 1
@@ -4672,7 +4702,12 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
 
         path = pjoin(self.me_dir, 'Cards', 'madspin_card.dat')
 
-        madspin_cmd.import_command_file(path)
+        try:
+            madspin_cmd.import_command_file(path)
+        except madspin_cmd.InvalidCmd as error:
+            # MadSpin's InvalidCmd is not this interface's: re-raised as this
+            # one, it is reported as a user error, not as a bug
+            raise self.InvalidCmd(str(error)) from error
         if not madspin_cmd.me_run_name:
             # create a new run_name directory for this output
             i = 1
@@ -5450,6 +5485,17 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
 
 
 
+    def set_lhapdf_set_names(self, run_card):
+        """add the names of the PDF sets in lhaid to the run card"""
+        pdfsets=self.get_lhapdf_pdfsets_list(self.get_lhapdf_pdfsetsdir())
+        lhapdfsetname=[]
+        for lhaid in run_card['lhaid']:
+            if lhaid in pdfsets:
+                lhapdfsetname.append(pdfsets[lhaid]['filename'])
+            else:
+                raise MadGraph5Error("lhaid %s is not a valid PDF identification number. This can be due to the use of an outdated version of LHAPDF, or %s is not a LHAGlue number corresponding to a central PDF set (but rather one of the error sets)." % (lhaid,lhaid))
+        run_card['lhapdfsetname']=lhapdfsetname
+
     def get_lhapdf_pdfsets_list(self, pdfsets_dir):
         """read the PDFsets.index file, which should be located in the same
         place as pdfsets_dir, and return a list of dictionaries with the information
@@ -5711,6 +5757,9 @@ class AskforEditCard(cmd.OneLinePathCompletion):
         self.param_consistency = True
         if 'param_consistency' in opt:
             self.param_consistency = opt['param_consistency']
+        # alphas_from_pdf=False: 'update dependent' keeps the alpha_s of the
+        # param_card instead of setting it to the one of the run_card's PDF
+        self.alphas_from_pdf = opt.get('alphas_from_pdf', True)
 
         cmd.OneLinePathCompletion.__init__(self, question, *args, **opt)
 
@@ -6064,14 +6113,13 @@ class AskforEditCard(cmd.OneLinePathCompletion):
             'nodecay':([], ['edit madspin_card --comment_line="decay"'],),
             'no_madspin_options':([], ['edit madspin_card --comment_line="set"'],),
             })
-        
         self.special_shortcut_help.update({
             'spinmode' : 'PA|madspin|onshell|none|full|madspin_v1|onshell_v1. Choose the MadSpin spinmode.\n   - PA: spin correlation and off-shell effects with a pure Breit-Wigner\n  - madspin: spin correlation and off-shell effects with off-shell matrix elements\n  - onshell: spin correlation without off-shell effects\n  - none: no spin correlation and no off-shell effects\n  - full: same as madspin',
             'nodecay': 'remove all decay previously defined in madspin',
             'no_madspin_options': 'remove all options previously defined in madspin',
              })
         return []
-    
+
     def init_delphes(self, cards):
         
         self.has_delphes = False  
@@ -7784,12 +7832,16 @@ class AskforEditCard(cmd.OneLinePathCompletion):
                       "You can NOT run with FxFx matching/merging. Please check if merging outside MadGraph7 are suitable or refrain to use merging with this model")
             
             # FxFx requires shower matching, so it cannot be used at fixed order.
-            if 'shower_cards' not in self.cards and self.opt['switch']['fixed_order'] == 'ON':
+            # A card question without run switches (the FKS standalone check
+            # of 'output standalone_fortran --fks --limits', which asks for the
+            # run_card) has no run mode to check.
+            switch = self.opt.get('switch') or {}
+            if 'shower_cards' not in self.cards and switch.get('fixed_order') == 'ON':
                 if self.run_card['ickkw'] == 3:
                     raise Exception("You are running in fixed order mode but ICKKW is set to 3 (FxFx). This does not make sense. Please fix and retry")
 
 
-            if 'fix_scale' in proc_charac['limitations']:
+            if proc_charac and 'fix_scale' in proc_charac['limitations']:
                 raise Exception( "Your model is identified as not fully supported within MadGraph7.\n" +\
                                  "Your model does not have a SM like running of the strong coupling.")
                         
@@ -7843,14 +7895,14 @@ class AskforEditCard(cmd.OneLinePathCompletion):
                 abs(self.run_card['lpp1']) != 1  or  abs(self.run_card['lpp2']) != 1:
                 if abs(self.run_card['lpp1']) == abs(self.run_card['lpp2']) == 3:
                     # this can be dressed lepton or photon-flux
-                    if proc_charac['pdg_initial1'] in [[11],[-11]] and  proc_charac['pdg_initial2'] in [[11],[-11]]:
-                        if self['pdlabel'] not in self.allowed_lep_densities[(-11,11)]:
-                            raise banner_mod.InvalidRunCard('pdlabel %s not allowed for dressed-lepton collisions' % self['pdlabel'])
+                    if proc_charac and proc_charac['pdg_initial1'] in [[11],[-11]] and  proc_charac['pdg_initial2'] in [[11],[-11]]:
+                        if self.run_card['pdlabel'] not in self.run_card.allowed_lep_densities[(-11,11)]:
+                            raise banner_mod.InvalidRunCard('pdlabel %s not allowed for dressed-lepton collisions' % self.run_card['pdlabel'])
                 elif abs(self.run_card['lpp1']) == abs(self.run_card['lpp2']) == 4:
                     # this can be dressed lepton or photon-flux
-                    if proc_charac['pdg_initial1'] in [[13],[-13]] and  proc_charac['pdg_initial2'] in [[13],[-13]]:
-                        if self['pdlabel'] not in self.allowed_lep_densities[(-13,13)]:
-                            raise banner_mod.InvalidRunCard('pdlabel %s not allowed for dressed-lepton collisions' % self['pdlabel'])   
+                    if proc_charac and proc_charac['pdg_initial1'] in [[13],[-13]] and  proc_charac['pdg_initial2'] in [[13],[-13]]:
+                        if self.run_card['pdlabel'] not in self.run_card.allowed_lep_densities[(-13,13)]:
+                            raise banner_mod.InvalidRunCard('pdlabel %s not allowed for dressed-lepton collisions' % self.run_card['pdlabel'])
                         
                     
        
@@ -8014,8 +8066,11 @@ class AskforEditCard(cmd.OneLinePathCompletion):
                 self.param_card = param_card_mod.ParamCard(self.paths['param'])
                 
             # calling the routine doing the work    
+            run_card = self.run_card
+            if not getattr(self, 'alphas_from_pdf', True):
+                run_card = None # the run_card only sets alpha_s from the PDF
             self.update_dependent(self.mother_interface, self.me_dir, self.param_card,
-                                   self.paths['param'], timer, run_card=self.run_card,
+                                   self.paths['param'], timer, run_card=run_card,
                                    lhapdfconfig=self.lhapdf)
             self.update_dependent_done = True
             

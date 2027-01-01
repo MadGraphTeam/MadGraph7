@@ -46,6 +46,33 @@ def amplitude_inputs(calls):
     return names
 
 
+def sudakov_lo_orders(born_me):
+    """The two coupling combinations that the EW Sudakov approximation takes
+    from the Born: LO1, its born orders, which gets the EW logarithms, and LO2,
+    two powers of QCD less and two of QED more, which gets the QCD ones. As
+    squared orders in the sequence of its split_orders, None for one it has not.
+    """
+    process = born_me['processes'][0]
+    split_orders = process['split_orders']
+    squared_orders, _ = born_me.get_split_orders_mapping()
+    lo1 = tuple(process['born_sq_orders'][order] for order in split_orders)
+    # the approximation supports a single coupling combination of the Born
+    nborn = sum(all(o <= b for o, b in zip(orders, lo1)) for orders in squared_orders)
+    if nborn > 1:
+        raise MadGraph5Error("ERROR: Sudakov approximation does not support cases where"
+                             " the Born has more than one coupling combination, found %d)" % nborn)
+    shift = {'QCD': -2, 'QED': 2}
+    lo2 = tuple(b + shift.get(order, 0) for order, b in zip(split_orders, lo1))
+    return (lo1 if nborn else None, lo2 if lo2 in squared_orders else None)
+
+
+def sudakov_gmu_scheme(model):
+    """Is the parameter renormalisation of the EW Sudakov approximation that of
+    the G_mu scheme (get_par_ren_gmu of ewsudakov_functions.f), or that of the
+    alpha(MZ) one (get_par_ren_alphamz)?"""
+    return 'Gmu' in model.get('name')
+
+
 def sudakov_term_expressions(auxiliary, helicities):
     """(accumulator, Fortran expression) of each non-diagonal Sudakov term.
 

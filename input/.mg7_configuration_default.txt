@@ -171,7 +171,8 @@
 #! How much time to wait for the output file before resubmission/crash (filesystem can be very slow)
 # cluster_retry_wait = 300
 
-#! Nb_core to use (None = all) This is use only for multicore run
+#! Nb_core to use (None = all those available: the allocation of the job on a
+#!  cluster node, else the full machine) This is use only for multicore run
 #!  This correspond also to the number core used for code compilation for cluster mode
 # nb_core = None
 
@@ -237,7 +238,7 @@
 # ninja = ./HEPTools/lib
 
 #! NinjaRS reduction library (MLReductionLib = 8).
-#! Install with 'install ninjars'; set to None to disable.
+#! Installed by 'install looptools' (Linux) or 'install ninjars'; set to None to disable.
 #! The directory must contain libninjars.a and ninjars-config.json.
 # ninjars = None
 

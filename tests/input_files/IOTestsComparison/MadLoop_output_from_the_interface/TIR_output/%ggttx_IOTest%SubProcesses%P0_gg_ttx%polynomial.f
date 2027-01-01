@@ -78,7 +78,7 @@ C
       INTEGER    NCOLORROWS
       PARAMETER (NCOLORROWS=129)
       INTEGER    NLOOPGROUPS
-      PARAMETER (NLOOPGROUPS=28)
+      PARAMETER (NLOOPGROUPS=26)
       INTEGER    NCOMB
       PARAMETER (NCOMB=16)
 C     These are constants related to the split orders
@@ -198,7 +198,7 @@ C
       INTEGER    NCOLORROWS
       PARAMETER (NCOLORROWS=129)
       INTEGER    NLOOPGROUPS
-      PARAMETER (NLOOPGROUPS=28)
+      PARAMETER (NLOOPGROUPS=26)
       INTEGER    NCOMB
       PARAMETER (NCOMB=16)
 C     These are constants related to the split orders

@@ -144,7 +144,7 @@ class IOExportEWSudTest(IOTests.IOTestManager):
 
         files.rm(self.IOpath)
         if not SA:
-            run_cmd('output %s -f' % self.IOpath)
+            run_cmd('output mcatnlo_fortran %s -f' % self.IOpath)
         else:
             run_cmd('output ewsudakovsa %s -f' % self.IOpath)
 

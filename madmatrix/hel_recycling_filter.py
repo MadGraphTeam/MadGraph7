@@ -24,9 +24,11 @@ What is kept in the output:
     measures nothing, and one whose filter comes out the same rewrites and
     recompiles nothing);
   - P*/HelRecyclingTag.mk: the tag a build for another filter than the
-    output's own carries in its library name (see below);
-  - SubProcesses/hrprobe/: the probe driver (check_sa) an mg7 output does
-    not ship otherwise;
+    output's own carries in its library name (see below; not in an NLO output,
+    whose executables are new processes that load the library of the last
+    build);
+  - SubProcesses/hrprobe.mk: the makefile of the probe builds (each one is the
+    program of one source file, backend/cpu/HelRecyclingProbe.cc);
   - .hrprobe/: the probe builds, a mirror of the output, kept so that the
     next card is measured by running them (milliseconds) rather than by
     building them again (the probe is the plain code: it does not depend on
@@ -41,6 +43,15 @@ is therefore named after its filter (lib..._<P>_hr<hash>_<backend>_<fptype>.so),
 and subprocesses.json is updated to it: a name always means one build, the
 libraries already loaded stay right for what they were loaded for, and
 coming back to a filter built before finds its library.
+
+The frame: a single diagram is not Lorentz invariant, and most of the vanishing
+amplitudes vanish because the beams are along z. A boost along z keeps them, a
+transverse one does not. The matrix element is evaluated in the partonic
+centre-of-mass frame or in one boosted along z from it (the lab, the frame of
+the FKS momenta), unless the run asks for the rest frame of final-state
+particles (me_frame): the probe then boosts half of its points in the
+transverse direction too (generic_frame), which leaves the amplitudes that
+vanish in every frame.
 """
 
 import glob
@@ -51,6 +62,7 @@ import os
 import re
 import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 
 pjoin = os.path.join
 
@@ -59,12 +71,14 @@ logger = logging.getLogger('madgraph.madmatrix.hel_recycling')
 RECIPE = 'HelRecyclingRecipe.json'
 STATE = 'HelRecyclingFilter.json'
 TAG_MK = 'HelRecyclingTag.mk'
-PROBE_SOURCES = 'hrprobe'     # SubProcesses/hrprobe
 PROBE_TREE = '.hrprobe'       # <output>/.hrprobe
-PROBE_MAKEFILE = 'hrprobe.mk'
+PROBE_MAKEFILE = 'hrprobe.mk' # SubProcesses/hrprobe.mk
+PROBE_PROGRAM = 'hrprobe.exe'
 # what a recycled build adds to the P* directory
 GENERATED = ('HelRecycling.inc', 'HelRecyclingCalls.inc', 'HelRecyclingJamps.inc')
 CHUNKS = 'HelRecyclingChunks_*.cc'
+# the objects that it changes
+RECYCLED_OBJECTS = ('SigmaKin.o', 'HelRecyclingChunks_*.o')
 # build products, never copied into the probe tree
 _BUILD_ARTEFACTS = ('build.*', '.build.*', '*.o', '*.so', '*.a', '*.d', '*.exe',
                     '.check_sa_backend', '.resolved-backend', '__pycache__')
@@ -90,9 +104,11 @@ def card_digest(path):
     return hashlib.sha1(text.encode()).hexdigest()
 
 
-def cards_key(cards):
-    """The cards a filter is measured at, as a sorted list of their digests."""
-    return sorted(set(card_digest(card) for card in cards))
+def cards_key(cards, generic_frame=False):
+    """What a filter is measured at: the cards, as a sorted list of their
+    digests, and the frame if it is not that of the beams."""
+    return sorted(set(card_digest(card) for card in cards)) + \
+        (['generic frame'] if generic_frame else [])
 
 
 def parse_probe_output(output):
@@ -151,8 +167,10 @@ def read_state(pdir):
 
 
 def write_state(pdir, state):
-    with open(pjoin(pdir, STATE), 'w') as fsock:
+    path = pjoin(pdir, STATE)
+    with open(path + '.tmp', 'w') as fsock:
         json.dump(state, fsock, indent=1)
+    os.replace(path + '.tmp', path) # never half a file
 
 
 def launch_param_cards(base_card, launches, out_dir):
@@ -182,12 +200,22 @@ class ProbeTree(object):
     of the plain code needs (src, backend, the SubProcesses makefiles and one
     copy of each P* directory measured), so that the probe never touches the
     output's own builds and libraries. The probe builds are kept: measuring
-    another card is then one run of each."""
+    another card is then one run of each.
 
-    def __init__(self, root, nb_core=None):
+    builder, if given, compiles the probes of the directories it is called with
+    (the directory they are in, their names there) instead of a make of their
+    own: an NLO launch builds them with the rest of the output, on the same
+    cores. What it raises (output_error) is an error of the output: a probe
+    that does not compile is only absent afterwards."""
+
+    def __init__(self, root, nb_core=None, generic_frame=False, builder=None):
         self.root = os.path.realpath(root)
         self.path = pjoin(self.root, PROBE_TREE)
-        self.nb_core = nb_core or os.cpu_count() or 1
+        from madgraph.various import misc
+        self.nb_core = nb_core or misc.available_cores()
+        self.generic_frame = generic_frame
+        self.builder = builder or self._make
+        self.output_error = None
 
     def reset(self):
         shutil.rmtree(self.path, ignore_errors=True)
@@ -207,74 +235,90 @@ class ProbeTree(object):
         subproc = pjoin(self.root, 'SubProcesses')
         for name in os.listdir(subproc):
             source = pjoin(subproc, name)
-            if name == PROBE_SOURCES and os.path.isdir(source):
-                shutil.copytree(source, pjoin(self.path, 'SubProcesses', name))
-            elif not os.path.isdir(source) or os.path.islink(source):
+            if not os.path.isdir(source) or os.path.islink(source):
                 shutil.copy2(source, pjoin(self.path, 'SubProcesses', name),
                              follow_symlinks=False)
         open(pjoin(self.path, '.ready'), 'w').close()
 
     def available(self):
-        """Whether a probe can be built here: check_sa.cc is in a standalone
-        output, the mg7 output keeps it in SubProcesses/hrprobe."""
-        subproc = pjoin(self.root, 'SubProcesses')
-        return os.path.isfile(pjoin(subproc, PROBE_SOURCES, PROBE_MAKEFILE)) or \
-            os.path.isfile(pjoin(subproc, 'check_sa.cc'))
+        """Whether a probe can be built here."""
+        return os.path.isfile(pjoin(self.root, 'SubProcesses', PROBE_MAKEFILE))
 
-    def build(self, pdir):
-        """Build the probe of P* directory `pdir` (if not built already).
-        Returns None, or what went wrong."""
-        self._skeleton()
-        name = os.path.basename(os.path.normpath(pdir))
-        target = pjoin(self.path, 'SubProcesses', name)
-        if os.path.isfile(pjoin(target, 'check_sa.exe')):
-            return None
+    def _target(self, pdir):
+        """The copy of P* directory `pdir` in the tree."""
+        return pjoin(self.path, 'SubProcesses', os.path.basename(os.path.normpath(pdir)))
+
+    def built(self, pdir):
+        return os.path.isfile(pjoin(self._target(pdir), PROBE_PROGRAM))
+
+    def _copy(self, pdir):
+        """The sources of the probe of P* directory `pdir`: the plain code. The
+        probe build ignores the recycled files anyway (MG_HR_PROBE, HRPROBE=1),
+        and it must not carry another's library tag. It never evaluates the EW
+        Sudakov amplitudes of an NLO Born: without EWSudakovData.h they are left
+        out. NloBornData.h stays: the good helicities of an NLO Born are all
+        its helicities, not one of each C-parity pair (MADMATRIX_NLO_BORN)."""
+        target = self._target(pdir)
         shutil.rmtree(target, ignore_errors=True)
-        # the plain code: the probe build ignores the recycled files anyway
-        # (MG_HR_PROBE, HRPROBE=1), and it must not carry another's library tag
-        shutil.copytree(pjoin(self.root, 'SubProcesses', name), target, symlinks=True,
+        shutil.copytree(pjoin(self.root, 'SubProcesses', os.path.basename(target)),
+                        target, symlinks=True,
                         ignore=shutil.ignore_patterns(
-                            *(_BUILD_ARTEFACTS + GENERATED + (CHUNKS, RECIPE, STATE, TAG_MK))))
-        makeargs = []
-        sources = pjoin(self.path, 'SubProcesses', PROBE_SOURCES)
-        if os.path.isdir(sources):
-            for entry in os.listdir(sources):
-                dest = pjoin(target, entry)
-                if os.path.lexists(dest):
-                    os.remove(dest)
-                shutil.copy2(pjoin(sources, entry), dest)
-            # the standalone makefile includes madmatrix.mk by name
-            if not os.path.lexists(pjoin(target, 'madmatrix.mk')):
-                os.symlink(pjoin(os.pardir, 'madmatrix.mk'), pjoin(target, 'madmatrix.mk'))
-            makeargs = ['-f', PROBE_MAKEFILE]
-        built = subprocess.run(
-            ['make'] + makeargs + ['-j%d' % self.nb_core,
-                                   'BACKEND=scalar', 'FPTYPE=d', 'HRPROBE=1'],
-            cwd=target, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        if built.returncode != 0 or not os.path.isfile(pjoin(target, 'check_sa.exe')):
-            shutil.rmtree(target, ignore_errors=True)
-            return 'the probe build failed:\n%s' % \
-                built.stdout.decode(errors='replace')[-1500:]
-        # only check_sa.exe and the libraries are used again (the common
-        # library's objects are kept: the next directory's probe links it)
-        for dirpath, _dirs, names in os.walk(target):
-            for name in names:
-                if name.endswith(('.o', '.d', '.pch', '.gch')):
-                    os.remove(pjoin(dirpath, name))
-        return None
+                            *(_BUILD_ARTEFACTS + GENERATED + (CHUNKS, RECIPE, STATE, TAG_MK,
+                                                              'EWSudakov', 'EWSudakovData.h'))))
+
+    def _make(self, directory, names):
+        """Build the probes of the directories `names` of `directory`."""
+        subprocess.run(['make', '-j%d' % self.nb_core, '-f', PROBE_MAKEFILE,
+                        'DIRS=' + ' '.join(names)], cwd=directory,
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+    def build_all(self, pdirs):
+        """Build the probes of `pdirs` (those not built already), all of them in
+        one make. Returns {pdir: what went wrong}."""
+        todo = [pdir for pdir in pdirs if not self.built(pdir)]
+        if not todo:
+            return {}
+        self._skeleton()
+        for pdir in todo:
+            self._copy(pdir)
+        try:
+            self.builder(pjoin(self.path, 'SubProcesses'),
+                         [os.path.basename(self._target(pdir)) for pdir in todo])
+        except Exception as error:
+            if self.builder != self._make:
+                self.output_error = error
+            raise
+        errors = {}
+        for pdir in todo:
+            target = self._target(pdir)
+            if not self.built(pdir):
+                try:
+                    with open(pjoin(target, 'hrprobe.log'), errors='replace') as fsock:
+                        reason = fsock.read()[-1500:]
+                except OSError:
+                    reason = 'no log'
+                errors[pdir] = 'the probe build failed:\n%s' % reason
+                shutil.rmtree(target, ignore_errors=True)
+            else:
+                # only the program and the common library are used again
+                for path in glob.glob(pjoin(target, 'build.*')):
+                    shutil.rmtree(path, ignore_errors=True)
+        return errors
 
     def run(self, pdir, card):
-        """(good helicities, vanishing pairs) of the probe of `pdir` at `card`,
-        or raise RuntimeError."""
-        name = os.path.basename(os.path.normpath(pdir))
-        shutil.copy(card, pjoin(self.path, 'Cards', 'param_card.dat'))
-        target = pjoin(self.path, 'SubProcesses', name)
+        """(good helicities, vanishing pairs) of the probe of `pdir` at the card
+        of the tree (set_card; `card` is its name in messages), or raise
+        RuntimeError."""
+        target = self._target(pdir)
         # what the probe records is the good-helicity scan that
         # umami_initialize runs (goodHelScanEvents: 64 RAMBO points under
         # MG_HR_PROBE, half of them boosted, per crossing at its own masses)
-        # over every extended flavor id; any perf run triggers it
+        # over every extended flavor id
         env = dict(os.environ, MG_DUMP_GOODHEL='1')
         env.pop('MG_HR_EXACT_ZERO', None)
+        env.pop('MG_HR_GENERIC_FRAME', None)
+        if self.generic_frame:
+            env['MG_HR_GENERIC_FRAME'] = '1'
         try:
             with open(pjoin(pdir, RECIPE)) as fsock:
                 exact_zero = json.load(fsock).get('exact_zero')
@@ -284,9 +328,8 @@ class ProbeTree(object):
             # --axial_gauge: the reference-vector zeros are a rounding residual
             # the collinear limit needs: drop exact zeros only
             env['MG_HR_EXACT_ZERO'] = '1'
-        run = subprocess.run([pjoin(target, 'check_sa.exe'), 'perf', '1', '64', '1'],
-                             cwd=target, env=env, stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT)
+        run = subprocess.run([pjoin(target, PROBE_PROGRAM)], cwd=target, env=env,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         output = run.stdout.decode(errors='replace')
         if run.returncode != 0:
             raise RuntimeError('the probe run failed at %s:\n%s' % (card, output[-1500:]))
@@ -302,23 +345,53 @@ class ProbeTree(object):
             raise RuntimeError('the probe found no helicity at %s' % card)
         return good, zeros
 
+    def set_card(self, card):
+        """The card the probes of the tree read."""
+        # the contents only: the next card overwrites a copy of a read-only one
+        shutil.copyfile(card, pjoin(self.path, 'Cards', 'param_card.dat'))
+
+    def measure_all(self, pdirs, cards):
+        """The filter of each of `pdirs` at all of `cards` (see combine), or
+        the exception that says why there is none: {pdir: filter or exception}."""
+        results, todo = {}, list(pdirs)
+        for attempt in (0, 1):
+            errors = self.build_all(todo)
+            results.update((pdir, RuntimeError(error)) for pdir, error in errors.items())
+            todo = [pdir for pdir in todo if pdir not in errors]
+            measured = {pdir: [] for pdir in todo}
+            failed = {}
+            for card in cards:
+                self.set_card(card)
+                def one(pdir, card=card):
+                    try:
+                        return self.run(pdir, card)
+                    except Exception as error:
+                        return error
+                with ThreadPoolExecutor(self.nb_core) as pool:
+                    for pdir, result in zip(todo, pool.map(one, todo)):
+                        if isinstance(result, Exception):
+                            failed.setdefault(pdir, result)
+                        else:
+                            measured[pdir].append(result)
+            results.update((pdir, combine(measured[pdir]))
+                           for pdir in todo if pdir not in failed)
+            results.update(failed)
+            todo = list(failed)
+            if attempt or not todo:
+                break
+            for pdir in todo:
+                # a probe kept from before that no longer runs (the output
+                # moved, another compiler): build it again, once
+                shutil.rmtree(self._target(pdir), ignore_errors=True)
+        return results
+
     def measure(self, pdir, cards):
         """The filter of `pdir` at all of `cards` (see combine), or raise
         RuntimeError."""
-        for attempt in (0, 1):
-            error = self.build(pdir)
-            if error:
-                raise RuntimeError(error)
-            try:
-                return combine([self.run(pdir, card) for card in cards])
-            except RuntimeError:
-                if attempt:
-                    raise
-                # a probe kept from before that no longer runs (the output
-                # moved, another compiler): build it again, once
-                shutil.rmtree(pjoin(self.path, 'SubProcesses',
-                                    os.path.basename(os.path.normpath(pdir))),
-                              ignore_errors=True)
+        result = self.measure_all([pdir], cards)[pdir]
+        if isinstance(result, Exception):
+            raise result
+        return result
 
 
 # -- writing a build ---------------------------------------------------------
@@ -361,12 +434,16 @@ def set_tag(pdir, tag):
 
 
 def drop_objects(pdir):
-    """The objects of `pdir`, of every backend: the build has no dependency on
-    the recycled files, which have just changed."""
-    for path in glob.glob(pjoin(pdir, 'build.*')):
-        shutil.rmtree(path, ignore_errors=True)
-    for path in glob.glob(pjoin(pdir, '*.o')) + glob.glob(pjoin(pdir, '.build.*')):
-        os.remove(path)
+    """The CPU objects of `pdir` that hold recycled code, which has just
+    changed: the build has no dependency on the recycled files. The other
+    objects are the same with and without it (sigmaKin_oneFlavorPages in
+    backend/simd/SigmaKin.h). A GPU build is the plain code whatever the filter
+    (backend/gpu/SigmaKin.cc) and stays."""
+    for name in RECYCLED_OBJECTS:
+        for path in glob.glob(pjoin(pdir, name)) + glob.glob(pjoin(pdir, 'build.*', name)):
+            directory = os.path.basename(os.path.dirname(path))
+            if not directory.startswith(('build.cuda', 'build.hip')):
+                os.remove(path)
 
 
 def tagged_me_path(me_path, tag):
@@ -422,11 +499,16 @@ def defer_at_output(root, exporters):
     an untagged library is always the plain code and a tagged one a filter."""
     ProbeTree(root).reset()
     for exporter in exporters:
-        pdir = exporter.path
-        exporter.write_hr_recipe()
-        remove_recycled(pdir)
-        write_state(pdir, {'cards': None, 'recycled': False,
-                           'output': {'recycled': False}})
+        defer_directory(exporter)
+
+
+def defer_directory(exporter):
+    """defer_at_output for the P* directory of one exporter: its recipe, and
+    the state of a filter that is not measured yet."""
+    exporter.write_hr_recipe()
+    remove_recycled(exporter.path)
+    write_state(exporter.path, {'cards': None, 'recycled': False,
+                                'output': {'recycled': False}})
 
 
 def carry_gpu_libraries(root, old_me_path, new_me_path):
@@ -455,7 +537,8 @@ def carry_gpu_libraries(root, old_me_path, new_me_path):
             shutil.copy2(path, target)
 
 
-def update(root, cards, pdirs, nb_core=None, subprocesses_json=None, log=None):
+def update(root, cards, pdirs, nb_core=None, subprocesses_json=None, log=None,
+           generic_frame=False, library_tags=True, build_probes=None):
     """The launch-time pass: make the build of every --hel_recycling P*
     directory of `pdirs` (relative to `root`) right at every one of `cards`.
 
@@ -468,20 +551,36 @@ def update(root, cards, pdirs, nb_core=None, subprocesses_json=None, log=None):
     Returns {pdir: new me_path} of the directories whose library changed
     (with subprocesses_json), or {pdir: tag}. Reports to `log` (the caller's
     logger, by default this module's). cards=None: parameters no card can
-    say, the plain code is built."""
+    say (or a run without recycling), the plain code is built. generic_frame:
+    the matrix elements are evaluated in a frame whose beams are not along z
+    (see the module docstring). Without library_tags every filter is built
+    under the name of the output's own library: for callers that load it in a
+    new process each time (NLO). build_probes: see builder in ProbeTree; what
+    it raises is raised here, before anything is written."""
     log = log or logger
-    key = ['plain'] if cards is None else cards_key(cards)
-    tree = ProbeTree(root, nb_core)
+    key = ['plain'] if cards is None else cards_key(cards, generic_frame)
+    tree = ProbeTree(root, nb_core, generic_frame, build_probes)
     tags = {}
+    states = {}
     for pdir in pdirs:
         path = pjoin(root, pdir)
-        if not os.path.isfile(pjoin(path, RECIPE)):
-            continue
-        state = read_state(path)
-        if state is None:
-            continue
-        if state.get('cards') == key:
-            continue
+        state = read_state(path) if os.path.isfile(pjoin(path, RECIPE)) else None
+        if state is not None and state.get('cards') != key:
+            states[pdir] = state
+    filters = {}
+    if cards is not None and states and tree.available():
+        paths = [pjoin(root, pdir) for pdir in states]
+        try:
+            filters = dict(zip(states, map(tree.measure_all(paths, cards).get, paths)))
+        except Exception as error:
+            if tree.output_error:
+                # the output does not build: nothing was measured, and the
+                # next launch must do it
+                raise
+            # whatever stops the probes, the plain code is right
+            filters = dict.fromkeys(states, error)
+    for pdir, state in states.items():
+        path = pjoin(root, pdir)
         name = os.path.basename(os.path.normpath(pdir))
         good, zeros = None, None
         if cards is None:
@@ -490,13 +589,12 @@ def update(root, cards, pdirs, nb_core=None, subprocesses_json=None, log=None):
             log.warning('hel_recycling: %s cannot be measured at these parameters '
                         '(no probe driver in this output); it is built without '
                         'recycling.', name)
+        elif isinstance(filters[pdir], Exception):
+            log.warning('hel_recycling: %s could not be measured at these '
+                        'parameters (%s); it is built without recycling.',
+                        name, filters[pdir])
         else:
-            try:
-                good, zeros = tree.measure(path, cards)
-            except Exception as error:
-                log.warning('hel_recycling: %s could not be measured at these '
-                            'parameters (%s); it is built without recycling.',
-                            name, error)
+            good, zeros = filters[pdir]
         new = dict(state, cards=key)
         if good is not None:
             new.update(recycled=True, good_hels=good, zero_perhel=zeros)
@@ -508,6 +606,10 @@ def update(root, cards, pdirs, nb_core=None, subprocesses_json=None, log=None):
                 continue
         with open(pjoin(path, RECIPE)) as fsock:
             recipe = json.load(fsock)
+        # Until the last write_state, a filter that no measurement gives: an
+        # interrupted rewrite is done again, never taken for a finished one
+        write_state(path, dict(state, cards=['incomplete'], recycled=True,
+                               good_hels=[], zero_perhel=[]))
         nrows = write_build(path, recipe, good, zeros)
         if nrows is None:
             new = dict(state, cards=key, recycled=False)
@@ -516,7 +618,7 @@ def update(root, cards, pdirs, nb_core=None, subprocesses_json=None, log=None):
         if signature(new) == signature(state):
             write_state(path, new)
             continue
-        tag = tag_of(new)
+        tag = tag_of(new) if library_tags else ''
         set_tag(path, tag)
         drop_objects(path)
         write_state(path, new)

@@ -1945,9 +1945,8 @@ class Cmd(CheckCmd, HelpCmd, CompleteCmd, BasicCmd):
 
     def compile(self, *args, **opts):
         """ """
-        import multiprocessing
         if not self.options['nb_core'] or self.options['nb_core'] == 'None':
-            self.options['nb_core'] = multiprocessing.cpu_count()
+            self.options['nb_core'] = misc.available_cores()
         return misc.compile(nb_core=self.options['nb_core'], *args, **opts)
 
     def avoid_history_duplicate(self, line, no_break=[]):
@@ -2348,7 +2347,7 @@ class Cmd(CheckCmd, HelpCmd, CompleteCmd, BasicCmd):
             if '_path' in key or '-config' in key or key in ['fastjet', 'lhapdf', 'lhapdf_py3', 'f2py_compiler', 'f2py_compiler_py3']:       
                 # special case need to update path
                 # check if absolute path
-                if not os.path.isabs(value):
+                if value != 'None' and not os.path.isabs(value):
                     value = os.path.realpath(os.path.join(basedir, value))
             new_line = '%s = %s # %s \n' % (key, value, comment)
             if new_line not in already_written: 

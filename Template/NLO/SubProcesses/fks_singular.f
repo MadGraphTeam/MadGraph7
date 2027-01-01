@@ -227,13 +227,16 @@ c   approximation
         orders_qcd(:) = orders_ew(:)
         ! we have two arrays of orders, one for the contributions
         ! of EW origin (from LO1) and one for those of QCD origin
-        ! (from LO2)
+        ! (from LO2). Each is added at the position of its own LO
+        ! only: elsewhere it vanishes, and its orders (e.g. those of
+        ! LO1 with two more powers of g) may not exist in amp_split,
+        ! as for [LOonly], in which case get_orders_tag stops
 
         !!!! first the contribution of EW origin
         ! increase the EW-coupling of 2, since until here
         ! the EW sudakov amp_split has the same positions of 
         ! those for the Born
-        if (has_lo1) then
+        if (has_lo1.and.iamp.eq.lo1_pos) then
           orders_ew(qed_pos)=orders_ew(qed_pos)+2
           QCD_power=orders_ew(qcd_pos)
           wgtcpower=0d0
@@ -250,7 +253,7 @@ c   approximation
         ! increase the QCD-coupling of 2, since until here
         ! the EW sudakov amp_split has the same positions of 
         ! those for the Born, and for QCD this is LO2
-        if (has_lo2) then
+        if (has_lo2.and.iamp.eq.lo2_pos) then
           orders_qcd(qcd_pos)=orders_qcd(qcd_pos)+2
           QCD_power=orders_qcd(qcd_pos)
           !!wgtcpower=0d0
@@ -661,10 +664,10 @@ c add_wgt retains the unregulated total for ME reweighting.
       include 'run.inc'
       integer orders(nsplitorders),iamp,get_orders_tag
       double precision p(0:3,nexternal),sudakov_damp,s_ev,wgt1,
-     $     real_channel_soft_fraction
+     $     real_channel_soft_fraction,real_emission_weight
       double precision f_r,f_s,f_c,f_dc,f_sc,f_dsc(4)
       common/factor_n1body/f_r,f_s,f_c,f_dc,f_sc,f_dsc
-      external real_channel_soft_fraction
+      external real_channel_soft_fraction,real_emission_weight
       do iamp=1, amp_split_size
         if (amp_split(iamp).eq.0d0) cycle
         call amp_split_pos_to_orders(iamp, orders)
@@ -673,7 +676,7 @@ c add_wgt retains the unregulated total for ME reweighting.
         if (cpower_pos.gt.0) wgtcpower=dble(orders(max(1,cpower_pos)))
         orders_tag=get_orders_tag(orders)
         amp_pos=iamp
-        wgt1=amp_split(iamp)*s_ev*f_r/g**(qcd_power)
+        wgt1=real_emission_weight(amp_split(iamp),s_ev,f_r,g,qcd_power)
 c MadFKS section 6.3: only the real event is damped. Local subtraction
 c terms already have f=1 in their singular limits. Keep this separate
 c from Sudakov damping, whose complement uses n-body kinematics.
@@ -689,6 +692,46 @@ c from Sudakov damping, whose complement uses n-body kinematics.
         endif
       enddo
       return
+      end
+
+      double precision function real_emission_weight(amplitude,s_ev,f_r,
+     $     strong,power)
+c Used when a real matrix element is known at once and when its lines are
+c filled later (mc_gathered_reals.f90), so that both have the same bits.
+      implicit none
+      double precision amplitude,s_ev,f_r,strong
+      integer power
+      real_emission_weight=amplitude*s_ev*f_r/strong**(power)
+      end
+
+      subroutine record_real_emission(row,sudakov_damp,prefactor,strong)
+c The lines that assemble_real_emission will need for the real matrix
+c element of FKS row 'row', with 1 in place of the weight. Everything
+c else in a line is that of the active point. Returns what the weight
+c needs from it.
+      use mc_point_state, only: real_component_possible
+      use extra_weights
+      implicit none
+      include 'nexternal.inc'
+      include 'coupl.inc'
+      include 'orders.inc'
+      integer row,orders(nsplitorders),iamp,get_orders_tag
+      double precision sudakov_damp,prefactor,strong
+      double precision f_r,f_s,f_c,f_dc,f_sc,f_dsc(4)
+      common/factor_n1body/f_r,f_s,f_c,f_dc,f_sc,f_dsc
+      prefactor=f_r
+      strong=g
+      do iamp=1, amp_split_size
+        if (.not.real_component_possible(iamp,row)) cycle
+        call amp_split_pos_to_orders(iamp, orders)
+        QCD_power=orders(qcd_pos)
+        wgtcpower=0d0
+        if (cpower_pos.gt.0) wgtcpower=dble(orders(max(1,cpower_pos)))
+        orders_tag=get_orders_tag(orders)
+        amp_pos=iamp
+        if (sudakov_damp.gt.0d0) call add_wgt(1,orders,1d0,0d0,0d0)
+        if (sudakov_damp.lt.1d0) call add_wgt(11,orders,1d0,0d0,0d0)
+      enddo
       end
 
       double precision function real_channel_soft_fraction(p)
@@ -1058,6 +1101,10 @@ c Other consumers, including flow sums, drain this same staged calculation.
       type(native_real_emission),intent(inout) :: emission
       logical passcuts_nbody,passcuts_n1body,h_only_save,s_only_save
       integer counter_pass,ncounter_passes
+      double precision channel_counter,channel_real,born_counter,
+     $     born_real
+      double precision wgt_me_born,wgt_me_real
+      common/c_wgt_ME_tree/wgt_me_born,wgt_me_real
       character*4 abrv
       common /to_abrv/ abrv
 
@@ -1065,12 +1112,18 @@ c Other consumers, including flow sums, drain this same staged calculation.
       gfactsf=1d0
       gfactcl=1d0
       gfactazi=0d0
-      if (passcuts_nbody .and. abrv.ne.'real') then
-         pass_cuts_check=.true.
+      if (passcuts_n1body .or.
+     $     (passcuts_nbody .and. abrv.ne.'real')) then
          call set_cms_stuff(-100)
          if (ickkw.eq.3) call set_FxFx_scale(-3,p)
+         call native_channel_weights(channel_counter,channel_real,
+     $        born_counter,born_real)
+      endif
+      if (passcuts_nbody .and. abrv.ne.'real') then
+         pass_cuts_check=.true.
          call set_alphaS(p)
-         call include_multichannel_enhance(4)
+         call include_multichannel_enhance(4,channel_counter)
+         wgt_me_born=born_counter
          call compute_MC_subt_term(p,p_cms,probne)
 
 ! Exactly one G replacement for this native history, with the same P
@@ -1099,7 +1152,8 @@ c Other consumers, including flow sums, drain this same staged calculation.
                endif
             endif
             call set_alphaS(p1_cnt(0,1,0))
-            if (counter_pass.eq.1) call include_multichannel_enhance(3)
+            if (counter_pass.eq.1)
+     $           call include_multichannel_enhance(3,channel_counter)
             replace_MC_subt=(1d0-gfactsf)*probne
             call compute_soft_counter_term(replace_MC_subt)
             call set_cms_stuff(1)
@@ -1116,7 +1170,9 @@ c Other consumers, including flow sums, drain this same staged calculation.
          call set_cms_stuff(-100)
          if (ickkw.eq.3) call set_FxFx_scale(-3,p)
          call set_alphaS(p)
-         call include_multichannel_enhance(2)
+         call include_multichannel_enhance(2,channel_real)
+c The counterterms have evaluated the Born at other couplings since
+         if (.not.mc_H_only) wgt_me_born=born_real
          call compute_real_emission_prepare(p,probne,emission)
       endif
       end
@@ -1806,20 +1862,18 @@ c partitions of unity at their respective phase-space points.
       end
 
 
-      subroutine include_multichannel_enhance(imode)
-      use fks_phase_space_data,only: p_born,p_born_ev,p_born_norad,p_ev
-      use weight_lines, only: mc_H_only
+      double precision function channel_weight(p)
+c The weight of the current integration channel: its share of the squared
+c Born diagrams at the momenta p, at the current alpha_s (on which it
+c depends if the Born has several amplitude orders).
       implicit none
       include 'nexternal.inc'
-      include 'run.inc'
       include 'genps.inc'
       include 'nFKSconfigs.inc'
-      double precision xnoborn_cnt,xtot,wgt_c,enhance,enhance_real
-     $     ,pas(0:3,nexternal)
-      data xnoborn_cnt /0d0/
-      integer inoborn_cnt,i,imode
-      data inoborn_cnt /0/
-      double precision p_born_used(0:3,nexternal-1)
+      double precision p(0:3,nexternal-1),wgt,total,xnoborn_cnt
+      integer inoborn_cnt,i
+      save xnoborn_cnt,inoborn_cnt
+      data xnoborn_cnt /0d0/, inoborn_cnt /0/
       double precision pmass(-nexternal:0,lmaxconfigs,0:fks_configs)
       double precision pwidth(-nexternal:0,lmaxconfigs,0:fks_configs)
       integer iforest(2,-max_branch:-1,lmaxconfigs,0:fks_configs)
@@ -1830,10 +1884,115 @@ c partitions of unity at their respective phase-space points.
      $     ,mapconfig
       integer            this_config
       common/to_mconfigs/this_config
-      Double Precision amp2(ngraphs), jamp2(0:ncolor)
+      double precision amp2(ngraphs), jamp2(0:ncolor)
       common/to_amps/  amp2,          jamp2
       double precision   diagramsymmetryfactor
       common /dsymfactor/diagramsymmetryfactor
+      channel_weight=0d0
+      if (p(0,1).le.0d0) then
+         xnoborn_cnt=xnoborn_cnt+1.d0
+         if(log10(xnoborn_cnt).gt.inoborn_cnt)then
+            write (*,*) 'WARNING: no Born momenta more than 10**',
+     $           inoborn_cnt,'times'
+            inoborn_cnt=inoborn_cnt+1
+         endif
+         return
+      endif
+      if (mapconfig(0,0).eq.0) then
+         write (*,*) 'Fatal error in channel_weight:'/
+     &        /' no Born diagrams ',mapconfig,
+     &        '. Check bornfromreal.inc'
+         write (*,*) 'Is fks_singular compiled correctly?'
+         stop 1
+      endif
+      call sborn_frame(p,wgt)
+      total=0d0
+      do i=1, mapconfig(0,0)
+         total=total+amp2(mapconfig(i,0))
+      enddo
+      if (total.ne.0d0) channel_weight=
+     $     amp2(mapconfig(this_config,0))/total*diagramsymmetryfactor
+      end
+
+
+      subroutine native_channel_weights(counter,emission,born_counter,
+     $     born_emission)
+c The weights of the current integration channel in one FKS sector: of its
+c MC and FKS counterterms, and of its real emission. Each is taken at the
+c alpha_s of its own Born momenta, which keeps the channels normalized
+c when the Born has several amplitude orders. The caller sets alpha_s
+c again afterwards. Also returns the Born matrix elements at these points,
+c which the contributions keep for the reweighting (wgt_ME_tree).
+      use fks_phase_space_data,only: p_born,p_born_ev,p_born_norad
+      use weight_lines, only: mc_H_only
+      implicit none
+      include 'nexternal.inc'
+      double precision counter,emission,born_counter,born_emission,
+     $     p_real(0:3,nexternal-1)
+      double precision channel_weight
+      external channel_weight
+      logical use_evpr
+      common /to_use_evpr/use_evpr
+      double precision wgt_me_born,wgt_me_real
+      common/c_wgt_ME_tree/wgt_me_born,wgt_me_real
+      counter=1d0
+      emission=1d0
+      born_counter=wgt_me_born
+      born_emission=wgt_me_born
+c Native inner densities contain no integration-channel proposal.
+      if(mc_H_only)return
+      if (p_born(0,1).gt.0d0) call set_born_alphas(p_born)
+      counter=channel_weight(p_born)
+      born_counter=wgt_me_born
+c All real charts use the same Born projection. It is the Born of the
+c counterterms, but for the global projection of final-state recoil maps
+c with resonances.
+c Without event projection, the real emission is weighted with the
+c factor of the xi=0 Born (p_born, at shat), i.e. with the same factor
+c as all its counterterms, so that the soft and collinear cancellations
+c hold within each integration channel. p_born_norad is not used for
+c this: its incoming momenta are at shat and its outgoing ones at
+c (1-xi)*shat, so the factor computed on it would depend on how the Born
+c propagators are built from the external momenta. p_born_norad is only
+c kept as a fallback if the xi=0 Born is not available.
+      emission=counter
+      born_emission=born_counter
+      if (p_born_ev(0,1).le.0d0) return
+      if (use_evpr) then
+         p_real=p_born_ev
+      elseif (p_born(0,1).le.0d0) then
+         p_real=p_born_norad
+      else
+         return
+      endif
+      if (all(p_real.eq.p_born)) return
+      call set_born_alphas(p_real)
+      emission=channel_weight(p_real)
+      born_emission=wgt_me_born
+      end
+
+
+      subroutine set_born_alphas(p)
+c alpha_s at Born momenta
+      implicit none
+      include 'nexternal.inc'
+      double precision p(0:3,nexternal-1),pas(0:3,nexternal)
+      pas(:,1:nexternal-1)=p
+      pas(:,nexternal)=0d0
+      call set_alphas(pas)
+      end
+
+
+      subroutine include_multichannel_enhance(imode,enhance)
+c Multiply the prefactors of a contribution by the weight of the
+c integration channel (see channel_weight):
+c   imode=1 : Born and virtual
+c   imode=2 : real emission
+c   imode=3 : soft and collinear counterterms
+c   imode=4 : MC counterterms
+      implicit none
+      integer imode
+      double precision enhance
       double precision      f_b,f_nb
       common /factor_nbody/ f_b,f_nb
       double precision     f_r,f_s,f_c,f_dc,f_sc,f_dsc(4)
@@ -1846,125 +2005,12 @@ c partitions of unity at their respective phase-space points.
       common/factor_pdfsch/f_pdfsch_d,f_pdfsch_p,f_pdfsch_l
       double precision f_isrbw_kt,f_isrbw_ktl
       common/factor_isrbw/f_isrbw_kt,f_isrbw_ktl
-      integer igranny,iaunt
-      logical granny_chain(-nexternal:nexternal),granny_is_res
-     &     ,granny_chain_real_final(-nexternal:nexternal)
-      common /c_granny_res/igranny,iaunt,granny_is_res,granny_chain
-     &     ,granny_chain_real_final
-      logical use_evpr
-      common /to_use_evpr/use_evpr
-
-! Native inner densities contain no integration-channel proposal.
-      if(mc_H_only)return
-
-c Compute the multi-channel enhancement factor 'enhance'.
-      enhance=1.d0
-      if (p_born(0,1).gt.0d0) then
-         if(imode.eq.4)then
-            pas=0d0
-            pas(:,1:nexternal-1)=p_born
-            call set_alphas(pas)
-         endif
-         call sborn_frame(p_born,wgt_c)
-         if(imode.eq.4)then
-            call set_alphas(p_ev)
-         endif
-      elseif(p_born(0,1).lt.0d0)then
-         enhance=0d0
-      endif
-      if (enhance.eq.0d0)then
-         xnoborn_cnt=xnoborn_cnt+1.d0
-         if(log10(xnoborn_cnt).gt.inoborn_cnt)then
-            write (*,*) 'WARNING: no Born momenta more than 10**',
-     $           inoborn_cnt,'times'
-            inoborn_cnt=inoborn_cnt+1
-         endif
-      else
-         xtot=0d0
-         if (mapconfig(0,0).eq.0) then
-            write (*,*) 'Fatal error in compute_prefactor_nbody:'/
-     &           /' no Born diagrams ',mapconfig,
-     &           '. Check bornfromreal.inc'
-            write (*,*) 'Is fks_singular compiled correctly?'
-            stop 1
-         endif
-         do i=1, mapconfig(0,0)
-            xtot=xtot+amp2(mapconfig(i,0))
-         enddo
-         if (xtot.ne.0d0) then
-            enhance=amp2(mapconfig(this_config,0))/xtot
-            enhance=enhance*diagramsymmetryfactor
-         else
-            enhance=0d0
-         endif
-      endif
-
-c All real charts use the same Born projection and coupling scale.
-c This also keeps the partition normalized for mixed Born orders.
-c Without event projection, the real emission is weighted with the
-c factor of the xi=0 Born (p_born, at shat), i.e. with the same factor
-c as all its counterterms (see include_multichannel_enhance(3)), so
-c that the soft and collinear cancellations hold within each
-c integration channel. p_born_norad is not used for this: its incoming
-c momenta are at shat and its outgoing ones at (1-xi)*shat, so the
-c factor computed on it would depend on how the Born propagators are
-c built from the external momenta. p_born_norad is only kept as a
-c fallback if the xi=0 Born is not available.
-      enhance_real=1.d0
-      if (imode.eq.2 .and. .not.use_evpr .and. p_born(0,1).gt.0d0) then
-         enhance_real=enhance
-      elseif (imode.eq.2) then
-         p_born_used(:,:) = p_born_ev(:,:)
-         if (.not.use_evpr) p_born_used(:,:) = p_born_norad(:,:) 
-         if (p_born_ev(0,1).gt.0d0) then
-            pas(0:3,nexternal)=0d0
-            pas(0:3,1:nexternal-1)=p_born_used(0:3,1:nexternal-1)
-            call set_alphas(pas)
-            call sborn_frame(p_born_used,wgt_c)
-            call set_alphas(p_ev)
-         elseif(p_born_used(0,1).lt.0d0)then
-            if (enhance.ne.0d0) then 
-               enhance_real=enhance
-            else
-               enhance_real=0d0
-            endif
-         endif
-c Compute the multi-channel enhancement factor 'enhance_real'.
-         if (enhance_real.eq.0d0)then
-            xnoborn_cnt=xnoborn_cnt+1.d0
-            if(log10(xnoborn_cnt).gt.inoborn_cnt)then
-               write (*,*) 'WARNING: no Born momenta more than 10**',
-     $              inoborn_cnt,'times'
-               inoborn_cnt=inoborn_cnt+1
-            endif
-         else
-            xtot=0d0
-            if (mapconfig(0,0).eq.0) then
-               write (*,*) 'Fatal error in compute_prefactor_n1body,'/
-     &              /' no Born diagrams ',mapconfig
-     &              ,'. Check bornfromreal.inc'
-               write (*,*) 'Is fks_singular compiled correctly?'
-               stop 1
-            endif
-            do i=1, mapconfig(0,0)
-               xtot=xtot+amp2(mapconfig(i,0))
-            enddo
-            if (xtot.ne.0d0) then
-               enhance_real=amp2(mapconfig(this_config,0))/xtot
-               enhance_real=enhance_real*diagramsymmetryfactor
-            else
-               enhance_real=0d0
-            endif
-         endif
-      else
-         enhance_real=enhance
-      endif
 
       if (imode.eq.1) then
          f_b=      f_b      *enhance
          f_nb=     f_nb     *enhance
       elseif(imode.eq.2) then
-         f_r=      f_r      *enhance_real
+         f_r=      f_r      *enhance
       elseif(imode.eq.4) then
          f_MC_S=   f_MC_S   *enhance
          f_MC_H=   f_MC_H   *enhance
@@ -2438,8 +2484,9 @@ C Secondly, the more advanced filter
       endif
 
       
-c Report invalid weights to the NLOPS driver, which rejects all folds
-c after restoring the native state. A partial subtraction is not valid.
+c Report invalid weights to the driver, which rejects the complete point
+c (NLOPS: all folds, after restoring the native state). A partial
+c subtraction is not valid.
       if (.not.born_is_finite(wgt1).or.
      $     .not.born_is_finite(wgt2).or.
      $     .not.born_is_finite(wgt3)) then
@@ -3089,8 +3136,9 @@ c save also the separate contributions to the PDFs and the corresponding
 c PDG codes
       hist=native_ids(3,ict)
       niproc(ict)=iproc
-      if (HAS_PHYSICAL_FKS_CLASSES.and.iproc.ne.1)
-     $     stop 'Physical FKS class requires one PDF row'
+c A grouped FKS configuration has one PDF row per physical row of its class
+      if (HAS_PHYSICAL_FKS_CLASSES.and.iproc.ne.FKS_NPROC_D(iFKS))
+     $     stop 'Physical FKS class: wrong number of PDF rows'
       do j=1,iproc
          if (nincoming.eq.2) then
             parton_iproc(j,ict)=pd(j)*conv
@@ -3107,7 +3155,7 @@ c           Keep GeV's for decay processes (no conv. factor needed)
             endif
             if (HAS_PHYSICAL_FKS_CLASSES) then
                if (k.lt.nexternal) then
-                  parton_pdg_uborn(k,j,ict)=BORN_PDG_TYPE_D(iFKS,k)
+                  parton_pdg_uborn(k,j,ict)=FKS_ROW_BORN_PDG_D(iFKS,k,j)
                elseif (split_type_d(iFKS,qcd_pos)) then
                   parton_pdg_uborn(k,j,ict)=21
                elseif (split_type_d(iFKS,qed_pos)) then
@@ -3972,7 +4020,6 @@ c instead.
 
 
       subroutine fill_mint_function_NLOPS(f,n1body_wgt)
-      use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
 c Fills the function that is returned to the MINT integrator. Depending
 c on the imode we should or should not include the virtual corrections.
       use weight_lines
@@ -4010,7 +4057,7 @@ c on the imode we should or should not include the virtual corrections.
          enddo
 ! Check before the consistency test: overflow is a rejected numerical
 ! point, not evidence of an inconsistent subtraction prescription.
-         if (.not.all(ieee_is_finite([sigint,sigint1,sigint_ABS])))
+         if (.not.all(abs([sigint,sigint1,sigint_ABS]).le.huge(1d0)))
      $        goto 900
 c check the consistency of the results up to machine precision (10^-10 here)
          if (imode.ne.1 .or. only_virt) then
@@ -4029,7 +4076,7 @@ c check the consistency of the results up to machine precision (10^-10 here)
             endif
          else
             sigint1=sigint1+virt_wgt_mint(0)
-            if (.not.ieee_is_finite(sigint1)) goto 900
+            if (.not.abs(sigint1).le.huge(1d0)) goto 900
             if (abs((sigint-sigint1)/max_weight).gt.1d-10) then
                write (*,*) 'ERROR: inconsistent integrals #1',sigint
      $              ,sigint1,max_weight,abs((sigint-sigint1)/max_weight)
@@ -4078,8 +4125,8 @@ c n1body_wgt is used for the importance sampling over FKS directories
          endif
       enddo
 ! Reject before the Born-spreading observations as well as before MINT.
-      if (.not.all(ieee_is_finite(f)).or.
-     $    .not.ieee_is_finite(n1body_wgt)) goto 900
+      if (.not.all(abs(f).le.huge(1d0)).or.
+     $    .not.abs(n1body_wgt).le.huge(1d0)) goto 900
       if (born_spread_phase.eq.1.or.born_spread_phase.eq.2) then
          found_s_sample=.false.
          do i=1,icontr
@@ -6875,8 +6922,8 @@ c For tests of virtuals
       double precision xnormsv
       common/cxnormsv/xnormsv
 
-      double precision virt_wgt,ran2
-      external ran2
+      double precision virt_wgt,ran2,virtual_decision_uniform
+      external ran2,virtual_decision_uniform
 
       character*4 abrv
       common /to_abrv/ abrv
@@ -7254,7 +7301,9 @@ c polynomial when the channel's fit has not been selected.
          ! Training and validation keep the Born-based approximate
          ! virtual below, but exclude the one-loop residual from the fit.
          if (born_spread_phase.ne.1.and.born_spread_phase.ne.2) then
-          if ((ran2().le.virtual_fraction(ichan) .and.
+c The uniform of the virtual trick: in a native cohort drawn by its prepare
+c stage (mint_module draw_virtual_uniforms), otherwise ran2()
+          if ((virtual_decision_uniform().le.virtual_fraction(ichan) .and.
      $         abrv(1:3).ne.'nov').or.abrv(1:4).eq.'virt') then
             if(timing_sampled)call timing_enter(timing_virtual)
             call binothlha_frame(p_born,born_wgt,virt_wgt)
@@ -8632,7 +8681,6 @@ c     reset the default dynamical_scale_choice
       subroutine get_born_flow_weights(flow_weights,sumborn)
 ! Shared validation for sampled and explicitly summed Born flows.
 ! Return unnormalised weights; sumborn=0 rejects the entire point.
-      use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
       use fks_phase_space_data, only: p_born
       use weight_lines, only: rejected_born_flow_points
       implicit none
@@ -8647,13 +8695,13 @@ c     reset the default dynamical_scale_choice
       do i=1,max_bcol
          if(is_leading_cflow(i))flow_weights(i)=mc_born_flow_weight(i)
       enddo
-      if(.not.all(ieee_is_finite(flow_weights)))goto 900
+      if(.not.all(abs(flow_weights).le.huge(1d0)))goto 900
       if(any(flow_weights.lt.0d0))goto 900
       sumborn=0.d0
       do i=1,max_bcol
          if(is_leading_cflow(i)) sumborn=sumborn+flow_weights(i)
       enddo
-      if(.not.ieee_is_finite(sumborn))goto 900
+      if(.not.abs(sumborn).le.huge(1d0))goto 900
       if(sumborn.le.0d0)goto 900
       return
  900  continue

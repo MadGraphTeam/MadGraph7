@@ -167,6 +167,7 @@ namespace madmatrix
   typedef fptype fptype_momenta;
 #endif
   typedef fptype_momenta fptype_denom; // denominator precision == momenta precision
+  typedef double fpmodel;              // model parameters
   typedef fptype fptype_amp;           // amplitudes/wavefunctions == fptype
   typedef fptype2 fptype_colour;       // color algebra == fptype2
 

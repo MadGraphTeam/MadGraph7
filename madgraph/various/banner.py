@@ -2105,6 +2105,8 @@ class ProcCharacteristic(ConfigFile):
         self.add_param('hel_recycling', False)  
         self.add_param('single_color', True)
         self.add_param('nlo_mixed_expansion', True)
+        # NLO output generated with merged flavours (set nlo_flavor_grouping)
+        self.add_param('nlo_flavor_grouping', False)
         self.add_param('gauge', 'U')
         # the P directories written in another gauge than 'gauge', as
         # 'P1_uux_wpwm=FD' (an output whose processes are in two gauges)
@@ -2131,6 +2133,10 @@ class ProcCharacteristic(ConfigFile):
         # a beam (default_max_jet_flavor). 0: no hadronic beam, or a model
         # with no flavour scheme, and then nothing is enforced.
         self.add_param('max_jet_flavor', 0)
+        # NLO output: what evaluates the matrix elements, 'mg7' (MadMatrix) or
+        # 'fortran' (output mcatnlo_fortran, and the directories made before
+        # this entry)
+        self.add_param('me_exporter', 'fortran')
 
     def read(self, finput):
         """Read the input file, this can be a path to a file, 
@@ -3453,7 +3459,7 @@ class RunCard(ConfigFile):
                 mapping = {}
                 for b in self.blocks:
                     mapping[b.name] =  b.get_template(self)
-                    if "$%s" % b.name not in text:
+                    if mapping[b.name] and "$%s" % b.name not in text:
                         text += "\n$%s\n" % b.name
                 text = string.Template(text).substitute(mapping)
             if not self.list_parameter:
@@ -4729,6 +4735,16 @@ def get_model_flavour_scheme(proc_def):
     return None
 
 
+def conventional_pdg(proc, pdg):
+    """The pdg code of a leg of ``proc``, with the usual 81/82/83 for merged
+    light quarks/charged leptons/neutrinos: the model gives them other codes
+    when it has a particle with that one (the ghost of loop_sm is 82)."""
+    try:
+        return proc.get('model').get_conventional_merged_pdg(pdg)
+    except (AttributeError, KeyError, TypeError):
+        return pdg
+
+
 def default_max_jet_flavor(nflav, beam_ids):
     """The heaviest quark flavour that is a jet, as madevent sets maxjetflavor:
     the flavour scheme ``nflav`` of the model (4 when unknown), raised to the
@@ -4843,12 +4859,14 @@ def mlm_matching_needed(proc_def):
     # take one of the processes with min_particle
     for procmin in proc_def:
         if len(procmin[0]['legs']) == min_particle:
-            idsmin = [l['id'] for l in procmin[0]['legs']]
+            idsmin = [conventional_pdg(procmin[0], l['id'])
+                      for l in procmin[0]['legs']]
             break
     for procmax in proc_def:
         if len(procmax[0]['legs']) != max_particle:
             continue
-        idsmax = [l['id'] for l in procmax[0]['legs']]
+        idsmax = [conventional_pdg(procmax[0], l['id'])
+                  for l in procmax[0]['legs']]
         for i in idsmin:
             if i in idsmax:
                 idsmax.remove(i)
@@ -5560,8 +5578,9 @@ class RunCardLO(RunCard):
                 for oneproc in proc:
                     for i,leg in enumerate(oneproc['legs']):
                         if not leg['state']:
-                            beam_id_split[i].add(leg['id'])
-                            beam_id.add(leg['id'])
+                            pdg = conventional_pdg(oneproc, leg['id'])
+                            beam_id_split[i].add(pdg)
+                            beam_id.add(pdg)
 
             if beam_id_split[0] != beam_id_split[1]:
                 b1 = [abs(x) for x in beam_id_split[0]]
@@ -5754,7 +5773,8 @@ class RunCardLO(RunCard):
                 elif proc[0].get('orders')['QCD'] != 0:
                     no_qcd = False 
                 #misc.sprint(proc.get_order())
-                if any(abs(j.get('id')) not in [11,12,13,14,15,16,22,82] for j in proc[0]['legs'][2:]):
+                if any(abs(conventional_pdg(proc[0], j.get('id')))
+                       not in [11,12,13,14,15,16,22,82] for j in proc[0]['legs'][2:]):
                     pure_lepton = False
                 if any(abs(j.get('id')) not in jet_id for j in proc[0]['legs'][:2]):
                     proton_initial = False
@@ -5814,7 +5834,8 @@ class RunCardLO(RunCard):
         for proc in proc_def:
             for oneproc in proc:
                 one_proc_cut = collections.defaultdict(int)
-                ids = oneproc.get_final_ids_after_decay()
+                ids = [conventional_pdg(oneproc, pdg)
+                       for pdg in oneproc.get_final_ids_after_decay()]
                 if oneproc['decay_chains']:
                     cut_class['d']  = 1
                 for pdg in ids:
@@ -6337,13 +6358,45 @@ template_on = \
  %(mue_over_ref)s   =  mue_over_ref  ! ratio to mur if dynamical scale
 """
 running_block_nlo = RunBlock('RUNNING', template_on=template_on, template_off="")
+
+# MadMatrix matrix elements at NLO -----------------------------------------------------------------
+template_on = \
+"""#***********************************************************************
+# Evaluation of the matrix elements                                    *
+#***********************************************************************
+ %(vector_size)s = vector_size ! points evaluated together (0: automatic on a CPU, set it for a GPU)
+ %(nlo_real_backend)s = nlo_real_backend ! auto (best of this CPU), scalar, simd_128, simd_256, avx512y, simd_512, cuda, hip
+"""
+madmatrix_block_nlo = RunBlock('madmatrix', template_on=template_on, template_off="")
+
+# Helicity recycling at NLO ------------------------------------------------------------------------
+template_on = \
+"""#***********************************************************************
+# Helicity recycling of the matrix elements of MadMatrix (mg7): the    *
+#   wavefunctions that several helicities share are computed once, and *
+#   the amplitudes that vanish are skipped ("output mcatnlo_fortran":  *
+#   not used).                                                         *
+#   The results do not change. The first run after a change of these   *
+#   two or of the param_card measures what vanishes, and recompiles    *
+#   the matrix elements for which that changed.                        *
+#***********************************************************************
+ %(hel_recycling_real)s = hel_recycling_real ! real emission
+ %(hel_recycling_born)s = hel_recycling_born ! Born, with its colour links and spin
+                              ! correlations, and the other counterterms
+"""
+hel_recycling_block_nlo = RunBlock('hel_recycling', template_on=template_on, template_off="")
     
 class RunCardNLO(RunCard):
     """A class object for the run_card for a (aMC@)NLO process"""
      
     LO = False
+
+    # events per job of the event generation: grouped flavours leave too few
+    # channels to occupy all the cores with one job per channel (-1)
+    default_nevt_job = 5000
     
-    blocks = [heavy_ion_block, frame_block_nlo, running_block_nlo]
+    blocks = [heavy_ion_block, frame_block_nlo, running_block_nlo,
+              madmatrix_block_nlo, hel_recycling_block_nlo]
 
     dummy_fct_file = {"dummy_cuts": pjoin("SubProcesses","dummy_fct.f"),
                       "user_dynamical_scale": pjoin("SubProcesses","dummy_fct.f"),
@@ -6367,21 +6420,35 @@ class RunCardNLO(RunCard):
         self.add_param('run_tag', 'tag_1', include=False)
         self.add_param('nevents', 10000)
         self.add_param('req_acc', -1.0, include=False)
-        self.add_param('nevt_job', -1, include=False)
+        self.add_param('nevt_job', self.default_nevt_job, include=False)
         self.add_param(
-            'vector_size', 1, include=False, hidden=True,
-            comment='maximum independent native MINT draws per integration batch')
+            'vector_size', 0, include=False, hidden=True,
+            comment='maximum independent native MINT draws per integration batch. '
+                    '0 chooses 16 for a MadMatrix (mg7) output, 1 for a '
+                    'Fortran one (output mcatnlo_fortran)')
         self.add_param(
             'nlo_gen_vector_size', 0, include=False, hidden=True,
             comment='maximum generation candidates per batch, capped by vector_size. '
                     '0 chooses up to 8 CPU candidates or the integration capacity on GPU')
         self.add_param(
-            'nlo_real_backend', 'fortran', include=False, hidden=True,
-            allowed=['fortran', 'scalar', 'simd_128', 'simd_256',
+            'nlo_real_backend', 'auto', include=False, hidden=True,
+            allowed=['auto', 'fortran', 'scalar', 'simd_128', 'simd_256',
                      'avx512y', 'simd_512', 'cuda', 'hip'],
-            comment='real-emission matrix-element backend of an output '
-                    'made with --me_exporter=mg7 (fortran: retained '
-                    'Fortran, no MadMatrix)')
+            comment='real-emission matrix-element backend: auto (the best '
+                    'CPU backend of the machine) or a MadMatrix backend for '
+                    'a MadMatrix (mg7) output, auto or fortran for a Fortran '
+                    'one (output mcatnlo_fortran)')
+        self.add_param(
+            'hel_recycling_real', True, include=False, hidden=True,
+            comment='real-emission matrix elements of a MadMatrix (mg7) '
+                    'output: compute once the wavefunctions that '
+                    'several helicities share, and skip the amplitudes that '
+                    'vanish. The results do not change. CPU backends only')
+        self.add_param(
+            'hel_recycling_born', True, include=False, hidden=True,
+            comment='as hel_recycling_real, for the Born matrix elements (with '
+                    'their colour links and spin correlations) and the other '
+                    'counterterms')
         self.add_param("time_of_flight", -1.0, include=False)
         self.add_param('event_norm', 'average')
         #FO parameter
@@ -7108,6 +7175,9 @@ class RunCardNLO(RunCard):
         if model['running_elements']:
             self.display_block.append('RUNNING')
 
+        if proc_characteristic.get('me_exporter') == 'mg7':
+            self.display_block.append('madmatrix')
+
         # A polarised massive particle (or a density matrix) makes the matrix
         # element not Lorentz invariant: show the choice of the frame in the
         # run_card, with its default -- the massive final state when the
@@ -7647,7 +7717,7 @@ class RunCardMG7(RunCard):
                     "local_parallel runs the jobs on this machine, or the name of a "
                     "plugin's batch system")
         self.add_toml_param('cluster', 'parallel_jobs', -1,
-            comment="jobs run at once with type local_parallel; -1 uses every core")
+            comment="jobs run at once with type local_parallel; -1 uses every available core")
         self.add_toml_param('cluster', 'train_queue', "",
             comment="queue of the training jobs; \"\" takes cluster_queue of the configuration")
         self.add_toml_param('cluster', 'train_walltime', "",
@@ -9908,7 +9978,7 @@ class RunCardMG7(RunCard):
                 for oneproc in proc:
                     for leg in oneproc['legs']:
                         if not leg['state']:
-                            beam_id.add(leg['id'])
+                            beam_id.add(conventional_pdg(oneproc, leg['id']))
         except (TypeError, KeyError, IndexError):
             beam_id = set()
 
@@ -10102,17 +10172,13 @@ class RunCardMG7(RunCard):
                     return complex(namespace[name])
         raise KeyError(name)
 
-    # MadGraph gives a leg whose flavours were merged one of these codes; the
-    # mg7 runtime resolves them to the same representatives (clean_pids /
-    # _MERGED_PID_REPRESENTATIVE in madgraph/mg7/launch.py), so the
-    # observables have to be written in terms of those.
-    merged_pid_representative = {81: 1, 82: 11, 83: 12}
-
-    @classmethod
-    def _final_states(cls, proc_def):
+    @staticmethod
+    def _final_states(proc_def):
         """([[|pdg|, ...], ...], {|pdg| that stands for merged flavours}): the
         final state of every process, decays resolved (`p p > t t~, t > b w+`
-        is histogrammed as b w+ b~ w-)."""
+        is histogrammed as b w+ b~ w-). A leg whose flavours were merged is
+        given by the member of its group the mg7 runtime builds the
+        observables with (clean_pids in madgraph/mg7/observables.py)."""
 
         out = []
         merged = set()
@@ -10120,13 +10186,15 @@ class RunCardMG7(RunCard):
             for proc in plist:
                 try:
                     legs = proc.get('legs_with_decays') or proc.get('legs')
+                    model = proc.get('model')
+                    members = model.get('merged_particles') if model else None
                     state = []
                     for leg in legs:
                         if not leg.get('state'):
                             continue
                         pdg = abs(leg.get('id'))
-                        if pdg in cls.merged_pid_representative:
-                            pdg = cls.merged_pid_representative[pdg]
+                        if members and pdg in members:
+                            pdg = members[pdg][0]
                             merged.add(pdg)
                         state.append(pdg)
                 except (AttributeError, KeyError, TypeError):

@@ -12,7 +12,7 @@ MadNIS, and more accurate handling of spin correlations in MadSpin.
 
 The MadGraph7 workflow covers leading-order event generation. The LO
 workflow from MG5_aMC@NLO is still reachable through the `output madevent` mode.
-The NLO workflow is also available (with only minor updates).
+The NLO workflow is that of MG5_aMC@NLO, with the matrix elements of MG7.
 The AmpliCol backend is available for the MG7 output: `generate p p > j j j [amplicol]`
 takes the matrix elements from AmpliCol instead of Feynman diagrams (see below for its
 installation).

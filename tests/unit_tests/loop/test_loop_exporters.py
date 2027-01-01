@@ -339,3 +339,42 @@ class IOTestMadLoopSquaredOrdersExport(IOTests.IOTestManager):
                         glob.glob(pjoin(self.IOpath,'loop_CT_calls*.f')):
                 base_name = '.'.join(file.split('.')[:-1])+'_%s.'+file.split('.')[-1]
                 shutil.move(file,base_name%name)
+
+
+class MadLoopPrefixTest(unittest.TestCase):
+    """LoopProcessExporterFortranSA.set_unique_process_ids: the MadLoop
+    prefix ML5_<id>_ names the subroutines and the MadLoop5_resources files
+    of a matrix element, so each one needs its own process id."""
+
+    @staticmethod
+    def matrix_elements(ids):
+        """Matrix elements of processes with these ids and uids 1, 2, ..."""
+        matrix_elements = []
+        for uid, process_id in enumerate(ids, 1):
+            matrix_element = helas_objects.HelasMatrixElement()
+            matrix_element.set('processes', base_objects.ProcessList(
+                [base_objects.Process({'id': process_id, 'uid': uid})]))
+            matrix_elements.append(matrix_element)
+        return matrix_elements
+
+    def ids_after(self, ids):
+        matrix_elements = self.matrix_elements(ids)
+        loop_exporters.LoopProcessExporterFortranSA.set_unique_process_ids(
+            matrix_elements)
+        return [me.get('processes')[0].get('id') for me in matrix_elements]
+
+    def test_repeated_ids_take_the_uid(self):
+        """The ids LoopInterface.ML5export has always given: P0_, P2_, P3_
+        for the subprocesses of a multiprocess. Its [noborn=] processes used
+        to keep P0_ each, and the ML5_0_ files of one subprocess."""
+        self.assertEqual(self.ids_after([0, 0, 0]), [0, 2, 3])
+        self.assertEqual(self.ids_after([1, 2, 7]), [1, 2, 7])
+
+    def test_an_id_of_the_user_is_kept(self):
+        """g g > z h, g g > h h, and g g > h @2: the last one stays P2_."""
+        self.assertEqual(self.ids_after([0, 0, 2]), [0, 3, 2])
+
+    def test_a_taken_uid_gives_the_next_free_id(self):
+        """p p > e+ e- j [virt=QCD] @3: the uid 3 of the third subprocess is
+        the id of the first one."""
+        self.assertEqual(self.ids_after([3, 3, 3, 1]), [3, 2, 4, 1])

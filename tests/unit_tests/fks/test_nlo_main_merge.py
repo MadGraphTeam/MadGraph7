@@ -110,14 +110,32 @@ class TestPhysicalNativeHistories(unittest.TestCase):
             with self.assertRaisesRegex(MadGraph5Error, 'lacks a model snapshot contract'):
                 without_snapshot.readset(without_snapshot.by_name['born'])
 
-    def test_flavour_couplings_keep_exact_model_state_keys(self):
-        matrix = SimpleNamespace(get_used_couplings=lambda **kw: [
-            [{'flavors': {(1, 2): 'GC_1', (3, 4): '-GC_2'}}], ['GC_3']])
+    def test_flavour_couplings_scale_only_with_one_degree(self):
+        # A grouped vertex reads one scalar coupling per flavour. It has a G
+        # degree only when they all share it; otherwise the matrix keeps the
+        # exact model-state key.
+        def matrix(flavours):
+            vertex = {'flavors': flavours}
+            external = dict(mothers=[], coupling=[], interaction_id=0)
+            amplitude = dict(number=1, mothers=[external, external],
+                             coupling=[vertex, 'GC_3'], interaction_id=1)
+            return SimpleNamespace(
+                get_used_couplings=lambda **kw: [[vertex], ['GC_3']],
+                get_used_lorentz=lambda: [], get_all_wavefunctions=lambda: [],
+                get_all_amplitudes=lambda: [amplitude],
+                get_split_orders_mapping=lambda: ([], [((1,), (1,))]))
+        degrees = {'gc_1': 1, 'gc_2': 2, 'gc_3': 1, 'gc_4': 1}
         with mock.patch.object(born_support, 'helicity_coupling_degrees',
-                               return_value={'gc_1': 1, 'gc_2': 2, 'gc_3': 1}):
-            result = born_support.helicity_matrix_metadata(matrix, {})
-        self.assertFalse(result['homogeneous'])
-        self.assertEqual(result['couplings'], {'gc_1': 1, 'gc_2': 2, 'gc_3': 1})
+                               return_value=degrees):
+            mixed = born_support.helicity_matrix_metadata(
+                matrix({(1, 2): 'GC_1', (3, 4): '-GC_2'}), dict(lorentz=[]))
+            uniform = born_support.helicity_matrix_metadata(
+                matrix({(1, 2): 'GC_1', (3, 4): '-GC_4'}), dict(lorentz=[]))
+        self.assertFalse(mixed['homogeneous'])
+        self.assertEqual(mixed['couplings'], {'gc_1': 1, 'gc_2': 2, 'gc_3': 1})
+        self.assertTrue(uniform['homogeneous'])
+        self.assertEqual(uniform['amplitude_degrees'], [1])
+        self.assertEqual(uniform['couplings'], {'gc_1': 1, 'gc_3': 1, 'gc_4': 1})
 
     def setUp(self):
         self.matrix = {'processes': [process([81, -81, 22, 22])],
@@ -130,7 +148,9 @@ class TestPhysicalNativeHistories(unittest.TestCase):
         self.born = SimpleNamespace(
             born_me=BornElement(processes=[process([81, -81, 22])], identical_particle_factor=1),
             real_processes=[SimpleNamespace(matrix_element=self.matrix,
-                particle_tags=[False]*4, fks_j_from_i={4: [1]})],
+                particle_tags=[False]*4, fks_j_from_i={4: [1]},
+                fks_mothers={(4, 1): [81]},
+                born_flavor_rows={((q, -q), (22,)) for q in (2, 1)})],
             get_fks_info_list=lambda: self.rows)
 
     def export(self):

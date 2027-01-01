@@ -187,9 +187,9 @@ namespace madmatrix
                               const int ipar )
     {
       const fptype_momenta& out = kernelAccessIp4IparConst_s( buffer, ip4, ipar );
-#ifdef MADMATRIX_SIMD_DENOM64
+#if defined MADMATRIX_SIMD_DENOM64 or defined MADMATRIX_DUAL
       // assume load from one page return high and low
-      static_assert( MemoryAccessMomentaBase::neppM == neppV, "SIMD denom64 (FPTYPE=v) assumes neppM == neppV" );
+      static_assert( MemoryAccessMomentaBase::neppM == neppV, "SIMD denom64 (FPTYPE=v) and DUAL=1 assume neppM == neppV" );
       return madmatrix::momvFromContiguousArray( out );
 #else
       constexpr int neppM = MemoryAccessMomentaBase::neppM;

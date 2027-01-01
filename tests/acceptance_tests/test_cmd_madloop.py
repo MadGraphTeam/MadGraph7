@@ -18,6 +18,7 @@ import glob
 import json
 import math
 import shlex
+import struct
 import subprocess
 import unittest
 import os
@@ -34,6 +35,7 @@ import tests.IOTests as IOTests
 logger = logging.getLogger('test_cmd')
 
 import tests.unit_tests.iolibs.test_file_writers as test_file_writers
+from tests.acceptance_tests.fks_rows import born_processes_of_rows
 
 import madgraph.interface.master_interface as MGCmd
 import madgraph.interface.amcatnlo_run_interface as NLOCmd
@@ -143,6 +145,21 @@ class TestCmdLoop(unittest.TestCase):
         new_call = '\n        '.join(calls)
         self.assertEqual(check_source.count(old_call), 1)
         check_source = check_source.replace(old_call, new_call)
+        # As BinothLHA.f before each virtual: UPDATE_AS_PARAM refreshes the
+        # R2 and UV couplings only on request.
+        update = 'CALL UPDATE_AS_PARAM()'
+        self.assertEqual(check_source.count(update), 1)
+        check_source = check_source.replace(
+            update, 'CALL UPDATE_LOOP_COUPLINGS()')
+        check_source += '''
+      SUBROUTINE UPDATE_LOOP_COUPLINGS()
+      LOGICAL UPDATELOOP
+      COMMON /TO_UPDATELOOP/UPDATELOOP
+      UPDATELOOP=.TRUE.
+      CALL UPDATE_AS_PARAM()
+      UPDATELOOP=.FALSE.
+      END
+'''
         driver = pjoin(virtual_dir, 'check_grouped_flavor.f')
         with open(driver, 'w') as stream:
             stream.write(check_source)
@@ -185,23 +202,25 @@ class TestCmdLoop(unittest.TestCase):
         return values
 
     def _run_grouped_generation(self, command_file, env):
-        """Run the grouped oracle in a fresh developer-enabled interpreter."""
-        script = ('import runpy, sys\n'
-                  'from madgraph.interface.loop_interface import CommonLoopInterface\n'
-                  'CommonLoopInterface._experimental_nlo_flavor_grouping = True\n'
-                  'runpy.run_path("bin/madgraph", run_name="__main__")')
-        return self._run_checked([sys.executable, '-O', '-c', script, command_file],
-                                 MG5DIR, env)
+        """Run the grouped oracle in a fresh interpreter (the command file sets
+        nlo_flavor_grouping)."""
+        return self._run_checked(
+            [sys.executable, '-O', pjoin(MG5DIR, 'bin', 'madgraph'), command_file],
+            MG5DIR, env)
 
     def _check_grouped_virtual_oracle(self, process, oracle_name, expected,
                                       extra_checks=None, model='loop_sm',
-                                      setup=(), definitions=(), warmup=0):
+                                      setup=(), definitions=(), warmup=0,
+                                      grouping='True'):
         """Compare grouped virtual rows with a pre-grouping physical oracle.
 
         ``expected`` maps each generated P directory to a tuple
         ``(row_sequence, references, nctamps)``: the explicit virtual rows,
         evaluated sequentially in one executable, the reference values of
-        each row, and the generated number of counterterm amplitudes.  Both
+        each row, and the generated number of counterterm amplitudes.  A row
+        is its index, or the flavour of each leg (d, u, s, c = 1 to 4).  Of
+        these, only the rows that a run uses are evaluated; every physical
+        flavour has to use a row with its own reference values.  Both
         MadLoop exporters are generated and compared with the same oracle.
         """
 
@@ -237,6 +256,7 @@ class TestCmdLoop(unittest.TestCase):
                     stream.write('\n'.join([
                         'set automatic_html_opening False --no_save',
                         'set apply_flavor_grouping True --no_save',
+                        'set nlo_flavor_grouping %s --no_save' % grouping,
                         'set loop_optimized_output %s --no_save' % optimized,
                         *setup,
                         'import model %s' % model,
@@ -244,7 +264,8 @@ class TestCmdLoop(unittest.TestCase):
                         *(['generate %s' % process] if isinstance(process, str)
                           else ['generate %s' % process[0]] +
                           ['add process %s' % item for item in process[1:]]),
-                        'output %s -f' % output,
+                        # the MadLoop directories V*, which mg7 replaces
+                        'output mcatnlo_fortran %s -f' % output,
                         'quit', '']))
                 generation_log = self._run_grouped_generation(command_file, env)
                 self.assertTrue(os.path.isdir(pjoin(output, 'Source')),
@@ -288,10 +309,27 @@ class TestCmdLoop(unittest.TestCase):
                         indices = {tuple(entries[start:start + nlegs]):
                                    start // nlegs + 1
                                    for start in range(0, len(entries), nlegs)}
+                        used = born_processes_of_rows(
+                            os.path.dirname(virtual_dir),
+                            'VIRTUAL_FLAVOR_INDEX_D')
+                        flavours = set()
+                        for row, processes in used.items():
+                            flavor = tuple(entries[(row - 1) * nlegs:
+                                                   row * nlegs])
+                            for pdgs in processes:
+                                physical = tuple(abs(pdg) if abs(pdg) < 5
+                                                 else 1 for pdg in pdgs)
+                                self.assertEqual(references[physical],
+                                                 references[flavor],
+                                                 (p_name, pdgs, row))
+                                flavours.add(physical)
+                        self.assertEqual(flavours, set(row_sequence), p_name)
                         references = {indices[flavor]: value
                                       for flavor, value in references.items()}
                         row_sequence = tuple(indices[flavor]
-                                             for flavor in row_sequence)
+                                             for flavor in row_sequence
+                                             if indices[flavor] in used)
+                        self.assertEqual(set(row_sequence), set(used))
 
                     actual_rows = self._evaluate_grouped_virtual_rows(
                         virtual_dir, row_sequence, ps_input, env, warmup)
@@ -379,11 +417,13 @@ class TestCmdLoop(unittest.TestCase):
             old_virtuals = json.load(stream)['virtual']['oracles']
         # Interleaved as in a fixed-order run: every row has its own MadLoop
         # check phase and filters while the other rows are evaluated.
-        row_sequence = (1, 6, 11, 16) * 5 + (16, 11, 6, 1)
-        families = {1: 'dx', 6: 'ux', 11: 'dx', 16: 'ux'}
+        flavors = ((1, 1, 1, 1), (2, 2, 1, 1), (3, 3, 1, 1), (4, 4, 1, 1))
+        row_sequence = flavors * 5 + flavors[::-1]
+        families = dict(zip(flavors, ('dx', 'ux', 'dx', 'ux')))
 
         def extra_checks(output, virtual_dir, loop_matrix, optimized):
-            self.assertIn('PARAMETER (NVIRTUAL_FLAVORS=16)', loop_matrix)
+            # Only the physical rows: d u~ > w+ w- has no diagram.
+            self.assertIn('PARAMETER (NVIRTUAL_FLAVORS=4)', loop_matrix)
             if not optimized:
                 with open(pjoin(virtual_dir, 'loop_num.f')) as stream:
                     loop_num = stream.read()
@@ -425,7 +465,8 @@ class TestCmdLoop(unittest.TestCase):
         with open(pjoin(MG5DIR, 'tests', 'input_files',
                         'nlo_pre_grouping_ttx_virtual_oracle.json')) as stream:
             old_virtuals = json.load(stream)['virtual']['oracles']
-        row_sequence = (1, 6, 11, 16, 16, 11, 6, 1)
+        flavors = ((1, 1, 1, 1), (2, 2, 1, 1), (3, 3, 1, 1), (4, 4, 1, 1))
+        row_sequence = flavors + flavors[::-1]
 
         def references(p_name):
             return dict((row, old_virtuals[p_name]) for row in row_sequence)
@@ -460,21 +501,25 @@ class TestCmdLoop(unittest.TestCase):
             definitions=('define p = g d u s c d~ u~ s~ c~',), warmup=8)
 
     def test_grouped_qed_forbidden_internal_flavor_matches_oracle(self):
-        """An internal s exclusion must preserve the external s beam row."""
+        """The grouping can not exclude an internal s only: True refuses it,
+        auto (the default) gives every quark its own process. The external
+        s beam stays."""
         oracle = 'nlo_pre_grouping_dy_qed_forbidden_oracle.json'
         with open(pjoin(MG5DIR, 'tests', 'input_files', oracle)) as stream:
             references = json.load(stream)['virtual']['oracles']
-        rows = tuple((q, q, 1, 1) for q in (1, 2, 3, 4, 4, 3, 2, 1))
-        expected = {}
-        for grouped, orientation in (('QQx', '%s%sx'), ('QxQ', '%sx%s')):
-            values = {(q, q, 1, 1): references['P0_%s_emep_no_s' %
-                       (orientation % (flavor, flavor))]
-                      for q, flavor in enumerate(('d', 'u', 's', 'c'), 1)}
-            expected['P0_%s_emep_no_s' % grouped] = (rows, values, None)
-        self._check_grouped_virtual_oracle('p p > e+ e- / s [QED]', oracle,
-            expected, model='loop_qcd_qed_sm_Gmu_4FS',
+        process = 'p p > e+ e- / s [QED]'
+        settings = dict(
+            model='loop_qcd_qed_sm_Gmu_4FS',
             setup=('set complex_mass_scheme True --no_save',),
             definitions=('define p = g d u s c d~ u~ s~ c~',), warmup=8)
+        with self.assertRaisesRegex(AssertionError, 'FlavorGroupingError'):
+            self._check_grouped_virtual_oracle(process, oracle, {}, **settings)
+        self.assertEqual(len(references), 8)
+        self._check_grouped_virtual_oracle(
+            process, oracle,
+            {name: ((1,), {1: values}, None)
+             for name, values in references.items()},
+            grouping='auto', **settings)
 
     def test_grouped_loop_induced_ggzz_matches_physical_oracle(self):
         """Neutral fermion boxes sum physical charges in both loop exporters."""
@@ -499,6 +544,7 @@ class TestCmdLoop(unittest.TestCase):
                     stream.write('\n'.join([
                         'set automatic_html_opening False --no_save',
                         'set apply_flavor_grouping True --no_save',
+                        'set nlo_flavor_grouping True --no_save',
                         'set loop_optimized_output %s --no_save' % optimized,
                         'import model loop_sm',
                         'generate g g > z z [sqrvirt=QCD]',
@@ -541,7 +587,208 @@ class TestCmdLoop(unittest.TestCase):
                 shutil.rmtree(work, ignore_errors=True)
             else:
                 logger.error('Retained failed ggzz oracle output at %s', work)
-    
+
+    # Z at rest decaying to a massless pair; the driver reads row numbers.
+    _Z_DECAY_DRIVER = '\n'.join([
+        '      PROGRAM DRIVER',
+        '      IMPLICIT NONE',
+        '      INTEGER NEXTERNAL',
+        '      PARAMETER (NEXTERNAL=3)',
+        '      REAL*8 ZERO',
+        '      PARAMETER (ZERO=0D0)',
+        "      INCLUDE 'coupl.inc'",
+        '      REAL*8 PMASS(NEXTERNAL)',
+        '      REAL*8 P(0:3,NEXTERNAL)',
+        '      INTEGER DIM, NSQ, ROW, RC, I',
+        '      REAL*8, ALLOCATABLE :: ANS(:,:), PREC(:)',
+        '      REAL*8 E',
+        '      CALL %(prefix)sGET_ANSWER_DIMENSION(DIM)',
+        '      ALLOCATE(ANS(0:3,0:DIM))',
+        '      CALL %(prefix)sGET_NSQSO_LOOP(NSQ)',
+        '      ALLOCATE(PREC(0:NSQ))',
+        "      CALL SETPARA('param_card.dat')",
+        "      INCLUDE 'pmass.inc'",
+        '      E = PMASS(1)/2D0',
+        '      P(:,1) = (/PMASS(1),0D0,0D0,0D0/)',
+        '      P(:,2) = (/E, E*0.6D0, 0D0, E*0.8D0/)',
+        '      P(:,3) = (/E,-E*0.6D0, 0D0,-E*0.8D0/)',
+        ' 10   READ(*,*,END=20) ROW',
+        '      CALL %(prefix)s%(routine)s',
+        "      WRITE(*,'(A,I4,4ES26.17,I6)') 'ZDECAY ROW',ROW,",
+        '     $  (ANS(I,0),I=0,3),RC',
+        '      GOTO 10',
+        ' 20   CONTINUE',
+        '      END', ''])
+
+    @staticmethod
+    def _set_ct_mode_run(p_dir, mode):
+        """Set CTModeRun in the MadLoopParams.dat a P directory reads."""
+
+        path = pjoin(p_dir, 'MadLoop5_resources', 'MadLoopParams.dat')
+        with open(path) as stream:
+            lines = stream.read().split('\n')
+        lines[lines.index('#CTModeRun') + 1] = str(mode)
+        with open(path, 'w') as stream:
+            stream.write('\n'.join(lines))
+
+    def _evaluate_z_decay_virtual(self, p_dir, env, rows=None,
+                                  quadruple=False):
+        """Born, finite part and poles of a standalone z > f f~ virtual:
+        one entry per row of a grouped virtual, in the order of rows, or one
+        entry (row 1) for an ungrouped virtual when rows is None.  With
+        quadruple, MadLoop runs in quadruple precision only (CTModeRun 4),
+        so the mp_ coefficient code is the one evaluated."""
+
+        with open(pjoin(p_dir, 'loop_matrix.f')) as stream:
+            loop_matrix = stream.read()
+        prefix = re.search(r'SUBROUTINE (\w*?)SLOOPMATRIX_THRES\(',
+                           loop_matrix).group(1)
+        if rows is None:
+            rows = (1,)
+            routine = 'SLOOPMATRIX_THRES(P,ANS,-1D0,PREC,RC)'
+        else:
+            routine = 'SLOOPMATRIX_THRES_FLAVOR(P,ROW,ANS,-1D0,PREC,RC)'
+        with open(pjoin(p_dir, 'check_sa.f'), 'w') as stream:
+            stream.write(self._Z_DECAY_DRIVER % {'prefix': prefix,
+                                                 'routine': routine})
+        self._run_checked(['make', 'check'], p_dir, env)
+        if quadruple:
+            self._set_ct_mode_run(p_dir, 4)
+        try:
+            result = subprocess.run(['./check'], cwd=p_dir, env=env,
+                text=True, input=''.join('%d\n' % row for row in rows),
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        finally:
+            if quadruple:
+                self._set_ct_mode_run(p_dir, -1)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        values = []
+        for match in re.finditer(r'ZDECAY ROW\s+(\d+)' + r'\s+(\S+)' * 4 +
+                                 r'\s+(\d+)', result.stdout):
+            # Return code 100*H+10*T+U: stable (H=2) in double precision,
+            # quadruple precision (T=2) when forced.
+            code = int(match.group(6))
+            if quadruple:
+                self.assertEqual(code // 10 % 10, 2, result.stdout)
+            else:
+                self.assertEqual(code // 100, 2, result.stdout)
+            values.append((int(match.group(1)), dict(zip(
+                ('born', 'finite', '1eps', '2eps'),
+                (float(value) for value in match.groups()[1:5])))))
+        self.assertEqual([row for row, unused in values], list(rows),
+                         result.stdout)
+        return values
+
+    def test_grouped_ew_virtual_top_loop_matches_ungrouped(self):
+        """A top loop of a grouped EW virtual takes the top's own flavour.
+
+        In z > q q~ [virt=QED] with q = u d b, the top-W loops of the b row
+        start at a top cut that meets the external Z first.  The top is not
+        merged, so its index in the W t b coupling is 1; the writer copied
+        the cut's LOOP_FLAVOR slot instead, which held the seed of an
+        earlier diagram, and the b row lost these loops (K19,
+        dev/notes/nlo_flavour_grouping_validation.md).  Every row of both
+        loop exporters must equal its ungrouped process, in an order that
+        repeats rows, as the shared loop-wavefunction state would show.
+        """
+
+        hep_tools = pjoin(MG5DIR, 'HEPTools')
+        env = os.environ.copy()
+        env['LD_LIBRARY_PATH'] = ':'.join([
+            pjoin(hep_tools, 'ninja', 'lib'), pjoin(hep_tools, 'collier'),
+            env.get('LD_LIBRARY_PATH', '')])
+        work = tempfile.mkdtemp(prefix='mg7_grouped_ew_top_loop_',
+            dir=os.environ.get('TMPDIR') or (
+                '/scratch' if os.path.isdir('/scratch') else None))
+        flavors = {(1, 1, 1): 'd', (1, 2, 2): 'u', (1, 5, 5): 'b'}
+        order = ('d', 'u', 'b', 'b', 'd', 'b', 'u')
+        succeeded = False
+        try:
+            def generate(name, lines):
+                output = pjoin(work, name)
+                command_file = pjoin(work, name + '.cmd')
+                with open(command_file, 'w') as stream:
+                    stream.write('\n'.join(
+                        ['set automatic_html_opening False --no_save'] +
+                        lines + ['output standalone_fortran %s -f' % output,
+                                 'quit', '']))
+                log = self._run_grouped_generation(command_file, env)
+                # bin/madgraph exits 0 when output fails half way: show the
+                # writer's error, not a later make failure.
+                self.assertNotIn('with error', log)
+                self.assertTrue(glob.glob(pjoin(output, 'SubProcesses', 'P*',
+                                                'makefile')), log)
+                self._run_checked(['make'], pjoin(output, 'Source'), env)
+                return output
+
+            reference = generate('ungrouped', [
+                'set nlo_flavor_grouping False --no_save',
+                'import model loop_qcd_qed_sm',
+                'generate z > d d~ [virt=QED]',
+                'add process z > u u~ [virt=QED]',
+                'add process z > b b~ [virt=QED]'])
+            expected = {}
+            for flavor in ('d', 'u', 'b'):
+                [p_dir] = glob.glob(pjoin(reference, 'SubProcesses',
+                                          'P*_z_%s%sx' % (flavor, flavor)))
+                [(unused, expected[flavor])] = \
+                    self._evaluate_z_decay_virtual(p_dir, env)
+            # The top loops are a visible part of the b row (42 % of its
+            # finite part), far above the tolerance below.
+            self.assertGreater(
+                abs(expected['b']['finite'] - expected['d']['finite']),
+                1e-3 * abs(expected['d']['finite']))
+
+            for optimized in (True, False):
+                output = generate(
+                    'optimized' if optimized else 'default', [
+                    'set nlo_flavor_grouping True --no_save',
+                    'set apply_flavor_grouping True --no_save',
+                    'set loop_optimized_output %s --no_save' % optimized,
+                    'import model loop_qcd_qed_sm',
+                    'define q = u d b', 'define q~ = u~ d~ b~',
+                    'generate z > q q~ [virt=QED]'])
+                [p_dir] = glob.glob(pjoin(output, 'SubProcesses', 'P*'))
+                with open(pjoin(p_dir, 'loop_matrix.f')) as stream:
+                    fortran = '\n'.join(line[6:] for line in
+                        stream.read().splitlines() if line and
+                        line[0].upper() not in ('C', '*', '!'))
+                table = re.search(r'SUBROUTINE \w*GET_VIRTUAL_FLAVOR\b.*?'
+                                  r'DATA FA_TABLE\s*/([^/]+)/', fortran, re.S)
+                self.assertIsNotNone(table, 'no FA_TABLE: not grouped')
+                entries = [int(value)
+                           for value in re.findall(r'\d+', table.group(1))]
+                rows = dict((tuple(entries[start:start + 3]), start // 3 + 1)
+                            for start in range(0, len(entries), 3))
+                self.assertEqual(sorted(rows), sorted(flavors))
+                row_of = dict((flavors[vector], row)
+                              for vector, row in rows.items())
+                flavor_of = dict((row, flavor)
+                                 for flavor, row in row_of.items())
+                # Double precision, then the quadruple-precision code.
+                for quadruple in (False, True):
+                    for row, actual in self._evaluate_z_decay_virtual(
+                            p_dir, env,
+                            tuple(row_of[flavor] for flavor in order),
+                            quadruple):
+                        reference_values = expected[flavor_of[row]]
+                        for key, value in reference_values.items():
+                            self.assertLessEqual(
+                                abs(actual[key] - value),
+                                5e-9 * max(abs(actual[key]), abs(value)) +
+                                5e-13,
+                                '%s %s row %s %s: %.16e != %.16e' % (
+                                    'optimized' if optimized else 'default',
+                                    'QP' if quadruple else 'DP',
+                                    flavor_of[row], key, actual[key], value))
+            succeeded = True
+        finally:
+            if succeeded:
+                shutil.rmtree(work, ignore_errors=True)
+            else:
+                logger.error('Retained failed grouped EW top-loop output at %s',
+                             work)
+
     def do(self, line):
         """ exec a line in the interface """        
         self.interface.exec_cmd(line)
@@ -794,6 +1041,92 @@ class TestCmdLoop(unittest.TestCase):
         # without the fix the residual lands on leg 3 or 4: the check bites
         self.assertGreater(control_twisted, 0, out)
 
+    def test_standalone_cpp_virtual(self):
+        """`output standalone` ([virt=QCD]) gives the values of MadLoop.
+
+        The Fortran reads the phase-space point of the C++ check program.
+        Each flavour of a grouped process is compared with its own ungrouped
+        Fortran process, then the quadruple precision with the double one.
+        """
+        fields = ('born', 'finite', '1eps', '2eps')
+
+        def values(text):
+            """The values printed for each flavour"""
+            columns = [[float(value) for value in re.findall(
+                r'Matrix element %s *= *(\S+)' % field, text)] for field in fields]
+            self.assertTrue(columns[0], text)
+            self.assertEqual({len(column) for column in columns}, {len(columns[0])})
+            return list(zip(*columns))
+
+        def compare(found, expected, tolerance):
+            for mine, reference in zip(found, expected):
+                self.assertLess(abs(mine[0] - reference[0]), tolerance * abs(reference[0]))
+                size = sum(abs(value) for value in reference[1:])
+                for one, other in zip(mine[1:], reference[1:]):
+                    self.assertLess(abs(one - other), tolerance * size)
+
+        cpp, fortran = pjoin(self.tmpdir, 'ML_cpp'), pjoin(self.tmpdir, 'ML_fortran')
+        self.addCleanup(self.do, 'set nlo_flavor_grouping %s --no_save'
+                        % self.interface.options['nlo_flavor_grouping'])
+        self.do('set nlo_flavor_grouping True --no_save')
+        self.do('import model loop_sm')
+        self.do('define q = u d')
+        self.do('define q~ = u~ d~')
+        self.do('generate q q~ > e+ e- [virt=QCD]')
+        self.do('output standalone %s -f' % cpp)
+        self.do('set nlo_flavor_grouping False --no_save')
+        self.do('import model loop_sm')
+        self.do('generate d d~ > e+ e- [virt=QCD]')
+        self.do('add process u u~ > e+ e- [virt=QCD]')
+        self.do('output standalone_fortran %s -f' % fortran)
+
+        [cpp_dir] = glob.glob(pjoin(cpp, 'SubProcesses', 'P[0-9]*'))
+        self.assertFalse(glob.glob(pjoin(cpp_dir, '*.f')))
+        # as a user does, from SubProcesses
+        self._run_checked(['make'], pjoin(cpp, 'SubProcesses'))
+        with open(pjoin(cpp_dir, 'LoopProcess.h')) as stream:
+            rows = re.findall(r'\{ (-?\d+), -?\d+, -11, 11 \}', stream.read())
+        self.assertEqual(sorted(rows), ['1', '2'])
+        point = pjoin(self.tmpdir, 'ML_point')
+        text = self._run_checked(['./check_sa.exe', '--dump-momenta', point], cpp_dir)
+        with open(point, 'rb') as stream:
+            momenta = struct.unpack('16d', stream.read())
+        self.assertEqual(re.findall(r'return code *= *(\d)', text), ['2', '2'], text)
+        found = values(text)
+        self.assertEqual(len(found), 2)
+        expected = []
+        for row in rows:
+            [p_dir] = glob.glob(pjoin(fortran, 'SubProcesses', 'P*_%s_epem'
+                                      % {'1': 'ddx', '2': 'uux'}[row]))
+            with open(pjoin(p_dir, 'PS.input'), 'w') as stream:
+                for leg in range(4):
+                    stream.write(' '.join('%.17e' % x for x in momenta[4*leg:4*leg+4]) + '\n')
+            check_sa = pjoin(p_dir, 'check_sa.f')
+            with open(check_sa) as stream:
+                source = stream.read()
+            self.assertIn('PARAMETER (READPS = .FALSE.)', source)
+            with open(check_sa, 'w') as stream:
+                stream.write(source.replace('PARAMETER (READPS = .FALSE.)',
+                                            'PARAMETER (READPS = .TRUE.)'))
+            self._run_checked(['make', 'check'], p_dir)
+            expected += values(self._run_checked(['./check'], p_dir))
+        # the two flavours differ (the photon and the Z)
+        self.assertGreater(abs(expected[0][0] - expected[1][0]), 1e-2 * expected[0][0])
+        compare(found, expected, 1e-9)
+
+        # with a threshold of 0 no accuracy is good enough, not even the 0 that
+        # NinjaRS finds at this point: quadruple precision (the tens digit of
+        # the code, 4 while the filters are set up), declared unstable as well
+        card = pjoin(cpp, 'Cards', 'MadLoopParams.dat')
+        with open(card) as stream:
+            params, changed = re.subn(r'(#MLStabThres\s*\n)[^\n]*', r'\g<1>0.0d0', stream.read())
+        self.assertEqual(changed, 1)
+        with open(card, 'w') as stream:
+            stream.write(params)
+        text = self._run_checked(['./check_sa.exe'], cpp_dir)
+        self.assertEqual(len(re.findall(r'return code *= *4[24]\d', text)), 2, text)
+        compare(values(text), found, 1e-9)
+
     def test_polarised_rotation_stability_leg_at_rest(self):
         """MadLoop's rotation stability test must remain a symmetry when a
         polarised massive particle is exactly at rest.
@@ -814,7 +1147,7 @@ class TestCmdLoop(unittest.TestCase):
         out_dir = pjoin(self.tmpdir, 'ML_rotation_at_rest')
         self.do('import model loop_sm')
         self.do('generate u u~ > z{0} z{0} [virt=QCD]')
-        self.do('output standalone %s -f' % out_dir)
+        self.do('output standalone_fortran %s -f' % out_dir)
         proc_dir = pjoin(out_dir, 'SubProcesses', 'P0_uux_z0z0')
 
         # check reads PS.input only when READPS is set

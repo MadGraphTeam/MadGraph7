@@ -242,13 +242,7 @@ class Switcher(object):
                     # Report a malformed line before the model is touched.
                     if nlo_mode == 'LIxtree':
                         MGcmd.split_interference_line(proc_line)
-                    if self.current_interface == "MadGraph":
-                        allow_switch = True
-                    self.change_principal_cmd('MadLoop', allow_switch)
-                    self.cmd.validate_model(self, loop_type='noborn',
-                                                            coupling_type=orders)
-                    self.change_principal_cmd('MadGraph', allow_switch)
-                    return self.cmd.create_loop_induced(self, line, *args, **opts)
+                    return self.add_loop_induced(line)
             else:
                 self.change_principal_cmd('MadGraph', allow_switch) 
         try:
@@ -258,16 +252,43 @@ class Switcher(object):
             logger.info(" No Born diagrams found. Now switching to the loop-induced mode.        ", '$MG:BOLD')
             logger.info(" Please also cite ref. 'arXiv:1507.00020' when using results from this mode. ", '$MG:BOLD')
             logger.info("---------------------------------------------------------------------------", '$MG:BOLD')            
-            self.change_principal_cmd('MadGraph',allow_switch)
-            return self.cmd.create_loop_induced(self, line, *args, **opts)
+            return self.add_loop_induced(line)
 
-        
+    def add_loop_induced(self, line):
+        """Generate the loop-induced processes of a line: [noborn=], [LIxtree=],
+        or an NLO line without Born."""
+
+        # before the model is reloaded, which removes the previous processes
+        self.refuse_mixed_loop_induced(loop_induced=True)
+        if self._curr_amps and self.current_interface == 'MadLoop' or \
+           self._fks_process_lines and self.current_interface == 'aMC@NLO':
+            raise self.InvalidCmd('Can not mix a loop induced process with '
+                                  '[virt=] or NLO processes')
+        self.generate_or_ungroup(line, self.generate_loop_induced,
+                                 self._loop_induced_lines)
+
+    def generate_loop_induced(self, line):
+        """Validate the model for a loop-induced line and generate it."""
+
+        _, loop_type, orders = self.extract_process_type(line)
+        if loop_type != 'LIxtree':
+            loop_type = 'noborn'
+        self.change_principal_cmd('MadLoop')
+        try:
+            self.validate_model(loop_type, coupling_type=orders)
+        finally:
+            self.change_principal_cmd('MadGraph')
+        self.create_loop_induced(line)
+        self._loop_induced_lines += ((line, self.get_generation_settings()),)
+
     def do_check(self, line, *args, **opts):
 
+        interface, has_process = self.current_interface, bool(self._curr_amps)
         argss = self.split_arg(line)
         proc_line = " ".join(argss[1:])
         (type,nlo_mode,orders)=self.extract_process_type(proc_line)
         if type=='NLO':
+            self.ungroup_loop_induced('check evaluates physical flavours')
             if not nlo_mode in self._valid_nlo_modes: raise self.InvalidCMD(\
                 'The NLO mode %s is not valid. Please chose one among: %s' \
                 % (nlo_mode, ' '.join(self._valid_nlo_modes)))
@@ -276,7 +297,7 @@ class Switcher(object):
             elif nlo_mode == 'real':
                 raise self.InvalidCMD('Mode [real=...] not valid for checking processes.')
                 self.change_principal_cmd('aMC@NLO')
-            elif nlo_mode == 'virt' or nlo_mode == 'sqrvirt':
+            else:
                 self.change_principal_cmd('MadLoop')
         else:
             self.change_principal_cmd('MadGraph')
@@ -287,10 +308,17 @@ class Switcher(object):
             # check sets the color basis itself (set_color_basis_mode, DDM after
             # 'set color_basis ddm'): it must not leak to the next command
             color_amp.set_ddm_basis(False)
+            if self._curr_amps:
+                self.change_principal_cmd(interface)
+            elif has_process:
+                logger.warning('The check needed another model or gauge: the '
+                    'processes generated before it are lost.')
 
     def do_generate(self, line, *args, **opts):
 
         argss = cmd.Cmd.split_arg(line)
+        self._fks_multi_proc = fks_base.FKSMultiProcess()
+        self._fks_process_lines = ()
         # Make sure to switch to the right interface.
         if len(argss)>=1:            
             proc_line = ' '.join(argss)
@@ -300,7 +328,6 @@ class Switcher(object):
                     'The NLO mode %s is not valid. Please chose one among: %s' \
                     % (nlo_mode, ' '.join(self._valid_nlo_modes)))
                 elif nlo_mode in ['all', 'real', 'LOonly']:
-                    self._fks_multi_proc = fks_base.FKSMultiProcess()
                     self.change_principal_cmd('aMC@NLO')
                 elif nlo_mode == 'virt' or nlo_mode == 'sqrvirt':
                     self.change_principal_cmd('MadLoop')
@@ -520,19 +547,31 @@ class Switcher(object):
     def do_install(self, *args, **opts):
         self.cmd.do_install(self, *args, **opts)
         
+    def is_amcatnlo_output(self, path):
+        """True if path is an aMC@NLO run directory."""
+        try:
+            return self.cmd.find_output_type(self, path) == 'aMC@NLO'
+        except self.InvalidCmd:
+            return False
+
     def do_launch(self, line, *argss, **opts):
         args = cmd.Cmd.split_arg(line)
-        # check if a path is given
-        path = None
-        if args and not args[0].startswith('-'):
-            if os.path.isdir(args[0]):
-                path = os.path.realpath(args[0])
-            elif os.path.isdir(pjoin(MG5DIR,args[0])):
-                path = pjoin(MG5DIR,args[0])
-            elif  MG4DIR and os.path.isdir(pjoin(MG4DIR,args[0])):
-                path = pjoin(MG4DIR,args[0])
-        if not path and not any(not a.startswith('-') for a in args) \
-                                            and getattr(self, '_done_export', None):
+        # check if a path is given, also after options ('launch -f DIR'):
+        # looking at the first argument only left the interface of the last
+        # generation in charge, so that 'launch -f DIR' after a [QCD]
+        # generation ran a full aMC@NLO job on an 'output standalone_fortran
+        # --fks --limits' directory instead of its FKS standalone check
+        parsers = [amcatnloCmd._launch_parser]
+        path = MGcmd.find_launch_dir(args, parsers)
+        positionals = MGcmd.launch_positionals(args, parsers)
+        last_output = getattr(self, '_done_export', None)
+        # 'launch -f NLO' is the last aMC@NLO output in that run mode, even if
+        # a directory has the name of the mode ('launch NLO' is that directory)
+        run_mode = len(positionals) == 1 and last_output and \
+                positionals[0] in amcatnloCmd.LAUNCH_MODES and \
+                (not path or args[0].startswith('-')) and \
+                self.is_amcatnlo_output(last_output[0])
+        if run_mode or (not path and not positionals and last_output):
             # no directory on the line: reuse the directory of the last output
             # and inject it as an explicit path, so the principal command is
             # selected from the actual output type. Without this, a bare
@@ -541,8 +580,11 @@ class Switcher(object):
             # interface (the principal command set by the [QCD] generation) and
             # wrongly prompts for the MC@NLO/shower run configuration instead of
             # building/running the lightweight FKS 'check_fks'.
-            path = self._done_export[0]
+            path = last_output[0]
             line = ('%s %s' % (path, line)).strip()
+        # the launch must not take the generated process away from its interface:
+        # give it back afterwards, so that a later 'output' of it still works
+        restore = self.current_interface
         # if there is a path, find what output has been done
         if path:
             type = self.cmd.find_output_type(self, path)
@@ -558,7 +600,11 @@ class Switcher(object):
             elif type == 'MadLoop':
                 self.change_principal_cmd('MadLoop')
 
-        return self.cmd.do_launch(self, line, *argss, **opts)
+        try:
+            return self.cmd.do_launch(self, line, *argss, **opts)
+        finally:
+            if restore:
+                self.change_principal_cmd(restore)
         
     def do_load(self, *args, **opts):
         return self.cmd.do_load(self, *args, **opts)
@@ -679,6 +725,9 @@ class Switcher(object):
 
     def help_set2_nlo_mixed_expansion(self, *args, **opts):
         return self.cmd.help_set2_nlo_mixed_expansion(self, *args, **opts)
+
+    def help_set2_nlo_flavor_grouping(self, *args, **opts):
+        return self.cmd.help_set2_nlo_flavor_grouping(self, *args, **opts)
 
     def help_set2_output_dependencies(self, *args, **opts):
         return self.cmd.help_set2_output_dependencies(self, *args, **opts)

@@ -6,7 +6,12 @@
 //! 256-bit Float. Generic kernels share one retained worker with the stack
 //! required by Symbolica expression construction.
 
+#[cfg(test)]
+mod batch_tests;
+mod cache;
 mod guarded;
+#[cfg(target_arch = "x86_64")]
+mod lanes;
 #[cfg(test)]
 mod pole_bridge_tests;
 mod poles;
@@ -17,7 +22,10 @@ use poles::PoleSelection;
 use ninjars::{
     Amplitude, AmplitudeInput, Complex, EvaluationStatus, Float, FloatLike, FourMomentum, Real,
     SingleFloat,
-    fast::{C64, FastAmplitude, FastInput, FastOptions, FastResult, FastStatus, TensorNumerator},
+    fast::{
+        C64, FastAmplitude, FastInput, FastOptions, FastResult, FastStatus, SimdLevel,
+        TensorNumerator, set_simd_limit,
+    },
 };
 use ninjars_symbolica::{
     OneLoopNativeMasters, SymbolicaAmplitudeKernels, SymbolicaCuts, SymbolicaHighCuts,
@@ -37,7 +45,7 @@ const UNSTABLE: i32 = 1;
 const ERROR: i32 = 2;
 const RECORD: usize = 64;
 const MP_BITS: u32 = 256;
-const ABI_VERSION: u32 = 4;
+const ABI_VERSION: u32 = 6;
 type Result<T> = std::result::Result<T, String>;
 type Z = Complex<Float>;
 type MpAmplitude = Amplitude<Z, SymbolicaAmplitudeKernels<Float>>;
@@ -175,24 +183,151 @@ unsafe fn write<T: Copy>(ptr: *mut T, values: &[T]) -> Result<()> {
     Ok(())
 }
 
+/// The checks of the DP inputs, for one numerator or a whole batch.
+fn check_dp_inputs(coeff: &[C64], s: &[f64], p: &[f64], m: &[C64], mu2: &[f64]) -> Result<()> {
+    if mu2.iter().any(|v| !v.is_finite() || *v <= 0.)
+        || p.iter().chain(s).any(|v| !v.is_finite())
+        || coeff.iter().any(|v| !v.is_finite())
+        || m.iter().any(|v| !v.is_finite() || v.im > 0.)
+    {
+        return Err("nonfinite input, invalid mass width, or nonpositive squared scale".into());
+    }
+    Ok(())
+}
+
+/// Cap the vectors of NinjaRS's numerator on this thread. Its own choice, the
+/// widest the CPU has, is AVX-512, 1.4 to 1.7 times slower than AVX2 on Xeon
+/// Silver 4116; one lane is as fast or faster in scalar code. The values are
+/// the same bit for bit at every width.
+fn limit_simd(lanes: usize) {
+    set_simd_limit(if lanes > 1 { SimdLevel::Avx2 } else { SimdLevel::Scalar });
+}
+
 struct DpEntry {
     amplitude: FastAmplitude,
     tensor: TensorNumerator,
-    shifts: Vec<[f64; 4]>,
+    /// The whole reduction in vectors, made by the first batch; Some(None) if
+    /// this CPU or this rank has none.
+    #[cfg(target_arch = "x86_64")]
+    lanes: Option<Option<lanes::LaneEngine>>,
+}
+impl DpEntry {
+    /// NinjaRS's own engine, which reduces the numerators one after the other.
+    fn evaluate(
+        &mut self,
+        coeff: &[C64],
+        s: &[f64],
+        p: &[f64],
+        m: &[C64],
+        mu2: &[f64],
+        masters: &mut cache::CachedMasters<OneLoopNativeMasters>,
+        results: &mut [FastResult],
+        statuses: &mut [FastStatus],
+    ) -> ninjars::Result<()> {
+        let lanes = mu2.len();
+        limit_simd(lanes);
+        self.tensor.set_coefficients(lanes, coeff)?;
+        self.amplitude.evaluate(
+            &FastInput {
+                lanes,
+                shifts: p.as_chunks::<4>().0,
+                masses_squared: m,
+                scales_squared: mu2,
+                s_matrix: Some(s),
+            },
+            &mut self.tensor,
+            masters,
+            results,
+            statuses,
+        )
+    }
+}
+/// The rows of `width` numbers at the places `at`.
+#[cfg(target_arch = "x86_64")]
+fn rows<T: Copy>(x: &[T], width: usize, at: &[usize]) -> Vec<T> {
+    at.iter().flat_map(|l| &x[l * width..(l + 1) * width]).copied().collect()
 }
 struct DpState {
     entries: HashMap<(usize, usize), DpEntry>,
-    masters: OneLoopNativeMasters,
+    masters: cache::CachedMasters<OneLoopNativeMasters>,
 }
 impl DpState {
     fn new() -> Result<Self> {
         Ok(Self {
             entries: HashMap::new(),
-            masters: OneLoopNativeMasters::new().map_err(|e| e.to_string())?,
+            masters: cache::CachedMasters::new(
+                OneLoopNativeMasters::new().map_err(|e| e.to_string())?,
+            ),
         })
+    }
+    /// Reduce `mu2.len()` numerators of n lines and one rank, each with its own
+    /// kinematics; every buffer is lane after lane.
+    fn evaluate_lanes(
+        &mut self,
+        order: cache::Order,
+        n: usize,
+        rank: usize,
+        coeff: &[C64],
+        s: &[f64],
+        p: &[f64],
+        m: &[C64],
+        mu2: &[f64],
+        results: &mut [FastResult],
+        statuses: &mut [FastStatus],
+    ) -> Result<()> {
+        check_dp_inputs(coeff, s, p, m, mu2)?;
+        self.masters.order = order;
+        if !self.entries.contains_key(&(n, rank)) {
+            self.entries.insert(
+                (n, rank),
+                DpEntry {
+                    amplitude: FastAmplitude::new(n, rank, FastOptions::default())
+                        .map_err(|e| e.to_string())?,
+                    tensor: TensorNumerator::new(rank, mu2.len()),
+                    #[cfg(target_arch = "x86_64")]
+                    lanes: None,
+                },
+            );
+        }
+        let entry = self.entries.get_mut(&(n, rank)).unwrap();
+        let masters = &mut self.masters;
+        #[cfg(target_arch = "x86_64")]
+        if mu2.len() > 1
+            && let Some(vectors) = entry.lanes.get_or_insert_with(|| lanes::LaneEngine::new(n, rank))
+        {
+            let batch = lanes::Batch { coeff, s, p, m, mu2 };
+            let left = vectors.reduce(&batch, masters, results, statuses).map_err(|e| e.to_string())?;
+            if left.len() < mu2.len() {
+                if left.is_empty() {
+                    return Ok(());
+                }
+                let mut values = vec![FastResult::default(); left.len()];
+                let mut status = vec![FastStatus::NotEvaluated; left.len()];
+                entry
+                    .evaluate(
+                        &rows(coeff, coeff.len() / mu2.len(), &left),
+                        &rows(s, n * n, &left),
+                        &rows(p, 4 * n, &left),
+                        &rows(m, n, &left),
+                        &rows(mu2, 1, &left),
+                        masters,
+                        &mut values,
+                        &mut status,
+                    )
+                    .map_err(|e| e.to_string())?;
+                for (k, &l) in left.iter().enumerate() {
+                    (results[l], statuses[l]) = (values[k], status[k]);
+                }
+                return Ok(());
+            }
+        }
+        entry
+            .evaluate(coeff, s, p, m, mu2, masters, results, statuses)
+            .map_err(|e| e.to_string())
     }
     fn evaluate(
         &mut self,
+        order: cache::Order,
         n: usize,
         rank: usize,
         coeff: &[C64],
@@ -201,56 +336,17 @@ impl DpState {
         m: &[C64],
         mu2: f64,
     ) -> Result<(i32, FastResult)> {
-        if !mu2.is_finite()
-            || mu2 <= 0.
-            || p.iter().chain(s).any(|v| !v.is_finite())
-            || coeff.iter().any(|v| !v.is_finite())
-            || m.iter().any(|v| !v.is_finite() || v.im > 0.)
-        {
-            return Err("nonfinite input, invalid mass width, or nonpositive squared scale".into());
-        }
-        if !self.entries.contains_key(&(n, rank)) {
-            self.entries.insert(
-                (n, rank),
-                DpEntry {
-                    amplitude: FastAmplitude::new(n, rank, FastOptions::default())
-                        .map_err(|e| e.to_string())?,
-                    tensor: TensorNumerator::new(rank, 1),
-                    shifts: vec![[0.; 4]; n],
-                },
-            );
-        }
-        let state = self.entries.get_mut(&(n, rank)).unwrap();
-        state.tensor.coefficients_mut().copy_from_slice(coeff);
-        for (v, values) in state.shifts.iter_mut().zip(p.chunks_exact(4)) {
-            v.copy_from_slice(values);
-        }
         let mut result = [FastResult::default()];
         let mut status = [FastStatus::NotEvaluated];
-        state
-            .amplitude
-            .evaluate(
-                &FastInput {
-                    lanes: 1,
-                    shifts: &state.shifts,
-                    masses_squared: m,
-                    scales_squared: &[mu2],
-                    s_matrix: Some(s),
-                },
-                &mut state.tensor,
-                &mut self.masters,
-                &mut result,
-                &mut status,
-            )
-            .map_err(|e| e.to_string())?;
-        Ok((
-            if status[0] == FastStatus::Success {
-                SUCCESS
-            } else {
-                UNSTABLE
-            },
-            result[0],
-        ))
+        self.evaluate_lanes(order, n, rank, coeff, s, p, m, &[mu2], &mut result, &mut status)?;
+        Ok((dp_status(status[0]), result[0]))
+    }
+}
+fn dp_status(status: FastStatus) -> i32 {
+    if status == FastStatus::Success {
+        SUCCESS
+    } else {
+        UNSTABLE
     }
 }
 
@@ -280,14 +376,8 @@ impl CompensatedDpState {
         m: &[C64],
         mu2: f64,
     ) -> Result<(i32, FastResult)> {
-        if !mu2.is_finite()
-            || mu2 <= 0.
-            || p.iter().chain(s).any(|v| !v.is_finite())
-            || coeff.iter().any(|v| !v.is_finite())
-            || m.iter().any(|v| !v.is_finite() || v.im > 0.)
-        {
-            return Err("nonfinite input, invalid mass width, or nonpositive squared scale".into());
-        }
+        check_dp_inputs(coeff, s, p, m, &[mu2])?;
+        limit_simd(1);
         if !self.entries.contains_key(&(n, rank)) {
             self.entries.insert(
                 (n, rank),
@@ -322,14 +412,7 @@ impl CompensatedDpState {
                 &mut status,
             )
             .map_err(|e| e.to_string())?;
-        Ok((
-            if status[0] == FastStatus::Success {
-                SUCCESS
-            } else {
-                UNSTABLE
-            },
-            result[0],
-        ))
+        Ok((dp_status(status[0]), result[0]))
     }
 }
 
@@ -433,7 +516,7 @@ pub unsafe extern "C" fn ninjars_evaluate_dp_with_poles(
             let value = state
                 .as_mut()
                 .unwrap()
-                .evaluate(n, rank, coeff, s, p, m, scale_squared)?;
+                .evaluate(cache::Order::Asked, n, rank, coeff, s, p, m, scale_squared)?;
             value
         };
         if selection == PoleSelection::NONE {
@@ -447,6 +530,129 @@ pub unsafe extern "C" fn ninjars_evaluate_dp_with_poles(
             }
         }
         Ok(status)
+    })
+}
+
+/// Evaluate a batch of DP numerators with the same number of lines and rank.
+/// Each lane gets the values and status that `ninjars_evaluate_dp_with_poles`
+/// gives it alone, bit for bit; its output is committed only on success. In a
+/// loop direction (1 or 2, 0 for none), the triangles and boxes are evaluated
+/// at the arguments of `cache::Order`, and a lane has the bits of a batch of
+/// its own.
+///
+/// # Safety
+/// Buffers have the dimensions in ninjars.h and are valid/disjoint for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ninjars_evaluate_dp_batch(
+    handle: *mut Context,
+    n: i32,
+    rank: i32,
+    lanes: usize,
+    count: usize,
+    coefficients: *const C64,
+    s_matrix: *const f64,
+    s_length: usize,
+    momenta: *const f64,
+    p_length: usize,
+    masses: *const C64,
+    m_length: usize,
+    scales_squared: *const f64,
+    laurent: *mut C64,
+    laurent_length: usize,
+    rational: *mut C64,
+    rational_length: usize,
+    statuses: *mut i32,
+    pole_mode: i32,
+    direction: i32,
+) -> i32 {
+    guard(|| {
+        let selection = poles::from_mode(pole_mode)?;
+        if selection == PoleSelection::UV || selection == PoleSelection::IR {
+            return Err("a batch has no separate UV or IR poles".into());
+        }
+        let order = match direction {
+            0 => cache::Order::Asked,
+            1 => cache::Order::Smallest,
+            2 => cache::Order::Largest,
+            _ => return Err(format!("unknown loop direction {direction}")),
+        };
+        if lanes == 0 {
+            return Err("empty batch".into());
+        }
+        let total = |per_lane: usize| per_lane.checked_mul(lanes).ok_or("batch size overflow");
+        let nc = count / lanes;
+        length("coefficients", count, total(nc)?)?;
+        let (n, rank) = dimensions(n, rank, nc)?;
+        length("S matrices", s_length, total(n * n)?)?;
+        length("momenta", p_length, total(n * 4)?)?;
+        length("masses", m_length, total(n)?)?;
+        length("Laurent output", laurent_length, total(3)?)?;
+        length("rational output", rational_length, lanes)?;
+        let outputs = [
+            validate_output(laurent, laurent_length)?,
+            validate_output(rational, lanes)?,
+            validate_output(statuses, lanes)?,
+        ];
+        for (i, a) in outputs.iter().enumerate() {
+            if outputs[..i].iter().any(|b| a.start < b.end && b.start < a.end) {
+                return Err("overlapping output buffers".into());
+            }
+        }
+        let context = unsafe { context(handle) }?;
+        let coeff = unsafe { read(coefficients, count) }?;
+        let s = unsafe { read(s_matrix, s_length) }?;
+        let p = unsafe { read(momenta, p_length) }?;
+        let m = unsafe { read(masses, m_length) }?;
+        let mu2 = unsafe { read(scales_squared, lanes) }?;
+        let mut state = context.dp.lock().map_err(|_| "DP context poisoned")?;
+        if state.is_none() {
+            *state = Some(DpState::new()?);
+        }
+        let state = state.as_mut().unwrap();
+        let mut results = vec![FastResult::default(); lanes];
+        let mut evaluated = vec![FastStatus::NotEvaluated; lanes];
+        let status: Vec<i32> = if state
+            .evaluate_lanes(order, n, rank, coeff, s, p, m, mu2, &mut results, &mut evaluated)
+            .is_ok()
+        {
+            evaluated.into_iter().map(dp_status).collect()
+        } else {
+            // An input that NinjaRS or the checks above refuse: lane by lane, so
+            // that only its own lane fails.
+            (0..lanes)
+                .map(|l| {
+                    let value = state.evaluate(
+                        order,
+                        n,
+                        rank,
+                        &coeff[l * nc..(l + 1) * nc],
+                        &s[l * n * n..(l + 1) * n * n],
+                        &p[l * n * 4..(l + 1) * n * 4],
+                        &m[l * n..(l + 1) * n],
+                        mu2[l],
+                    );
+                    value.map_or(ERROR, |(status, result)| {
+                        results[l] = result;
+                        status
+                    })
+                })
+                .collect()
+        };
+        for (l, result) in results.iter_mut().enumerate() {
+            if status[l] != SUCCESS {
+                continue;
+            }
+            if selection == PoleSelection::NONE {
+                result.laurent[1] = C64::real(0.);
+                result.laurent[2] = C64::real(0.);
+            }
+            unsafe {
+                write(laurent.add(3 * l), &result.laurent)?;
+                write(rational.add(l), &[result.rational])?;
+            }
+        }
+        unsafe { write(statuses, &status) }?;
+        Ok(SUCCESS)
     })
 }
 
@@ -851,14 +1057,7 @@ fn evaluate_selected_dp(
     scale: f64,
     selection: PoleSelection,
 ) -> Result<(i32, FastResult)> {
-    if !scale.is_finite()
-        || scale <= 0.
-        || p.iter().chain(s).any(|v| !v.is_finite())
-        || coeff.iter().any(|v| !v.is_finite())
-        || m.iter().any(|v| !v.is_finite() || v.im > 0.)
-    {
-        return Err("nonfinite input, invalid mass width, or nonpositive squared scale".into());
-    }
+    check_dp_inputs(coeff, s, p, m, &[scale])?;
     let (reply, receive) = mpsc::sync_channel(1);
     let mut worker = context.mp.lock().map_err(|_| "MP context poisoned")?;
     if worker.is_none() {
@@ -1717,6 +1916,7 @@ mod tests {
                 let (status, dp) = DpState::new()
                     .unwrap()
                     .evaluate(
+                        cache::Order::Asked,
                         5,
                         5,
                         &c64(&tensors),

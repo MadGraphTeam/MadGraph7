@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 from madgraph.interface.amcatnlo_run_interface import aMCatNLOCmd, aMCatNLOError
+import madgraph.various.banner as banner_mod
 
 
 class TestSplitOrderGrids(unittest.TestCase):
@@ -76,3 +77,40 @@ class TestSplitOrderGrids(unittest.TestCase):
         self.write_split_grids([b'', b''])
         with self.assertRaisesRegex(aMCatNLOError, 'different numbers of values'):
             self.combine()
+
+
+class TestEventGenerationSplit(unittest.TestCase):
+    """nevt_job: events per job of the event generation and per process of the
+    reweighting"""
+
+    def setUp(self):
+        self.cmd = aMCatNLOCmd.__new__(aMCatNLOCmd)
+        self.cmd.stop_for_runweb = True
+        self.cmd.options = {'nb_core': 10}
+        self.cmd.run_card = banner_mod.RunCardNLO()
+
+    def split(self, *nevents):
+        jobs = [{'nevents': n, 'dirname': 'GF%i' % i} for i, n in enumerate(nevents)]
+        return self.cmd.check_the_need_to_split(jobs, list(jobs))
+
+    def test_default_splits_large_channels_only(self):
+        self.assertEqual(self.cmd.run_card['nevt_job'], 5000)
+        to_run, to_collect = self.split(5000, 0, 12001)
+        self.assertEqual([(job['dirname'], job['nevents']) for job in to_run],
+            [('GF0', 5000), ('GF2_1', 4001), ('GF2_2', 4000), ('GF2_3', 4000)])
+        self.assertEqual(to_collect, to_run)
+
+    def test_no_split(self):
+        self.cmd.run_card['nevt_job'] = -1
+        to_run, _ = self.split(5000, 0, 12001)
+        self.assertEqual([job['dirname'] for job in to_run], ['GF0', 'GF2'])
+
+    def test_reweighting_keeps_one_process_per_core(self):
+        self.cmd.run_card['nevents'] = 1000000
+        for nevt_job, expected in [(5000, 100000), (-1, 100000), (1000, 1000)]:
+            self.cmd.run_card['nevt_job'] = nevt_job
+            self.assertEqual(self.cmd.get_reweight_nevt_job(), expected)
+        # a leading-order run_card has no nevt_job
+        self.cmd.run_card = banner_mod.RunCardLO()
+        self.cmd.run_card['nevents'] = 10000
+        self.assertEqual(self.cmd.get_reweight_nevt_job(), 2500)

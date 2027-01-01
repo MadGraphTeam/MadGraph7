@@ -4,3 +4,5 @@
       parameter(OVERALLMAXRANK=2)
       integer NPROCS
       parameter(NPROCS=1)
+      integer MAXCOLLIERSLOTS
+      parameter(MAXCOLLIERSLOTS=1)

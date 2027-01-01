@@ -41,6 +41,10 @@ C
       INTEGER N, I, J, K, L
       INTEGER C0,C1,C2,C3
       INTEGER N_CACHES
+C     SLOT: the COLLIER cache set of the virtual flavour row evaluated now.
+C     CACHE_BASE+1..CACHE_BASE+N_CACHES are its caches.
+      INTEGER SLOT, CACHE_BASE
+      INTEGER %(proc_prefix)sCOLLIER_FLAVOR_SLOT
       INTEGER CURR_RANK, SGN
       INTEGER CURR_INDEX
       INTEGER CURR_MAXCOEF
@@ -107,7 +111,9 @@ C
       %(real_dp_format)s TIR_COEFS_ERROR(0:MAXRANK,NLOOPGROUPS)
       common/%(proc_prefix)sCOLLIER_TIR_COEFS/TIR_COEFS_DIRECT_MODE,TIR_COEFS_ERROR,LOOP_ID_DONE
 
-      INTEGER COLLIER_CACHE_ACTIVE, NCALLS_IN_CACHE(4), NCOLLIERCALLS(4)
+      INTEGER COLLIER_CACHE_ACTIVE
+      INTEGER NCALLS_IN_CACHE(4,MAXCOLLIERSLOTS)
+      INTEGER NCOLLIERCALLS(4,MAXCOLLIERSLOTS)
       LOGICAL MUST_INIT_EVENT
       COMMON/%(proc_prefix)sCOLLIER_CACHE_STATUS/COLLIER_CACHE_ACTIVE,NCALLS_IN_CACHE, NCOLLIERCALLS,MUST_INIT_EVENT
 
@@ -123,6 +129,8 @@ C ----------
       ELSE
         N_CACHES =1
       ENDIF
+      SLOT = %(proc_prefix)sCOLLIER_FLAVOR_SLOT()
+      CACHE_BASE = ((UNIQUE_ID-1)*MAXCOLLIERSLOTS+SLOT-1)*N_CACHES
 
 C     Initialize COLLIER if needed
       IF (COLLIERINIT) THEN
@@ -139,14 +147,14 @@ C     booleans, so returning to mode -1 restores the caller's old choices.
           CALL %(proc_prefix)sCLEAR_COLLIER_CACHE()
           IF(COLLIERGlobalCache.NE.0) THEN
             IF(COLLIERGlobalCache.EQ.-1) THEN
-              CALL INITCACHESYSTEM_CLL(N_CACHES*NPROCS,MAXNEXTERNAL)
+              CALL INITCACHESYSTEM_CLL(N_CACHES*NPROCS*MAXCOLLIERSLOTS,MAXNEXTERNAL)
             ELSE
-              CALL INITCACHESYSTEM_CLL(N_CACHES*NPROCS,COLLIERGlobalCache)
+              CALL INITCACHESYSTEM_CLL(N_CACHES*NPROCS*MAXCOLLIERSLOTS,COLLIERGlobalCache)
             ENDIF
             CALL SwitchOffCacheSystem_cll()
-            NCALLS_IN_CACHE=-1
-            NCOLLIERCALLS=0
-            IF(COLLIER_CACHE_ACTIVE.EQ.1) CALL SwitchOnCache_cll((unique_id-1)*N_CACHES+1)
+            NCALLS_IN_CACHE(:,:)=-1
+            NCOLLIERCALLS(:,:)=0
+            IF(COLLIER_CACHE_ACTIVE.EQ.1) CALL SwitchOnCache_cll(CACHE_BASE+1)
           ENDIF
         ENDIF
         LAST_POLE_MODE=LoopPoleMode
@@ -159,46 +167,52 @@ C     Initialize the event if it is the first time collier is called on this PS 
         MUST_INIT_EVENT = .False.
         IF (COLLIERGlobalCache.eq.0) THEN
           CALL InitEvent_cll()
+        ELSEIF (COLLIER_CACHE_ACTIVE.ne.1) THEN
+C         The global cache is off (initialisation points,
+C         or a stability rescue of this PS point) and these
+C         calls are not counted: keep the counts of the last
+C         cached event for the check at the next PS point.
+          CALL InitEvent_cll(CACHE_BASE+1)
         ELSE
           DO I=1,N_CACHES
 C           Record how many events where put in the cache. On the first PS point.
-            IF (NCALLS_IN_CACHE(I).eq.-1.AND.NCOLLIERCALLS(I).gt.0) THEN
-              NCALLS_IN_CACHE(I) = NCOLLIERCALLS(I)
+            IF (NCALLS_IN_CACHE(I,SLOT).eq.-1.AND.NCOLLIERCALLS(I,SLOT).gt.0) THEN
+              NCALLS_IN_CACHE(I,SLOT) = NCOLLIERCALLS(I,SLOT)
             ENDIF
           ENDDO
           DO I=1,N_CACHES         
 C           Now apply a safety check that our last event had as many calls as the cache is setup for.
 C           The only case for now when it can be half of the calls when we are doing the true loop-direction test with also the computation of a rotated PS point (which is computed for one mode only).
-            IF (NCALLS_IN_CACHE(I).ne.-1.and..NOT. ( NCOLLIERCALLS(I).eq.NCALLS_IN_CACHE(I).or. ( CTModeRun.eq.-1.and..not.COLLIERUseInternalStabilityTest.and.NRotations_DP.gt.0.and.MOD(NCALLS_IN_CACHE(I),2).eq.0.and.(NCALLS_IN_CACHE(I)/2).eq.NCOLLIERCALLS(I) ) ) ) then
+            IF (NCALLS_IN_CACHE(I,SLOT).ne.-1.and..NOT. ( NCOLLIERCALLS(I,SLOT).eq.NCALLS_IN_CACHE(I,SLOT).or. ( CTModeRun.eq.-1.and..not.COLLIERUseInternalStabilityTest.and.NRotations_DP.gt.0.and.MOD(NCALLS_IN_CACHE(I,SLOT),2).eq.0.and.(NCALLS_IN_CACHE(I,SLOT)/2).eq.NCOLLIERCALLS(I,SLOT) ) ) ) then
               WRITE(*,*) 'WARNING: A consistency check in MadLoop failed and, for safety, forced MadLoop to reinitialize the global cache of COLLIER. Report this to MadLoop authors. The problematic cache was number ',I
               IF (COLLIERGLOBALCACHE.EQ.-1) THEN
-                CALL INITCACHESYSTEM_CLL(N_CACHES*NPROCS,MAXNEXTERNAL)
+                CALL INITCACHESYSTEM_CLL(N_CACHES*NPROCS*MAXCOLLIERSLOTS,MAXNEXTERNAL)
               ELSE
-                CALL INITCACHESYSTEM_CLL(N_CACHES*NPROCS,COLLIERGLOBALCACHE)
+                CALL INITCACHESYSTEM_CLL(N_CACHES*NPROCS*MAXCOLLIERSLOTS,COLLIERGLOBALCACHE)
               ENDIF
 C             Make sure all caches are switched off at first.
               call SwitchOffCacheSystem_cll()
 C             Reset the cache design property
-              NCALLS_IN_CACHE(:) = -1
-              NCOLLIERCALLS(:)   = 0
+              NCALLS_IN_CACHE(:,:) = -1
+              NCOLLIERCALLS(:,:)   = 0
               IF (COLLIER_CACHE_ACTIVE.eq.1) THEN             
-                CALL SwitchOnCache_cll((unique_id-1)*N_CACHES+1)
+                CALL SwitchOnCache_cll(CACHE_BASE+1)
               ENDIF
 C             No need to check the other caches since we already had to reset here.
               EXIT
             ENDIF
           ENDDO
-          CALL InitEvent_cll((UNIQUE_ID-1)*N_CACHES+1)
-          NCOLLIERCALLS(1) = 0        
+          CALL InitEvent_cll(CACHE_BASE+1)
+          NCOLLIERCALLS(1,SLOT) = 0        
           IF(COMPUTE_UV.and.COLLIERUseCacheForPoles) THEN
-            CALL InitEvent_cll((UNIQUE_ID-1)*N_CACHES+2)
-            NCOLLIERCALLS(2) = 0
+            CALL InitEvent_cll(CACHE_BASE+2)
+            NCOLLIERCALLS(2,SLOT) = 0
           ENDIF
           IF(COMPUTE_IR.and.COLLIERUseCacheForPoles) THEN
-            CALL InitEvent_cll((UNIQUE_ID-1)*N_CACHES+3)
-            NCOLLIERCALLS(3) = 0
-            CALL InitEvent_cll((UNIQUE_ID-1)*N_CACHES+4)
-            NCOLLIERCALLS(4) = 0
+            CALL InitEvent_cll(CACHE_BASE+3)
+            NCOLLIERCALLS(3,SLOT) = 0
+            CALL InitEvent_cll(CACHE_BASE+4)
+            NCOLLIERCALLS(4,SLOT) = 0
           ENDIF
         ENDIF
         CALL SetDeltaIR_cll(0.0d0,(PIVALUE**2)/6.0d0)
@@ -322,15 +336,15 @@ C     We can now call COLLIER
         CALL TNten_cll(TNten, TNtenuv, M2LCOLLIER, NLOOPLINE, RANK, TNtenerr)
       ENDIF
       IF (COLLIER_CACHE_ACTIVE.eq.1) THEN
-        NCOLLIERCALLS(1) = NCOLLIERCALLS(1)+1
+        NCOLLIERCALLS(1,SLOT) = NCOLLIERCALLS(1,SLOT)+1
       ENDIF
 
 C     Now compute the UV poles if asked for
       IF (COMPUTE_UV) THEN
         IF(COLLIER_CACHE_ACTIVE.eq.1) THEN
-          CALL SwitchOffCache_cll((unique_id-1)*N_CACHES+1)
+          CALL SwitchOffCache_cll(CACHE_BASE+1)
           IF(COLLIERUseCacheForPoles) THEN
-            CALL SwitchOnCache_cll((unique_id-1)*N_CACHES+2)
+            CALL SwitchOnCache_cll(CACHE_BASE+2)
           ENDIF
         ENDIF
         CALL SetDeltaUV_cll(1.0d0)
@@ -340,13 +354,13 @@ C     Now compute the UV poles if asked for
           CALL TNten_cll(TNten_UV, TNtenuv_UV, M2LCOLLIER, NLOOPLINE, RANK, TNtenerr_UV)
         ENDIF
         IF (COLLIER_CACHE_ACTIVE.eq.1) THEN
-          NCOLLIERCALLS(2) = NCOLLIERCALLS(2)+1
+          NCOLLIERCALLS(2,SLOT) = NCOLLIERCALLS(2,SLOT)+1
         ENDIF
         IF(COLLIER_CACHE_ACTIVE.eq.1) THEN
           IF(COLLIERUseCacheForPoles) THEN
-            CALL SwitchOffCache_cll((unique_id-1)*N_CACHES+2)
+            CALL SwitchOffCache_cll(CACHE_BASE+2)
           ENDIF
-          CALL SwitchOnCache_cll((unique_id-1)*N_CACHES+1)
+          CALL SwitchOnCache_cll(CACHE_BASE+1)
         ENDIF
         CALL SetDeltaUV_cll(0.0d0)
       ENDIF
@@ -354,9 +368,9 @@ C     Now compute the UV poles if asked for
 C     Now compute the IR poles if asked for
       IF (COMPUTE_IR) THEN
         IF(COLLIER_CACHE_ACTIVE.eq.1) THEN
-          CALL SwitchOffCache_cll((unique_id-1)*N_CACHES+1)
+          CALL SwitchOffCache_cll(CACHE_BASE+1)
           IF(COLLIERUseCacheForPoles) THEN
-            CALL SwitchOnCache_cll((unique_id-1)*N_CACHES+3)
+            CALL SwitchOnCache_cll(CACHE_BASE+3)
           ENDIF
         ENDIF
         CALL SetDeltaIR_cll(1.0d0,(PIVALUE**2)/6.0d0)
@@ -366,11 +380,11 @@ C     Now compute the IR poles if asked for
           CALL TNten_cll(TNten_IR1, TNtenuv_IR1, M2LCOLLIER, NLOOPLINE, RANK, TNtenerr_IR1)
         ENDIF
         IF (COLLIER_CACHE_ACTIVE.eq.1) THEN
-          NCOLLIERCALLS(3) = NCOLLIERCALLS(3)+1
+          NCOLLIERCALLS(3,SLOT) = NCOLLIERCALLS(3,SLOT)+1
         ENDIF
         IF(COLLIER_CACHE_ACTIVE.eq.1.AND.COLLIERUseCacheForPoles) THEN
-          CALL SwitchOffCache_cll((unique_id-1)*N_CACHES+3)
-          CALL SwitchOnCache_cll((unique_id-1)*N_CACHES+4)          
+          CALL SwitchOffCache_cll(CACHE_BASE+3)
+          CALL SwitchOnCache_cll(CACHE_BASE+4)          
         ENDIF
         CALL SetDeltaIR_cll(0.0d0,1.0d0+(PIVALUE**2)/6.0d0)
         IF (NLOOPLINE.ne.1) THEN
@@ -379,13 +393,13 @@ C     Now compute the IR poles if asked for
           CALL TNten_cll(TNten_IR2, TNtenuv_IR2, M2LCOLLIER, NLOOPLINE, RANK, TNtenerr_IR2)
         ENDIF
         IF (COLLIER_CACHE_ACTIVE.eq.1) THEN
-          NCOLLIERCALLS(4) = NCOLLIERCALLS(4)+1
+          NCOLLIERCALLS(4,SLOT) = NCOLLIERCALLS(4,SLOT)+1
         ENDIF
         IF(COLLIER_CACHE_ACTIVE.eq.1) THEN
           IF(COLLIERUseCacheForPoles) THEN
-            CALL SwitchOffCache_cll((unique_id-1)*N_CACHES+4)
+            CALL SwitchOffCache_cll(CACHE_BASE+4)
           ENDIF
-          CALL SwitchOnCache_cll((unique_id-1)*N_CACHES+1)        
+          CALL SwitchOnCache_cll(CACHE_BASE+1)        
         ENDIF
         CALL SetDeltaIR_cll(0.0d0,(PIVALUE**2)/6.0d0)
       ENDIF
@@ -465,13 +479,16 @@ C               But empirically, I observed that retaining the original complex 
         integer I,J,K
 
         include 'MadLoopParams.inc'
+        include 'global_specs.inc'
 
         logical LOOP_ID_DONE(NLOOPGROUPS)
         %(complex_dp_format)s TIR_COEFS_DIRECT_MODE(0:LOOPMAXCOEFS-1,3,NLOOPGROUPS)
         %(real_dp_format)s TIR_COEFS_ERROR(0:MAXRANK,NLOOPGROUPS)
         common/%(proc_prefix)sCOLLIER_TIR_COEFS/TIR_COEFS_DIRECT_MODE,TIR_COEFS_ERROR,LOOP_ID_DONE
 
-        INTEGER COLLIER_CACHE_ACTIVE, NCALLS_IN_CACHE(4), NCOLLIERCALLS(4)
+        INTEGER COLLIER_CACHE_ACTIVE
+        INTEGER NCALLS_IN_CACHE(4,MAXCOLLIERSLOTS)
+        INTEGER NCOLLIERCALLS(4,MAXCOLLIERSLOTS)
         LOGICAL MUST_INIT_EVENT
         COMMON/%(proc_prefix)sCOLLIER_CACHE_STATUS/COLLIER_CACHE_ACTIVE,NCALLS_IN_CACHE, NCOLLIERCALLS,MUST_INIT_EVENT
 
@@ -514,9 +531,20 @@ C       LOCAL VARIABLES
 C
         LOGICAL NEED_REINITIALIZATION
         INTEGER N_CACHES
+C       CACHE_BASE+1 is the main cache of the virtual flavour row evaluated
+C       now; ON_CACHE_BASE+1 is the one switched on (see COLLIERLOOP).
+        INTEGER CACHE_BASE, ON_CACHE_BASE
+        DATA ON_CACHE_BASE/0/
+        SAVE ON_CACHE_BASE
+        INTEGER %(proc_prefix)sCOLLIER_FLAVOR_SLOT
 C       
 C       GLOBAL VARIABLES
 C
+        include 'MadLoopParams.inc'
+        include 'unique_id.inc'
+        include 'global_specs.inc'
+        INTEGER NCACHESTATUS
+        PARAMETER (NCACHESTATUS=4*MAXCOLLIERSLOTS)
 C
 C       This common blocks saves the relevant ML parameters when activating the
 C       global cache of COLLIER so that we know when we must reinitialize it.
@@ -524,10 +552,12 @@ C       COLLIER_CACHE_ACTIVE is set to -1 when it has never been turned on yet a
 C       to 1 for 'Active' and 0 for 'Inactive'.
 C       The integer NCALLS_IN_CACHE saves how many calls the cache is setup for, for each of the up to four caches.
 C       When it is the first PS points, it is set to -1.
-        INTEGER COLLIER_CACHE_ACTIVE, NCALLS_IN_CACHE(4), NCOLLIERCALLS(4)
+        INTEGER COLLIER_CACHE_ACTIVE
+        INTEGER NCALLS_IN_CACHE(4,MAXCOLLIERSLOTS)
+        INTEGER NCOLLIERCALLS(4,MAXCOLLIERSLOTS)
         DATA COLLIER_CACHE_ACTIVE/-1/
-        DATA NCALLS_IN_CACHE/-1,-1,-1,-1/
-        DATA NCOLLIERCALLS/0,0,0,0/
+        DATA NCALLS_IN_CACHE/NCACHESTATUS*-1/
+        DATA NCOLLIERCALLS/NCACHESTATUS*0/
 C       This is a flag to tell the COLLIER subroutine that it must init the event when called.
         LOGICAL MUST_INIT_EVENT
         DATA MUST_INIT_EVENT/.TRUE./
@@ -539,10 +569,6 @@ C       This is a flag to tell the COLLIER subroutine that it must init the even
 
 C       The common blocks below are to retrieve the necessary information about
 C       MadLoop running mode and store it in the sCOLLIER_CACHE_RELEVANT_PARAMS common block.
-
-        include 'MadLoopParams.inc'
-        include 'unique_id.inc'
-        include 'global_specs.inc'
 
         LOGICAL CTINIT, TIRINIT, GOLEMINIT, SAMURAIINIT, NINJAINIT, COLLIERINIT
         COMMON/REDUCTIONCODEINIT/CTINIT, TIRINIT,GOLEMINIT,SAMURAIINIT,NINJAINIT, COLLIERINIT
@@ -566,6 +592,7 @@ C
         ELSE
           N_CACHES =1
         ENDIF
+        CACHE_BASE = ((UNIQUE_ID-1)*MAXCOLLIERSLOTS+%(proc_prefix)sCOLLIER_FLAVOR_SLOT()-1)*N_CACHES
 
 C       Do nothing if COLLIER still has to be initialized or if global caches are disabled
         IF(COLLIERINIT.OR.COLLIERGlobalCache.eq.0) THEN
@@ -580,7 +607,7 @@ C       Never activate anything in the checkphase
 C       Handle the request of turning off the caching
         IF (.NOT.ONOFF) THEN
           IF (COLLIER_CACHE_ACTIVE.eq.1) THEN
-            CALL SwitchOffCache_cll((unique_id-1)*4+1)
+            CALL SwitchOffCache_cll(ON_CACHE_BASE+1)
             COLLIER_CACHE_ACTIVE = 0
           ENDIF
 C         If we were asked to turn the cache off but it was already so, then do nothing       
@@ -589,8 +616,14 @@ C         If we were asked to turn the cache off but it was already so, then do 
 
 C       Handle the request of turning on the caching
 
-C       If asked to activate it but already active, then do nothing
+C       If asked to activate it but already active, then only make sure that
+C       it is the cache of the flavour row evaluated now.
         IF (ONOFF.AND.COLLIER_CACHE_ACTIVE.eq.1) THEN
+          IF (ON_CACHE_BASE.NE.CACHE_BASE) THEN
+            CALL SwitchOffCache_cll(ON_CACHE_BASE+1)
+            CALL SwitchOnCache_cll(CACHE_BASE+1)
+            ON_CACHE_BASE = CACHE_BASE
+          ENDIF
           RETURN
         ENDIF
 
@@ -603,7 +636,8 @@ C       If we activate it for the first time, make sure to store the value of th
           COLLIERMode_BU     = COLLIERMode
           COLLIERUseInternalStabilityTest_BU = COLLIERUseInternalStabilityTest
           CTModeRun_BU       = CTModeRun
-          CALL SwitchOnCache_cll((unique_id-1)*4+1)
+          CALL SwitchOnCache_cll(CACHE_BASE+1)
+          ON_CACHE_BASE = CACHE_BASE
           COLLIER_CACHE_ACTIVE = 1
           RETURN
         ENDIF
@@ -658,18 +692,40 @@ C         and either change its usage of MadLoop or turnoff COLLIER cache
           COLLIERUseInternalStabilityTest_BU = COLLIERUseInternalStabilityTest
           CTModeRun_BU       = CTModeRun          
           IF (COLLIERGLOBALCACHE.EQ.-1) THEN
-            CALL INITCACHESYSTEM_CLL(N_CACHES*NPROCS,MAXNEXTERNAL)
+            CALL INITCACHESYSTEM_CLL(N_CACHES*NPROCS*MAXCOLLIERSLOTS,MAXNEXTERNAL)
           ELSE
-            CALL INITCACHESYSTEM_CLL(N_CACHES*NPROCS,COLLIERGLOBALCACHE)
+            CALL INITCACHESYSTEM_CLL(N_CACHES*NPROCS*MAXCOLLIERSLOTS,COLLIERGLOBALCACHE)
           ENDIF
-          NCOLLIERCALLS(:)   = 0
-          NCALLS_IN_CACHE(:) = -1 
+          NCOLLIERCALLS(:,:)   = 0
+          NCALLS_IN_CACHE(:,:) = -1 
 C         Make sure all caches are switched off at first.
           call SwitchOffCacheSystem_cll()
         ENDIF
 
 C       Now we can finally activate the cache
-        CALL SwitchOnCache_cll((unique_id-1)*4+1)
+        CALL SwitchOnCache_cll(CACHE_BASE+1)
+        ON_CACHE_BASE = CACHE_BASE
         COLLIER_CACHE_ACTIVE = 1
+
+      END
+
+      INTEGER FUNCTION %(proc_prefix)sCOLLIER_FLAVOR_SLOT()
+C
+C       Set of COLLIER caches used for the virtual flavour row evaluated now.
+C       COLLIER's global cache replays, in every event, the sequence of
+C       tensor-integral calls of the first one. When the flavour mask switches
+C       loops on and off per row, each row needs its own caches: sharing them
+C       corrupts COLLIER's cache memory as soon as the row changes.
+C
+        implicit none
+        include 'global_specs.inc'
+        INTEGER NCOLLIER_FLAVOR_SLOTS
+        PARAMETER (NCOLLIER_FLAVOR_SLOTS=%(ncollier_flavor_slots)d)
+%(collier_flavor_slot_decl)s
+        %(proc_prefix)sCOLLIER_FLAVOR_SLOT = %(collier_flavor_slot)s
+        IF (%(proc_prefix)sCOLLIER_FLAVOR_SLOT.LT.1.OR.%(proc_prefix)sCOLLIER_FLAVOR_SLOT.GT.MIN(NCOLLIER_FLAVOR_SLOTS,MAXCOLLIERSLOTS)) THEN
+          WRITE(*,*) 'MadLoop: no COLLIER cache for virtual flavour row ',%(proc_prefix)sCOLLIER_FLAVOR_SLOT
+          STOP 1
+        ENDIF
 
       END

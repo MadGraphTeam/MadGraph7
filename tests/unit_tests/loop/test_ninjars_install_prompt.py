@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 import unittest
+import urllib.error
 from unittest import mock
 
 from madgraph.interface import loop_interface
@@ -15,14 +16,18 @@ class NinjaRSInstallPrompt(unittest.TestCase):
     def owner(self, born=True, *, processes=True):
         return SimpleNamespace(
             options={'ninja': '/not/installed/ninja', 'collier': None,
-                     'ninjars': '/installed/ninjars/lib'},
+                     'ninjars': '/installed/ninjars/lib',
+                     'heptools_install_dir': None},
+            heptools_install_target=lambda prefix: (prefix or '/not/there', ''),
             _curr_amps=[{'process': {'has_born': born}}] if processes else [],
             ask=mock.Mock(return_value={}))
 
     def run_prompt(self, owner, available=True, force=False):
         with mock.patch.object(loop_interface.ninjars_install, 'is_available',
                                return_value=available), \
+                mock.patch.object(loop_interface.sys, 'argv', ['madgraph']), \
                 mock.patch.object(loop_interface.logger, 'info'):
+            # (the question is never asked under test_manager.py)
             loop_interface.LoopInterface.install_reduction_library(owner, force=force)
 
     def test_usable_ninjars_satisfies_born_processes_only(self):
@@ -97,13 +102,105 @@ class NinjaRSInstallPrompt(unittest.TestCase):
         self.run_prompt(owner, force=True)
         owner.ask.assert_called_once()
 
-    def menu(self, platform):
+    def menu(self, platform='linux', online=True, missing=None, **options):
+        owner = {}
+        if options:
+            owner['mother_interface'] = SimpleNamespace(options=options)
+        error = None if online else urllib.error.URLError('offline')
         with mock.patch.object(loop_interface.sys, 'platform', platform), \
-                mock.patch('urllib.request.urlopen'), \
+                mock.patch('urllib.request.urlopen', side_effect=error), \
                 mock.patch.object(loop_interface.misc, 'which', return_value='/bin/tool'), \
+                mock.patch.object(loop_interface.ninjars_install.shutil, 'which',
+                                  side_effect=lambda name: name != missing), \
                 mock.patch.object(loop_interface.cmd.OneLinePathCompletion, '__init__',
                                   return_value=None):
-            return loop_interface.AskLoopInstaller('install')
+            return loop_interface.AskLoopInstaller('install', **owner)
+
+    def line(self, menu):
+        """What the question says about NinjaRS."""
+        return next(line for line in menu.create_question()[0].splitlines()
+                    if 'ninjars' in line.split(' : ')[0])
+
+    def test_ninjars_is_installed_by_default_on_linux(self):
+        menu = self.menu()
+        self.assertEqual([menu.code[key] for key in ('ninja', 'collier', 'ninjars')],
+                         ['install'] * 3)
+        self.assertIn('will be installed', self.line(menu))
+        self.assertIn('recommended', self.line(menu))
+        # A number or the name switches it off and on again.
+        for expected in ('off', 'install'):
+            menu.default(str(menu.order.index('ninjars') + 1))
+            self.assertEqual(menu.code['ninjars'], expected)
+
+    def test_ninjars_is_off_when_it_cannot_be_built(self):
+        menu = self.menu(missing='m4')
+        self.assertEqual(menu.code['ninjars'], 'off')
+        self.assertIn('requires m4', self.line(menu))
+        # The user can still ask for it.
+        menu.default('ninjars install')
+        self.assertEqual(menu.code['ninjars'], 'install')
+        self.assertEqual(self.menu(online=False).code['ninjars'], 'off')
+        # Rust is not a reason: the installer gets it.
+        self.assertEqual(self.menu(missing='cargo').code['ninjars'], 'install')
+
+    def test_installed_ninjars_is_kept_or_updated(self):
+        with tempfile.TemporaryDirectory() as prefix:
+            default = os.path.join(prefix, 'ninjars', 'lib')
+            other = os.path.join(prefix, 'mine', 'lib')
+            tools = loop_interface.ninjars_install
+            for usable, outdated, configured, online, expected in (
+                    ([default], False, default, True, default),
+                    ([default], True, default, True, 'update'),
+                    ([default], True, default, False, default),
+                    ([default], True, None, True, 'update'),
+                    ([], True, default, True, 'install'),       # an older ABI
+                    ([default, other], True, other, True, other),
+                    ([default], False, other, True, default)):
+                with self.subTest(usable=usable, outdated=outdated, configured=configured), \
+                        mock.patch.object(tools, 'is_available', side_effect=usable.__contains__), \
+                        mock.patch.object(tools, 'is_outdated', return_value=outdated):
+                    menu = self.menu(online=online, heptools_install_dir=prefix, ninjars=configured,
+                                     fortran_compiler=None)
+                    self.assertEqual(menu.code['ninjars'], expected)
+                    if expected == 'update':
+                        self.assertIn('will be updated', self.line(menu))
+
+    def test_failed_ninjars_installation_does_not_stop_the_others(self):
+        for error in (None, loop_interface.MadGraph5Error('no compiler'), OSError('disk full')):
+            with self.subTest(error=error):
+                owner = self.owner()
+                owner.ask.return_value = {'ninja': 'install', 'ninjars': 'install', 'golem': 'off'}
+                owner.exec_cmd = mock.Mock()
+                owner.do_install = mock.Mock(side_effect=error)
+                with mock.patch.object(loop_interface.logger, 'warning') as warning:
+                    self.run_prompt(owner, force=True)
+                owner.do_install.assert_called_once_with('ninjars --update')
+                self.assertEqual(warning.called, error is not None)
+                commands = [call.args[0] for call in owner.exec_cmd.call_args_list]
+                self.assertEqual(commands, ['install ninja', "set golem ''", 'save options golem'])
+
+    def test_build_files_are_removed(self):
+        """Those of this installation, also when it fails; not those of an
+        'install ninjars', which keeps them for the next one"""
+        for before, error in ((False, None), (False, OSError('disk full')), (True, None)):
+            with self.subTest(before=before, error=error), \
+                    tempfile.TemporaryDirectory() as prefix:
+                made = [os.path.join(prefix, name) for name in ('.ninjars-build-cache', '.rust')]
+                def install(command):
+                    for path in made + [os.path.join(prefix, 'ninjars')]:
+                        os.makedirs(os.path.join(path, 'lib'), exist_ok=True)
+                    if error:
+                        raise error
+                if before:
+                    install('')
+                owner = self.owner()
+                owner.options['heptools_install_dir'] = prefix
+                owner.ask.return_value = {'ninjars': 'install'}
+                owner.do_install = install
+                with mock.patch.object(loop_interface.logger, 'warning'):
+                    self.run_prompt(owner, force=True)
+                self.assertEqual([os.path.exists(path) for path in made], [before] * 2)
+                self.assertTrue(os.path.isdir(os.path.join(prefix, 'ninjars')))
 
     def test_menu_offers_ninjars_only_on_linux(self):
         for platform in ('darwin', 'win32', 'freebsd14'):

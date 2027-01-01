@@ -1,6 +1,16 @@
 C**************************************************************************
 C     Wrappers for vectorisation routines in NLO driver
 C**************************************************************************
+C     NOT LINKED. This file is copied into every output but no executable
+C     links it: update_fks_dir and get_born_nFKSprocess are also defined in
+C     fks_singular.f, and the module driver_vec that mint_module.f90 uses
+C     is in driver.f90. madevent_mintMC batches its real matrix elements
+C     through the native provider layer (mc_native_*) instead.
+C     It is kept because tests still compile or extract its routines:
+C     test_nlo_single_lane_preparation.py, test_nlo_mc_mapping_cache.py and
+C     tests/acceptance_tests/test_nlo_frame_routing.py. See
+C     dev/notes/nlo_flavour_grouping_validation.md (Phase 3).
+C**************************************************************************
 
       subroutine generate_momenta_vec(iconfig,sum,proc_map,x,rwgt,vol1,vector_size)
         use driver_vec

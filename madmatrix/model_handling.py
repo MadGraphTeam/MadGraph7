@@ -8,6 +8,7 @@ import os
 import sys
 
 import glob
+import cmath
 import math
 import contextlib
 import re
@@ -20,10 +21,11 @@ PLUGIN_NAME = __name__.rsplit('.',1)[0]
 logger = logging.getLogger('madgraph.%s.model_handling'%PLUGIN_NAME)
 _file_path = os.path.split(os.path.dirname(os.path.realpath(__file__)))[0] + '/'
 
-from madgraph import MadGraph5Error
+from madgraph import MadGraph5Error, InvalidCmd, MadMatrixRefusal
 from madgraph.iolibs import export_cpp, export_mg7
 from madgraph.iolibs import file_writers as writers
 from madgraph.iolibs import jamp_optimiser
+from madgraph.iolibs import ufo_expression_parsers
 
 import aloha
 from aloha import aloha_writers
@@ -39,7 +41,7 @@ class _FdGaugeFlag:
         return aloha.unitary_gauge == 3
 fd_gauge = _FdGaugeFlag()
 
-from collections import defaultdict
+from collections import defaultdict, namedtuple
 from fractions import Fraction
 
 from io import StringIO
@@ -109,8 +111,235 @@ def custom_propagator_parameters(ufo_model):
     return result
 
 
+# A block of the parameters that running.py evolves with the strong coupling
+# (running_blocks)
+RunningBlock = namedtuple('RunningBlock', ['parameters', 'scale_block', 'm1', 'm2'])
+
+
+def used_coupling_names(matrix_element):
+    """The names, without sign, of the couplings a matrix element uses, those
+    its flavored couplings stand for included."""
+    names = set()
+    for entry in matrix_element.get_used_couplings():
+        for coup in (entry if isinstance(entry, list) else [entry]):
+            if isinstance(coup, str):
+                names.add(coup.lstrip('-'))
+            else:
+                names.add(coup.get('name'))
+                names.update(str(c).lstrip('-') for c in coup.get('flavors').values())
+    return names
+
+
+#: The prefix of the event-by-event copy of a member of a flavored coupling
+#: that does not depend on the event scale, while another member does
+#: (flavor_member_slot)
+FLAVOR_MEMBER_COPY = 'DC_'
+
+
+def flavor_coupling_runs(model, flv_coupling):
+    """Whether a flavored coupling is evaluated event by event: when any of
+    its members depends on the event scale (model.is_running_coupling). A
+    merged lepton can couple through a running parameter for one flavor
+    only (cZe of the electron, not of the muon)."""
+    return any(model.is_running_coupling(str(c))
+               for c in flv_coupling.get_all_couplings())
+
+
+def flavor_member_copies(model, flv_coupling):
+    """The members of a flavored coupling evaluated event by event that do
+    not depend on the event scale themselves: the dependent couplings hold
+    a copy of each (FLAVOR_MEMBER_COPY), which the flavor table of the
+    coupling points to (flavor_member_slot)."""
+    if not flavor_coupling_runs(model, flv_coupling):
+        return []
+    return [str(c).lstrip('-') for c in flv_coupling.get_all_couplings()
+            if not model.is_running_coupling(str(c))]
+
+
+def flavor_member_slot(model, coupling):
+    """The name, among the dependent couplings, of the member coupling of a
+    flavored coupling evaluated event by event: its own, or that of its
+    copy (flavor_member_copies)."""
+    if model.is_running_coupling(coupling):
+        return coupling
+    return FLAVOR_MEMBER_COPY + coupling
+
+
+def running_blocks(model, couplings):
+    """The blocks of the parameters that running.py evolves with the strong
+    coupling on which one of these couplings (names) depends, each in full,
+    with every parameter that mixes with them. The parameters C of a block
+    evolve from the scale Q of their param_card block, where the strong
+    coupling is g0, to the extra scale mu', where it is g, as
+        C(mu') = exp( M1 r1 + M2 r2 ) C(Q),
+        r1 = ( 1/g - 1/g0 ) / beta0,  r2 = log( g0/g ) / beta0,
+    with beta0 = 11 - 2/3 nf, as in the Fortran output (write_one_running_block
+    of export_v4). A RunningBlock holds the model parameters of a block, the
+    param_card block (lower case) whose scale mdl__<block>__scale is Q, and M1
+    and M2 as lists of rows: floats, or Python expressions of the parameters of
+    the model for the entries that depend on them. Raises MadMatrixRefusal for a
+    block that MadMatrix does not evaluate."""
+    used = model.get_rge_parameters_used(couplings)
+    if not used:
+        return []
+    external = dict(((p.lhablock.lower(), tuple(p.lhacode)), p.name)
+                    for p in model['parameters'][('external',)])
+    terms = [(element.value, objects) for element in model['running_elements']
+             for objects in element.run_objects]
+    ufo = dict((p.name, p) for _, objects in terms for p in objects)
+    blocks = []
+    for names in model.get_running(used):
+        # get_running keeps G, the coupling of the M1 terms, among the parameters
+        names = [name for name in names if name != 'G']
+        entries = [(str(getattr(ufo[name], 'lhablock', None)).lower(),
+                    tuple(getattr(ufo[name], 'lhacode', None) or ())) for name in names]
+        missing = [name for name, entry in zip(names, entries) if entry not in external]
+        if missing:
+            raise MadMatrixRefusal('running.py evolves %s, which the param_card does not '
+                                   'set: MadMatrix does not evaluate its running.'
+                                   % ', '.join(missing))
+        scales = set(entry[0] for entry in entries) - set(['sminputs'])
+        if len(scales) != 1:
+            raise MadMatrixRefusal('running.py evolves %s together, from the scales of the '
+                                   'param_card blocks %s: MadMatrix evolves a block from '
+                                   'the scale of a single block.'
+                                   % (', '.join(names), ', '.join(sorted(scales)) or 'SMINPUTS'))
+        index = dict((name, i) for i, name in enumerate(names))
+        m1 = [[0.] * len(names) for _ in names]
+        m2 = [[0.] * len(names) for _ in names]
+        for value, objects in terms:
+            sparams = [p.name for p in objects]
+            if not any(name in index for name in sparams):
+                continue
+            # [row, column, G], [row, column, G, G] or [row, column, aS]
+            rest = [name for name in sparams if name not in ('aS', 'G')]
+            power = 2 * sparams.count('aS') + sparams.count('G')
+            if len(rest) != 2 or power not in (1, 2):
+                raise MadMatrixRefusal('running.py evolves %s with a term of the form %s, '
+                                       'which MadMatrix does not evaluate: it evaluates a '
+                                       'parameter times G, G**2 or aS.' % (', '.join(names), sparams))
+            # dX/dlog(mu) = value * (the other run_objects) * Y (UFO 2.0,
+            # arXiv:2304.09883, eq. 13). The log(mu) derivatives of r1 and r2
+            # are g/(16 pi**2) and g**2/(16 pi**2) = aS/(4 pi) at one loop.
+            if power == 1:
+                matrix, prefactor = m1, 16 * math.pi ** 2
+            elif 'aS' in sparams:
+                matrix, prefactor = m2, 4 * math.pi
+            else:
+                matrix, prefactor = m2, 16 * math.pi ** 2
+            row, column = index[rest[0]], index[rest[1]]
+            if matrix[row][column] != 0.:
+                # as the Fortran writer (UFO_model_to_mg4.write_one_running_block)
+                raise MadMatrixRefusal('running.py has two terms evolving %s with %s and the '
+                                       'same power of the strong coupling: MadMatrix evaluates '
+                                       'one.' % (rest[0], rest[1]))
+            try:
+                matrix[row][column] = eval(value, {'cmath': cmath, 'math': math}) * prefactor
+            except NameError:
+                # a function of the parameters of the model
+                matrix[row][column] = '%r * (%s)' % (prefactor, value)
+        blocks.append(RunningBlock([external[entry] for entry in entries],
+                                   scales.pop(), m1, m2))
+    return blocks
+
+
+def running_term_parameters(model, couplings):
+    """The names of the model parameters that the terms of the running_blocks
+    of these couplings depend on: RunningBlocks.h reads them from Parameters
+    (running_matrix_entry). Empty for a block that MadMatrix does not evaluate:
+    a library that evolves the parameters refuses it (process_running_blocks),
+    the others do without its terms."""
+    try:
+        blocks = running_blocks(model, couplings)
+    except MadMatrixRefusal:
+        return []
+    return [model_parameter_name(name)
+            for block in blocks for row in block.m1 + block.m2
+            for entry in row if isinstance(entry, str)
+            for name in re.findall(r'(?<![\w.])[A-Za-z_]\w*', entry)]
+
+
+def event_scales(model):
+    """The scales besides alpha_s that the Fortran output sets for each
+    event, as the dependence keys of the couplings and parameters name them
+    (as the UFO model does): MU_R and, in a model with running elements, the
+    extra scale mu' of running.py (the parameter of block LOOP, code 2). The
+    MadMatrix libraries keep them at their param-card values."""
+    scales = set(['MU_R'])
+    if model['running_elements']:
+        prefix = aloha.aloha_prefix
+        scales.update(p.name[len(prefix):] if p.name.startswith(prefix) else p.name
+                      for p in model['parameters'][('external',)]
+                      if p.lhablock.lower() == 'loop' and tuple(p.lhacode) == (2,))
+    return scales
+
+
+def process_running_blocks(matrix_element):
+    """running_blocks of the couplings of a matrix element (RunningBlocks.h).
+    Raises MadMatrixRefusal for a matrix element that depends on the parameters that
+    running.py evolves in a way MadMatrix does not follow event by event: through
+    masses or widths, or along with couplings, masses or widths that depend on
+    the event_scales. A matrix element that does not depend on them is not
+    checked."""
+    process = matrix_element.get('processes')[0]
+    model = process.get('model')
+    couplings = used_coupling_names(matrix_element)
+    blocks = running_blocks(model, couplings)
+
+    def depending_on(names, objects):
+        # the dependence keys name the parameters as the UFO model does
+        return set(obj.name for key, objs in objects.items()
+                   if names.intersection(key) for obj in objs)
+
+    scales = event_scales(model)
+    evolved = set(model.get_scale_dependent_parameters()) - set(['aS'])
+    masses = set(name for wf in matrix_element.get_all_wavefunctions()
+                 for name in (wf.get('mass'), wf.get('width')))
+    if not blocks and not masses & depending_on(evolved, model['parameters']):
+        return []
+    reasons = (couplings & depending_on(scales, model['couplings'])) | \
+        (masses & depending_on(scales | evolved, model['parameters']))
+    if reasons:
+        raise MadMatrixRefusal('%s depends on the parameters that running.py evolves, and '
+                               'on the scale through %s, which the MadMatrix matrix elements '
+                               'do not follow event by event.'
+                               % (process.base_string(), ', '.join(sorted(reasons))))
+    return blocks
+
+
+def running_matrix_entry(model, entry):
+    """An entry of M1 or M2 of running_blocks as a C++ expression, in which
+    the parameters of the model are those of a Parameters object `parameters`
+    (RunningBlocks::setMatrices)."""
+    if not isinstance(entry, str):
+        return repr(entry)
+    dependent = dict((param.name, model.depends_on_scale(key))
+                     for key, params in model['parameters'].items() for param in params)
+
+    def member(match):
+        name = model_parameter_name(match.group(0))
+        if name not in dependent:
+            return match.group(0)
+        if dependent[name]:
+            raise MadMatrixRefusal('running.py evolves parameters with the term %s, which '
+                                   'depends on the event scale through %s: MadMatrix does '
+                                   'not evaluate it.' % (entry, match.group(0)))
+        return 'parameters.' + name
+    return re.sub(r'(?<![\w.])[A-Za-z_]\w*', member,
+                  ufo_expression_parsers.UFOExpressionParserCPP().parse(entry))
+
+
 # AV - define a custom ALOHAWriter
 # (NB: enable this via MadMatrixUFOModelConverter.aloha_writer)
+def double_double(value):
+    """(hi, lo): hi the double nearest to value (a Fraction), lo the double
+    nearest to the remainder, so that hi + lo holds value to about 1e-32. The
+    C++ writers write a constant that a double does not hold as
+    fpconstant( hi, lo ) (MadMatrixFptypes.h)."""
+    hi = float(value)
+    return hi, float(value - Fraction(hi))
+
+
 class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
     # Class structure information
     #  - object
@@ -211,12 +440,17 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
         else:
             tmp = Fraction(str(number))
             tmp = tmp.limit_denominator(100)
-            if not abs(tmp - number) / abs(tmp + number) < 1e-8: out = '%.9f' % (number)
+            # not a rational of small denominator: every digit of the double,
+            # as the Fortran writer (no more is known of it)
+            if not abs(tmp - number) / abs(tmp + number) < 1e-8: out = repr(float(number))
             elif tmp.numerator == 1 and tmp.denominator == 2 : out = 'half' # AV
             elif tmp.numerator == -1 and tmp.denominator == 2 : out = '-half' # AV
             elif tmp.numerator == 1 and tmp.denominator == 4 : out = 'quarter' # AV
             elif tmp.numerator == -1 and tmp.denominator == 4 : out = '-quarter' # AV
-            else: out = '%s./%s.' % (tmp.numerator, tmp.denominator)
+            elif double_double(tmp)[1] == 0: out = '%s./%s.' % (tmp.numerator, tmp.denominator)
+            # a quotient of literals is folded in double: 93./17. would hold
+            # 93/17 to 1e-17 only under FPTYPE=dd
+            else: out = 'fpconstant( %r, %r )' % double_double(tmp)
         return out
 
     # AV - modify aloha_writers.ALOHAWriterForCPP method (improve formatting)
@@ -322,7 +556,14 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
     # This affects HelAmps_sm.cc
     def get_foot_txt(self, combined=False):
         """Prototype for language specific footer"""
-        text = ' '
+        text = ''
+        # the lane mask of a page of several flavours (get_coupling_def): set
+        # by this routine's own coupling definition only, so the wrapper form,
+        # whose sub-routines apply their own, never applies one
+        mask = self.__dict__.pop('flv_mask_apply', None)
+        if mask:
+            text += '    if( flv_mix ) { %s }\n' % mask
+        text += ' '
         text +='   mgDebug( 1, __FUNCTION__ );\n'
         text +='    return;\n'
         text += '  }\n\n  //--------------------------------------------------------------------------' # AV
@@ -458,9 +699,9 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
             complex_names = [model_parameter_name(name) for name in names
                              if self.model_parameter_types.get(model_parameter_name(name)) == 'complex']
             if complex_names:
-                raise MadGraph5Error('The custom propagator used by routine %s reads the complex '
-                                     'alphaS-independent model parameters %s: only real ones can be '
-                                     'passed to a HelAmps routine' % (self.name, ', '.join(complex_names)))
+                raise MadMatrixRefusal('The custom propagator used by routine %s reads the complex '
+                                       'alphaS-independent model parameters %s: only real ones can be '
+                                       'passed to a HelAmps routine' % (self.name, ', '.join(complex_names)))
             return names
         return []
 
@@ -470,8 +711,8 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
             return '    constexpr fptype_amp PI = M_PI;\n'
         if any(argname == name for _, argname in self.call_arg):
             return ''
-        raise MadGraph5Error('Routine %s reads the model parameter %s, which is not among its arguments'
-                             % (self.name, model_parameter_name(name)))
+        raise MadMatrixRefusal('Routine %s reads the model parameter %s, which is not among its arguments'
+                               % (self.name, model_parameter_name(name)))
 
     # AV - modify aloha_writers.ALOHAWriterForCPP method (improve formatting)
     # This affects 'V1[0] = ' in HelAmps_sm.cc
@@ -727,7 +968,70 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
                 strfile.write(template % {'j':j,'type': type, 'i': i, 'sign': sign})
 
     def get_coupling_def(self):
-        """Define the coupling constant"""
+        """Define the coupling constant, with the flavour checks of the
+        fermions: the scalar checks of _scalar_coupling_def for a SIMD page
+        whose lanes share one flavour (and on the GPU and the scalar backend),
+        and a branch that reads each lane for a page of several flavours
+        (flv_mixed, cpp_hel_amps_h.inc). That branch leaves a 0/1 lane mask
+        for get_foot_txt to apply where the scalar code would have zeroed the
+        output and returned, unless the output is linear in couplings that
+        are already 0 on those lanes (an amplitude or current through flavour
+        matrix couplings)."""
+        scalar = self._scalar_coupling_def()
+        if not scalar:
+            return scalar
+        fermion_out = self.outgoing and self.particles[self.outgoing-1] == 'F'
+        if 'M' not in self.tag and fermion_out:
+            # the flavour passes through (gluon, photon, Z of an unmerged line)
+            return scalar
+        inner = ''.join('  ' + line if line.strip() else line
+                        for line in scalar.splitlines(True))
+        out = StringIO()
+        if 'M' not in self.tag:
+            if not self.outgoing:
+                self.flv_mask_apply = '( *vertex ) = ( *vertex ) * flv_keep;'
+            else:
+                wf = '%s%d' % (self.particles[self.outgoing-1], self.outgoing)
+                self.flv_mask_apply = ('for( int i = 0; i < %s.np4; i++ ) w%s[i] = w%s[i] * flv_keep;'
+                                       % (wf, wf, wf))
+            out.write('    const bool flv_mix = flv_mixed( F1, F2 );\n')
+            out.write('    const fptype_amp_sv flv_keep = flv_mix ? flv_diag_keep( F1, F2 ) : fptype_amp_sv{};\n')
+            out.write('    if( !flv_mix )\n    {\n')
+            out.write(inner)
+            out.write('    }\n')
+            return out.getvalue()
+        couplings = sorted(name for ftype, name in self.declaration
+                           if name.startswith('COUP'))
+        if not fermion_out:
+            out.write('    if( flv_mixed( F1, F2 ) )\n    {\n')
+            for name in couplings:
+                out.write('      %s = flv_lane_coupling<C_ACCESS>( M%s, F1, F2 );\n' % (name, name))
+            out.write('    }\n    else\n    {\n')
+            out.write(inner)
+            out.write('    }\n')
+            return out.getvalue()
+        incoming = [i+1 for i in range(len(self.particles)) if i+1 != self.outgoing][0]
+        check = 'true' if len(couplings) > 1 and incoming in (1, 2) else 'false'
+        self.flv_mask_apply = ('for( int i = 0; i < F%d.nw6; i++ ) wF%d[i] = wF%d[i] * flv_keep;'
+                               % (self.outgoing, self.outgoing, self.outgoing))
+        out.write('    const bool flv_mix = flv_mixed( F%d, F%d );\n' % (incoming, incoming))
+        out.write('    fptype_amp_sv flv_keep{};\n')
+        out.write('    if( flv_mix )\n    {\n')
+        out.write('      const FLV_COUPLING_VIEW* const flv_m[] = { %s };\n'
+                  % ', '.join('&M%s' % name for name in couplings))
+        out.write('      cxtype_sv* const flv_c[] = { %s };\n'
+                  % ', '.join('&%s' % name for name in couplings))
+        out.write('      flv_keep = flv_lane_current<C_ACCESS, %d>( flv_m, flv_c, %s, F%d, %s, F%d );\n'
+                  % (len(couplings), check, incoming,
+                     'true' if incoming % 2 == 1 else 'false', self.outgoing))
+        out.write('    }\n    else\n    {\n')
+        out.write(inner)
+        out.write('    }\n')
+        return out.getvalue()
+
+    def _scalar_coupling_def(self):
+        """The coupling constant and the flavour checks of a page whose lanes
+        share one flavour"""
         # This is the same as the parent class method, but adapted for madmatrix types
 
         nb_coupling = 0 
@@ -756,7 +1060,7 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
             else:
                 incoming = [i+1 for i in range(len(self.particles)) if i+1 != self.outgoing and self.particles[self.outgoing-1] == 'F'][0]
                 outgoing = self.outgoing
-                out.write('    F%i.flv_index = F%i.flv_index;\n' % (outgoing, incoming))
+                out.write('    flv_copy( F%i, F%i );\n' % (outgoing, incoming))
 
             return out.getvalue()
 
@@ -1587,6 +1891,18 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
 
 from os.path import join as pjoin
 
+# --derivatives=True: the output can also be built with DUAL=1, where every number that
+# depends on the model parameters carries its derivative along one direction in them
+# (Arithmetics/MadMatrixDual.h, dev/notes/madmatrix_dual_numbers.md). The generated
+# code only differs in the type of the model parameters: fpmodel (MadMatrixConfig.h),
+# which is a double in every other build, instead of a literal double.
+def derivatives_requested(output_options):
+    """Whether --derivatives=True was given on the output line."""
+    return helas_call_writers._output_flag(output_options, 'derivatives', False)
+
+
+#------------------------------------------------------------------------------------
+
 # AV - define a custom UFOModelConverter
 # (NB: enable this via ProcessExporterMadMatrix.create_model_class in output.py)
 class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
@@ -1621,6 +1937,96 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
     # AV - use a custom ALOHAWriter (NB: this is an argument to WriterFactory.__new__, either a string or a class!)
     ###aloha_writer = 'cudac' # WriterFactory will use ALOHAWriterForGPU
     aloha_writer = MadMatrixALOHAWriter # WriterFactory will use ALOHAWriterForGPU
+
+    # --derivatives=True (see derivatives_requested), set by the exporter
+    derivatives = False
+
+    # The additions of --derivatives=True to the Parameters class
+    derivative_methods = """
+
+    // The derivative of the parameters and couplings along the direction in the
+    // settable parameters that is given by setDerivativeByName: one number for each of
+    // them, 0 by default, kept like the overrides above and set by the same names. Only
+    // in a build with derivatives (DUAL=1): false in any other one.
+    bool setDerivativeByName( std::string name, double derivative );
+    // The derivative of any parameter or coupling getParameterByName knows
+    bool getDerivativeByName( std::string name, double* real, double* imag );"""
+    derivative_members = """
+    std::map<std::string, double> m_param_derivatives;
+    void seedDerivative( const std::string& name, fpmodel& parameter ) const;"""
+    derivative_functions = """
+#ifdef MADMATRIX_DUAL
+void
+Parameters::seedDerivative( const std::string& name, fpmodel& parameter ) const
+{
+  const std::map<std::string, double>::const_iterator it = m_param_derivatives.find( name );
+  parameter.set_tan( it != m_param_derivatives.end() ? it->second : 0. );
+}
+
+bool
+Parameters::setDerivativeByName( std::string name, double derivative )
+{
+  std::string resolved;
+  if( resolveSlhaKey( name, resolved ) ) name = resolved;
+  if( m_settable_params.find( name ) == m_settable_params.end() )
+    return false;
+  m_param_derivatives[name] = derivative;
+  setIndependentParameters( m_slha );
+  setIndependentCouplings();
+  return true;
+}
+
+bool
+Parameters::getDerivativeByName( std::string name, double* real, double* imag )
+{
+  std::string resolved;
+  if( resolveSlhaKey( name, resolved ) ) name = resolved;
+  const std::map<std::string, fpmodel*>::iterator real_it = m_real_params.find( name );
+  const std::map<std::string, cxtype*>::iterator complex_it = m_complex_params.find( name );
+  const std::map<std::string, cxsmpl<fpmodel>*>::iterator model_it = m_complex_model_params.find( name );
+  double re = 0., im = 0.;
+  if( real_it != m_real_params.end() )
+    re = real_it->second->tan();
+  else if( complex_it != m_complex_params.end() )
+  {
+    re = complex_it->second->real().tan();
+    im = complex_it->second->imag().tan();
+  }
+  else if( model_it != m_complex_model_params.end() )
+  {
+    re = model_it->second->real().tan();
+    im = model_it->second->imag().tan();
+  }
+  else
+    return false;
+  *real = re;
+  if( imag ) *imag = im;
+  return true;
+}
+#else
+void
+Parameters::seedDerivative( const std::string&, fpmodel& ) const {}
+
+bool
+Parameters::setDerivativeByName( std::string, double )
+{
+  return false;
+}
+
+bool
+Parameters::getDerivativeByName( std::string, double*, double* )
+{
+  return false;
+}
+#endif
+"""
+
+    # Whether the libraries of the output evolve the parameters of running.py
+    # (ProcessExporterMadMatrix.evolves_running sets it): G2COUP then takes
+    # them event by event. Otherwise they keep their param card values, and
+    # running.py terms that MadMatrix cannot evolve (running_blocks) do not
+    # stop the output.
+    evolves_running = True
 
     # use template files from MG5DIR; strip leading copyright lines
     def read_aloha_template_files(self, ext):
@@ -1687,6 +2093,17 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
         return "\n  ".join(def_flv)
 
     # AV - overload export_cpp.UFOModelConverterCPP method (improve formatting)
+    def drop_real_conj(self, expr):
+        """The C++ expression without the conj of its real parameters: every
+        external parameter is declared as a real number, also when the UFO model
+        says type='complex', because the param_card holds reals, and the conj of
+        the cxsmpl class does not accept a real argument (unlike std::conj)."""
+
+        real_names = set(p.name for p in self.params_indep + self.params_dep
+                         if p.type == 'real')
+        return re.sub(r'\bconj\((\w+)\)', lambda match: match.group(1)
+                      if match.group(1) in real_names else match.group(0), expr)
+
     def write_set_parameters(self, params):
         # Independent, SLHA-card-level parameters (self.params_ext_names) get
         # an inline check for a runtime override (e.g. set by name via the
@@ -1704,8 +2121,12 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
                     'if (m_param_overrides.find("%s") != m_param_overrides.end())\n'
                     '%s = m_param_overrides["%s"];\nelse\n%s' %
                     (param.name, param.name, param.name, param.expr))
+                if self.derivatives:
+                    # before any parameter derived from it is computed
+                    res_strings.append('seedDerivative("%s", %s);' %
+                                       (param.name, param.name))
             else:
-                res_strings.append(param.expr)
+                res_strings.append(self.drop_real_conj(param.expr))
         res = "\n".join(res_strings)
         res = res.replace('ABS(','std::abs(') # for SMEFT #614 and #616
         res = res.replace('(','( ')
@@ -1735,7 +2156,7 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
     def write_dependent_assignments(self, params):
         """'name = expr;' per aS-dependent parameter or coupling, as written in
         computeDependentCouplings_fromG (the caller prepends the declaration)."""
-        res = '\n'.join(param.expr for param in params)
+        res = '\n'.join(self.drop_real_conj(param.expr) for param in params)
         res = res.replace('ABS(','std::abs(') # for SMEFT #614 and #616
         res = res.replace('std::complex<','cxsmpl<') # custom simplex complex class (with constexpr arithmetics)
         res = res.replace('sqrt(','constexpr_sqrt(') # constexpr sqrt (based on iterative Newton-Raphson approximation)
@@ -1822,6 +2243,11 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
         # Use dict.fromkeys() instead of set() to ensure a reproducible ordering of parameters (see https://stackoverflow.com/a/53657523)
         bsmparam_indep_real_used = dict.fromkeys( bsmparam_indep_real_used ) 
         bsmparam_indep_complex_used = dict.fromkeys( bsmparam_indep_complex_used ) 
+        # The parameters that running.py evolves, of the blocks the dependent couplings
+        # use: G2COUP takes them event by event (backend/common/RunningEvolution.h)
+        running = [name for block in running_blocks(self.model, list(self.coups_dep))
+                   for name in block.parameters] if self.evolves_running else []
+        running_read = [name for name in running if name in bsmparam_indep_real_used]
         # Then do everything else
         replace_dict = self.default_replace_dict
         replace_dict['info_lines'] = self.get_mg5_info_lines()
@@ -1892,6 +2318,8 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
             reference = 'std::abs(%s)' % names['mdl_ee']
         else:
             reference = '0.'   # No defined electric charge in this model.
+        if self.derivatives:
+            reference = 'static_cast<double>( %s )' % reference
         replace_dict['ew_reference'] = reference
         replace_dict['register_slha_keys'] = \
                                self.write_register_slha_keys(
@@ -1912,6 +2340,12 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
         replace_dict['ndcoup'] = len( self.coups_dep )
         if len( self.coups_dep ) > 0 :
             idcoup = [ '    constexpr size_t idcoup_%s = %d;' % (name, id) for (id, name) in enumerate(self.coups_dep) ]
+            if running:
+                idcoup += [ '    // The parameters that running.py evolves, of the blocks the couplings above use:',
+                            '    // G2COUP takes their values for one page of events as running[nrunning][neppV],',
+                            '    // or nullptr for their param card values',
+                            '    constexpr int nrunning = %d;' % len( running ) ]
+                idcoup += [ '    constexpr int irunning_%s = %d;' % (name, id) for (id, name) in enumerate(running) ]
             replace_dict['idcoup'] = '\n'.join( idcoup )
             dcoupdecl = [ '      cxtype_sv %s;' % name for name in self.coups_dep ]
             replace_dict['dcoupdecl'] = '\n'.join( dcoupdecl )
@@ -1920,7 +2354,7 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
             # For simplicity, compute these parameters directly from G, rather than from another such parameter
             # (e.g. do not compute mdl_sqrt__aS as sqrt of aS, which would require defining aS first)
             gparameters = { 'aS' : 'G * G / 4. / M_PI',
-                            'mdl_sqrt__aS' : 'G / 2. / static_cast<fptype>(constexpr_sqrt( M_PI ))' }
+                            'mdl_sqrt__aS' : 'G / 2. / static_cast<fptype_coup>(constexpr_sqrt( M_PI ))' }
             gparamcoded = set()
             foundG = False
             for pdep in self.params_dep:
@@ -1933,7 +2367,7 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
                     # Comment out the default UFO assignment of mdl_sqrt__aS (from aS) and of G (from mdl_sqrt__aS), but keep them for reference
                     # (WARNING! This Python CODEGEN code essentially assumes that this refers precisely and only to mdl_sqrt__aS and G)
                     # (complex-mass scheme: both are complex there)
-                    dcoupsetdpar.append( '        //const fptype_sv ' + line )
+                    dcoupsetdpar.append( '        //const fptype_coup ' + line )
                 ###elif pdep.name == 'mdl_G__exp__2' : # added for UFO mg5amcnlo#89 (complex in susy, should be double as in heft/smeft), now fixed
                 ###    # Hardcode a custom assignment (valid for both SUSY and SMEFT) instead of replacing double or complex by fptype in 'line'
                 ###    dcoupsetdpar.append('        const fptype_sv ' + pdep.name + ' = G * G;' )
@@ -1949,10 +2383,10 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
                     for gpar in gparameters:
                         if ' ' + gpar + ' ' in line and not gpar in gparamcoded:
                             gparamcoded.add(gpar)
-                            dcoupsetdpar.append('        const fptype_sv ' + gpar + ' = ' + gparameters[gpar] + ';' )
+                            dcoupsetdpar.append('        const fptype_coup ' + gpar + ' = ' + gparameters[gpar] + ';' )
                     # Complex parameters (including the complex-mass scheme)
-                    # retain the backend complex type and imaginary unit.
-                    dcoupsetdpar.append( '        const %s ' % ( 'fptype_sv' if pdep.type == 'real' else 'cxtype_sv' )
+                    # retain the complex type and imaginary unit.
+                    dcoupsetdpar.append( '        const %s ' % ( 'fptype_coup' if pdep.type == 'real' else 'cxtype_coup' )
                                          + line.replace('mdl_complexi', 'cI') )
                 if pdep.name == 'G':
                     foundG = True
@@ -1963,29 +2397,35 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
                                     ' '.join(coup.expr for coup in self.coups_dep.values())))
             for gpar, expression in gparameters.items():
                 if gpar in direct_references and gpar not in gparamcoded:
-                    dcoupsetdpar.append('        const fptype_sv %s = %s;' % (gpar, expression))
+                    dcoupsetdpar.append('        const fptype_coup %s = %s;' % (gpar, expression))
             replace_dict['dcoupsetdpar'] = '\n'.join( dcoupsetdpar )
             dcoupassign = [ line.replace('mdl_complexi', 'cI') for line in self.write_dependent_assignments(list(self.coups_dep.values())) ]
-            replace_dict['dcoupsetdcoup'] = '\n'.join( '        out.' + line for line in dcoupassign )
+            # computed in fptype_coup/cxtype_coup (double), then converted (cpp_model_parameters_h.inc)
+            dcoupvalues = [ '        const cxtype_coup ' + line for line in dcoupassign ]
+            replace_dict['dcoupsetdcoup'] = '\n'.join( dcoupvalues +
+                [ '        out.%s = cxmake( (fptype)%s.real(), (fptype)%s.imag() );'%(name,name,name) for name in self.coups_dep ] )
             dcoupaccessbuffer = [ '    fptype* %ss = C_ACCESS::idcoupAccessBuffer( couplings, idcoup_%s );'%( name, name ) for name in self.coups_dep ]
             replace_dict['dcoupaccessbuffer'] = '\n'.join( dcoupaccessbuffer ) + '\n'
             dcoupkernelaccess = [ '    cxtype_sv_ref %ss_sv = C_ACCESS::kernelAccess( %ss );'%( name, name ) for name in self.coups_dep ]
             replace_dict['dcoupkernelaccess'] = '\n'.join( dcoupkernelaccess ) + '\n'
             dcoupcompute = [ '    %ss_sv = couplings_sv.%s;'%( name, name ) for name in self.coups_dep ]
             replace_dict['dcoupcompute'] = '\n'.join( dcoupcompute )
-            # Special handling in EFT for fptype=float using SIMD
+            # SIMD: one event of the vector at a time
             dcoupoutfptypev2 = [ '      fptype_v %sr_v;\n      fptype_v %si_v;'%(name,name) for name in self.coups_dep ]
             replace_dict['dcoupoutfptypev2'] = ( '\n' if len(self.coups_dep) > 0 else '' ) + '\n'.join( dcoupoutfptypev2 )
-            replace_dict['dcoupsetdpar2'] = replace_dict['dcoupsetdpar'].replace('fptype_sv','fptype').replace('cxtype_sv', 'cxtype')
-            dcoupsetdcoup2 = [ '        const cxtype ' + line for line in dcoupassign ]
-            dcoupsetdcoup2 += [ '        %sr_v[i] = cxreal( %s );\n        %si_v[i] = cximag( %s );'%(name,name,name,name) for name in self.coups_dep ]
-            replace_dict['dcoupsetdcoup2'] = '\n'.join( dcoupsetdcoup2 )
+            bsmindex = list( bsmparam_indep_real_used )
+            for key, lane in ( ( 'dcoupsetdpar2', '[i]' ), ( 'dcoupsetdpar', '' ) ):
+                replace_dict[key] = '\n'.join(
+                    [ '        const fptype_coup %s = running_sv ? (fptype_coup)running_sv[irunning_%s]%s : (fptype_coup)bsmIndepParamPtr[%i];'
+                      % ( par, par, lane, bsmindex.index( par ) ) for par in running_read ] + dcoupsetdpar )
+            replace_dict['dcoupsetdcoup2'] = '\n'.join( dcoupvalues +
+                [ '        %sr_v[i] = (fptype)%s.real();\n        %si_v[i] = (fptype)%s.imag();'%(name,name,name,name) for name in self.coups_dep ] )
             dcoupoutdcoup2 = [ '      out.%s = cxtype_v( %sr_v, %si_v );'%(name,name,name) for name in self.coups_dep ]
             replace_dict['dcoupoutdcoup2'] = '\n' + '\n'.join( dcoupoutdcoup2 )
             for par in bsmparam_indep_complex_used:
                 identifier = re.compile(r'\b%s\b' % re.escape(par))
                 for key in ('dcoupsetdpar', 'dcoupsetdpar2', 'dcoupsetdcoup', 'dcoupsetdcoup2'):
-                    replace_dict[key] = identifier.sub('(cxtype)' + par, replace_dict[key])
+                    replace_dict[key] = identifier.sub('(cxtype_coup)' + par, replace_dict[key])
         else:
             replace_dict['idcoup'] = '    // NB: there are no aS-dependent couplings in this physics process'
             replace_dict['dcoupdecl'] = '      // (none)'
@@ -1994,26 +2434,38 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
             replace_dict['dcoupaccessbuffer'] = ''
             replace_dict['dcoupkernelaccess'] = ''
             replace_dict['dcoupcompute'] = '    // NB: there are no aS-dependent couplings in this physics process'
-            # Special handling in EFT for fptype=float using SIMD
             replace_dict['dcoupoutfptypev2'] = ''
             replace_dict['dcoupsetdpar2'] = '        // (none)'
             replace_dict['dcoupsetdcoup2'] = '        // (none)'
             replace_dict['dcoupoutdcoup2'] = ''
-        # Special handling in EFT for fptype=float using SIMD
         nbsmparam_indep_all_used = len( bsmparam_indep_real_used ) + 2 * len( bsmparam_indep_complex_used )
         replace_dict['max_flavor'] = max((len(ids) for ids in self.model['merged_particles'].values()), default=1)
         replace_dict['bsmdefine'] = '#define MADMATRIX_NBSMINDEPPARAM_GT_0 1' if nbsmparam_indep_all_used > 0 else '#undef MADMATRIX_NBSMINDEPPARAM_GT_0'
         replace_dict['nbsmip'] = nbsmparam_indep_all_used # NB this is now done also for 'sm' processes (no check on model name, see PR #824)
         replace_dict['hasbsmip'] = '' if nbsmparam_indep_all_used > 0 else '//'
-        # BSM params for aS-dependent couplings as fptype/cxtype
+        # BSM params for aS-dependent couplings, at the precision these are computed with
         replace_dict['eftspecial0'] = ''
         if len( bsmparam_indep_real_used ) + len( bsmparam_indep_complex_used ) == 0:
             replace_dict['eftspecial0'] = '\n      // No special handling of BSM parameters (no additional BSM parameters needed in constant memory)'
         for ipar, par in enumerate( bsmparam_indep_real_used ):
-            replace_dict['eftspecial0'] += '\n      const fptype %s = bsmIndepParamPtr[%i];' % ( par, ipar )
+            if par not in running_read:
+                replace_dict['eftspecial0'] += '\n      const fptype_coup %s = bsmIndepParamPtr[%i];' % ( par, ipar )
         for ipar, par in enumerate( bsmparam_indep_complex_used ):
             ire = len( bsmparam_indep_real_used ) + 2 * ipar
-            replace_dict['eftspecial0'] += '\n      const cxtype %s = cxtype( bsmIndepParamPtr[%i], bsmIndepParamPtr[%i] );' % ( par, ire, ire + 1 )
+            replace_dict['eftspecial0'] += '\n      const cxtype_coup %s = cxtype_coup( bsmIndepParamPtr[%i], bsmIndepParamPtr[%i] );' % ( par, ire, ire + 1 )
+        replace_dict['fpmodel'] = 'fpmodel' if self.derivatives else 'double'
+        replace_dict['to_double'] = '(double)' if self.derivatives else ''
+        for key in ('derivative_methods', 'derivative_members', 'derivative_functions'):
+            replace_dict[key] = getattr(self, key) if self.derivatives else ''
+        replace_dict['derivative_reset'] = \
+                '\n  m_param_derivatives.clear();' if self.derivatives else ''
+        if self.derivatives:
+            for key in ('independent_parameters', 'set_independent_parameters',
+                        'set_independent_couplings'):
+                replace_dict[key] = re.sub(r'\bdouble\b', 'fpmodel', replace_dict[key])
+        replace_dict['fromg_running'] = ', const fptype_sv* running_sv' if running else ''
+        replace_dict['g2coup_running'] = ',\n          const fptype running[] = nullptr' if running else ''
+        replace_dict['running_arg'] = ', reinterpret_cast<const fptype_sv*>( running )' if running else ''
         file_h = self.read_template_file(self.param_template_h) % replace_dict
         file_cc = self.read_template_file(self.param_template_cc) % replace_dict
         return file_h, file_cc
@@ -2151,6 +2603,11 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
         logger.info('Created file %s in directory %s' \
                     % (os.path.split(model_h_file)[-1], os.path.split(model_h_file)[0] ) )
 
+    def is_event_dependent(self, key):
+        # also those depending on the parameters that running.py evolves
+        # (backend/common/RunningEvolution.h)
+        return self.model.depends_on_scale(key)
+
     def prepare_couplings(self, wanted_couplings = []):
         super().prepare_couplings(wanted_couplings)
         # the two lines below fix #748, i.e. they re-order the dictionary keys following the order in wanted_couplings
@@ -2167,6 +2624,22 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
         running_wanted_couplings = [value for value in all_str(wanted_couplings) if value in self.coups_dep]
         ordered_dict = [(k, self.coups_dep[k]) for k in running_wanted_couplings]
         self.coups_dep = dict((x, y) for x, y in ordered_dict)
+        # The members of a flavored coupling evaluated event by event that do
+        # not depend on the event scale themselves get an event-by-event copy,
+        # which its flavor table points to (edit_processtables)
+        independent = dict((coup.name, coup) for coup in self.coups_indep)
+        for flv_coup in wanted_couplings:
+            if not isinstance(flv_coup, base_objects.FLV_Coupling):
+                continue
+            for name in flavor_member_copies(self.model, flv_coup):
+                copy = FLAVOR_MEMBER_COPY + name
+                if copy in self.coups_dep:
+                    continue
+                # coups_indep holds 'name = <C++ expression>;'
+                expr = independent[name].expr
+                assert expr.startswith(name + ' = '), expr
+                self.coups_dep[copy] = base_objects.ModelVariable(
+                    copy, copy + expr[len(name):], 'complex', independent[name].depend)
         # Append HELAS inputs after the vertex couplings, preserving their indices.
         # Reuse the complex per-event coupling buffer for both real and complex
         # parameters; callers extract the real part for a real UFO parameter.
@@ -2215,6 +2688,51 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
                         changed = True
             self.params_dep = [parameter for parameter in self.params_dep
                                if parameter.name in selected]
+            used = self.used_independent_parameters()
+            self.params_indep = [parameter for parameter in self.params_indep
+                                 if parameter.name in used]
+
+    def used_independent_parameters(self):
+        """The names of the aS-independent parameters to write: those of the
+        param card, which are set and read by name at run time, and those that
+        the couplings, the aS-dependent parameters, the masses, the widths, the
+        custom propagators and the terms of running.py need, directly or through
+        one another.
+
+        The others would only be computed for nothing, and break the build when
+        they call a UFO function that the generated code does not define: a
+        model with EW loops computes counterterms here with recms, reglog or
+        grreglog, which no tree-level amplitude reads."""
+        identifier = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
+        by_name = dict((param.name, param) for param in self.params_indep)
+        # the electric charge that UMAMI_IN_G_EW is relative to (ew_reference)
+        todo = [name for name in by_name if name.lower() in ('aewm1', 'mdl_ee')]
+        todo += self.params_ext_names
+        for param in (self.coups_indep + list(self.coups_dep.values()) +
+                      self.params_dep):
+            todo += identifier.findall(param.expr)
+        todo += running_term_parameters(self.model, list(self.coups_dep))
+        propagators = set()
+        for particle in self.model['particles']:
+            mass = particle.get('mass')
+            # CMASS_*: the complex-mass scheme (Model.change_mass_to_complex_scheme)
+            todo += [mass, 'CMASS_' + mass, particle.get('width')]
+            if isinstance(particle.get('propagator'), str) and particle.get('propagator'):
+                propagators.add(particle.get('propagator'))
+        if propagators:
+            from aloha.create_aloha import AbstractALOHAModel
+            ufo = AbstractALOHAModel.from_model(self.model).model
+            parameters = custom_propagator_parameters(ufo)
+            todo += [model_parameter_name(name) for propagator in propagators
+                     for name in parameters.get(propagator, [])]
+        used = set()
+        while todo:
+            name = todo.pop()
+            if name in used or name not in by_name:
+                continue
+            used.add(name)
+            todo += identifier.findall(by_name[name].expr)
+        return used
 
     def get_mg5_info_lines(self):
         return super().get_mg5_info_lines().replace('# ', '//')
@@ -2258,11 +2776,28 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
     # Build rules (in SubProcesses/) that this P* directory links as its 'makefile'
     p_makefile = 'madmatrix.mk'
 
+    # Whether the library evolves the parameters that running.py evolves to the
+    # extra scale of each event (edit_runningblocks), which it then requires as
+    # UMAMI_IN_G_STRONG_EXTRA_SCALE: only for the callers that give it (the NLO
+    # real bridge, and those of a standalone output). Otherwise they keep their
+    # param card values, as madspace evaluates the libraries of an mg7 output.
+    evolves_running = False
+
     # AV - overload export_cpp.OneProcessExporterCPP constructor (rename gCPPProcess to CPPProcess)
     def __init__(self, *args, **kwargs):
         ###misc.sprint('Entering OneProcessExporterMadMatrix.__init__')
         physical_flavor_indices = kwargs.pop('physical_flavor_indices', False)
         self.nlo_real_order_blocks = kwargs.pop('nlo_real_order_blocks', False)
+        self.evolves_running = kwargs.pop('evolves_running', self.evolves_running)
+        # The library of an NLO Born (madmatrix/nlo_born.py): the text of its
+        # NloBornData.h, None for any other library
+        self.nlo_born_data = kwargs.pop('nlo_born_data', None)
+        # The same for EWSudakovData.h (madmatrix/nlo_ewsudakov.py), of an NLO Born
+        # with the EW Sudakov approximation of its corrections
+        self.nlo_ewsudakov_data = kwargs.pop('nlo_ewsudakov_data', None)
+        # Whether the process is compiled into the library of another one, whose
+        # directory holds the one of this process (backend/common/EWSudakovUnit.cc)
+        self.library_unit = kwargs.pop('library_unit', False)
         super().__init__(*args, **kwargs)
         self.physical_flavor_indices = physical_flavor_indices
         if physical_flavor_indices:
@@ -2284,10 +2819,116 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         else: proc_id = 0 # standalone
         ###misc.sprint(proc_id)
         self.proc_id = proc_id
+        self.gluon_calls = self.gluon_tensor = None # see set_gluon_vertices
+
+    # From this many external gluons (a pair of quarks counts as one) the
+    # antisymmetric tensor is clearly faster than the four-gluon diagrams it
+    # replaces, on the CPU, for every process measured (1.2 to 7 times); below,
+    # the difference is 10% at most, either way. Times in
+    # dev/plans/gluon-antisymmetric-cpp-plan.md.
+    GLUON_TENSOR_MIN = 5
+
+    def gluon_option(self, name, default):
+        """--gluon_routines and --gluon_tensor: True, False or 'auto'."""
+        options = getattr(self.helas_call_writer, 'cmd_options', None) or {}
+        value = str(options.get(name, default)).strip().lower()
+        if value in ('true', '1', 'yes', 't'):
+            return True
+        if value in ('false', '0', 'no', 'f'):
+            return False
+        if value != 'auto':
+            logger.warning('--%s must be True, False or auto; using %s',
+                           name, default)
+            return default
+        return 'auto'
+
+    def set_gluon_vertices(self):
+        """Decide how the three-gluon vertices of this matrix element are
+        written (gluon_vertices.GluonCalls), and take the four-gluon diagrams
+        out when the three-gluon routines make them (--gluon_tensor, the
+        default). The Born of an NLO process always keeps them: its
+        single-diagram weights are those of the integration channels, and
+        nearly all the time that the tensor saves is in the reals.
+        restore_original_numbering puts them back, so this is only called
+        where that is sure to follow (generate_process_files, and the priming
+        of the low-memory generation, which numbers the same couplings)."""
+        from madmatrix import gluon_vertices
+        matrix_element = self.matrix_elements[0]
+        wanted = self.gluon_option('gluon_tensor', True)
+        if self.nlo_born_data is not None:
+            wanted = False
+        vertices = refusal = None
+        if not self.gluon_option('gluon_routines', True):
+            refusal = '--gluon_routines=False'
+        elif self.library_unit:
+            refusal = 'an EW Sudakov amplitude' # EWSudakovUnit.cc has no GluonKernels.h
+        elif aloha.unitary_gauge not in (0, 1):
+            refusal = 'this gauge'
+        else:
+            vertices = gluon_vertices.qcd_gluon_vertices(self.model)
+            if vertices is None:
+                refusal = 'the gluon vertices of this model'
+        if vertices:
+            tensor = None
+            if wanted:
+                refusal = self.gluon_tensor_refusal(vertices, wanted)
+                quartic = ()
+                if not refusal:
+                    tensor = gluon_vertices.GluonTensor(matrix_element, vertices)
+                    refusal = tensor.missing_terms()
+                    quartic = tensor.quartic_diagrams()
+                    if not quartic:
+                        tensor = None # nothing to replace
+                if not refusal and quartic and quartic.intersection(
+                        idiag for diagrams in self.multi_channel_map.values()
+                        for idiag in diagrams):
+                    # when no diagram is made of three-point vertices only
+                    refusal = 'a diagram with a four-gluon vertex is an ' \
+                              'integration channel'
+            if tensor and not refusal:
+                self.gluon_tensor = tensor
+                tensor.remove()
+                self.amplitudes = helas_objects.HelasMatrixElement({
+                    'diagrams': helas_objects.HelasDiagramList([
+                        helas_objects.HelasDiagram({
+                            'amplitudes': helas_objects.HelasAmplitudeList(
+                                matrix_element.get_all_amplitudes())})])})
+            self.gluon_calls = gluon_vertices.GluonCalls(
+                                        vertices, self.gluon_tensor is not None)
+        if wanted and refusal:
+            # a warning only for who asked for it
+            asked = wanted is True and 'gluon_tensor' in (
+                getattr(self.helas_call_writer, 'cmd_options', None) or {})
+            (logger.warning if asked else logger.debug)(
+                '--gluon_tensor is not used for %s: %s.',
+                self.processes[0].base_string(), refusal)
+
+    def gluon_tensor_refusal(self, vertices, wanted):
+        """Why the four-gluon diagrams of this process are kept, or None. The
+        diagrams themselves are checked by GluonTensor.missing_terms."""
+        from madmatrix import gluon_vertices
+        matrix_element = self.matrix_elements[0]
+        if vertices.quartic is None:
+            return 'the four-gluon vertex of this model'
+        if wanted == 'auto' and gluon_vertices.gluon_count(
+                self.processes[0], vertices) < self.GLUON_TENSOR_MIN:
+            return 'fewer than %d gluons' % self.GLUON_TENSOR_MIN
+        if matrix_element.get_quartic_current_sums()[0]:
+            return 'merge_quartic_vertices is set'
+        split_orders = export_v4.split_order_tables(matrix_element)
+        if split_orders and split_orders['nampso'] > 1:
+            return 'split amplitude orders'
+        return None
+
+    def restore_original_numbering(self):
+        super().restore_original_numbering()
+        if self.gluon_tensor:
+            self.gluon_tensor.restore()
 
     # AV - overload export_cpp.OneProcessExporterCPP method (indent comments in process_lines)
     def get_process_class_definitions(self, write=True):
         replace_dict = super().get_process_class_definitions(write=False)
+        replace_dict['fpmodel'] = self.fpmodel
         replace_dict['process_lines'] = replace_dict['process_lines'].replace('\n','\n  ')
         # ncolor_flow sits next to ncolor in the class, so it has to be known
         # here as well as in get_process_function_definitions
@@ -2336,6 +2977,7 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
     def get_process_function_definitions(self, write=True):
         """The complete class definition for the process"""
         replace_dict = super().get_process_function_definitions(write=False) # defines replace_dict['initProc_lines']
+        replace_dict['fpmodel'] = self.fpmodel
         # Cached for edit_processtables(): calculate_jamps' jampTmp_sv shared
         # sub-expression scratch is backend-owned storage now, sized from this
         # process-specific count (ProcessTables::nb_tmp_jamp) rather than
@@ -2356,9 +2998,9 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         coupling_indep = [] # AV keep only the alphas-independent couplings #434
         for coup in coupling:
             keep = True
-            # Use the same implementation as in UFOModelConverterCPP.prepare_couplings (assume self.model is the same)
+            # Use the same implementation as in MadMatrixUFOModelConverter.is_event_dependent (assume self.model is the same)
             for key, coup_list in self.model['couplings'].items():
-                if "aS" in key and coup in coup_list: keep = False
+                if self.model.depends_on_scale(key) and coup in coup_list: keep = False
             if keep: coupling_indep.append( coup ) # AV only indep!
         replace_dict['ncouplings'] = len(coupling_indep) # AV only indep!
 
@@ -2397,7 +3039,7 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
             replace_dict['cipdassign'] = 'const fptype_denom tIPD[nIPD] = { %s };\n    setIndependentParams( tIPD );' \
                                          % ', '.join(slot(p, 'm_pars->') for p in params)
         elif len(params) > 0:
-            replace_dict['cipdassign'] = ('static constexpr double Parameters::* const cIPD_members[nIPD] = {\n'
+            replace_dict['cipdassign'] = ('static constexpr ' + self.fpmodel + ' Parameters::* const cIPD_members[nIPD] = {\n'
                                            '      &Parameters::' + ',\n      &Parameters::'.join(params) + '\n'
                                            '    };\n'
                                            '    fptype_denom tIPD[nIPD];\n'
@@ -2483,6 +3125,13 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
     _hr_warmups = []
     HR_CALLS_MARK = '//HR_CALLS'
 
+    # Set on the exporters of
+    # ProcessExporterMadMatrixNLOReal.prime_nlo_tree_dependencies,
+    # which build the C++ replacement dictionary only to learn the coupling
+    # order: such an exporter has no directory (its path is the import-time
+    # cwd), so it writes no EvaluateDiagrams.inc and asks for no warm-up.
+    priming = False
+
     # One function holding the whole unrolled block is what makes a big process
     # unbuildable: the compiler's per-function cost is superlinear, so the
     # recycled block of g g > g g g g in one body takes longer to compile than any
@@ -2547,11 +3196,17 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         ('const fptype_sv* icsign', 'icsign'),
     ]
 
+    # With --gluon_tensor, the tensors of the gluon currents
+    HR_CHUNK_STATE_GLUON = [('cxtype_amp_sv ( *x_sv )[6]', 'x_sv')]
+
     def hr_chunk_state(self):
         """The (declaration, name) pairs a recycled chunk function takes."""
+        state = self.HR_CHUNK_STATE
         if getattr(self, 'use_crossing', False):
-            return self.HR_CHUNK_STATE + self.HR_CHUNK_STATE_CROSSING
-        return self.HR_CHUNK_STATE
+            state = state + self.HR_CHUNK_STATE_CROSSING
+        if getattr(self, 'gluon_tensor', None):
+            state = state + self.HR_CHUNK_STATE_GLUON
+        return state
 
     # Above this many statements of code (hr_count_statements: the tables of
     # the tabulated P1N groups do not count) the recycled block is declined and
@@ -2569,6 +3224,9 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
     # faster than plain; the limit is for what is still bigger than that.
     # --hel_recycling_max=<n> overrides it, 0 for no limit.
     HR_MAX_STMTS = 300000
+    # the statements of the smallest tabulated group: its braces, the vertex
+    # with a leg left off and the call that runs its members (_p1n_group)
+    HR_AMP_STMTS = 4
 
     def hel_recycling_max_stmts(self):
         """Statements above which the recycled block is declined (0: never),
@@ -2700,6 +3358,12 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         return '\n'.join(decls) + '\n', texts, '\n'.join(body) + '\n'
 
     @property
+    def fpmodel(self):
+        """The type of the model parameters (see derivatives_requested)."""
+        options = getattr(self.helas_call_writer, 'cmd_options', None)
+        return 'fpmodel' if derivatives_requested(options) else 'double'
+
+    @property
     def hel_recycling(self):
         """Whether the output is recycled: --hel_recycling=True, or 'auto', the
         default `output standalone|mg7` sets when the option is not given.
@@ -2723,6 +3387,21 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         so = export_v4.split_order_tables(self.matrix_elements[0])
         if so and so['nampso'] > 1:
             return 'split amplitude orders'
+        # an amplitude that vanishes at their param card values need not
+        # vanish at the extra scale of an event, where the blocks mix
+        if self.evolves_running and process_running_blocks(self.matrix_elements[0]):
+            return 'parameters that running.py evolves'
+        # The recycled block of a process this big would be declined for its
+        # size (write_recycled_recipe) after a probe build and a recycling that
+        # take hours. An amplitude is at least one group of helicity rows, of
+        # HR_AMP_STMTS statements; only one that vanishes at every helicity
+        # would be none.
+        limit = self.hel_recycling_max_stmts()
+        namp = sum(len(diagram.get('amplitudes')) for diagram in
+                   self.matrix_elements[0].get('diagrams'))
+        if limit > 0 and namp * self.HR_AMP_STMTS > limit:
+            return '%d amplitudes, more than --hel_recycling_max=%d allows' \
+                   % (namp, limit)
         # A crossing that moves a massive leg into a slot of another mass is
         # scanned by the filter's probe (at launch for an mg7 output, at
         # generation for a standalone one) on points of its own masses. One
@@ -2803,6 +3482,8 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
                 'post': post,
                 'gauge': getattr(self, '_hr_gauge', 'U'),
                 'tables': self.hel_recycling_tables(),
+                # the calls make the four-gluon vertices too (--gluon_tensor)
+                'gluon_tensor': self.gluon_tensor is not None,
                 # set on hel_recycle.CppDialect as they are
                 'dialect': {'p1n_flavour_tables': self.hr_flavour_tables()},
                 'max_stmts': self.hel_recycling_max_stmts(),
@@ -2896,6 +3577,7 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
                 '  constexpr int hrNwf = ${nwavefuncs}; // wavefunction slots of the recycled build\n'
                 '  constexpr int hrNtmp = %d; // shared color-flow sub-expressions of one row (fold)\n'
                 '  constexpr int hrNamp = %d; // amplitude slots of one row (rows)\n'
+                '%s'
                 '  static constexpr int cHrRow[ncomb] = { %s }; // row of each helicity (-1: not built)\n'
                 '  // the (helicity, amplitude) pairs this build skips, as the warm-up\n'
                 '  // printed them (1-based row of cHel, MG_HR_PROBE_AMP number): checked\n'
@@ -2904,7 +3586,10 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
                 '  static constexpr int cHrDropped[%d][2] = { %s };\n'
                 '%s'
                 '${helicity_lines}\n%s\n${helas_calls}\n'
-                % (ntmp, namp, ', '.join(str(row) for row in row_of_hel),
+                % (ntmp, namp,
+                   '#define MADMATRIX_HR_NX ${ngluonx} // gluon currents that carry a tensor (--gluon_tensor)\n'
+                   if recipe.get('gluon_tensor') else '',
+                   ', '.join(str(row) for row in row_of_hel),
                    len(dropped), max(len(dropped), 1),
                    ', '.join('{ %d, %d }' % pair for pair in dropped) or '{ 0, 0 }',
                    '#define MADMATRIX_HR_ROWS 1 // the color flows are made row by row in hr_row\n'
@@ -2951,7 +3636,8 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         decls, units, calls = cls.hr_chunk_calls_sized(
             cls, calls.lstrip('\n'), lambda n: cls.hr_chunk_size(recipe.get('chunk'), n),
             cls.HR_CHUNK_STATE + (cls.HR_CHUNK_STATE_CROSSING
-                                  if recipe.get('crossing_preamble') else []))
+                                  if recipe.get('crossing_preamble') else [])
+            + (cls.HR_CHUNK_STATE_GLUON if recipe.get('gluon_tensor') else []))
         if recipe.get('crossing_preamble'):
             # after the cut, so that it stays in calculate_all_jamps and the
             # chunks get its arrays as arguments
@@ -2993,7 +3679,8 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
                 # a scalar's value is that fifth one, which the amplitude split
                 # has to know (CppDialect.peel_components)
                 self._hr_gauge = 'FD' if aloha.unitary_gauge == 3 else 'U'
-                if self not in OneProcessExporterMadMatrix._hr_warmups:
+                if not self.priming and \
+                   self not in OneProcessExporterMadMatrix._hr_warmups:
                     OneProcessExporterMadMatrix._hr_warmups.append(self)
         # Crossing symmetry: tell the helas writer to emit the per-event
         # momentum-permutation preamble + NSF-blended external calls. Read at
@@ -3003,6 +3690,7 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         # every crossed lane of the recycled build would be the base process.
         self.helas_call_writer.use_crossing_ic = getattr(self, 'use_crossing', False)
         self.helas_call_writer.hr_probe = recycle
+        self.helas_call_writer.gluon = self.gluon_calls
         try:
             if recycle:
                 self._hr_calls = self.hr_orig_calls(color_amplitudes[0])
@@ -3014,14 +3702,70 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         finally:
             self.helas_call_writer.use_crossing_ic = False
             self.helas_call_writer.hr_probe = False
+            self.helas_call_writer.gluon = None
         self.couplings2order = self.helas_call_writer.couplings2order
         self.couporderflv = self.helas_call_writer.couporderflv
         self.couporderflv_dep = self.helas_call_writer.couporderflv_dep
         self.params2order = self.helas_call_writer.params2order
-        ff = open(pjoin(self.path, 'EvaluateDiagrams.inc'), 'w')
-        ff.write('\n'.join(helas_calls))
-        ff.close()
+        # the wavefunction slots of these calls, for edit_processdata
+        self._nwf = self.matrix_elements[0].get_number_of_wavefunctions()
+        if not self.priming:
+            with open(pjoin(self.path, 'EvaluateDiagrams.inc'), 'w') as ff:
+                ff.write('\n'.join(self.cut_diagram_calls(helas_calls)))
         return ''
+
+    # The plain code of a process is one function (calculate_jamps includes
+    # EvaluateDiagrams.inc), and the time and memory a compiler needs for one
+    # function grow faster than its size: g g > t t~ g g g g did not build in an
+    # hour. Above DIAGRAM_CUT_MIN amplitudes the calls are written as pieces of
+    # about DIAGRAM_CUT amplitudes, which the C++ backends compile as functions
+    # of their own (MG_DIAGRAMS_OPEN/CLOSE in backend/{cpu,simd}/SigmaKin.cc);
+    # on a GPU the pieces are plain blocks and the code is what it was.
+    DIAGRAM_CUT = 500
+    DIAGRAM_CUT_MIN = 5000
+    _DIAGRAM_MARK = re.compile(r'\s*// \*\*\* DIAGRAM \d+ OF \d+ \*\*\*')
+    _FINAL_MARK = '// *** COLOR FLOWS FROM THE SHARED SUB-EXPRESSIONS ***'
+
+    @classmethod
+    def cut_diagram_calls(cls, calls):
+        """The calls of EvaluateDiagrams.inc, cut into pieces when there are
+        many. A cut falls between two diagrams, or between two statements of the
+        color flows at the end: nothing is open there, and nothing is declared
+        in a piece that another one reads."""
+        def namp(entry):
+            return entry.count('&amp_fp[0]')
+        if sum(namp(entry) for entry in calls) <= cls.DIAGRAM_CUT_MIN:
+            return calls
+        start = next((i for i, entry in enumerate(calls)
+                      if cls._DIAGRAM_MARK.match(entry)), len(calls))
+        end = next((i for i, entry in enumerate(calls)
+                    if entry.strip() == cls._FINAL_MARK), len(calls))
+        out, piece, size = list(calls[:start]), [], 0
+
+        def close():
+            if piece:
+                out.extend(['      MG_DIAGRAMS_OPEN'] + piece +
+                           ['      MG_DIAGRAMS_CLOSE'])
+                del piece[:]
+        for entry in calls[start:end]:
+            if size >= cls.DIAGRAM_CUT and cls._DIAGRAM_MARK.match(entry):
+                close()
+                size = 0
+            piece.append(entry)
+            size += namp(entry)
+        close()
+        out.extend(calls[end:end + 1])
+        size = 0
+        for entry in calls[end + 1:]:
+            # one statement each (jamp_statement), of any number of terms; a
+            # term costs the compiler far less than an amplitude does
+            piece.append(entry)
+            size += entry.count('jampTmp_sv')
+            if size >= 8 * cls.DIAGRAM_CUT:
+                close()
+                size = 0
+        close()
+        return out
 
     # AV - modify export_cpp.OneProcessExporterCPP method (replace '# Process' by '// Process')
     def get_process_info_lines(self, matrix_element):
@@ -3035,19 +3779,80 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
     def generate_process_files(self):
         """Generate CPPProcess.cc, CPPProcess.h, check_sa.cc, gXXX.cu links"""
         ###misc.sprint('Entering OneProcessExporterMadMatrix.generate_process_files')
-        self.edit_colordata() # AV new file (NB this is Sigma-specific, should not be a symlink to Subprocesses)
-        self.edit_colorflows()
-        super().generate_process_files()
+        try:
+            self.set_gluon_vertices()
+            self.edit_colordata() # AV new file (NB this is Sigma-specific, should not be a symlink to Subprocesses)
+            self.edit_colorflows()
+            super().generate_process_files()
+        finally:
+            # also after a Ctrl-C or an error: the next output of the session
+            # writes the same matrix element
+            self.restore_original_numbering()
         # needs to be after get_matrix_element_calls to have nwf ready
         self.edit_processdata()
         self.edit_processtables()
         self.edit_process_fingerprint()
+        if self.evolves_running:
+            self.edit_runningblocks()
         self.edit_crossing_demo() # per-process folded-crossing flavor ids for check_sa
+        if self.nlo_born_data:
+            with open(pjoin(self.path, 'NloBornData.h'), 'w') as stream:
+                stream.write(self.nlo_born_data)
+        if self.nlo_ewsudakov_data:
+            with open(pjoin(self.path, 'EWSudakovData.h'), 'w') as stream:
+                stream.write(self.nlo_ewsudakov_data)
+        if self.library_unit:
+            return # built by the makefile of its library
         # The build rules live in SubProcesses/<p_makefile>; SubProcesses/makefile
         # itself is the dispatcher that fans out over all the P* directories.
         # NB: this symlink is overwritten by the madevent makefile if this exists (#480)
         # NB: this relies on the assumption that madmatrix code is generated before madevent code
         files.ln(pjoin(self.path, "..", self.p_makefile), self.path, "makefile")
+
+    def edit_runningblocks(self):
+        """Generate RunningBlocks.h, for a process whose couplings use the
+        parameters that running.py evolves (process_running_blocks)"""
+        me = self.matrix_elements[0]
+        blocks = process_running_blocks(me)
+        if not blocks:
+            return
+        if self.fpmodel != 'double':
+            # RunningEvolution.h evolves plain doubles: the couplings would lose
+            # their dependence on the card values of these parameters
+            raise InvalidCmd(
+                '--derivatives=True cannot be used for %s: its couplings use '
+                'parameters that running.py evolves (%s), whose derivatives '
+                'MadMatrix does not evaluate.' % (
+                    me.get('processes')[0].nice_string(print_weighted=False, prefix=False),
+                    ', '.join(name for block in blocks for name in block.parameters)))
+        model = me.get('processes')[0].get('model')
+        scales = list(dict.fromkeys(block.scale_block for block in blocks))
+        parameters = [name for block in blocks for name in block.parameters]
+        entries, first = [], 0
+        for block in blocks:
+            size = len(block.parameters)
+            for matrix in ('m1', 'm2'):
+                entries += ['      %s[%d] = %s;' % (matrix, first + size * row + column,
+                                                    running_matrix_entry(model, value))
+                            for row, values in enumerate(getattr(block, matrix))
+                            for column, value in enumerate(values) if value]
+            first += size * size
+        replace_dict = {
+            'nscale': len(scales),
+            'scale_blocks': ', '.join('"%s"' % scale for scale in scales),
+            'nblock': len(blocks),
+            'block_size': ', '.join(str(len(block.parameters)) for block in blocks),
+            'block_scale': ', '.join(str(scales.index(block.scale_block)) for block in blocks),
+            'nparam': len(parameters),
+            'card_value': ', '.join('&Parameters::%s' % name for name in parameters),
+            'irunning': ', '.join('Parameters_dependentCouplings::irunning_%s' % name
+                                  for name in parameters),
+            'nentry': first,
+            'entries': '\n'.join(entries),
+        }
+        template = open(pjoin(self.template_path, 'madmatrix', 'RunningBlocks.h')).read()
+        with open(pjoin(self.path, 'RunningBlocks.h'), 'w') as fsock:
+            fsock.write(template % replace_dict)
 
     def edit_colorflows(self):
         """Generate ColorFlows.inc: the process-specific amplitudes the color
@@ -3088,7 +3893,9 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         so = self.split_orders_info() if self.split_orders_active() else None
         replace_dict['nampso'] = so['nampso'] if so else 1
         replace_dict['nsqampso'] = so['nsqampso'] if so else 1
-        replace_dict['nwf'] = me.get_number_of_wavefunctions()
+        # the slots the calls use: the numbering is back to one slot per
+        # wavefunction by now (restore_original_numbering)
+        replace_dict['nwf'] = self._nwf
         replace_dict['nproc'] = 2 if me.get('has_mirror_process') else 1
         replace_dict['proc_id'] = self.proc_id if self.proc_id > 0 else 1
         replace_dict['den_factor'] = me.get_denominator_factor()
@@ -3146,9 +3953,12 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
                     p1[k1-1] = k2-1
                     p2[k2-1] = k1-1
                     # symbolic idcoup: resolves to the position of this dependent coupling
-                    # in the event-by-event allcouplings buffer (== COUPs index), defined in
+                    # (or of the event-by-event copy of a member that does not depend on
+                    # the event scale, flavor_member_slot) in the event-by-event
+                    # allcouplings buffer (== COUPs index), defined in
                     # Parameters_dependentCouplings (Parameters_<model>.h)
-                    idc[k1-1] = '(int)Parameters_dependentCouplings::idcoup_%s' % gc
+                    idc[k1-1] = '(int)Parameters_dependentCouplings::idcoup_%s' % \
+                        flavor_member_slot(self.model, gc)
                 partner1_vals += [str(v) for v in p1]
                 partner2_vals += [str(v) for v in p2]
                 idcoup_vals += idc
@@ -3243,6 +4053,17 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         }
         if self.nlo_real_order_blocks:
             payload['order_block_contract'] = 'nlo-real-all-local-umami15-v2'
+        if self.nlo_born_data:
+            # The outputs of an NLO Born (UMAMI 1.6 draft, v2: the keys of
+            # madspace-fks first) and the colour data they are made of; the
+            # real libraries keep their identity
+            payload['umami_minor'] = 6
+            payload['nlo_born_contract'] = 'nlo-born-umami16-draft-v2'
+            payload['nlo_born_data'] = hashlib.sha256(
+                self.nlo_born_data.encode('utf-8')).hexdigest()
+        if self.nlo_ewsudakov_data:
+            payload['nlo_ewsudakov_data'] = hashlib.sha256(
+                self.nlo_ewsudakov_data.encode('utf-8')).hexdigest()
         encoded = json.dumps(payload, sort_keys=True,
                              separators=(',', ':')).encode('utf-8')
         return hashlib.sha256(encoded).hexdigest()
@@ -3680,7 +4501,7 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         """initProc_lines for CPPProcess::initProc: a generated pointer-to-member table read by gatherFptype() (see Parameters.h)."""
         masses = [part.get('mass') for part in matrix_element.get_external_wavefunctions()]
         return ('// Set external particle masses for this matrix element\n'
-                '    static constexpr double Parameters::* const massMembers[npar] = {\n'
+                '    static constexpr ' + self.fpmodel + ' Parameters::* const massMembers[npar] = {\n'
                 '      &Parameters::' + ',\n      &Parameters::'.join(masses) + '\n'
                 '    };\n'
                 '    fptype tMasses[npar];\n'
@@ -3849,7 +4670,7 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
                 "    __device__ constexpr int ids_base[ProcessData::npar] = {};\n"
                 "    __device__ constexpr int antipid_base[ProcessData::npar] = {};\n"
                 "    __device__ constexpr int countable_tab[ProcessData::npar] = {};\n"
-                "    constexpr int ident_resonance = 1;\n"
+                "    __device__ constexpr int ident_resonance_tab[ProcessData::nmaxflavor] = {};\n"
                 "    constexpr int xhel_maxhel = 1;\n"
                 "    __device__ constexpr int xhel_nhstate[ProcessData::npar] = {};\n"
                 "    __device__ constexpr int xhel_states[ProcessData::npar * xhel_maxhel] = {};\n"
@@ -3925,9 +4746,11 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
             "    __device__ constexpr int ids_base[ProcessData::npar] = %(ids_base)s;\n"
             "    __device__ constexpr int antipid_base[ProcessData::npar] = %(antipid_base)s;\n"
             "    // 1 for a single external leg, 0 for a decay-block leaf (whose symmetry\n"
-            "    // is resonance-level: the constant ident_resonance, see ident_cross)\n"
+            "    // is resonance-level: ident_resonance_tab, see ident_cross)\n"
             "    __device__ constexpr int countable_tab[ProcessData::npar] = %(countable)s;\n"
-            "    constexpr int ident_resonance = %(ident_resonance)d;\n"
+            "    // identical-particle factor of the decays, for each flavor: a crossing\n"
+            "    // does not change it\n"
+            "    __device__ constexpr int ident_resonance_tab[ProcessData::nmaxflavor] = %(ident_resonance)s;\n"
             "    // per crossing row and slot, the helicity states of the reported\n"
             "    // (crossed) code: xhel_states[(K*npar+k)*xhel_maxhel + d] is digit d of\n"
             "    // slot k, the slot's first digit the most significant (allow_reverse=True\n"
@@ -3943,7 +4766,9 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
              'ids_base': arr(tables['ids_base']),
              'antipid_base': arr(tables['antipid_base']),
              'countable': arr(tables['countable']),
-             'ident_resonance': tables['ident_resonance'],
+             'ident_resonance': arr(
+                 me.get_identical_flavor_factor(flavors[0], decays_only=True)
+                 for flavors in self.runtime_flavor_groups(me)),
              'maxhel': maxhel, 'xnhstate': arr(xnhstate),
              'xstates': arr(states_flat)}
 
@@ -3987,6 +4812,9 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
 class OneProcessExporterMadMatrixStandalone(OneProcessExporterMadMatrix):
 
     p_makefile = 'madmatrix_standalone.mk'
+    # madmatrix.density gives the extra scale (MadSpin), and check_sa.exe that of
+    # the param card blocks
+    evolves_running = True
 
 #------------------------------------------------------------------------------------
 
@@ -4019,6 +4847,9 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
     # build (-DMG_HR_PROBE) compiles to anything.
     hr_orig = False
     hr_probe = False
+    # How the three-gluon vertices are written (gluon_vertices.GluonCalls), set
+    # by the exporter around get_matrix_element_calls. None: by ALOHA.
+    gluon = None
     # Class structure information
     #  - object
     #  - dict(object) [built-in]
@@ -4143,7 +4974,7 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
                 # event-by-event) or independent, mirroring export_cpp.prepare_couplings
                 # (which buckets it into coups_flv_dep/coups_flv_indep using one of its
                 # underlying couplings).
-                is_flv_dep = model.is_running_coupling(flv_coup.get_one_coupling())
+                is_flv_dep = flavor_coupling_runs(model, flv_coup)
                 if coup not in [c.name for c in self.wanted_ordered_flv_couplings]:
                     self.wanted_ordered_flv_couplings.append(flv_coup)
                     # NB: the underlying couplings are added to the *independent* wanted
@@ -4229,7 +5060,7 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
                 r'\bCOUPs\[(?!Parameters_dependentCouplings::idcoup_HP_)|flvCOUPs\[', call)):
             # one access type per vertex routine: CDPF_ACCESS cannot also read the
             # all-events buffer of an ordinary running coupling (on the GPU)
-            raise Exception('a vertex mixing a running flavored coupling with another running coupling is not supported: %s' % call)
+            raise MadMatrixRefusal('a vertex mixing a running flavored coupling with another running coupling is not supported: %s' % call)
         model.madmatrix_wanted_ordered_couplings = self.wanted_ordered_dep_couplings + self.wanted_ordered_indep_couplings + self.wanted_ordered_flv_couplings
         return call
 
@@ -4545,8 +5376,12 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
         diag_group_mask, wf_group_mask = self._compute_group_masks(matrix_element)
 
         def _guard_open(group_mask):
-            # Emit the opening of an `if` guard for a non-full grouped mask.
-            return self.flavour_guard(group_mask)
+            # Emit the opening of an `if` guard for a non-full grouped mask:
+            # the flavours of the page (several on a SIMD page, see
+            # page_flavour_guard), the recycler's own test in its calls.
+            if self.hr_orig:
+                return self.flavour_guard(group_mask)
+            return self.page_flavour_guard(group_mask)
 
         # OM - the four gluon optimisation (set merge_quartic_vertices). A quartic
         # current and the cubic current carrying the same colour factor are
@@ -4565,6 +5400,19 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
             sum_after.setdefault(max(cubic.get('number'),
                                      quartic.get('number')), []).append(isum)
 
+        gluon = self.gluon
+        if gluon and gluon.tensor:
+            # the four-gluon coupling of the three-gluon routines, registered
+            # like that of any call
+            text = self.format_coupling('f<W_ACCESS, CI_ACCESS>( m_pars->%s, x );'
+                                        % gluon.vertices.coup4)
+            gluon.coup4 = re.match(r'^f<.*?>\( (.*), 1\.0, x \);$', text).group(1)
+            nx = gluon.assign_slots(matrix_element)
+            if nx and not self.hr_orig:
+                res.append('// the antisymmetric tensors of the gluon currents'
+                           ' (see GluonKernels.h)')
+                res.append('cxtype_amp_sv x_sv[%d][6];' % nx)
+
         id_amp = 0
         for diagram in matrix_element.get('diagrams'):
             ###print('DIAGRAM %3d: #wavefunctions=%3d, #diagrams=%3d' %
@@ -4574,6 +5422,8 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
             for wf in diagram.get('wavefunctions'):
                 call = self.get_wavefunction_call(wf)
                 if call and call[-1] == '\n': call = call[:-1]
+                if gluon:
+                    call = gluon.write(call, wf, False, self.hr_orig)
                 gmask = wf_group_mask.get(id(wf))
                 if gmask is not None and self.hr_orig:
                     import madgraph.madevent.hel_recycle as hel_recycle
@@ -4617,6 +5467,9 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
                     sum_original.append((mother, mother.get('me_id')))
                     mother.set('me_id', sum_slots[isum])
                 amp_block = [ self.get_amplitude_call(amplitude) ] # AV new: avoid format_call
+                if gluon:
+                    amp_block[0] = gluon.write(amp_block[0], amplitude, True,
+                                               self.hr_orig)
                 for mother, me_id in sum_original:
                     mother.set('me_id', me_id)
                 # the flavours this amplitude contributes to (None: all of them)
@@ -4812,6 +5665,22 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
         import madgraph.madevent.hel_recycle as hel_recycle
         return hel_recycle.CppDialect.flavour_guard(flavour_mask,
                                                     self.flavour_mask_nwords)
+
+    def page_flavour_guard(self, flavour_mask):
+        """The opening of the runtime test of a grouped flavour mask in the
+        plain calls: whether the page has a flavour of the mask. page_flv_bits
+        holds the grouped flavours of the page as bits, 64 a word (its lanes'
+        on a SIMD page, which may hold several since the kernels read the
+        flavour of each lane; see JampsPreamble.h, and the GPU SigmaKin.cc
+        for its one event). A lane whose flavour is not in the mask computes
+        the calls too, and their flavour checks give it 0, as with
+        --mask=False. The recycled calls keep the test of iflavor
+        (flavour_guard): their pages have one flavour."""
+        words = [(flavour_mask >> (64 * i)) & 0xFFFFFFFFFFFFFFFF
+                 for i in range(self.flavour_mask_nwords)]
+        tests = ['( 0x%xULL & page_flv_bits[%d] )' % (word, i)
+                 for i, word in enumerate(words) if word]
+        return 'if( %s ) {' % (' || '.join(tests) if tests else 'false')
 
     def _hr_flavour_guarded(self, lines, flavour_mask):
         """lines under the guard of flavour_mask (as they are without one)."""
@@ -5134,7 +6003,7 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
         lines.append('        const fptype_sv _sm = ( (fptype)1. - icsign[%d] ) * (fptype)0.5;' % s)
         lines.append('        for( int _k = 0; _k < np4; _k++ ) pvec_sv[%d][_k] = xblend( _sp, _sm, pvec_x[0][_k], pvec_x[1][_k] );' % me)
         lines.append('        for( int _k = 0; _k < nw6; _k++ ) w_sv[%d][_k] = _sp * w_x[0][_k] + _sm * w_x[1][_k];' % me)
-        lines.append('        aloha_obj[%d].flv_index = aloha_x[0].flv_index; }' % me)
+        lines.append('        flv_copy( aloha_obj[%d], aloha_x[0] ); MADMATRIX_FLV_LANES( aloha_obj[%d], %d ); }' % (me, me, s))
         lines.append('#else')
         # GPU: one event per thread. Its crossing-table row was read by the
         # preamble: base slot s takes the momentum of input slot xperm[s] (the
@@ -5199,8 +6068,24 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
         line = line.replace( 'xxx(', 'xxx<M_ACCESS, W_ACCESS>(' )
         line = line.replace( 'xxxr(', 'xxxr<M_ACCESS, W_ACCESS>(' )
         line = line.replace( 'w_sv', 'w_fp' )
+        line = self.flv_lanes_hook(line)
         text = '%s\n' # AV
         return text % line
+
+    _FLV_LEG = re.compile(r'cFlavors\[iflavor\]\[(\d+)\], aloha_obj\[(\d+)\]')
+
+    def flv_lanes_hook(self, line):
+        """Follow an external call with MADMATRIX_FLV_LANES, which gives the
+        wavefunction the flavour of each lane on a SIMD page of several
+        flavours (JampsPreamble.h) and is empty in the other backends. The
+        calls of --hel_recycling are read back by the recycler and run on
+        pages of one flavour (umami.cc keeps sorting them): they get none."""
+        if self.hr_orig:
+            return line
+        found = self._FLV_LEG.search(line)
+        if not found:
+            return line
+        return '%s MADMATRIX_FLV_LANES( aloha_obj[%s], %s );' % (line, found.group(2), found.group(1))
 
     # AV - replace helas_call_writers.GPUFOHelasCallWriter method (vectorize w_sv)
     # This is the method that creates the ixxx/oxxx function calls in calculate_wavefunctions
@@ -5388,19 +6273,19 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
             for coup in argument.get('coupling'):
                 if isinstance(coup, base_objects.FLV_Coupling):
                     if usesdepcoupl is None: usesdepcoupl = False
-                    elif usesdepcoupl: raise Exception('PANIC! this call seems to use both aS-dependent and aS-independent couplings?')
+                    elif usesdepcoupl: raise MadMatrixRefusal('a vertex mixing aS-dependent and aS-independent couplings is not supported')
                     continue
                 if coup.startswith('-'): 
                     coup = coup[1:]
-                # Use the same implementation as in UFOModelConverterCPP.prepare_couplings (assume self.model is the same)
+                # Use the same implementation as in MadMatrixUFOModelConverter.is_event_dependent (assume self.model is the same)
                 for key, coup_list in self.get('model')['couplings'].items():
                     if coup in coup_list:
-                        if "aS" in key:
+                        if self.get('model').depends_on_scale(key):
                             if usesdepcoupl is None: usesdepcoupl = True
-                            elif not usesdepcoupl: raise Exception('PANIC! this call seems to use both aS-dependent and aS-independent couplings?')
+                            elif not usesdepcoupl: raise MadMatrixRefusal('a vertex mixing aS-dependent and aS-independent couplings is not supported')
                         else:
                             if usesdepcoupl is None: usesdepcoupl = False
-                            elif usesdepcoupl: raise Exception('PANIC! this call seems to use both aS-dependent and aS-independent couplings?')
+                            elif usesdepcoupl: raise MadMatrixRefusal('a vertex mixing aS-dependent and aS-independent couplings is not supported')
             # AV FOR PR #434: CI_ACCESS for independent couplings and CD_ACCESS for dependent couplings
             if usesdepcoupl is None: raise Exception('PANIC! could not determine if this call uses aS-dependent or aS-independent couplings?')
             elif usesdepcoupl: caccess = 'CD_ACCESS'

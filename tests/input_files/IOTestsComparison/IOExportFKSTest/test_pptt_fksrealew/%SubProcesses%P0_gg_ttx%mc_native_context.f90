@@ -3,9 +3,9 @@ use mc_born_support
 use mc_born_types
 implicit none
 integer,parameter::local_context=5
-integer,parameter::native_context_ids(42)=[5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,1,1,1,1,2,2,2,2]
-integer,parameter::native_sector_ids(42)=[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,37,38,39,40,45,46,47,48,37,38,39,40,45,46,47,48,1,2,3,4,1,2,3,4]
-integer,parameter::native_provider_ids(42)=[5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,1,1,1,1,2,2,2,2]
+integer,parameter::native_context_ids(22)=[5,5,5,5,5,5,5,5,5,5,1,1,1,1,2,2,2,2,1,1,2,2]
+integer,parameter::native_sector_ids(22)=[1,2,3,4,5,6,7,8,9,10,19,20,23,24,19,20,23,24,1,2,1,2]
+integer,parameter::native_provider_ids(22)=[5,5,5,5,5,5,5,5,5,5,1,1,1,1,2,2,2,2,1,1,2,2]
 integer,parameter::context_providers(5)=[1,2,3,4,5]
 integer,save::active_context=0,active_sector=1,native_epoch=0,active_history=0
 logical,save::native_mapping=.false.
@@ -13,8 +13,8 @@ integer,save::native_order_map(2,5)=0,native_amplitude_map(6,5)=0
 type(BornMetadata),target,save::contexts(5)
 type(BornMetadata),pointer,save::native_metadata=>null()
 type(BornResult),save::native_result
-integer,parameter::history_count=36
-integer,save::history_flavours(1,36)=0,history_permutations(5,36)=0
+integer,parameter::history_count=20
+integer,save::history_flavours(2,20)=0,history_permutations(5,20)=0
 logical,save::history_initialized=.false.
 logical,save::shared_real_active=.false.
 integer,save::shared_real_epoch=0
@@ -36,9 +36,11 @@ integer,save :: real_cache_epoch=-1, real_cache_next=1
 type native_provider_request
    integer(8) :: owner=0, trace_id=0
    integer :: sequence=0, fold=0, alias=0, row=0, evaluator=0, flavour=0, context=0, history=0
-   real(8) :: momenta(0:3,provider_legs), g, e, total, components(provider_orders)
+   ! g_extra: the strong coupling at the extra scale of running.py
+   ! (mg7_nlo_real_extra_scale_g)
+   real(8) :: momenta(0:3,provider_legs), g, g_extra, e, total, components(provider_orders)
    type(BornModelState) :: model
-   logical :: ready=.false., immediate=.false., consumed=.false., fallback=.false.
+   logical :: ready=.false., immediate=.false., consumed=.false.
 end type
 
 type native_provider_point_state
@@ -51,8 +53,9 @@ type native_provider_point_state
    type(real_cache_entry),allocatable :: cache(:)
 end type
 
-real(8),allocatable,save,private :: wave_p(:,:,:),wave_g(:),wave_total(:),wave_components(:,:)
-integer,allocatable,save,private :: wave_index(:)
+real(8),allocatable,save,private :: wave_p(:,:,:),wave_g(:),wave_g_extra(:),wave_total(:), &
+   wave_components(:,:)
+integer,allocatable,save,private :: wave_index(:),wave_rows(:),wave_flavours(:)
 integer(8),allocatable,save,private :: wave_requests(:)
 contains
 subroutine ensure_native_context()
@@ -97,37 +100,37 @@ integer,intent(in)::history
 if(history.lt.0.or.history.gt.history_count)stop "Invalid native history"
 active_history=history
 if(history_initialized)return
-history_flavours(1:1,1)=[1]
+history_flavours(1:2,1)=[1,2]
 history_permutations(:,1)=[1,2,3,4,5]
-history_flavours(1:1,2)=[1]
+history_flavours(1:2,2)=[1,2]
 history_permutations(:,2)=[1,2,3,4,5]
-history_flavours(1:1,3)=[1]
+history_flavours(1:2,3)=[1,2]
 history_permutations(:,3)=[1,2,3,4,5]
-history_flavours(1:1,4)=[1]
+history_flavours(1:2,4)=[1,2]
 history_permutations(:,4)=[1,2,3,4,5]
-history_flavours(1:1,5)=[1]
+history_flavours(1:2,5)=[1,2]
 history_permutations(:,5)=[1,2,3,4,5]
-history_flavours(1:1,6)=[1]
+history_flavours(1:2,6)=[1,2]
 history_permutations(:,6)=[1,2,3,4,5]
-history_flavours(1:1,7)=[1]
+history_flavours(1:2,7)=[1,2]
 history_permutations(:,7)=[1,2,3,4,5]
-history_flavours(1:1,8)=[1]
+history_flavours(1:2,8)=[1,2]
 history_permutations(:,8)=[1,2,3,4,5]
-history_flavours(1:1,9)=[1]
+history_flavours(1:2,9)=[1,2]
 history_permutations(:,9)=[1,2,3,4,5]
-history_flavours(1:1,10)=[1]
+history_flavours(1:2,10)=[1,2]
 history_permutations(:,10)=[1,2,3,4,5]
-history_flavours(1:1,11)=[1]
+history_flavours(1:2,11)=[1,2]
 history_permutations(:,11)=[1,2,3,4,5]
-history_flavours(1:1,12)=[1]
+history_flavours(1:2,12)=[1,2]
 history_permutations(:,12)=[1,2,3,4,5]
-history_flavours(1:1,13)=[1]
+history_flavours(1:2,13)=[1,2]
 history_permutations(:,13)=[1,2,3,4,5]
-history_flavours(1:1,14)=[1]
+history_flavours(1:2,14)=[1,2]
 history_permutations(:,14)=[1,2,3,4,5]
-history_flavours(1:1,15)=[1]
+history_flavours(1:2,15)=[1,2]
 history_permutations(:,15)=[1,2,3,4,5]
-history_flavours(1:1,16)=[1]
+history_flavours(1:2,16)=[1,2]
 history_permutations(:,16)=[1,2,3,4,5]
 history_flavours(1:1,17)=[1]
 history_permutations(:,17)=[1,2,3,4,5]
@@ -137,38 +140,6 @@ history_flavours(1:1,19)=[1]
 history_permutations(:,19)=[1,2,3,4,5]
 history_flavours(1:1,20)=[1]
 history_permutations(:,20)=[1,2,3,4,5]
-history_flavours(1:1,21)=[1]
-history_permutations(:,21)=[1,2,3,4,5]
-history_flavours(1:1,22)=[1]
-history_permutations(:,22)=[1,2,3,4,5]
-history_flavours(1:1,23)=[1]
-history_permutations(:,23)=[1,2,3,4,5]
-history_flavours(1:1,24)=[1]
-history_permutations(:,24)=[1,2,3,4,5]
-history_flavours(1:1,25)=[1]
-history_permutations(:,25)=[1,2,3,4,5]
-history_flavours(1:1,26)=[1]
-history_permutations(:,26)=[1,2,3,4,5]
-history_flavours(1:1,27)=[1]
-history_permutations(:,27)=[1,2,3,4,5]
-history_flavours(1:1,28)=[1]
-history_permutations(:,28)=[1,2,3,4,5]
-history_flavours(1:1,29)=[1]
-history_permutations(:,29)=[1,2,3,4,5]
-history_flavours(1:1,30)=[1]
-history_permutations(:,30)=[1,2,3,4,5]
-history_flavours(1:1,31)=[1]
-history_permutations(:,31)=[1,2,3,4,5]
-history_flavours(1:1,32)=[1]
-history_permutations(:,32)=[1,2,3,4,5]
-history_flavours(1:1,33)=[1]
-history_permutations(:,33)=[1,2,3,4,5]
-history_flavours(1:1,34)=[1]
-history_permutations(:,34)=[1,2,3,4,5]
-history_flavours(1:1,35)=[1]
-history_permutations(:,35)=[1,2,3,4,5]
-history_flavours(1:1,36)=[1]
-history_permutations(:,36)=[1,2,3,4,5]
 history_initialized=.true.
 end subroutine
 subroutine mc_begin_real_point(p)
@@ -283,30 +254,34 @@ subroutine mc_prepare_provider_request(req,p,owner,sequence,fold)
   req%ready=.false.
   req%consumed=.false.
   req%immediate=.false.
-  req%fallback=.false.
   req%trace_id=0
   call mc_prepare_local_real(req,p)
 end subroutine
 
 logical function mc_compatible_real(a,b) result(ok)
+  ! One batch is one real matrix element (evaluator): its FKS rows and their
+  ! flavours may differ, as each event carries its own row and flavour to
+  ! the provider, and every row of a real matrix element has the same order
+  ! map (dev/notes/nlo_flavour_grouping_validation.md, Phase 3).
   type(native_provider_request),intent(in) :: a,b
-  ok=a%row==b%row.and.a%evaluator==b%evaluator.and.a%flavour==b%flavour.and.a%alias==b%alias.and. &
+  ok=a%evaluator==b%evaluator.and. &
      a%context==b%context.and.a%history==b%history.and.transfer(a%e,0_8)==transfer(b%e,0_8).and. &
      a%model%configuration_epoch==b%model%configuration_epoch
 end function
 
 subroutine mc_dispatch_provider_wave(requests)
-  use mc_batch_trace, only: trace_bind,trace_result,trace_cancel,real_profile_active,mc_real_profile_step
+  use mc_batch_trace, only: trace_bind,trace_result,real_profile_active,mc_real_profile_step
   type(native_provider_request),intent(inout) :: requests(:)
   integer :: i,j,k,n,count
   logical :: ok
   n=size(requests)
   if(n==0) return
   if(allocated(wave_index)) then
-     if(size(wave_index)<n) deallocate(wave_index,wave_requests,wave_p,wave_g,wave_total,wave_components)
+     if(size(wave_index)<n) deallocate(wave_index,wave_rows,wave_flavours,wave_requests,wave_p,wave_g, &
+        wave_g_extra,wave_total,wave_components)
   endif
-  if(.not.allocated(wave_index)) allocate(wave_index(n),wave_requests(n),wave_p(0:3,provider_legs,n), &
-     wave_g(n),wave_total(n),wave_components(provider_orders,n))
+  if(.not.allocated(wave_index)) allocate(wave_index(n),wave_rows(n),wave_flavours(n),wave_requests(n), &
+     wave_p(0:3,provider_legs,n),wave_g(n),wave_g_extra(n),wave_total(n),wave_components(provider_orders,n))
   do i=1,n
      if(requests(i)%ready) cycle
      if(real_profile_active) call mc_real_profile_step(1,.true.)
@@ -315,24 +290,26 @@ subroutine mc_dispatch_provider_wave(requests)
         if(requests(j)%ready.or..not.mc_compatible_real(requests(i),requests(j))) cycle
         count=count+1
         wave_index(count)=j
+        wave_rows(count)=requests(j)%row
+        wave_flavours(count)=requests(j)%flavour
         wave_requests(count)=requests(j)%trace_id
         wave_p(:,:,count)=requests(j)%momenta
         wave_g(count)=requests(j)%g
+        wave_g_extra(count)=requests(j)%g_extra
      enddo
      if(real_profile_active) call mc_real_profile_step(1,.false.)
      if(count==0) error stop 'Cannot dispatch a non-reflexive native real bucket'
      if(wave_requests(1)/=0) call trace_bind(wave_requests(:count))
-     call mc_evaluate_provider_batch(wave_p,wave_g,requests(i)%e,requests(i)%row,requests(i)%flavour, &
-          count,wave_total,wave_components,ok)
+     call mc_evaluate_provider_batch(wave_p,wave_g,wave_g_extra,requests(i)%e,wave_rows, &
+          wave_flavours,count,wave_total,wave_components,ok)
+     ! Only an output whose reals the MadMatrix bridge evaluates dispatches
+     ! waves (mc_provider_can_batch), and its bridge stops on any failure:
+     ! a refused wave is an internal error, with no Fortran real to fall
+     ! back to (dev/notes/nlo_mg7_fortran_free_phase3e.md, item 2b).
      if(.not.ok) then
-        ! The bridge aborts internally after any previous successful dispatch.
-        ! Evaluate this first-use fallback under its restored owner instead.
-        if(wave_requests(1)/=0) call trace_cancel()
-        do k=1,count
-           requests(wave_index(k))%ready=.true.
-           requests(wave_index(k))%fallback=.true.
-        enddo
-        cycle
+        write(*,*) 'MC real provider refused a wave of',count,'requests of real matrix element', &
+           requests(i)%evaluator,', FKS row',requests(i)%row
+        error stop 'MC real provider refused a wave'
      endif
      if(real_profile_active) call mc_real_profile_step(3,.true.)
      do k=1,count
@@ -347,25 +324,13 @@ subroutine mc_dispatch_provider_wave(requests)
 end subroutine
 
 subroutine mc_consume_provider_result(req,total,components,owner,sequence,fold)
-  use mc_batch_trace, only: trace_consume,trace_bind,trace_result,mc_oracle_sample,mc_oracle_report
+  use mc_batch_trace, only: trace_consume
   type(native_provider_request),intent(inout) :: req
   integer(8),intent(in) :: owner
   integer,intent(in) :: sequence,fold
   real(8),intent(out) :: total,components(provider_orders)
-  real(8) :: oracle_total,oracle_components(provider_orders)
   if(req%owner/=owner.or.req%sequence/=sequence.or.req%fold/=fold) error stop 'Wrong native real result owner'
   if(.not.req%ready.or.req%consumed) error stop 'Missing or repeated native real result'
-  if(req%fallback) then
-     if(req%trace_id/=0) call trace_bind([req%trace_id])
-     call mc_execute_native_fallback(req)
-     if(req%trace_id/=0) call trace_result(1,req%trace_id,req%total,req%components)
-  endif
-  if(.not.req%immediate.and..not.req%fallback) then
-     if(mc_oracle_sample()) then
-        call mc_native_oracle(req,oracle_total,oracle_components)
-        call mc_oracle_report(owner,req%row,req%total,req%components,oracle_total,oracle_components)
-     endif
-  endif
   if(.not.req%immediate) call mc_commit_local_real(req)
   total=req%total
   components=req%components

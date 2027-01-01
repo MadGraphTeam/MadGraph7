@@ -6,6 +6,10 @@
       return
       end
 
+C     BinothLHA_vec has no caller: the NLO drivers call BinothLHA for one
+C     point at a time. It is kept until fixed-order batching (Phase 3b of
+C     dev/plans/nlo_flavour_grouping_madmatrix_reactivation.md) decides
+C     how batched virtuals are evaluated.
       subroutine BinothLHA_vec(p_born,born_wgt,virt_wgt)
       implicit none
       include "nexternal.inc"

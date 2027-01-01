@@ -27,6 +27,10 @@ class TestNinjaRSIntegrationBoundaries(unittest.TestCase):
         directories_patch = mock.patch.object(cargo_build, 'cargo_directories', return_value=None)
         directories_patch.start()
         self.addCleanup(directories_patch.stop)
+        # Neither look for the Rust of this machine nor download one.
+        rust_patch = mock.patch.object(ninjars_install, '_provide_rust')
+        rust_patch.start()
+        self.addCleanup(rust_patch.stop)
         self.lib = self.work/'installed/lib'
         self.lib.mkdir(parents=True)
         self.config = {'abi_version':ninjars_install.ABI_VERSION,
@@ -72,7 +76,7 @@ class TestNinjaRSIntegrationBoundaries(unittest.TestCase):
 
     def test_available_backend_rejects_incompatible_metadata_instead_of_claiming_qp(self):
         (self.lib/'libninjars.a').write_bytes(b'archive')
-        for changes in ({'abi_version':2}, {'abi_version':3}, {'native_libs':['-lgmp\nBAD=1']},
+        for changes in ({'abi_version':3}, {'abi_version':4}, {'native_libs':['-lgmp\nBAD=1']},
                         {'link_before':[]}, {'link_before':['-lgcc_s\rBAD=1']},
                         {'link_order_version':0}):
             self.metadata(**changes)

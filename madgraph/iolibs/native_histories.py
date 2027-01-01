@@ -92,6 +92,26 @@ def dat_sector(text, old, new):
     return result
 
 
+def config_props(lines):
+    """The masses and widths of born_props.inc, as a selection of the
+    configuration iconf."""
+
+    configs = {}
+    for line in lines:
+        match = re.match(r'(?i)\s*(pmass|pwidth)\(\s*(-?\d+)\s*,\s*(\d+)\s*\)\s*=(.*)$', line)
+        if match:
+            configs.setdefault(int(match[3]), []).append(
+                '%s(%s)=%s' % (match[1].lower(), match[2], match[4].strip()))
+        elif not re.match(r'(?i)\s*pow\(', line):
+            raise MadGraph5Error('Unknown line in born_props.inc: %s' % line)
+    if not configs:
+        return []
+    result = ['select case(iconf)']
+    for config, assignments in sorted(configs.items()):
+        result += ['case(%d)' % config]+assignments
+    return result+['end select']
+
+
 def export(root, records, histories):
     # Snapshot before altering any subprocess: a later directory may need the
     # original metadata, PDF routine or mapping properties of an earlier one.
@@ -152,6 +172,13 @@ def write_context(root, outer, records, tables, sources):
     fks = [re.sub(r'(?i)(\b\w+_d\s*\()\s*\d+',r'\g<1>'+str(count),line)
            for line in local_fks if not re.match(r'\s*data\b',line,re.I)]
     fks += [line for line in local_fks if re.match(r'\s*data\s+born_fks_config_d\b',line,re.I)]
+    # Grouped sectors sum the PDFs of up to MAX_FKS_CLASS_ROWS physical rows
+    # (FKSHelasProcess.get_fks_flavor_partition): size the tables for the
+    # largest class of every source directory.
+    class_rows = max(parameter(list(born.statements(sources[c]['fks_info.inc'])),
+                               'max_fks_class_rows') for c in reachable)
+    fks = [re.sub(r'(?i)\b(max_fks_class_rows)\s*=\s*\d+',
+                  lambda m: '%s=%d' % (m[1], class_rows), line) for line in fks]
     local_topologies = [int(scalar_sector_value(local_fks,'FKS_TOPOLOGY_D',s,'0'))
                         for _,s in original]
     topology_ids = {(local,value):value for value in local_topologies}
@@ -219,6 +246,18 @@ def write_context(root, outer, records, tables, sources):
              'call ensure_native_context()', 'pmass=0d0','pwidth=0d0','pow=0','select case(active_context)']
     for c in reachable:
         props += ['case(%d)' % c]+list(born.statements(sources[c]['born_props.inc']))
+    props += ['end select','end']
+    # The phase-space bounds need one configuration at every change of sector
+    # (set_tau_min): do not fill the tables of all of them for it.
+    props += ['subroutine mc_native_config_props(iconf,pmass,pwidth)',
+              'use mc_native_context, only: active_context,ensure_native_context',
+              'implicit none', "include 'nexternal.inc'", "include 'coupl.inc'",
+              'double precision zero','parameter(zero=0d0)','integer iconf',
+              'double precision pmass(-nexternal:0),pwidth(-nexternal:0)',
+              'call ensure_native_context()', 'pmass=0d0','pwidth=0d0',
+              'select case(active_context)']
+    for c in reachable:
+        props += ['case(%d)' % c]+config_props(born.statements(sources[c]['born_props.inc']))
     props += ['end select','end']
     write(directory/'mc_native_props.f',props)
     write(directory/'born_props.inc',['call mc_native_props(pmass,pwidth,pow)'])
@@ -458,31 +497,6 @@ def write_dispatchers(directory,outer,by_id,keys,sources):
              'cache(j)%has_diagram_weights=get_real_diagram_weights',
              'if(get_real_diagram_weights)cache(j)%diagram_weights=real_amp2',
              'next_entry=mod(next_entry,real_cache_size)+1','endif','end']
-    fallback = ['subroutine mc_execute_native_fallback(req)',
-                'use mc_native_context, only: native_provider_request','implicit none',
-                "include 'orders.inc'",'type(native_provider_request) req',
-                'integer sector,previous','common/c_nfksprocess/sector',
-                'previous=sector','sector=req%row']
-    if buffered_local:
-        fallback += ['call smatrix_real_local(req%momenta,req%components,req%total)']
-    else:
-        fallback += ['select case(req%evaluator)']
-        for evaluator in sorted({s['real'] for s in outer['sectors']}):
-            fallback += ['case(%d)' % evaluator,f'call smatrix{evaluator}(req%momenta,req%total)']
-        fallback += ['case default','error stop "Unknown native fallback evaluator"','end select','req%components=amp_split']
-    fallback += ['sector=previous','end']
-    oracle = ['subroutine mc_native_oracle(req,total,components)',
-              'use mc_native_context, only: native_provider_request','implicit none',
-              "include 'orders.inc'",'type(native_provider_request) req','double precision total,components(amp_split_size)',
-              'integer sector,previous','common/c_nfksprocess/sector',
-              'previous=sector','sector=req%row','select case(req%evaluator)']
-    for evaluator in sorted({s['real'] for s in outer['sectors']}):
-        oracle += ['case(%d)' % evaluator]
-        if buffered_local:
-            oracle += [f'call smatrix{evaluator}_amp(req%momenta,components,total)']
-        else:
-            oracle += [f'call smatrix{evaluator}(req%momenta,total)','components=amp_split']
-    oracle += ['case default','error stop "Unknown native oracle evaluator"','end select','sector=previous','end']
     lumi += ['case default','stop "Invalid native PDF sector"','end select','call mc_filter_native_lum(dlum)','end']
     lumi += ['double precision function dlum_vec(sector)','implicit none',
              'integer sector,nfksprocess,previous','common/c_nfksprocess/nfksprocess',
@@ -499,5 +513,5 @@ def write_dispatchers(directory,outer,by_id,keys,sources):
         real += ['subroutine smatrix_real(p,wgt)','implicit none',
                  "include 'nexternal.inc'",'double precision p(0:3,nexternal),wgt',
                  'call smatrix_real_native(p,wgt)','end']
-    write(directory/('native_real_me_chooser.f' if buffered_local else 'real_me_chooser.f'),real+router+fallback+oracle)
+    write(directory/('native_real_me_chooser.f' if buffered_local else 'real_me_chooser.f'),real+router)
     write(directory/'parton_lum_chooser.f',lumi)

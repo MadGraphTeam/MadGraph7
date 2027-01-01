@@ -86,11 +86,13 @@ C     Set COLLIER mode
 
 C     Set the global cache strategy
 C     If we use the caches for the poles as well, then it is a total of
-C     4 caches per process.
+C     4 caches per process and per COLLIER flavour slot
+C      (MAXCOLLIERSLOTS,
+C     see COLLIER_FLAVOR_SLOT in COLLIER_interface.f).
       IF (COLLIERUSECACHEFORPOLES) THEN
-        N_CACHES =4*NPROCS
+        N_CACHES =4*NPROCS*MAXCOLLIERSLOTS
       ELSE
-        N_CACHES =NPROCS
+        N_CACHES =NPROCS*MAXCOLLIERSLOTS
       ENDIF
       IF (COLLIERGLOBALCACHE.EQ.-1) THEN
         CALL INITCACHESYSTEM_CLL(N_CACHES,MAXNEXTERNAL)

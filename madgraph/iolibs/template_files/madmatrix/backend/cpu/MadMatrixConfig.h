@@ -27,6 +27,11 @@
 //#define MADMATRIX_FPTYPE2_FLOAT 1 // 2x faster
 #endif
 
+// DUAL=1: values with a derivative (Arithmetics/MadMatrixDual.h), in any precision but double-double
+#if defined MADMATRIX_DUAL and defined MADMATRIX_DOUBLEDOUBLE
+#error DUAL=1 is not supported with FPTYPE=dd
+#endif
+
 // Choose whether to inline all HelAmps functions (can gain ~4x, issue #229)
 // By default off; set from outside with -DMADMATRIX_INLINE_HELAMPS
 //#define MADMATRIX_INLINE_HELAMPS 1
@@ -37,6 +42,9 @@
 #include "Arithmetics/CompleXDW/XDW.h" // FPTYPE=dd: DW<double> reals, cxdd complexes (Arithmetics/MadMatrixDouble.h)
 #else
 #define MADMATRIX_CPPCXTYPE_CXSMPL 1 // default
+#endif
+#ifdef MADMATRIX_DUAL
+#include "Arithmetics/MadMatrixDual.h"
 #endif
 
 // SANITY CHECKS
@@ -56,8 +64,19 @@
 // NB: namespace madmatrix includes types which are defined in exactly the same way for CPU and GPU builds (see #318 and #725)
 namespace madmatrix
 {
+  // Model parameters: fpmodel (double, with a derivative if DUAL=1)
+#ifdef MADMATRIX_DUAL
+  typedef Dual<double> fpmodel;
+#else
+  typedef double fpmodel;
+#endif
+
   // Floating point type (for everything but color algebra #537): fptype
-#if defined MADMATRIX_DOUBLEDOUBLE
+#if defined MADMATRIX_DUAL and defined MADMATRIX_FPTYPE_DOUBLE
+  typedef Dual<double> fptype; // double precision and its derivative (16 bytes)
+#elif defined MADMATRIX_DUAL
+  typedef Dual<float> fptype; // single precision and its derivative (8 bytes)
+#elif defined MADMATRIX_DOUBLEDOUBLE
   typedef DW<double> fptype; // double-double (16 bytes)
 #elif defined MADMATRIX_FPTYPE_DOUBLE
   typedef double fptype; // double precision (8 bytes, fp64)
@@ -66,7 +85,11 @@ namespace madmatrix
 #endif
 
   // Floating point type (for color algebra alone #537): fptype2
-#if defined MADMATRIX_DOUBLEDOUBLE
+#if defined MADMATRIX_DUAL and defined MADMATRIX_FPTYPE2_DOUBLE
+  typedef Dual<double> fptype2; // double precision and its derivative (16 bytes)
+#elif defined MADMATRIX_DUAL
+  typedef Dual<float> fptype2; // single precision and its derivative (8 bytes)
+#elif defined MADMATRIX_DOUBLEDOUBLE
   typedef DW<double> fptype2; // double-double (16 bytes)
 #elif defined MADMATRIX_FPTYPE2_DOUBLE
   typedef double fptype2; // double precision (8 bytes, fp64)
@@ -81,20 +104,32 @@ namespace madmatrix
   //                               (MADMATRIX_FPTYPE_MOMENTA_*, default fptype)
   // fptype2      (== fptype_colour): color algebra alone (MADMATRIX_FPTYPE2_*)
 
-#if defined MADMATRIX_FPTYPE_MOMENTA_DOUBLE
+#if defined MADMATRIX_DUAL and ( defined MADMATRIX_FPTYPE_MOMENTA_DOUBLE or defined MADMATRIX_FPTYPE_DOUBLE )
+  typedef double fptype_momenta; // the derivative is taken at fixed momenta
+#elif defined MADMATRIX_DUAL
+  typedef float fptype_momenta;
+#elif defined MADMATRIX_FPTYPE_MOMENTA_DOUBLE
   typedef double fptype_momenta;
 #elif defined MADMATRIX_FPTYPE_MOMENTA_FLOAT
   typedef float fptype_momenta;
 #else
   typedef fptype fptype_momenta;
 #endif
+#ifdef MADMATRIX_DUAL
+  typedef Dual<fptype_momenta> fptype_denom; // the momenta have no derivative, the masses and widths do
+#else
   typedef fptype_momenta fptype_denom; // denominator precision == momenta precision
+#endif
   typedef fptype fptype_amp;           // amplitudes/wavefunctions == fptype
   typedef fptype2 fptype_colour;       // color algebra == fptype2
 
   // Valid precision ordering: colour <= amp <= momenta (4=fp32, 8=fp64)
   static_assert( sizeof( fptype_colour ) <= sizeof( fptype_amp ), "colour precision must not exceed amp precision" );
+#ifdef MADMATRIX_DUAL
+  static_assert( sizeof( fptype_amp ) <= 2 * sizeof( fptype_momenta ), "amp precision must not exceed momenta precision" );
+#else
   static_assert( sizeof( fptype_amp ) <= sizeof( fptype_momenta ), "amp precision must not exceed momenta precision" );
+#endif
 
   // Maximum number of threads per block
   const int ntpbMAX = 1024; // NB: 512 is ok, but 1024 does fail with "too many resources requested for launch"

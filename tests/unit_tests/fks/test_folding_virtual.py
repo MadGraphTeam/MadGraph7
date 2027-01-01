@@ -22,7 +22,7 @@ def production_fixture():
     start = source.index('c The scalar fit is valid only for one virtual Born order normalized by')
     block = source[start:source.index('c eq.(MadFKS.C.13)', start)]
     driver = fortran_routine(TEMPLATE / 'driver_mintFO.f', 'sigint')
-    begin_point = driver[driver.index('      call vs_begin_point'):driver.index('      if (firsttime) then')]
+    begin_point = driver[driver.index('      call vs_begin_point'):driver.index('      call fo_setup_fks_maps()')]
     return '''      subroutine evaluate_fold
       use point_fixture
       implicit none
@@ -32,8 +32,8 @@ def production_fixture():
       common /c_folded_virtual/ virtual_fold_ready
       double precision virt_wgt_save,amp_split_virt_save(amp_split_size)
       save virt_wgt_save,amp_split_virt_save
-      double precision ran2
-      external ran2
+      double precision ran2,virtual_decision_uniform
+      external ran2,virtual_decision_uniform
       use_surrogate=VirtTrickSurrogate.ge.1
       virt_wgt=0d0
       amp_split_virt=0d0
@@ -124,6 +124,11 @@ real(8) function ran2()
 use point_fixture,only: draws,next_draw
 draws=draws+1
 ran2=next_draw
+end function
+! the uniform of the virtual trick (mint_module.f90): ran2() outside a cohort
+real(8) function virtual_decision_uniform()
+real(8),external :: ran2
+virtual_decision_uniform=ran2()
 end function
 subroutine timing_enter(label)
 integer label

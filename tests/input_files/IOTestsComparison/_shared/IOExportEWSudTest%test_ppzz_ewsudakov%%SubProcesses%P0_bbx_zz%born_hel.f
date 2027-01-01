@@ -29,6 +29,8 @@
       PARAMETER (NSQAMPSO=1)
       DOUBLE PRECISION WGT_HEL(NSQAMPSO, MAX_BHEL)
       common/c_born_hel_split/wgt_hel
+      double precision virtual_helicity_uniform
+      external virtual_helicity_uniform
       DOUBLE PRECISION SUM_HEL(NSQAMPSO)
       INTEGER I, IHEL
       INTEGER N_NONZERO_ORD
@@ -54,7 +56,7 @@
           SUM_ALL = SUM_ALL + SUM_HEL(I)
         ENDIF
       ENDDO
-      TARGET=RAN2()
+      target=virtual_helicity_uniform()
       IHEL=1
       ACCUM=0D0
       DO I = 1, NSQAMPSO

@@ -26,7 +26,8 @@ import re
 import sys
 
 import madgraph
-from madgraph import MG4DIR, MG5DIR, MadGraph5Error
+from madgraph import MG4DIR, MG5DIR, MadGraph5Error, FlavorGroupingError, \
+                     MadMatrixRefusal
 import madgraph.interface.madgraph_interface as mg_interface
 import madgraph.interface.extended_cmd as cmd
 import madgraph.interface.launch_ext_program as launch_ext
@@ -36,6 +37,7 @@ import madgraph.core.diagram_generation as diagram_generation
 import madgraph.loop.loop_diagram_generation as loop_diagram_generation
 import madgraph.loop.loop_base_objects as loop_base_objects
 import madgraph.loop.loop_helas_objects as loop_helas_objects
+import madgraph.loop.loop_exporters as loop_exporters
 import madgraph.core.helas_objects as helas_objects
 import madgraph.iolibs.export_v4 as export_v4
 import madgraph.iolibs.helas_call_writers as helas_call_writers
@@ -99,18 +101,13 @@ class CheckLoop(mg_interface.CheckValidForCmd):
         """ Check the arguments of the output command in the context
         of the Loop interface."""
 
-        # Elsewhere `standalone` names the MadMatrix (C++/CUDA) export, which
-        # MadLoop does not support. Here it is accepted as an alias for
-        # `standalone_fortran`, the MadLoop standalone output, so that
-        # `output standalone` keeps working in the ML5 interface. Without this
-        # the generic check_output would not recognise it as a format and would
-        # silently use it as the output *path*.
-        if args and args[0] == 'standalone':
-            args[0] = 'standalone_fortran'
-
+        # `standalone` is the C++ virtual of MadMatrix where it can evaluate the
+        # processes, and otherwise `standalone_fortran`, the Fortran of MadLoop
+        # (LoopInterface.do_output).
         mg_interface.MadGraphCmd.check_output(self,args, default=default)
 
-        if self._export_format not in self.supported_ML_format:
+        if self._export_format != 'standalone' and \
+                self._export_format not in self.supported_ML_format:
             raise self.InvalidCmd("not supported format %s" % self._export_format)
 
         
@@ -164,10 +161,6 @@ class HelpLoop(mg_interface.HelpToCmd):
 class CommonLoopInterface(mg_interface.MadGraphCmd):
     """ An additional layer between MadGraphInterface and LoopInterface as well
     as aMCatNLO interface, to put the common feature of these two here."""
-
-    # Developer opt-in for experiments with grouped FKS and MadLoop amplitudes.
-    # Deliberately outside the command options, saved configuration and run cards.
-    _experimental_nlo_flavor_grouping = False
 
     def rate_proc_difficulty(self, proc, mode):
         """ Gives an integer more or less representing the difficulty of the process.
@@ -313,51 +306,170 @@ class CommonLoopInterface(mg_interface.MadGraphCmd):
 
 
 
+    # The loop_type that 'nlo_flavor_grouping auto' groups: those of the aMC@NLO
+    # interface, and [noborn=], which only 'output madevent' writes with merged
+    # flavours (MadGraphCmd.do_output). Not [virt=]: other codes link its
+    # libraries. Nor [LIxtree=]: no rate with several flavours was ever checked.
+    _auto_grouped_loop_types = ('all', 'real', 'LOonly', 'real_init', 'noborn')
+
+    def nlo_flavor_grouping_kept(self, loop_type='virtual'):
+        """Whether NLO, [virt=] and [noborn=] processes keep the merged
+        flavours of the current model (set nlo_flavor_grouping)."""
+        grouping = self.options.get('nlo_flavor_grouping', 'auto')
+        if not (grouping and self.options.get('apply_flavor_grouping', True)):
+            return False
+        if grouping == 'auto' and \
+                loop_type not in self._auto_grouped_loop_types:
+            return False
+        if self._curr_model and not self._curr_model.merged_particles:
+            return False
+        # [LOonly=]: the physical flavour rows of a P directory come from its real
+        # emission processes, and it has a single, fake FKS configuration.
+        # --ewsudakov: the SU(2) partners and the charges are those of one flavour,
+        # and its amplitudes have no merged class yet
+        # (dev/notes/nlo_madmatrix_ewsudakov_phase3f.md).
+        physical = '[LOonly=]' if loop_type == 'LOonly' else \
+                   '--ewsudakov' if getattr(self, 'ewsudakov', False) else None
+        if physical:
+            logger.info('Flavor grouping is not supported for %s: using '
+                        'physical flavours.' % physical)
+            return False
+        if not self._curr_model:
+            # _validate_loop_model imports sm, which keeps its grouping
+            return True
+        reason = self._curr_model.get_flavor_grouping_unsupported_reason()
+        if reason:
+            logger.info('Flavor grouping is not supported at NLO for model '
+                        '%s (%s): using physical flavours.' %
+                        (self._curr_model.get('name'), reason))
+            return False
+        return True
+
     def validate_model(self, loop_type='virtual', coupling_type='QCD', stop=True):
-        """Use physical flavours for NLO, including any automatic model upgrade."""
-        if self._experimental_nlo_flavor_grouping:
+        """Use physical flavours for NLO, including any automatic model upgrade,
+        unless nlo_flavor_grouping keeps the merged flavours."""
+        if self.nlo_flavor_grouping_kept(loop_type):
             return self._validate_loop_model(loop_type, coupling_type, stop)
 
+        if self._curr_model and self._curr_model.merged_particles:
+            # (NLO processes survive an 'import model': they can be physical
+            # although the current model is merged)
+            if any(amp.get('process').get('model').merged_particles
+                   for amp in self.get_joined_amplitudes(loop_type)):
+                raise FlavorGroupingError('A process that needs physical '
+                    'flavours can not join processes with merged ones')
+            self.reload_model_with_physical_flavors()
         with misc.TMP_variable(self.options, 'apply_flavor_grouping', False):
-            if self._curr_model and self._curr_model.merged_particles:
-                if self.model_edited_since_import():
-                    raise self.InvalidCmd('NLO generation requires physical flavours. '
-                        'Use "set apply_flavor_grouping False" before importing and '
-                        'modifying this model.')
-                logger.info('Reloading the model with physical flavours for NLO.')
-                model = self._curr_model.get('modelpath+restriction')
-                import_flags = [flag for flag in self.history.get('full_model_line').split()
-                                if flag in ('-modelname', '--modelname', '--noprefix')]
-                merged = self._curr_model.merged_particles
-
-                def physical_members(values):
-                    # Aliases such as "all" can contain the old model's merged
-                    # IDs. Preserve signed members and alternative groups when
-                    # reloading the physical model used by NLO and MadLoop.
-                    result = []
-                    for value in values:
-                        if isinstance(value, list):
-                            expanded = [physical_members(value)]
-                        elif abs(value) in merged:
-                            sign = 1 if value > 0 else -1
-                            expanded = [sign * pid for pid in merged[abs(value)]]
-                        else:
-                            expanded = [value]
-                        for member in expanded:
-                            if member not in result:
-                                result.append(member)
-                    return result
-
-                multiparticles = {
-                    name: physical_members(values)
-                    for name, values in self._multiparticles.items()}
-                # do_import clears both the current process and its generate line.
-                generate_info = self._generate_info
-                mg_interface.MadGraphCmd.do_import(
-                    self, ' '.join(['model', model] + import_flags))
-                self._generate_info = generate_info
-                self._multiparticles.update(multiparticles)
             return self._validate_loop_model(loop_type, coupling_type, stop)
+
+    def reload_model_with_physical_flavors(self):
+        """Import the current model again without its merged flavours. The
+        multiparticle labels are kept, the generated processes are lost."""
+
+        if self.model_edited_since_import():
+            raise self.InvalidCmd('NLO generation requires physical flavours. '
+                'Use "set apply_flavor_grouping False" before importing and '
+                'modifying this model.')
+        logger.info('Reloading the model with physical flavours, which it keeps '
+                    "until the next 'import model'.")
+        model = self._curr_model.get('modelpath+restriction')
+        import_flags = [flag for flag in self.history.get('full_model_line').split()
+                        if flag in ('-modelname', '--modelname', '--noprefix')]
+        multiparticles = self.get_physical_labels(self._multiparticles)
+        # do_import clears both the current process and its generate line.
+        generate_info = self._generate_info
+        with misc.TMP_variable(self.options, 'apply_flavor_grouping', False):
+            mg_interface.MadGraphCmd.do_import(
+                self, ' '.join(['model', model] + import_flags))
+        self._generate_info = generate_info
+        self._multiparticles.update(multiparticles)
+
+    def get_physical_labels(self, labels):
+        """Multiparticle labels with the members of the merged particles of the
+        current model instead of the merged particles."""
+
+        merged = self._curr_model.merged_particles
+
+        def physical_members(values):
+            # Aliases such as "all" can contain merged IDs. Preserve signed
+            # members and alternative groups.
+            result = []
+            for value in values:
+                if isinstance(value, list):
+                    expanded = [physical_members(value)]
+                elif abs(value) in merged:
+                    sign = 1 if value > 0 else -1
+                    expanded = [sign * pid for pid in merged[abs(value)]]
+                else:
+                    expanded = [value]
+                for member in expanded:
+                    if member not in result:
+                        result.append(member)
+            return result
+
+        return {name: physical_members(values)
+                for name, values in labels.items()}
+
+    def get_joined_amplitudes(self, loop_type):
+        """The amplitudes generated so far that a process of this loop_type
+        joins. ('virtual' is also the type of the check command, which joins
+        none.)"""
+
+        if loop_type in ('noborn', 'LIxtree'):
+            return self._curr_amps
+        if loop_type != 'virtual' and getattr(self, '_fks_multi_proc', None):
+            return [born.born_amp for born in
+                    self._fks_multi_proc.get('born_processes')]
+        return []
+
+    def get_generation_settings(self):
+        """What the processes of a line depend on, besides the line: the model,
+        the multiparticle labels and the options."""
+
+        options = dict((key, self.options[key]) for key in
+                       self.options_madgraph if key != 'stdout_level')
+        model = (self._curr_model['name'] if self._curr_model else None,
+                 options.pop('gauge'), options.pop('complex_mass_scheme'))
+        return model, copy.deepcopy(self._multiparticles), options
+
+    def generate_or_ungroup(self, line, generate, previous):
+        """generate(line), a process with loop or real corrections. With
+        'nlo_flavor_grouping auto', a request that needs physical flavours gets
+        them, and so do the previous lines of the process definition, given as
+        (line, get_generation_settings)."""
+
+        try:
+            generate(line)
+        except FlavorGroupingError as error:
+            if self.options['nlo_flavor_grouping'] != 'auto':
+                raise
+            self.generate_with_physical_flavors(error.reason, generate,
+                previous + ((line, self.get_generation_settings()),))
+
+    def generate_with_physical_flavors(self, reason, generate, lines):
+        """Reload the model with physical flavours, and generate the lines
+        again with them, each with its own labels and options."""
+
+        current = self.get_generation_settings()[0]
+        if not lines or any(model != current for _, (model, _, _) in lines):
+            raise self.InvalidCmd('%s. The previous processes have merged '
+                'flavours and can not be generated again: their lines are not '
+                'known, or the model changed since then. Use "set '
+                'nlo_flavor_grouping False" before the first process.' % reason)
+        logger.info('No flavor grouping: %s.' % reason, '$MG:BOLD')
+        lines = [(line, self.get_physical_labels(labels), options)
+                 for line, (_, labels, options) in lines]
+        self.reload_model_with_physical_flavors()
+        self._fks_multi_proc = fks_base.FKSMultiProcess()
+        self._fks_process_lines = ()
+        if len(lines) > 1:
+            logger.info('Generating all the process lines again with physical '
+                        'flavours.')
+        for line, labels, options in lines:
+            with misc.TMP_variable(self, '_multiparticles', labels), \
+                 misc.TMP_variable(self.options, list(options),
+                                   list(options.values())):
+                generate(line)
 
     def _validate_loop_model(self, loop_type, coupling_type, stop):
         """Upgrade sm to loop_sm and select a supported gauge if needed."""
@@ -477,7 +589,7 @@ class LoopInterface(CheckLoop, CompleteLoop, HelpLoop, CommonLoopInterface):
         self._curr_amps = diagram_generation.AmplitudeList()
         self._curr_matrix_elements = helas_objects.HelasMultiProcess()
         self._v4_export_formats = []
-        self._export_formats = [ 'matrix', 'standalone_fortran' ]
+        self._export_formats = [ 'matrix', 'standalone_fortran', 'standalone' ]
         self._nlo_modes_for_completion = ['virt']
         self.validate_model()
         # Set where to look for CutTools installation.
@@ -524,6 +636,13 @@ class LoopInterface(CheckLoop, CompleteLoop, HelpLoop, CommonLoopInterface):
         force = '-f' in args 
         nojpeg = '-nojpeg' in args
         line_options = dict(arg[2:].split('=') for arg in args if arg.startswith('--') and '=' in arg)
+
+        if self._export_format == 'standalone':
+            if self.output_madmatrix(args, line_options, noclean):
+                return
+            # the directory, if it exists, is to be replaced (output_madmatrix)
+            force = force or not noclean
+            self._export_format = 'standalone_fortran'
 
         # Whatever the format we always output the quadruple precision routines
         # to allow for curing possible unstable points.
@@ -588,6 +707,87 @@ class LoopInterface(CheckLoop, CompleteLoop, HelpLoop, CommonLoopInterface):
         # Put aloha back in its original mode.
         aloha.mp_precision = aloha_original_quad_mode
 
+
+    def output_madmatrix(self, args, line_options, noclean):
+        """`output standalone` with the C++ virtual of MadMatrix
+        (madmatrix.output.ProcessExporterMadMatrixLoopStandalone). Returns
+        False, with a warning that gives the reason, when MadMatrix cannot
+        evaluate one of the processes: the output is then that of
+        standalone_fortran. An existing directory is removed in both cases,
+        once the user agrees, unless noclean."""
+        from madmatrix import output as madmatrix_output
+        exporter_class = madmatrix_output.MadMatrixExporterFactory.\
+            get_exporter_class('loop_standalone')
+
+        exists = os.path.isdir(self._export_dir)
+        if exists and not noclean and \
+                (os.path.realpath(os.getcwd()) + os.sep).startswith(
+                    os.path.realpath(self._export_dir) + os.sep):
+            raise self.InvalidCmd('The output cannot replace the current directory (%s).'
+                                  % self._export_dir)
+        if exists and '-f' not in args and not noclean:
+            logger.info('INFO: directory %s already exists.' % self._export_dir)
+            logger.info('If you continue this directory will be cleaned')
+            if self.ask('Do you want to continue?', 'y', ['y','n']) != 'y':
+                raise self.InvalidCmd('Stopped by user request')
+
+        options = dict((arg[2:], True) for arg in args
+                       if arg.startswith('--') and '=' not in arg)
+        options.update(line_options)
+        reasons = ((amp.get('process'), exporter_class.fortran_reason(
+            amp.get('process'), self.options, options)) for amp in self._curr_amps)
+        process, reason = next(((p, r) for p, r in reasons if r), (None, None))
+        if reason:
+            reason = 'The C++ virtual cannot replace the Fortran one for %s: %s.' % (
+                process.nice_string(print_weighted=False, prefix=False), reason)
+        elif noclean and exists:
+            reason = 'The C++ virtual cannot be added to an existing directory (-noclean).'
+        else:
+            # not the matrix elements of a previous output, which its exporter
+            # may have changed, nor these for a next one
+            self._curr_matrix_elements = helas_objects.HelasMultiProcess()
+            cwd = os.getcwd()
+            try:
+                self.write_madmatrix(exporter_class, options)
+            except MadMatrixRefusal as error:
+                reason = str(error)
+            finally:
+                os.chdir(cwd)
+                self._curr_matrix_elements = helas_objects.HelasMultiProcess()
+        if reason:
+            if os.path.isdir(self._export_dir) and not (exists and noclean):
+                shutil.rmtree(self._export_dir)
+            logger.warning('MadMatrix (C++) cannot evaluate this output: it has '
+                'the Fortran matrix elements of MadLoop, as "output '
+                'standalone_fortran" writes. The reason: %s' % reason)
+            return False
+        logger.info('Output to directory %s done, with the C++ virtual of MadMatrix '
+                    '("output standalone_fortran" writes the Fortran of MadLoop).'
+                    % self._export_dir)
+        self._done_export = (self._export_dir, self._export_format)
+        # so that a next output does not overwrite it by mistake
+        self._export_dir = None
+        return True
+
+    def write_madmatrix(self, exporter_class, line_options):
+        """Write the output directory with the C++ virtual (output_madmatrix)."""
+        loop_exporter = export_v4.ExportV4Factory(self, False,
+            output_type='madloop', group_subprocesses=False, cmd_options=line_options)
+        exporter_options = dict(self.options)
+        exporter_options['output_options'] = line_options
+        exporter = exporter_class(self._export_dir, exporter_options, loop_exporter)
+        exporter.pass_information_from_cmd(self)
+        matrix_elements = self.generate_loop_matrix_elements()
+        self._done_export = False
+        if os.path.isdir(self._export_dir):
+            shutil.rmtree(self._export_dir)
+        os.makedirs(self._export_dir)
+        # the exporters change the model
+        model = copy.deepcopy(self._curr_model)
+        exporter.copy_template(model)
+        for matrix_element in matrix_elements:
+            exporter.generate_subprocess_directory(matrix_element)
+        exporter.finalize(self._curr_model, self.history)
 
     def install_reduction_library(self, force=False):
         """Code to install the reduction library if needed"""
@@ -683,6 +883,19 @@ own and set the path to its library in the MadGraph7 option '%(p)s'.""" % {'p': 
                             self.exec_cmd("set %s ''" % key)
                             self.exec_cmd('save options %s' % key)
             
+            elif key == 'ninjars' and value in ['install', 'update']:
+                # The other tools can do the reduction: go on without NinjaRS
+                # if its build fails.
+                logger.info("MadGraph7 will now build NinjaRS, the fastest loop reduction tool. This takes ten to "
+                            "thirty minutes, but only needs to be done once.", '$MG:color:GREEN')
+                try:
+                    with ninjars_install.temporary_build_files(
+                            self.heptools_install_target(self.options['heptools_install_dir'])[0]):
+                        self.do_install('ninjars --update')
+                except Exception as error:
+                    logger.warning("The installation of NinjaRS failed: %s\nThe loop reduction will use %s. "
+                        "To try again, use the command 'install ninjars'.", error,
+                        "the version installed before" if value == 'update' else "the other tools")
             # ONLINE INSTALLATION
             elif value == 'install':
                 prog = {'golem': 'Golem95'}
@@ -700,6 +913,26 @@ own and set the path to its library in the MadGraph7 option '%(p)s'.""" % {'p': 
         
         
     
+    def generate_loop_matrix_elements(self):
+        """Generate the matrix elements of the processes, each with an id of
+        its own"""
+
+        # Sort amplitudes according to number of diagrams,
+        # to get most efficient multichannel output
+        self._curr_amps.sort(key=lambda x: x.get_number_of_diagrams())
+        self._curr_matrix_elements = \
+            loop_helas_objects.LoopHelasProcess(self._curr_amps,
+            optimized_output = self.options['loop_optimized_output'])
+        matrix_elements = self._curr_matrix_elements.get_matrix_elements()
+        # assign a unique id number to all process
+        for uid, me in enumerate(matrix_elements, 1):
+            me.get('processes')[0].set('uid', uid)
+        # the id needs also to be different to ensure that all the
+        # prefix are different which allows to have a unique library
+        loop_exporters.LoopProcessExporterFortranSA.\
+            set_unique_process_ids(matrix_elements)
+        return matrix_elements
+
     # Export a matrix element
     def ML5export(self, nojpeg=False):
         """Export a generated amplitude to file"""
@@ -707,42 +940,13 @@ own and set the path to its library in the MadGraph7 option '%(p)s'.""" % {'p': 
         # Always use a new writer: the one of a previous output caches calls
         # formatted for that exporter (e.g. fk_ widths of madevent/standalone_rw)
         self._curr_helas_model = helas_call_writers.FortranUFOHelasCallWriter(self._curr_model)
-        def generate_matrix_elements(self):
-            """Helper function to generate the matrix elements before exporting"""
-
-            # Sort amplitudes according to number of diagrams,
-            # to get most efficient multichannel output
-            self._curr_amps.sort(key=lambda x: x.get_number_of_diagrams())
-                
-
-
-            cpu_time1 = time.time()
-            ndiags = 0
-            if not self._curr_matrix_elements.get_matrix_elements():
-                self._curr_matrix_elements = \
-                    loop_helas_objects.LoopHelasProcess(self._curr_amps,
-                    optimized_output = self.options['loop_optimized_output'])
-                ndiags = sum([len(me.get('diagrams')) for \
-                              me in self._curr_matrix_elements.\
-                              get_matrix_elements()])
-                
-                # assign a unique id number to all process
-                uid = 0
-                id_list = set() # the id needs also to be different to ensure that 
-                                # all the prefix are different which allows to have 
-                                # a unique library  
-                for me in self._curr_matrix_elements.get_matrix_elements():
-                    uid += 1 # update the identification number
-                    me.get('processes')[0].set('uid', uid)
-                    if me.get('processes')[0].get('id') in id_list:
-                        me.get('processes')[0].set('id', uid)
-                    id_list.add(me.get('processes')[0].get('id'))
-
-            cpu_time2 = time.time()
-            return ndiags, cpu_time2 - cpu_time1
-
         # Start of the actual routine
-        ndiags, cpu_time = generate_matrix_elements(self)
+        cpu_time = time.time()
+        ndiags = 0
+        if not self._curr_matrix_elements.get_matrix_elements():
+            ndiags = sum(len(me.get('diagrams'))
+                         for me in self.generate_loop_matrix_elements())
+        cpu_time = time.time() - cpu_time
 
         calls = 0
 
@@ -868,8 +1072,10 @@ own and set the path to its library in the MadGraph7 option '%(p)s'.""" % {'p': 
         options = options.__dict__
         # args is now MODE PATH
         
-        ext_program = launch_ext.MadLoopLauncher(self, args[1], \
-                                                options=self.options, **options)
+        # the C++ virtual of `output standalone`, or the Fortran of MadLoop
+        launcher = launch_ext.MadMatrixLauncher if args[0] == 'standalone' else \
+            launch_ext.MadLoopLauncher
+        ext_program = launcher(self, args[1], options=self.options, **options)
         ext_program.run()
         os.chdir(start_cwd) #ensure to go to the initial path
         
@@ -905,11 +1111,29 @@ own and set the path to its library in the MadGraph7 option '%(p)s'.""" % {'p': 
         # Now make sure the process is acceptable
         proc = " ".join(argss[1:i+1])
         myprocdef = self.extract_process(proc)
+        myprocdef.check_nlo_flavor_restrictions()
+        merged = self._curr_model.get('merged_particles') or {}
+        if any(abs(pdg) in merged and len(leg.get('flavor') or []) != 1
+               for leg in myprocdef.get('legs') for pdg in leg.get('ids')):
+            logger.warning('check evaluates only the first flavour of a matrix '
+                'element with several ones, and can combine flavours without '
+                'diagrams. Use "set nlo_flavor_grouping False" to check every '
+                'flavour.')
         self.proc_validity(myprocdef,'ML5_check_cms' if argss[0]=='cms' else \
                                                                     'ML5_check')
         
         return mg_interface.MadGraphCmd.do_check(self, line, *args,**opt)
     
+    @staticmethod
+    def get_split_leg_flavors(process):
+        """The flavour restriction of each leg of process, one of the
+        processes ProcessDefinition.__iter__ yields, as a multi-leg holds it
+        (initial-state flavours not crossed): [-11] for the e+ (merged into
+        _anti_lepton) of p p > e+ e- j."""
+        return [list(leg.get('flavor')) if leg.get('state') else
+                [-flavor for flavor in leg.get('flavor')]
+                for leg in process.get('legs')]
+
     def do_add(self, line, *args,**opt):
         """Generate an amplitude for a given process and add to
         existing amplitudes
@@ -963,23 +1187,35 @@ own and set the path to its library in the MadGraph7 option '%(p)s'.""" % {'p': 
             
         # Extract process from process definition
         myprocdef = self.extract_process(line)
+        # A process of the multiprocess split below: its command names the
+        # merged particle of a leg (_anti_lepton) where the definition named
+        # some of its flavours only (e+), so these come back here.
+        for mleg, flavors in zip(myprocdef.get('legs'),
+                                 opt.get('leg_flavors') or []):
+            mleg.set('flavor', list(flavors))
         # hack for multiprocess:
         if myprocdef.has_multiparticle_label():
             # split it in a loop
             succes, failed = 0, 0
+            last_error = None
             for base_proc in myprocdef:
                 command = "add process %s" % base_proc.nice_string(prefix=False, print_weighted=True)
                 if '@' not in command:
                     command += ' @%s'  % base_proc.get('id')
                 command = ' '.join([command] + filter_options)
+                leg_flavors = self.get_split_leg_flavors(base_proc)
                 try:
-                    self.exec_cmd(command)
+                    if any(leg_flavors):
+                        self.exec_cmd(command, leg_flavors=leg_flavors)
+                    else:
+                        self.exec_cmd(command)
                     succes += 1
-                except Exception:
+                except Exception as error:
                     failed +=1
+                    last_error = error
             logger.info("%s/%s processes succeeded" % (succes, failed+succes))
             if succes == 0:
-                raise
+                raise last_error or self.InvalidCmd('No process to generate')
             else:
                 return
              
@@ -1010,7 +1246,7 @@ own and set the path to its library in the MadGraph7 option '%(p)s'.""" % {'p': 
                                             diagram_filter = diagram_filter)
         
         for amp in myproc.get('amplitudes'):
-            if amp not in self._curr_amps:
+            if not self.is_duplicate_loop_process(amp):
                 self._curr_amps.append(amp)
             else:
                 warning = "Warning: Already in processes:\n%s" % \
@@ -1056,21 +1292,30 @@ class AskLoopInstaller(cmd.OneLinePathCompletion):
         
         self.code = {'ninja': 'install',
                      'collier': 'install',
-                     'ninjars': 'off',
+                     'ninjars': 'install',
                      'tirust': 'off',
                      'golem': 'off',
                      'cuttools': 'required',
                      'iregi': 'required'}
         self.order = list(type(self).order)
-        if not sys.platform.startswith('linux'):
-            self.order.remove('ninjars')
-            del self.code['ninjars']
         if not self.online:
             self.code['ninja'] = 'local'
             self.code['collier'] = 'local'
             self.code['golem'] = 'fail'
+            self.code['ninjars'] = 'off'
         if not misc.which('cmake'):
             self.code['collier'] = 'off'
+        # Why NinjaRS, which is installed by default, is not.
+        self.ninjars_missing = None
+        if not sys.platform.startswith('linux'):
+            self.order.remove('ninjars')
+            del self.code['ninjars']
+        elif self.online:
+            compiler = opts['mother_interface'].options.get('fortran_compiler') \
+                if 'mother_interface' in opts else None
+            self.ninjars_missing = ninjars_install.missing_requirement(compiler)
+            if self.ninjars_missing:
+                self.code['ninjars'] = 'off'
         
         #check if some partial installation is already done.  
         if 'mother_interface' in opts:
@@ -1091,8 +1336,9 @@ class AskLoopInstaller(cmd.OneLinePathCompletion):
                 self.code['golem'] =  pjoin(install_dir2, 'golem95')
             if os.path.exists(pjoin(install_dir1, 'ninja')):
                 self.code['ninja'] =  pjoin(install_dir2, 'ninja','lib')
-            if 'ninjars' in self.code and os.path.isfile(pjoin(install_dir1, 'ninjars', 'lib', 'libninjars.a')):
-                self.code['ninjars'] = pjoin(install_dir1, 'ninjars', 'lib')
+            if 'ninjars' in self.code:
+                self.check_installed_ninjars(pjoin(install_dir1, 'ninjars', 'lib'),
+                                             mother.options.get('ninjars'))
             from madgraph.various import tirust_install
             if tirust_install.is_available(pjoin(install_dir1, 'tirust', 'lib')):
                 self.code['tirust'] = pjoin(install_dir1, 'tirust', 'lib')
@@ -1104,6 +1350,22 @@ class AskLoopInstaller(cmd.OneLinePathCompletion):
         
         cmd.OneLinePathCompletion.__init__(self, question, *args, **opts)
         
+
+    def check_installed_ninjars(self, default_path, configured):
+        """Keep a usable NinjaRS. The one that 'install' wrote is updated if its
+        sources have changed since, or if it is not usable anymore."""
+
+        if isinstance(configured, str) and configured and \
+           os.path.realpath(pjoin(MG5DIR, configured)) != os.path.realpath(default_path) and \
+           ninjars_install.is_available(configured):
+            # the choice of the user
+            self.code['ninjars'] = os.path.join(MG5DIR, configured)
+        elif ninjars_install.is_available(default_path):
+            if self.code['ninjars'] == 'install' and ninjars_install.is_outdated(default_path):
+                self.code['ninjars'] = 'update'
+            else:
+                self.code['ninjars'] = default_path
+            self.ninjars_missing = None
 
     def create_question(self, first = False):
         """ """
@@ -1125,6 +1387,7 @@ class AskLoopInstaller(cmd.OneLinePathCompletion):
         
         status = {'off': '%(start_red)sdo not install%(stop)s',
                   'install': '%(start_green)swill be installed %(stop)s',
+                  'update': '%(start_green)swill be updated %(stop)s',
                   'local': '%(start_green)swill be installed %(stop)s(offline installation from local repository)',
                   'fail': 'not available without internet connection',
                   'required': 'will be installed (required)'}
@@ -1135,7 +1398,8 @@ class AskLoopInstaller(cmd.OneLinePathCompletion):
             if os.path.sep not in self.code[key]:
                 question += '%s. %%(start_blue)s%-9s %-5s %-13s%%(stop)s : %s%s\n' % \
                    tuple([i,]+descript[key]+[status[self.code[key]],]+\
-                     ['(recommended)' if key in ['ninja','collier'] and self.code[key] in ['install'] else ''])
+                     ['(recommended)' if key in ['ninja','collier','ninjars'] and self.code[key] in ['install', 'update'] else
+                      '(%s)' % self.ninjars_missing if key == 'ninjars' and self.ninjars_missing else ''])
             else:
                 question += '%s. %%(start_blue)s%-9s %-5s %-13s%%(stop)s : %s\n' % tuple([i,]+descript[key]+[self.code[key],])
             if key in self.required:
@@ -1193,7 +1457,7 @@ class AskLoopInstaller(cmd.OneLinePathCompletion):
                             self.code[key] = 'local'
                         else:
                             self.code[key] = 'off'
-                    elif self.code[key] == 'local':
+                    elif self.code[key] in ['local', 'update']:
                         self.code[key] = 'off'
                 else: 
                     logger.warning('Unknown entry \'%s\'. Please retry' % key)

@@ -13,6 +13,11 @@
          integer :: rejected_born_flow_points=0
          integer :: rejected_mc_kinematics_points=0
          integer :: rejected_nonfinite_points=0
+! Fixed order only: the points with a contribution, rejected ones
+! included (in a grouped process each Born class of a point counts), and
+! the type, sector and history of the first rejected one.
+         integer(8) :: contributing_points=0
+         integer :: first_nonfinite(3)=0
          logical, allocatable :: H_event(:)
          integer, allocatable :: itype(:),nFKS(:),fks_flavor_class(:)
      $        ,born_flavor_class(:),QCDpower(:),pdg(:,:)
@@ -293,6 +298,47 @@ c packed group lists, scale weights, and any optional legacy snapshots.
          if(allocated(spare_lines))deallocate(spare_lines)
          nspare_lines=0
          end subroutine release_spare_weight_lines
+
+         subroutine remove_weight_lines(keep)
+! Drop the lines that keep(1:icontr) does not mark and close the gaps.
+! Only what add_wgt sets is moved: call it before the PDFs, the scale
+! weights and the grouping of the lines.
+         logical, intent(in) :: keep(:)
+         integer i,j
+         j=0
+         do i=1,icontr
+            if(.not.keep(i))cycle
+            j=j+1
+            if(j.eq.i)cycle
+            H_event(j)=H_event(i)
+            itype(j)=itype(i)
+            nFKS(j)=nFKS(i)
+            fks_flavor_class(j)=fks_flavor_class(i)
+            born_flavor_class(j)=born_flavor_class(i)
+            QCDpower(j)=QCDpower(i)
+            pdg(:,j)=pdg(:,i)
+            pdg_uborn(:,j)=pdg_uborn(:,i)
+            ipr(j)=ipr(i)
+            ifold_cnt(j)=ifold_cnt(i)
+            orderstag(j)=orderstag(i)
+            amppos(j)=amppos(i)
+            need_match(:,j)=need_match(:,i)
+            vector_index(j)=vector_index(i)
+            event_nFKS(j)=event_nFKS(i)
+            native_ids(:,j)=native_ids(:,i)
+            momenta(:,:,j)=momenta(:,:,i)
+            momenta_m(:,:,:,j)=momenta_m(:,:,:,i)
+            wgt(:,j)=wgt(:,i)
+            wgt_ME_tree(:,j)=wgt_ME_tree(:,i)
+            bjx(:,j)=bjx(:,i)
+            scales2(:,j)=scales2(:,i)
+            g_strong(j)=g_strong(i)
+            y_bst(j)=y_bst(i)
+            cpower(j)=cpower(i)
+            shower_scale(j)=shower_scale(i)
+         enddo
+         icontr=j
+         end subroutine remove_weight_lines
 
          logical function real_kinematics_type(type)
 ! The contributions whose scales and kinematics are those of the real

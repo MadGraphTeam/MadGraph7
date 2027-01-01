@@ -9,12 +9,6 @@
         CALL DLUM_1(DLUM)
       CASE(3)
         CALL DLUM_1(DLUM)
-      CASE(4)
-        CALL DLUM_1(DLUM)
-      CASE(5)
-        CALL DLUM_1(DLUM)
-      CASE(6)
-        CALL DLUM_1(DLUM)
       CASE DEFAULT
         STOP 'Invalid native PDF sector'
       END SELECT
