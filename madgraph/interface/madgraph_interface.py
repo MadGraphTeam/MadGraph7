@@ -5774,10 +5774,11 @@ This implies that with decay chains:
 
         self.optimize_order(pdg_list)
         self._multiparticles[label] = pdg_list
-        if label in self._boundstates and label in self._user_boundstates:
-            # a label is one or the other
-            del self._boundstates[label]
-            del self._user_boundstates[label]
+        for old in [l for l in self._user_boundstates if l.lower() == label.lower()]:
+            # a label is one or the other (ignoring case, as the process lines
+            # read it: this line is in lower case for most models)
+            self._boundstates.pop(old, None)
+            del self._user_boundstates[old]
         if log:
             logger.info("Defined multiparticle %s" % \
                                              self.multiparticle_string(label))

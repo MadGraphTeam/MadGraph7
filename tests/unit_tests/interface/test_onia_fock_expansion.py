@@ -1221,6 +1221,25 @@ class TestFockExpansionKeepsTheLine(unittest.TestCase):
                              errorhandling=False)
             self.assertIn('vg', str(error.exception))
 
+    def test_qed_loop_line_outside_the_feynman_gauge(self):
+        """A QED loop or NLO line switches to the Feynman gauge without a model
+        loaded, then imports loop_qcd_qed_sm (here only recorded: the model is
+        not shipped): reading the user's 'all' in between stopped on an
+        AttributeError for every such line"""
+        class Imported(Exception):
+            pass
+        for line in ('p p > e+ e- [QED]', 'p p > t t~ [QCD QED]', 'e+ e- > mu+ mu- [virt=QED]'):
+            cmd = self.new_cmd('sm')
+            execute = cmd.exec_cmd
+
+            def exec_cmd(command, *args, **opts):
+                if 'loop_qcd_qed_sm' in command:
+                    raise Imported(command)
+                return execute(command, *args, **opts)
+            cmd.exec_cmd = exec_cmd
+            with self.assertRaises(Imported, msg=line):
+                execute('generate ' + line, errorhandling=False)
+
     def test_user_boundstate_labels_over_the_reloads(self):
         """The bound-state labels a user defines survive the internal reloads
         of the model with the Fock states: after 'define Jpsi = Jpsi(1|3S11)',
@@ -1250,7 +1269,19 @@ class TestFockExpansionKeepsTheLine(unittest.TestCase):
         self.assertEqual(cmd._curr_model.get('name'), 'loop_sm-c_mass')
         self.assertEqual(len(cmd._curr_amps), 2)
         self.assertEqual(cmd._boundstates['etas'], ['etac(1|1S01)', 'etac(2|1S01)'])
+        # a label redefined as a multiparticle is one no more, also over a
+        # reload and with capitals (the define line is read in lower case)
+        cmd = self.new_cmd()
+        cmd.exec_cmd('define Psi = Jpsi(1|3S11)')
+        cmd.exec_cmd('define Psi = z h')
+        self.assertEqual(cmd._user_boundstates, {})
+        self.assertNotIn('Psi', cmd._boundstates)
+        cmd.exec_cmd('set gauge Feynman --no_save')
+        self.assertNotIn('Psi', cmd._boundstates)
+        self.assertEqual(sorted(cmd._multiparticles['psi']), [23, 25])
         # a user's import starts afresh
+        cmd = self.new_cmd()
+        cmd.exec_cmd('define Jpsi = Jpsi(1|3S11)')
         cmd.exec_cmd('import model sm_onia-c_mass')
         self.assertTrue(len(cmd._boundstates['Jpsi']) > 1)
         self.assertEqual(cmd._user_boundstates, {})

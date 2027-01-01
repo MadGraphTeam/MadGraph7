@@ -3459,10 +3459,13 @@ class decay_all_events(object):
         if not self.model.mg5_name:
             commandline += ' --modelname'
 
+        labels = dict(getattr(mgcmd, '_user_boundstates', {}))
         mgcmd.exec_cmd(commandline)
         if onia:
             # the import reloads the Fock states and resets the bound-state
-            # labels: the aliases of MadSpin are labels again
+            # labels: the aliases of MadSpin are labels again, and so are the
+            # user's (the define lines of the banner)
+            mgcmd._user_boundstates = labels
             onia.register_aliases(mgcmd)
         # Handle the multiparticle of the banner        
         #for name, definition in self.mscmd.multiparticles:
@@ -5928,10 +5931,13 @@ class decay_all_events_onshell(decay_all_events):
         if not self.model.mg5_name:
             commandline += ' --modelname'
 
+        labels = dict(getattr(mgcmd, '_user_boundstates', {}))
         mgcmd.exec_cmd(commandline)
         if onia:
             # the import reloads the Fock states and resets the bound-state
-            # labels: the aliases of MadSpin are labels again
+            # labels: the aliases of MadSpin are labels again, and so are the
+            # user's (the define lines of the banner)
+            mgcmd._user_boundstates = labels
             onia.register_aliases(mgcmd)
         # Handle the multiparticle of the banner        
         #for name, definition in self.mscmd.multiparticles:

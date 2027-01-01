@@ -413,6 +413,9 @@ class CommonLoopInterface(mg_interface.MadGraphCmd):
                 if model_name.split('-')[0]=='loop_sm':
                     model_name = model_name[5:]
                 if model_name.split('-')[0]=='sm':
+                    # the user's own 'all' (here: the gauge switch below
+                    # unsets the model, which tells it from the default one)
+                    user_all = self.saved_multiparticles().get('all')
                     # So that we don't load the model twice
                     if not self.options['gauge']=='Feynman' and 'QED' in coupling_type:
                         logger.info('Switch to Feynman gauge because '+\
@@ -437,7 +440,6 @@ class CommonLoopInterface(mg_interface.MadGraphCmd):
                     # survive, if the loop model has their constituents
                     saved_fockstates = list(self._fockstates)
                     saved_boundstates = dict(self._user_boundstates)
-                    user_all = self.saved_multiparticles().get('all')
                     self.exec_cmd(" import model loop_%s%s" % (add_on,model_name), precmd=False)
                     if active_interface and hasattr(self, 'change_principal_cmd') and \
                         getattr(self, 'current_interface', None) != active_interface:
