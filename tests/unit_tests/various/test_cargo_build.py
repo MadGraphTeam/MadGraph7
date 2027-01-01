@@ -36,6 +36,72 @@ class TestCargoBuild(unittest.TestCase):
         query.assert_called_once()
         return target
 
+    def cargo(self, directory, version):
+        """A program that only knows its version."""
+        directory.mkdir(parents=True, exist_ok=True)
+        program = directory / 'cargo'
+        program.write_text('#!/bin/sh\necho "cargo %s (0123abc 2026-01-01)"\n' % version)
+        program.chmod(0o755)
+        return program
+
+    def rust(self, path_version, download=None):
+        """Run provide_rust for a workspace that needs Rust 1.96."""
+        (self.workspace / 'Cargo.toml').write_text('[package]\nrust-version = "1.96"\n')
+        programs = self.root / 'bin'
+        if path_version:
+            self.cargo(programs, path_version)
+        environment = {'PATH': os.pathsep.join([str(programs), '/usr/bin', '/bin']),
+                       'CARGO_HOME': '/home/me/.cargo'}
+        before = dict(environment)
+        with mock.patch.object(cargo_build.urllib.request, 'urlopen') as urlopen:
+            if isinstance(download, str):
+                urlopen.return_value.__enter__.return_value.read.return_value = download.encode()
+            else:
+                urlopen.side_effect = download
+            try:
+                cargo_build.provide_rust(self.workspace, self.root / 'HEPTools', environment,
+                                         self.root / 'install.log')
+            except MadGraph5Error:
+                self.assertEqual(environment, before)
+                raise
+        return environment, before, urlopen
+
+    INSTALL = ('mkdir -p "$CARGO_HOME/bin"; [ "$RUSTUP_HOME" ] || exit 1\n'
+               "printf '#!/bin/sh\\necho cargo %s' > $CARGO_HOME/bin/cargo\n"
+               'chmod +x "$CARGO_HOME/bin/cargo"; echo installed "$@"\n')
+
+    def test_recent_rust_of_the_user_is_used_unchanged(self):
+        for version in ('1.96.0', '1.100.1', '2.0.0'):
+            with self.subTest(version=version):
+                environment, before, urlopen = self.rust(version)
+                self.assertEqual(environment, before)
+                urlopen.assert_not_called()
+
+    def test_missing_or_old_rust_gets_a_private_one_once(self):
+        private = self.root / 'HEPTools' / cargo_build.RUST_DIRECTORY
+        for version in (None, '1.81.0'):
+            with self.subTest(version=version):
+                if private.exists():
+                    shutil.rmtree(private)
+                environment, before, urlopen = self.rust(version, self.INSTALL % '1.99.1')
+                urlopen.assert_called_once()
+                self.assertEqual(environment['PATH'].split(os.pathsep)[0],
+                                 str(private / 'cargo' / 'bin'))
+                self.assertEqual(environment['RUSTUP_HOME'], str(private / 'rustup'))
+                self.assertEqual(environment['CARGO_HOME'], before['CARGO_HOME'])
+                self.assertEqual(cargo_build.cargo_version(self.workspace, environment), (1, 99))
+                self.assertIn('--no-modify-path', (self.root / 'install.log').read_text())
+                # The next installation finds it.
+                again, _, urlopen = self.rust(version)
+                urlopen.assert_not_called()
+                self.assertEqual(again, environment)
+
+    def test_failed_rust_installation_is_reported(self):
+        for download in (OSError('no network'), 'exit 3\n', self.INSTALL % '1.50.0'):
+            with self.subTest(download=download), self.assertRaisesRegex(
+                    MadGraph5Error, r'Rust >= 1\.96.*rustup\.rs'):
+                self.rust(None, download)
+
     def test_target_dir_follows_environment_then_cargo_configuration(self):
         site = CargoDirectories(self.root / 'site-target', self.root / 'site-build', self.workspace)
         for environment, directories, expected in (

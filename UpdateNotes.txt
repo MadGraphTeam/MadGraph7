@@ -21,6 +21,11 @@
        with a check program (check_sa.exe) that also measures its speed. A process that MadMatrix
        cannot evaluate gets the Fortran of MadLoop, with a warning that gives the reason. A script
        that reads the Fortran files (check_sa.f, PS.input) needs "output standalone_fortran".
+   OM: Linux: "install looptools" and the first output of a NLO process now also install NinjaRS, the
+       fastest loop reduction (about ten minutes of compilation). If there is no Rust >= 1.96, a
+       private one is downloaded to HEPTools/.rust. The same command updates NinjaRS when its sources
+       have changed with a new version of MadGraph7. If the installation fails, Ninja is used.
+   OM: NinjaRS: the C++ virtuals are reduced four at a time (SIMD).
    OM: output mg7 and standalone (LO): a process with a particle of spin 3/2 or 2 is now refused, its
        matrix element was wrong. Use "output madevent" or "output standalone_fortran". MadSpin
        generates such decays with madevent (spinmode none if the decaying particle has this spin).

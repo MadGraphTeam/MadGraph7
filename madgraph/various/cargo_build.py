@@ -16,14 +16,22 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
+import shlex
 import shutil
 import stat
 import subprocess
 import sys
+import urllib.request
 
 from madgraph import MadGraph5Error
 
 logger = logging.getLogger('madgraph.cargo_build')
+
+RUSTUP_INIT_URL = 'https://sh.rustup.rs'
+# The toolchain of a private Rust, and its directory under the prefix.
+RUST_TOOLCHAIN = '1.99.1'
+RUST_DIRECTORY = '.rust'
 
 CargoDirectories = collections.namedtuple('CargoDirectories', 'target build workspace_root')
 
@@ -102,6 +110,69 @@ def build_workspace(prefix, name, sources=()):
         except OSError as error:
             logger.warning('Installation succeeded, but removing %s failed: %s',
                            directory, error)
+
+
+def cargo_version(directory, environment):
+    """Return the (major, minor) version of the Cargo that a build would use, or None."""
+    try:
+        output = subprocess.run(['cargo', '--version'], cwd=str(directory), env=environment,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                text=True, timeout=120).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = re.match(r'cargo (\d+)\.(\d+)', output)
+    return (int(match.group(1)), int(match.group(2))) if match else None
+
+
+def provide_rust(workspace, prefix, environment, log):
+    """Make a Cargo that can build ``workspace`` the one of ``environment``.
+
+    The Cargo on PATH is used if it is recent enough for the ``rust-version``
+    of the workspace. Otherwise a private Rust is used, which is downloaded to
+    ``<prefix>/.rust`` the first time. The Rust of the user (~/.rustup and
+    ~/.cargo) is not modified.
+    """
+    match = re.search(r'^rust-version\s*=\s*"(\d+)\.(\d+)',
+                      (Path(workspace) / 'Cargo.toml').read_text(), re.MULTILINE)
+    required = (int(match.group(1)), int(match.group(2))) if match else (0, 0)
+    found = cargo_version(workspace, environment)
+    if found and found >= required:
+        return
+    rust = Path(prefix).resolve() / RUST_DIRECTORY
+    private = {'RUSTUP_HOME': str(rust / 'rustup'), 'RUSTUP_TOOLCHAIN': RUST_TOOLCHAIN,
+               'PATH': os.pathsep.join([str(rust / 'cargo' / 'bin'),
+                                        environment.get('PATH', os.defpath)])}
+    version = cargo_version(workspace, dict(environment, **private))
+    if not (rust / 'cargo' / 'bin' / 'cargo').exists() or not version or version < required:
+        logger.info('%s; installing Rust %s in %s', 'Cargo is not available' if not found else
+                    'Cargo %d.%d is too old (%d.%d is needed)' % (found + required),
+                    RUST_TOOLCHAIN, rust)
+        rust.mkdir(parents=True, exist_ok=True)
+        script = rust / 'rustup-init.sh'
+        command = ['sh', str(script), '-y', '--no-modify-path', '--profile', 'minimal',
+                   '--default-toolchain', RUST_TOOLCHAIN]
+        try:
+            with urllib.request.urlopen(RUSTUP_INIT_URL, timeout=120) as response:
+                script.write_bytes(response.read())
+            with open(log, 'a') as stream:
+                stream.write('\n$ %s\n' % shlex.join(command))
+                stream.flush()
+                # CARGO_HOME is where rustup puts the programs. The build keeps
+                # that of the user, with its configuration and downloads.
+                subprocess.run(command, check=True, stdout=stream, stderr=subprocess.STDOUT,
+                               env=dict(environment, RUSTUP_HOME=private['RUSTUP_HOME'],
+                                        CARGO_HOME=str(rust / 'cargo'),
+                                        RUSTUP_INIT_SKIP_PATH_CHECK='yes'))
+        except (OSError, subprocess.SubprocessError) as error:
+            raise MadGraph5Error(
+                'Rust >= %d.%d is needed and its installation failed: %s (see %s). Install it '
+                'from https://rustup.rs and try again.' % (required + (error, log))) from error
+        version = cargo_version(workspace, dict(environment, **private))
+        if not version or version < required:
+            raise MadGraph5Error('The Rust installed in %s does not work (see %s). Install '
+                                 'Rust >= %d.%d from https://rustup.rs and try again.'
+                                 % ((rust, log) + required))
+    environment.update(private)
 
 
 def cargo_directories(workspace, environment):

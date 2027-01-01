@@ -909,8 +909,9 @@ class HelpToCmd(cmd.HelpCmd):
         logger.info("     --hip-arch=ARCHS   Semicolon-separated HIP architectures, e.g. gfx900;gfx906.")
         logger.info(" ")
         logger.info("   \"install ninjars [options]\"",'$MG:BOLD')
-        logger.info("   Build the pinned NinjaRS/oneloopmaster Fortran interface (MLReductionLib=8).")
-        logger.info("   Requires Cargo/Rust >= 1.96, GNU make and a Fortran compiler with REAL(16).")
+        logger.info("   Build the pinned NinjaRS/oneloopmaster Fortran interface (MLReductionLib=8, Linux only).")
+        logger.info("   'install looptools' also does it. Requires GNU make, m4 and gfortran. If Cargo/Rust")
+        logger.info("   >= 1.96 is not available, a private Rust is downloaded to HEPTools/.rust.")
         logger.info("     --source=DIR          Use a local NinjaRS checkout (copied before building).")
         logger.info("     --oneloop-source=DIR  Use a local oneloopmaster checkout.")
         logger.info("     --prefix=DIR          Override the HEPTools installation prefix.")
@@ -10325,7 +10326,7 @@ MadGraph7 that supports quadruple precision (typically g++ based on gcc 4.6+).""
                 MG5DIR, prefix,
                 arguments=install_options['options_for_HEPToolsInstaller'] + add_options,
                 fortran_compiler=self.options['fortran_compiler'],
-                jobs=self.options['nb_core'])
+                jobs=self.options['nb_core'] or min(8, misc.available_cores()))
             if libdir is not None:
                 self.options['ninjars'] = libdir
                 _, config_file = self.heptools_install_target(

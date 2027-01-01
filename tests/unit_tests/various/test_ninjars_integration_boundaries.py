@@ -27,6 +27,10 @@ class TestNinjaRSIntegrationBoundaries(unittest.TestCase):
         directories_patch = mock.patch.object(cargo_build, 'cargo_directories', return_value=None)
         directories_patch.start()
         self.addCleanup(directories_patch.stop)
+        # Neither look for the Rust of this machine nor download one.
+        rust_patch = mock.patch.object(ninjars_install, '_provide_rust')
+        rust_patch.start()
+        self.addCleanup(rust_patch.stop)
         self.lib = self.work/'installed/lib'
         self.lib.mkdir(parents=True)
         self.config = {'abi_version':ninjars_install.ABI_VERSION,

@@ -883,6 +883,17 @@ own and set the path to its library in the MadGraph7 option '%(p)s'.""" % {'p': 
                             self.exec_cmd("set %s ''" % key)
                             self.exec_cmd('save options %s' % key)
             
+            elif key == 'ninjars' and value in ['install', 'update']:
+                # The other tools can do the reduction: go on without NinjaRS
+                # if its build fails.
+                logger.info("MadGraph7 will now build NinjaRS, the fastest loop reduction tool. This takes about ten "
+                            "minutes, but only needs to be done once.", '$MG:color:GREEN')
+                try:
+                    self.do_install('ninjars --update')
+                except Exception as error:
+                    logger.warning("The installation of NinjaRS failed: %s\nThe loop reduction will use %s. "
+                        "To try again, use the command 'install ninjars'.", error,
+                        "the version installed before" if value == 'update' else "the other tools")
             # ONLINE INSTALLATION
             elif value == 'install':
                 prog = {'golem': 'Golem95'}
@@ -1279,21 +1290,30 @@ class AskLoopInstaller(cmd.OneLinePathCompletion):
         
         self.code = {'ninja': 'install',
                      'collier': 'install',
-                     'ninjars': 'off',
+                     'ninjars': 'install',
                      'tirust': 'off',
                      'golem': 'off',
                      'cuttools': 'required',
                      'iregi': 'required'}
         self.order = list(type(self).order)
-        if not sys.platform.startswith('linux'):
-            self.order.remove('ninjars')
-            del self.code['ninjars']
         if not self.online:
             self.code['ninja'] = 'local'
             self.code['collier'] = 'local'
             self.code['golem'] = 'fail'
+            self.code['ninjars'] = 'off'
         if not misc.which('cmake'):
             self.code['collier'] = 'off'
+        # Why NinjaRS, which is installed by default, is not.
+        self.ninjars_missing = None
+        if not sys.platform.startswith('linux'):
+            self.order.remove('ninjars')
+            del self.code['ninjars']
+        elif self.online:
+            compiler = opts['mother_interface'].options.get('fortran_compiler') \
+                if 'mother_interface' in opts else None
+            self.ninjars_missing = ninjars_install.missing_requirement(compiler)
+            if self.ninjars_missing:
+                self.code['ninjars'] = 'off'
         
         #check if some partial installation is already done.  
         if 'mother_interface' in opts:
@@ -1314,8 +1334,9 @@ class AskLoopInstaller(cmd.OneLinePathCompletion):
                 self.code['golem'] =  pjoin(install_dir2, 'golem95')
             if os.path.exists(pjoin(install_dir1, 'ninja')):
                 self.code['ninja'] =  pjoin(install_dir2, 'ninja','lib')
-            if 'ninjars' in self.code and os.path.isfile(pjoin(install_dir1, 'ninjars', 'lib', 'libninjars.a')):
-                self.code['ninjars'] = pjoin(install_dir1, 'ninjars', 'lib')
+            if 'ninjars' in self.code:
+                self.check_installed_ninjars(pjoin(install_dir1, 'ninjars', 'lib'),
+                                             mother.options.get('ninjars'))
             from madgraph.various import tirust_install
             if tirust_install.is_available(pjoin(install_dir1, 'tirust', 'lib')):
                 self.code['tirust'] = pjoin(install_dir1, 'tirust', 'lib')
@@ -1327,6 +1348,22 @@ class AskLoopInstaller(cmd.OneLinePathCompletion):
         
         cmd.OneLinePathCompletion.__init__(self, question, *args, **opts)
         
+
+    def check_installed_ninjars(self, default_path, configured):
+        """Keep a usable NinjaRS. The one that 'install' wrote is updated if its
+        sources have changed since, or if it is not usable anymore."""
+
+        if isinstance(configured, str) and configured and \
+           os.path.realpath(pjoin(MG5DIR, configured)) != os.path.realpath(default_path) and \
+           ninjars_install.is_available(configured):
+            # the choice of the user
+            self.code['ninjars'] = os.path.join(MG5DIR, configured)
+        elif ninjars_install.is_available(default_path):
+            if self.code['ninjars'] == 'install' and ninjars_install.is_outdated(default_path):
+                self.code['ninjars'] = 'update'
+            else:
+                self.code['ninjars'] = default_path
+            self.ninjars_missing = None
 
     def create_question(self, first = False):
         """ """
@@ -1348,6 +1385,7 @@ class AskLoopInstaller(cmd.OneLinePathCompletion):
         
         status = {'off': '%(start_red)sdo not install%(stop)s',
                   'install': '%(start_green)swill be installed %(stop)s',
+                  'update': '%(start_green)swill be updated %(stop)s',
                   'local': '%(start_green)swill be installed %(stop)s(offline installation from local repository)',
                   'fail': 'not available without internet connection',
                   'required': 'will be installed (required)'}
@@ -1358,7 +1396,8 @@ class AskLoopInstaller(cmd.OneLinePathCompletion):
             if os.path.sep not in self.code[key]:
                 question += '%s. %%(start_blue)s%-9s %-5s %-13s%%(stop)s : %s%s\n' % \
                    tuple([i,]+descript[key]+[status[self.code[key]],]+\
-                     ['(recommended)' if key in ['ninja','collier'] and self.code[key] in ['install'] else ''])
+                     ['(recommended)' if key in ['ninja','collier','ninjars'] and self.code[key] in ['install', 'update'] else
+                      '(%s)' % self.ninjars_missing if key == 'ninjars' and self.ninjars_missing else ''])
             else:
                 question += '%s. %%(start_blue)s%-9s %-5s %-13s%%(stop)s : %s\n' % tuple([i,]+descript[key]+[self.code[key],])
             if key in self.required:
@@ -1416,7 +1455,7 @@ class AskLoopInstaller(cmd.OneLinePathCompletion):
                             self.code[key] = 'local'
                         else:
                             self.code[key] = 'off'
-                    elif self.code[key] == 'local':
+                    elif self.code[key] in ['local', 'update']:
                         self.code[key] = 'off'
                 else: 
                     logger.warning('Unknown entry \'%s\'. Please retry' % key)

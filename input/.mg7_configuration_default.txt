@@ -238,7 +238,7 @@
 # ninja = ./HEPTools/lib
 
 #! NinjaRS reduction library (MLReductionLib = 8).
-#! Install with 'install ninjars'; set to None to disable.
+#! Installed by 'install looptools' (Linux) or 'install ninjars'; set to None to disable.
 #! The directory must contain libninjars.a and ninjars-config.json.
 # ninjars = None
 

@@ -26,25 +26,33 @@ installed in the same way with ``install pyamplicol``; see the
 NinjaRS for MadLoop
 -------------------
 
-The optional NinjaRS reduction backend uses oneloopmaster for scalar integrals.
-From the MadGraph7 prompt, run::
+NinjaRS, which uses oneloopmaster for the scalar integrals, is the fastest loop
+reduction. On Linux it is installed together with Ninja and COLLIER by::
 
-    install ninjars
+    install looptools
+
+which is also what the first output of an NLO process proposes. Its compilation
+takes about ten minutes, and if it fails the other tools are used. The same command updates
+NinjaRS when its sources have changed with a new version of MadGraph7. To
+install NinjaRS alone, run ``install ninjars``, and to rebuild it
+``install ninjars --update``.
 
 The installer builds the pinned sources in ``vendor/ninjars/Cargo.lock``, tests
 the installed Fortran interface in double and quadruple precision, and saves the
-``ninjars`` library path. It requires Rust/Cargo 1.96 or later, GNU make, C/C++
-compilers, GNU Fortran on Linux, and the GMP/MPFR numerical build dependencies.
-The Fortran compiler must support ``REAL(16)``. The repository's pinned Nix
+``ninjars`` library path. It requires GNU make, m4, C/C++ compilers and GNU
+Fortran on Linux, and Rust/Cargo 1.96 or later. If there is no such Cargo, the
+installer downloads a private Rust with `rustup <https://rustup.rs>`_ to
+``HEPTools/.rust``, and leaves ``~/.rustup`` and ``~/.cargo`` as they are. The Fortran compiler must support ``REAL(16)``. The repository's pinned Nix
 development shell provides these tools.
 
-Select NinjaRS in the generated ``Cards/MadLoopParams.dat``::
+Once installed, NinjaRS is the first reduction of the processes with a Born,
+before Ninja, COLLIER and CutTools. ``MLReductionLib`` in
+``Cards/MadLoopParams.dat`` gives the order; for NinjaRS alone::
 
     #MLReductionLib
     8
 
-The existing default reduction order is retained. A chain such as ``8|6|1``
-also permits Ninja and CutTools fallback. ``UseQPIntegrandForNinjaRS`` controls
+Loop-induced processes keep COLLIER, Ninja and CutTools. ``UseQPIntegrandForNinjaRS`` controls
 whether the NinjaRS high-precision rescue receives a numerator recomputed in
 quadruple precision. The CLI checks accept ``--reduction=8``.
 
