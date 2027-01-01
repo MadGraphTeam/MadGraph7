@@ -599,6 +599,22 @@ PYUTI="mcatnlo_pyan_stdhep.o"
                               write_to=True)
         reread = shower_card.ShowerCard(text, testing=True)
         self.assertEqual(reread['pythia8_options'], card['pythia8_options'])
+        # pythia8_options is always user_set: rewriting the card must
+        # write it exactly once (it used to be repeated after every line
+        # preceding its entry, or after every line if absent from the card)
+        import re
+        entry = re.compile(r'^\s*pythia8_options\s*=', re.M)
+        self.assertNotIn('pythia8_options', self.card.text)
+        self.assertEqual(len(entry.findall(text)), 1)
+        lines = self.card.text.split('\n')
+        pos = len(lines)//2
+        lines.insert(pos, "pythia8_options = {'Tune:pp': 14} # comment")
+        incard = shower_card.ShowerCard('\n'.join(lines), testing=True)
+        text = incard.set_param('ue_enabled', 'F', write_to=True)
+        self.assertEqual([i for i, l in enumerate(text.split('\n'))
+                          if entry.match(l)], [pos])
+        self.assertEqual(shower_card.ShowerCard(text, testing=True)
+                         ['pythia8_options'], {'Tune:pp': '14'})
         try:
             card.set_param('pythia8_options', "{'Tune:pp' 14}")
         except shower_card.ShowerCardError:

@@ -999,6 +999,109 @@ class ModelTest2(unittest.TestCase):
                 found += 1
         self.assertEqual(found, 2)
 
+    def test_merge_flavor_translates_loop_particles(self):
+        """R2/UV loop-content keys follow particles into merged-PDG space."""
+
+        interaction = base_objects.Interaction({
+            'loop_particles': [[1, 21], [2, 21], [4, 2], [5]]})
+        merged = base_objects.Particle({'pdg_code': 81})
+
+        interaction.merge_loop_particles([1, 2, 3, 4], merged)
+
+        # Repeated particles inside a key collapse as required by MadLoop's
+        # set comparison, and unrelated loop content remains untouched.  The
+        # d and u keys both survive: each entry is one contribution of the
+        # counterterm, so the number of entries must not change.
+        self.assertEqual(interaction.get('loop_particles'),
+                         [[21, 81], [21, 81], [81], [5]])
+
+    def test_complex_mass_ghost_inherits_vector_width(self):
+        """A UFO's zero-width ghost still uses its gauge boson's CMS pole."""
+        model = copy.deepcopy(self.model)
+        vector = model.get_particle(24)
+        ghost = copy.copy(vector)
+        ghost.set('pdg_code', 9000024)
+        ghost.set('name', 'testghost')
+        ghost.set('antiname', 'testghost~')
+        ghost.set('spin', 1)
+        ghost.set('type', 'ghost')
+        ghost.set('width', 'ZERO')
+        model['particles'].append(ghost)
+        stable = copy.copy(ghost)
+        stable.set('pdg_code', 9000025)
+        stable.set('name', 'testscalar')
+        stable.set('antiname', 'testscalar~')
+        stable.set('type', '')
+        model['particles'].append(stable)
+        model.reset_dictionaries()
+        # Prime antiparticle lookups: CMS conversion must refresh these too.
+        self.assertEqual(model.get_particle(-9000024)['width'], 'ZERO')
+        self.assertEqual(model.get_particle('testghost~')['width'], 'ZERO')
+        interaction = base_objects.Interaction({'id': 9000024,
+            'particles': base_objects.ParticleList([
+                model.get_particle(9000024), model.get_particle(-9000024)])})
+        model['interactions'].append(interaction)
+        model.change_mass_to_complex_scheme()
+        self.assertTrue(all(p['width'] == vector['width']
+                            for p in interaction['particles']))
+        for pdg in (9000024, -9000024):
+            self.assertEqual(model.get_particle(pdg)['width'], vector['width'])
+        self.assertEqual(model.get_particle('testghost~')['width'], vector['width'])
+        self.assertEqual(stable['width'], 'ZERO')
+
+    def test_merge_flavor_keeps_additive_counterterms(self):
+        """Different internal flavours are additive, not external partners.
+
+        EW R2 q~q vertices can have separate W+d and W+s contributions.
+        Their merged loop keys coincide, but neither may overwrite the
+        other for a fixed external flavour, even if their couplings agree.
+        """
+        from collections import Counter
+
+        for equal_couplings in (False, True):
+            for reverse in (False, True):
+                with self.subTest(equal_couplings=equal_couplings,
+                                  reverse=reverse):
+                    model = copy.deepcopy(self.model)
+                    model.unmerge_flavors()
+                    interactions = base_objects.InteractionList()
+                    expected = {}
+                    for pdg in (1, 2, 3, 4):
+                        expected[pdg] = Counter()
+                        # Include an uneven multiplicity and a repeated
+                        # coupling/loop entry, not just distinct names.
+                        internal_flavours = [1, 3, 3] if pdg == 2 else [1, 3]
+                        for internal in internal_flavours:
+                            coupling = ('R2_COMMON' if equal_couplings else
+                                        'R2_%d_%d' % (pdg, internal))
+                            expected[pdg][coupling] += 1
+                            interactions.append(base_objects.Interaction({
+                                'id': len(interactions) + 1,
+                                'type': 'R2',
+                                'particles': base_objects.ParticleList([
+                                    model.get_particle(-pdg),
+                                    model.get_particle(pdg)]),
+                                'color': [color.ColorString([color.T(1, 2)])],
+                                'lorentz': ['R2_QQ_3'],
+                                'orders': {'QED': 2},
+                                'loop_particles': [[24, internal]],
+                                'couplings': {(0, 0): coupling}}))
+                    if reverse:
+                        interactions.reverse()
+                    model.set('interactions', interactions)
+                    model.merge_flavor([1, 2, 3, 4])
+                    actual = dict((pdg, Counter()) for pdg in expected)
+                    for interaction in model.get('interactions'):
+                        coupling = interaction.get('couplings')[(0, 0)]
+                        if isinstance(coupling, str):
+                            for pdg in actual:
+                                actual[pdg][coupling] += 1
+                        else:
+                            for flavors, name in coupling.get('flavors').items():
+                                self.assertEqual(flavors[0], flavors[1])
+                                actual[flavors[0]][name] += 1
+                    self.assertEqual(actual, expected)
+
     def test_merge_flavor(self):
         """Check that merging particles is working"""
         
@@ -1104,6 +1207,29 @@ class ModelTest2(unittest.TestCase):
 
         pdg_codes = [p.get('pdg_code') for p in model['particles']]
 
+        source_zqq = [inter for inter in model['interactions']
+                      if len(inter['particles']) == 3 and
+                      inter['particles'][2].get_pdg_code() == 23 and
+                      abs(inter['particles'][0].get_pdg_code()) in
+                      [1, 2, 3, 4] and
+                      abs(inter['particles'][1].get_pdg_code()) in
+                      [1, 2, 3, 4]]
+        # Force one flavor partner to carry an extra structure at a fresh
+        # numeric position. This isolates the remapping contract independently
+        # of the particular SM UFO convention used by the test installation.
+        variant = source_zqq[0]
+        variant['lorentz'] = list(variant['lorentz']) + ['TEST_LORENTZ']
+        first_key, first_coupling = next(iter(variant['couplings'].items()))
+        variant['couplings'][(first_key[0], len(variant['lorentz']) - 1)] = \
+            first_coupling
+        source_zqq_lorentz = [set(inter['lorentz']) for inter in source_zqq]
+        expected_zqq_lorentz = set().union(*source_zqq_lorentz)
+        expected_zqq_keyed_lorentz = set(
+            inter['lorentz'][key[1]]
+            for inter in source_zqq for key in inter['couplings'])
+        self.assertGreater(len(set(frozenset(item)
+                                   for item in source_zqq_lorentz)), 1)
+
         
         model.merge_flavor([1,2,3,4])
 
@@ -1136,6 +1262,19 @@ class ModelTest2(unittest.TestCase):
                 has_inter_n81 += 1
         self.assertEqual(has_inter_81, has_inter_n81)
         self.assertEqual(has_inter_81, 5)
+
+        # Flavor partners can use different Lorentz structures at the same UFO
+        # coupling-list position. The merged Z q q~ interaction must keep their
+        # union and remap coupling keys by structure identity.
+        zqq = [inter for inter in model['interactions']
+               if [part.get_pdg_code() for part in inter['particles']]
+               == [-81, 81, 23]]
+        self.assertEqual(len(zqq), 1)
+        zqq = zqq[0]
+        self.assertEqual(set(zqq['lorentz']), expected_zqq_lorentz)
+        keyed_lorentz = set(zqq['lorentz'][key[1]]
+                            for key in zqq['couplings'])
+        self.assertEqual(keyed_lorentz, expected_zqq_keyed_lorentz)
 
         # check that unmerged vertex are kept
         self.assertTrue(hasattr(model, 'unmerged_interactions'))
@@ -1782,6 +1921,21 @@ class DiagramTest(unittest.TestCase):
         self.assertRaises(Exception,
                            mydiagramlist.nice_string)
         return
+
+    def test_charge_flow_difference_with_merged_charges(self):
+        """FKS matrix-element tags retain scalar historical differences and
+        use an immutable, conservative endpoint descriptor for merged charges.
+        """
+        self.assertEqual(
+            base_objects.Diagram.get_charge_flow_difference(2. / 3., -1. / 3.),
+            1.)
+        merged = base_objects.Diagram.get_charge_flow_difference(
+            (-1. / 3., 2. / 3.), (-1. / 3., 2. / 3.))
+        hash(merged)
+        self.assertNotEqual(
+            merged,
+            base_objects.Diagram.get_charge_flow_difference(
+                (-1. / 3., 2. / 3.), (1. / 3., -2. / 3.)))
 
 #===============================================================================
 # ProcessTest
@@ -2584,3 +2738,140 @@ class FLVCouplingTableTest(unittest.TestCase):
                         {(1, 0, 0): 'GC_XD', (3, 0, 0): 'GC_XS'},
                         {(0, 2, 0): 'GC_1'}):
             FLV(flavors=flavors).assert_table_representable()
+
+
+class FlavorMixingTablesTest(unittest.TestCase):
+    """A merged vertex with flavor mixing (W q q' with a non-diagonal CKM)
+    is split into as few flavor tables as the mixing allows: one partner per
+    flavor on each side of a table (FLV_Coupling.get_shared_partner_slot),
+    so as many tables as flavors a single flavor couples to."""
+
+    @staticmethod
+    def w_tables(model, pdgs):
+        """The flavor keys of each merged vertex with these particles."""
+        tables = []
+        for inter in model.get('interactions'):
+            if [p.get_pdg_code() for p in inter.get('particles')] != pdgs:
+                continue
+            coups = list(inter.get('couplings').values())
+            self_check = [c for c in coups
+                          if isinstance(c, base_objects.FLV_Coupling)]
+            for coup in self_check:
+                coup.assert_table_representable()
+            tables.append(frozenset(k for c in self_check
+                                    for k in c.get('flavors')))
+        return set(tables)
+
+    def test_ckm_four_light_flavors_two_tables(self):
+        """sm-ckm (massive b): d, u, s, c are merged, and the full CKM W
+        vertex gives {u d, c s} and {u s, c d}, not three tables (the
+        delta of get_get_merge_key, made for three generations, left V_cd
+        and V_us one vertex each)."""
+        import madgraph.models.import_ufo as import_ufo
+        model = import_ufo.import_model('sm-ckm')
+        self.assertEqual(model.get('merged_particles')[81], [1, 2, 3, 4])
+        self.assertEqual(self.w_tables(model, [-81, 81, 24]),
+                         {frozenset([(2, 1, 0), (4, 3, 0)]),
+                          frozenset([(2, 3, 0), (4, 1, 0)])})
+        self.assertEqual(self.w_tables(model, [-81, 81, -24]),
+                         {frozenset([(1, 2, 0), (3, 4, 0)]),
+                          frozenset([(1, 4, 0), (3, 2, 0)])})
+        # V_ud and V_cs keep their table, V_us and V_cd their couplings
+        for inter in model.get('interactions'):
+            if [p.get_pdg_code() for p in inter.get('particles')] == [-81, 81, 24]:
+                flavors = inter.get('couplings')[(0, 0)].get('flavors')
+                if (2, 3, 0) in flavors:
+                    self.assertEqual(flavors, {(2, 3, 0): 'GC_101',
+                                               (4, 1, 0): 'GC_103'})
+        # one merged leg next to t or b: one vertex per flavor, as before
+        self.assertEqual(self.w_tables(model, [-6, 81, 24]),
+                         {frozenset([(0, 1, 0)]), frozenset([(0, 3, 0)])})
+        self.assertEqual(self.w_tables(model, [-81, 5, 24]),
+                         {frozenset([(2, 0, 0)]), frozenset([(4, 0, 0)])})
+
+    def test_ckm_three_generations_and_diagonal(self):
+        """Three merged generations keep the three cyclic diagonals (the
+        minimum: d couples to u, c, t), five flavors (t massive) three tables
+        too, and the diagonal sm one table."""
+        import madgraph.models.import_ufo as import_ufo
+        model = import_ufo.import_model('sm-zeromass_ckm')
+        self.assertEqual(model.get('merged_particles')[81], [1, 2, 3, 4, 5])
+        self.assertEqual(self.w_tables(model, [-81, 81, 24]),
+                         {frozenset([(2, 1, 0), (4, 3, 0)]),
+                          frozenset([(2, 3, 0), (4, 5, 0)]),
+                          frozenset([(2, 5, 0), (4, 1, 0)])})
+        model = import_ufo.import_model('sm')
+        self.assertEqual(self.w_tables(model, [-81, 81, 24]),
+                         {frozenset([(2, 1, 0), (4, 3, 0)])})
+
+    def test_lepton_mixing_tables(self):
+        """A PMNS-like mixing (every charged lepton with every neutrino),
+        with leptons and neutrinos merged in two steps: the tables of the
+        second step are built from the keys of the first one. e, mu with
+        three neutrinos need three tables (a lepton has three partners),
+        e, mu with two neutrinos two, and the diagonal one is unchanged."""
+        import madgraph.models.import_ufo as import_ufo
+        base = import_ufo.import_model('sm', options={'apply_flavor_grouping': False})
+
+        def with_pmns(neutrinos):
+            model = copy.deepcopy(base)
+            new_id = max(i.get('id') for i in model.get('interactions'))
+            for inter in list(model.get('interactions')):
+                pdgs = [p.get_pdg_code() for p in inter.get('particles')]
+                if pdgs not in ([-12, 11, 24], [-11, 12, -24]):
+                    continue
+                for lep in (11, 13):
+                    for nu in neutrinos:
+                        if (lep, nu) == (11, 12):
+                            continue
+                        new = copy.deepcopy(inter)
+                        new.set('color', inter.get('color'))
+                        new_id += 1
+                        new.set('id', new_id)
+                        new.set('particles', base_objects.ParticleList(
+                            [model.get_particle(-nu if p == -12 else nu if p == 12
+                                                else -lep if p == -11 else lep if p == 11
+                                                else p) for p in pdgs]))
+                        new.set('couplings', {(0, 0): 'GC_PMNS_%d_%d' % (lep, nu)})
+                        model.get('interactions').append(new)
+            return model
+
+        model = with_pmns([12, 14, 16])
+        model.merge_flavor([11, 13])
+        model.merge_flavor([12, 14, 16])
+        tables = self.w_tables(model, [-83, 82, 24])
+        self.assertEqual(len(tables), 3)
+        self.assertIn(frozenset([(1, 1, 0), (2, 2, 0)]), tables)
+        self.assertEqual(set().union(*tables),
+                         set((nu, lep, 0) for lep in (1, 2) for nu in (1, 2, 3)))
+
+        model = with_pmns([12, 14])
+        model.merge_flavor([11, 13])
+        model.merge_flavor([12, 14])
+        self.assertEqual(self.w_tables(model, [-83, 82, 24]),
+                         {frozenset([(1, 1, 0), (2, 2, 0)]),
+                          frozenset([(1, 2, 0), (2, 1, 0)])})
+        self.assertEqual(self.w_tables(model, [-82, 83, -24]),
+                         {frozenset([(1, 1, 0), (2, 2, 0)]),
+                          frozenset([(1, 2, 0), (2, 1, 0)])})
+
+    def test_bipartite_edge_colouring(self):
+        """As many colours as the largest degree, no colour twice at a
+        vertex, on complete and irregular bipartite graphs."""
+        colouring = base_objects.Model.bipartite_edge_colouring
+        graphs = [[(r, c) for r in range(n) for c in range(m)]
+                  for n, m in ((2, 2), (2, 3), (3, 3), (4, 3), (5, 5))]
+        graphs.append([(0, 0), (0, 1), (1, 1), (1, 2), (2, 0), (2, 2), (3, 0),
+                       (0, 3), (3, 3), (4, 1)])
+        # an order that needs the alternating-path swap
+        graphs.append([(0, 0), (1, 1), (0, 1), (2, 0), (2, 2), (1, 2)])
+        for edges in graphs:
+            colours = colouring(edges)
+            degree = max(max(sum(1 for e in edges if e[side] == v)
+                             for v in set(e[side] for e in edges))
+                         for side in (0, 1))
+            self.assertEqual(len(set(colours)), degree, edges)
+            self.assertEqual(set(colours), set(range(degree)))
+            for side in (0, 1):
+                seen = set((e[side], c) for e, c in zip(edges, colours))
+                self.assertEqual(len(seen), len(edges), edges)

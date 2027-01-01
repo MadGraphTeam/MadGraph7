@@ -86,6 +86,9 @@ class TerminalWavefunctionGraphTest(unittest.TestCase):
         amp.get_lcut_size.return_value = 4
         writer = Mock(spec=Writer)
         writer.get_sqso_target_skip_code.return_value = [' 4000 CONTINUE']
+        # no merged fermion: no cut flavour to rebuild, no flavour-mask guard
+        writer._open_loop_flavor_seed.return_value = None
+        writer._flavor_mask_prefix.return_value = ''
         calls = {wf['number']:
             ('CALL VERTEX(PL(0,{loop_mother_number}),COEFS)\n'
              'CALL %(proc_prefix)sUPDATE_WL_1_1(WL(1,0,1,{loop_mother_number}),'

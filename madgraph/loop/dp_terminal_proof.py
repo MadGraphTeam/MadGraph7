@@ -39,7 +39,7 @@ def _need(condition, message):
 
 
 def _compact(text):
-    return re.sub(r'\s+', '', text.upper())
+    return ''.join(text.upper().split())
 
 
 def _mentions(text, name):
@@ -59,6 +59,24 @@ def _inside(path, root):
 # and the parameter values (MODEL makefile, treatcards param).  The links and
 # INCLUDE statements naming them exist from the output on.
 _LAUNCH_GENERATED = ('Source/run_card.inc', 'Source/param_card.inc')
+
+
+def _under(text, root):
+    """Path(text).is_relative_to(Path(root)) for normalized absolute path
+    strings: the same lexical test without building a Path per parent."""
+    return text == root or text.startswith(root.rstrip(os.sep) + os.sep)
+
+
+def _below(text, trees):
+    """Whether the normalized absolute path ``text`` is one of ``trees`` (a
+    set of such strings) or lies under one."""
+    while True:
+        if text in trees:
+            return True
+        parent = os.path.dirname(text)
+        if parent == text:
+            return False
+        text = parent
 
 
 def _launch_generated(path, export):
@@ -145,7 +163,20 @@ def _inventory(directory, source_manifest, include_roots):
                 continue
             # all_matrix is generated C++ glue for Python, outside the private
             # Fortran call path; initially do not optimize those exports.
-            _need(path.suffix == '.f', 'Unsupported compilation language')
+            # The model writer uses a .f90 suffix for this fixed-form module;
+            # the checked MODEL recipe compiles it with -ffixed-form.  Other
+            # .f90 units still require a free-form parser and stay outside
+            # this proof.
+            fixed_module = (path == export / 'Source/MODEL/coupl.f90' and
+                            (path.parent / 'makefile').is_file())
+            # Standalone exports also link it as SubProcesses/coupl.f90.  The
+            # link adds no text of its own: the MODEL unit it resolves to is
+            # in scope and is checked in full.
+            if (path.name == 'coupl.f90' and path.is_symlink() and
+                    export / 'Source/MODEL' in scopes and
+                    path.resolve() == (export / 'Source/MODEL/coupl.f90').resolve()):
+                continue
+            _need(path.suffix == '.f' or fixed_module, 'Unsupported compilation language')
             _need(_inside(path, export), 'External compilation unit')
             if scope.name == 'SubProcesses' or scope == directory:
                 _need(path.name in _STANDARD or _BATCH.fullmatch(path.name),
@@ -207,7 +238,43 @@ def _fixed_statements(text):
     return '\n'.join(joined)
 
 
-def _foreign_scan(export, directory, prefix):
+_FKSFiles = namedtuple('_FKSFiles', 'recipes sources hidden')
+
+
+def _fks_files(export):
+    """List shared inputs of a completed FKS export. The finalizer only edits file contents."""
+    subprocesses = export / 'SubProcesses'
+    excluded = {export / 'Source' / name for name in _TRUSTED_SOURCE_TREES}
+    excluded.update(path for path in subprocesses.glob('P*/V*') if path.is_dir())
+    hidden = {path.resolve() for path in excluded}
+    roots = [(export / root).resolve() for root in _FOREIGN_ROOTS]
+    recipes, sources = [], []
+    for top in _FOREIGN_ROOTS:
+        for dirpath, dirnames, filenames in os.walk(export / top):
+            here = Path(dirpath)
+            # Recipes can be anywhere. Foreign sources exclude the vendored
+            # libraries and the V* directories checked by the loop proof.
+            foreign = here not in excluded and excluded.isdisjoint(here.parents)
+            if foreign:
+                for name in dirnames:
+                    path = here / name
+                    if path not in excluded and path.is_symlink():
+                        target = path.resolve()
+                        _need(any(target.is_relative_to(root) for root in roots)
+                              and hidden.isdisjoint((target, *target.parents)),
+                              'Aliased foreign source directory')
+            for name in filenames:
+                lower = name.lower()
+                suffix = Path(name).suffix.lower()
+                if (lower.startswith(('makefile', 'gnumakefile')) or
+                        lower in ('make_opts', 'cmakelists.txt') or suffix in ('.mk', '.cmake')):
+                    recipes.append(here / name)
+                if foreign and suffix in _FOREIGN_SUFFIXES:
+                    sources.append(here / name)
+    return _FKSFiles(recipes, sources, hidden)
+
+
+def _foreign_scan(export, directory, prefix, files):
     """Every other source of the FKS program must not name the loop storage.
 
     A unit outside the loop directory can reach the DP COMMON, the protected
@@ -220,43 +287,25 @@ def _foreign_scan(export, directory, prefix):
     unmodified copies of generator templates.
     """
     subprocesses = export / 'SubProcesses'
-    excluded = [export / 'Source' / name for name in _TRUSTED_SOURCE_TREES]
-    loops = [path for path in subprocesses.glob('P*/V*') if path.is_dir()]
-    hidden = [path.resolve() for path in excluded + loops]
-    roots = [(export / root).resolve() for root in _FOREIGN_ROOTS]
     names = [prefix + name for name in ('CREATE_LOOP_COEFS', 'MERGE_WL', 'UPDATE_WL_',
                                         'DP_TERMINAL_WL_', 'POLYNOMIAL_CONSTANTS')]
     common = '/' + prefix + 'WL/'
     symbol = re.compile(r'(?<![A-Z0-9_$])_*' + re.escape(prefix) + r'WL_*(?![A-Z0-9_$])')
-    pending, seen = [], set()
-    for top in _FOREIGN_ROOTS:
-        if not (export / top).is_dir():
-            continue
-        for dirpath, dirnames, filenames in os.walk(export / top):
-            here = Path(dirpath)
-            for name in list(dirnames):
-                path = here / name
-                if path in excluded or path in loops:
-                    dirnames.remove(name)
-                elif path.is_symlink():
-                    # os.walk does not descend into it: its target must be
-                    # scanned through one of the roots.
-                    target = path.resolve()
-                    _need(any(target.is_relative_to(root) for root in roots)
-                          and not any(target.is_relative_to(tree) for tree in hidden),
-                          'Aliased foreign source directory')
-            for name in filenames:
-                if Path(name).suffix.lower() in _FOREIGN_SUFFIXES:
-                    pending.append(here / name)
+    pending, seen = list(files.sources), set()
+    # Include lookup is stable during this read-only scan. Keep the folder in
+    # the key so the same spelling in two search directories is checked twice.
+    searched = set()
+    # Containment on resolved path strings: one Path per parent level, for
+    # every queued file and loop directory, dominated large exports.
+    inside, hidden = str(export), {str(tree) for tree in files.hidden}
     while pending:
         path = pending.pop()
         target = path.resolve()
-        _need(target.is_relative_to(export) and
-              not any(target.is_relative_to(tree) for tree in hidden),
-              'Foreign source outside the scanned program')
         # Includes resolve relative to the referencing path as well.
         if (target, path.parent) in seen:
             continue
+        _need(_under(str(target), inside) and not _below(str(target), hidden),
+              'Foreign source outside the scanned program')
         seen.add((target, path.parent))
         if _launch_generated(target, export):
             continue
@@ -271,8 +320,15 @@ def _foreign_scan(export, directory, prefix):
         # own; an include found in none of them is external to the export.
         folders = {path.parent, target.parent, directory.parent, export / 'lib',
                    export / 'FixedOrderAnalysis', export / 'Source', subprocesses}
-        pending += [folder / item for item in _FOREIGN_CLEAN[key]
-                    for folder in folders if (folder / item).is_file()]
+        for item in _FOREIGN_CLEAN[key]:
+            for folder in folders:
+                query = (folder, item)
+                if query in searched:
+                    continue
+                searched.add(query)
+                candidate = folder / item
+                if candidate.is_file():
+                    pending.append(candidate)
 
 
 def _foreign_text(target, path, names, common, symbol):
@@ -365,7 +421,10 @@ def _object_lists(export):
             _need(match is not None, 'Unknown object-list build input')
             objects = match[1].split()
             _need(len(objects) == len(set(objects)), 'Repeated compiled object')
-            _need(all((root / (obj[:-2] + '.f')).is_file() for obj in objects), 'Missing compiled source')
+            _need(all((root / (obj[:-2] + '.f')).is_file() or
+                      (name == 'MODEL' and obj == 'coupl.o' and
+                       (root / 'coupl.f90').is_file()) for obj in objects),
+                  'Missing compiled source')
             # Source enumeration is deliberately a superset (e.g. testprog).
             _need(all((root / (stem + '.f')).is_file() for stem in basic), 'Missing core source')
 
@@ -382,7 +441,7 @@ def _recipe_templates():
     return digests
 
 
-def _fks_build_inputs(export, directory):
+def _fks_build_inputs(export, directory, recipe_paths):
     """The MC@NLO recipes: the generator's templates, verbatim or rendered.
 
     Every make input of the program's build tree must be a repository
@@ -424,20 +483,20 @@ def _fks_build_inputs(export, directory):
                   re.fullmatch(r'%s:(?: %s)+' % (objects, objects), line),
                   'Unknown Born support build input')
         rendered.add(providers.resolve())
-    excluded = [export / 'Source' / name for name in _TRUSTED_SOURCE_TREES]
-    for top in _FOREIGN_ROOTS:
-        for path in sorted((export / top).rglob('*')) if (export / top).is_dir() else ():
-            if any(_inside(path, tree) for tree in excluded) or not path.is_file():
-                continue
-            name = path.name.lower()
-            if not (name.startswith(('makefile', 'gnumakefile')) or name == 'make_opts' or
-                    path.suffix.lower() in ('.mk', '.cmake') or name == 'cmakelists.txt'):
-                continue
-            if path.resolve() in rendered:
-                continue
-            _need(_inside(path, export) and
-                  sha256(path.read_bytes()).hexdigest() in _recipe_templates(),
-                  'Modified build recipe')
+    # _inside(path, tree), with each tree and the export resolved only once.
+    excluded = {str((export / 'Source' / name).resolve()) for name in _TRUSTED_SOURCE_TREES}
+    inside, verbatim = str(export.resolve()), set()
+    for path in recipe_paths:
+        target = path.resolve()
+        if _below(str(target), excluded) or not path.is_file():
+            continue
+        if target in rendered or target in verbatim:
+            continue
+        _need(_under(str(target), inside) and
+              sha256(path.read_bytes()).hexdigest() in _recipe_templates(),
+              'Modified build recipe')
+        # Links to one recipe (every P* makefile) are read once.
+        verbatim.add(target)
     # The P* makefile includes proc_characteristics before make_opts; its
     # generated settings must not assign any variable that the recipes read.
     recipes = '\n'.join(text.read_text() for text in (subprocesses / 'makefile_fks_dir',
@@ -473,14 +532,12 @@ def _fks_build_inputs(export, directory):
 
 
 
-def _build_inputs(export, directory, layout):
+def _standalone_build_inputs(export, directory):
     """Accept the generator's standard recipes, not arbitrary make programs.
 
     Comparing current generator templates is a grammar boundary, not a frozen
     export hash. Compiler selection and linked reducer libraries remain trusted.
     """
-    if layout == 'fks':
-        return _fks_build_inputs(export, directory)
     repository = Path(__file__).resolve().parents[2]
     templates = {
         'SubProcesses': 'Template/loop_material/StandAlone/SubProcesses/makefile',
@@ -559,6 +616,8 @@ def _build_inputs(export, directory, layout):
 
 
 def _uncomment(text):
+    if '!' not in text:
+        return text
     quote = None
     index = 0
     while index < len(text):
@@ -963,7 +1022,67 @@ def _private_references(expanded, directory, prefix, certified_calls):
                       'Uncertified private helper reference')
 
 
-def _proof(directory, prefix, expected, source_manifest, include_roots):
+def _module_bodies(expanded, name):
+    bodies = []
+    for rows in expanded.values():
+        for start, row in enumerate(rows):
+            if _compact(row.text) != 'MODULE' + name:
+                continue
+            end = next((index for index in range(start + 1, len(rows))
+                        if _compact(rows[index].text) in ('ENDMODULE', 'ENDMODULE' + name)), None)
+            _need(end is not None, 'Unterminated ' + name + ' module')
+            bodies.append([_compact(item.text) for item in rows[start + 1:end]])
+    return bodies
+
+
+@functools.lru_cache(maxsize=None)
+def _canonical_aloha_module():
+    repository = Path(__file__).resolve().parents[2]
+    path = repository / 'aloha/template_files/aloha_functions_loop.f'
+    return _module_bodies({path: _expanded(path, repository, ())}, 'ALOHA_OBJECT')[0]
+
+
+def _aloha_modules(expanded, prefix):
+    """Bind ALOHA records and the generated scalar flavour lookup helpers.
+
+    The helpers import MODEL_OBJECT.  Its only exports may be the passive
+    coupling records and their instances: an interface or procedure there
+    could otherwise redirect an unchanged call through ALOHA_OBJECT.
+    """
+    modules = _module_bodies(expanded, 'ALOHA_OBJECT')
+    _need(len(modules) <= 1, 'Repeated ALOHA module')
+    allowed = {'SEQUENCE', 'DOUBLECOMPLEX::W(4)', 'DOUBLECOMPLEX::W(16)',
+               'DOUBLECOMPLEX::P(0:3)', 'INTEGER::FLV_INDEX',
+               'COMPLEX*32::W(4)', 'COMPLEX*32::W(16)', 'COMPLEX*32::P(0:3)'}
+    allowed |= {marker + name for marker in ('TYPE', 'ENDTYPE')
+                for name in ('ALOHA', 'ALOHA2D', 'MP_ALOHA', 'MP_ALOHA2D')}
+    for body in modules:
+        if all(text in allowed for text in body):
+            continue
+        _need(body == _canonical_aloha_module(), 'Active/aliased ALOHA module')
+        models = _module_bodies(expanded, 'MODEL_OBJECT')
+        _need(len(models) == 1, 'Missing/repeated model object module')
+        model = models[0]
+        _need(len(model) >= 10 and model[:6] == [
+            'TYPECOUPPTR', 'SEQUENCE', 'DOUBLECOMPLEX,POINTER::P', 'ENDTYPECOUPPTR',
+            'TYPEFLV_COUPLING', 'SEQUENCE'] and model[9] == 'ENDTYPEFLV_COUPLING',
+            'Active/aliased model object module')
+        extents = [re.fullmatch(pattern, text) for pattern, text in zip((
+            r'INTEGER::PARTNER\(([0-9]+)\)', r'INTEGER::PARTNER2\(([0-9]+)\)',
+            r'TYPE\(COUPPTR\)::VAL\(([0-9]+)\)'), model[6:9])]
+        _need(all(extents) and len({match[1] for match in extents}) == 1,
+              'Unknown model flavour record')
+        protected = ('MAXLWFSIZE', 'LOOPMAXCOEFS', 'VERTEXMAXCOEFS') + tuple(
+            prefix + name for name in ('CREATE_LOOP_COEFS', 'MERGE_WL',
+                                      'UPDATE_WL_', 'DP_TERMINAL_WL_'))
+        for text in model[10:]:
+            match = re.fullmatch(r'TYPE\(FLV_COUPLING\)::([A-Z][A-Z0-9_]*(?:,[A-Z][A-Z0-9_]*)*)', text)
+            _need(match and not any(name in match[1].split(',') or
+                  (name.endswith('_') and any(item.startswith(name) for item in match[1].split(',')))
+                  for name in protected), 'Active/aliased model object export')
+
+
+def _proof(directory, prefix, expected, source_manifest, include_roots, fks_inventories):
     directory = Path(directory).resolve()
     _need(directory.is_dir() and re.fullmatch(r'(?:[A-Za-z][A-Za-z0-9_]*)?', prefix), 'Invalid proof scope')
     prefix = prefix.upper()
@@ -975,9 +1094,14 @@ def _proof(directory, prefix, expected, source_manifest, include_roots):
               and all(item.get(key) == 4 for key in ('lcut_size', 'in_size', 'out_size')),
               'Unsupported terminal shape')
     export, layout, units, roots = _inventory(directory, source_manifest, include_roots)
-    _build_inputs(export, directory, layout)
     if layout == 'fks':
-        _foreign_scan(export, directory, prefix)
+        if export not in fks_inventories:
+            fks_inventories[export] = _fks_files(export)
+        files = fks_inventories[export]
+        _fks_build_inputs(export, directory, files.recipes)
+        _foreign_scan(export, directory, prefix, files)
+    else:
+        _standalone_build_inputs(export, directory)
     expanded = {unit: _expanded(unit, export, roots) for unit in units}
     polynomial = next((rows for unit, rows in expanded.items()
                        if unit.resolve() == (directory / 'polynomial.f').resolve()), None)
@@ -999,26 +1123,9 @@ def _proof(directory, prefix, expected, source_manifest, include_roots):
             _need('BIND(C' not in text, 'External binding can alias DP storage')
             if any(text.startswith('SUBROUTINE' + name + '(') for name in protected) or text == 'MODULE' + prefix + 'POLYNOMIAL_CONSTANTS':
                 _need(unit.resolve() == (directory / 'polynomial.f').resolve(), 'Shadowed protected routine/module')
-    # ALOHA_OBJECT is the only other generated module imported by the
-    # COMMON holders.  It must remain a passive collection of the four
-    # wavefunction records, without re-exported generic procedures.
-    aloha_modules = {}
-    for unit, rows in expanded.items():
-        starts = [index for index, row in enumerate(rows)
-                  if _compact(row.text) == 'MODULEALOHA_OBJECT']
-        for start in starts:
-            end = next((index for index in range(start + 1, len(rows))
-                        if _compact(rows[index].text) in ('ENDMODULE', 'ENDMODULEALOHA_OBJECT')), None)
-            _need(end is not None, 'Unterminated ALOHA module')
-            body = [_compact(row.text) for row in rows[start + 1:end]]
-            allowed = {'SEQUENCE', 'DOUBLECOMPLEX::W(4)', 'DOUBLECOMPLEX::W(16)',
-                       'DOUBLECOMPLEX::P(0:3)', 'INTEGER::FLV_INDEX',
-                       'COMPLEX*32::W(4)', 'COMPLEX*32::W(16)', 'COMPLEX*32::P(0:3)'}
-            allowed |= {marker + name for marker in ('TYPE', 'ENDTYPE')
-                        for name in ('ALOHA', 'ALOHA2D', 'MP_ALOHA', 'MP_ALOHA2D')}
-            _need(all(text in allowed for text in body), 'Active/aliased ALOHA module')
-            aloha_modules[(unit.resolve(), start)] = body
-    _need(len(aloha_modules) <= 1, 'Repeated ALOHA module')
+    # ALOHA_OBJECT is the only other generated module imported by the COMMON
+    # holders; bind its flavour helpers as well as the wavefunction records.
+    _aloha_modules(expanded, prefix)
     blocks, batch_rows, wavefunction_bounds = {}, [], set()
     common_token = '/' + prefix + 'WL/'
     for unit, rows in expanded.items():
@@ -1155,7 +1262,7 @@ def _proof(directory, prefix, expected, source_manifest, include_roots):
 
 
 def validate_dp_terminal_wavefunctions(directory, prefix, expected,
-                                      source_manifest=None, include_roots=()):
+                                      source_manifest=None, include_roots=(), *, _fks_inventories=None):
     """Return whether a proposed DP rewrite has only diagonal consumers.
 
     ``directory`` is a standalone SubProcesses/P* directory or an MC@NLO
@@ -1173,7 +1280,8 @@ def validate_dp_terminal_wavefunctions(directory, prefix, expected,
     False.
     """
     try:
-        return _proof(directory, prefix, expected, source_manifest, include_roots)
+        return _proof(directory, prefix, expected, source_manifest, include_roots,
+                      {} if _fks_inventories is None else _fks_inventories)
     except _Unproved as error:
         logger.debug('DP terminal proof refused for %s: %s', directory, error)
         return False

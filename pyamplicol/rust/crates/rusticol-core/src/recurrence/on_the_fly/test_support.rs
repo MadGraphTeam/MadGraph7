@@ -633,23 +633,37 @@ fn one_public_row_oracle(
         ProcessLCSectorKind::SingleTrace => OnTheFlyLcSelectorV1::single_trace(
             process_sequence(process, flow.word_sequence_id, "one-row public trace")?.to_vec(),
         ),
-        ProcessLCSectorKind::OpenLines => {
-            let construction_blocks = open_blocks_for_sector(process, sector)?;
-            let public_blocks = construction_blocks
-                .iter()
-                .map(|block| {
-                    block
-                        .iter()
-                        .map(|slot| {
-                            external_permutation
-                                .get(*slot as usize)
-                                .copied()
-                                .ok_or_else(|| integrity("one-row block source is out of range"))
-                        })
-                        .collect::<RusticolResult<Vec<_>>>()
-                })
-                .collect::<RusticolResult<Vec<_>>>()?;
-            OnTheFlyLcSelectorV1::open_lines(public_blocks)
+        kind @ (ProcessLCSectorKind::OpenLines | ProcessLCSectorKind::LinesAndTraces) => {
+            let to_public = |words: Vec<Vec<u32>>| {
+                words
+                    .iter()
+                    .map(|block| {
+                        block
+                            .iter()
+                            .map(|slot| {
+                                external_permutation
+                                    .get(*slot as usize)
+                                    .copied()
+                                    .ok_or_else(|| {
+                                        integrity("one-row block source is out of range")
+                                    })
+                            })
+                            .collect::<RusticolResult<Vec<_>>>()
+                    })
+                    .collect::<RusticolResult<Vec<_>>>()
+            };
+            let public_blocks = to_public(open_blocks_for_sector(process, sector)?)?;
+            if kind == ProcessLCSectorKind::OpenLines {
+                OnTheFlyLcSelectorV1::open_lines(public_blocks)
+            } else {
+                let traces = process
+                    .as_view()
+                    .closed_trace_words(sector.sector_id)?
+                    .into_iter()
+                    .map(<[u32]>::to_vec)
+                    .collect();
+                OnTheFlyLcSelectorV1::lines_and_traces(public_blocks, to_public(traces)?)
+            }
         }
     };
     Ok(OnePublicRowOracle {
@@ -1033,6 +1047,7 @@ fn reconstruct_seed_in_projection_domain(
         coupling_hierarchies: _,
         coupling_limits: _,
         pairing_classes,
+        closed_trace_partitions: _,
         semantic_digest: _,
     } = retained_seed;
     let reconstructed = OnTheFlyProcessSeedV1::new(
@@ -1327,6 +1342,7 @@ mod source_domain_tests {
             coupling_hierarchies: _,
             coupling_limits: _,
             pairing_classes,
+            closed_trace_partitions: _,
             semantic_digest: _,
         } = seed;
         let mut source_anchors = source_anchors.into_vec();

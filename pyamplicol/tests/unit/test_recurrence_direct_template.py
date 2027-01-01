@@ -464,6 +464,10 @@ def test_direct_catalog_is_model_generic_and_covers_identity_finalizers(
             for spec in native_specs.values()
             if len(spec.parent_component_shapes) > 1
         )
+        # ((2, 4), (4, 4)): the full-state counterpart of a Weyl projection at
+        # a single-chirality vertex (a two-component Weyl parent and a
+        # four-component full parent), which the recurrence template needs
+        # for the strategy that runs every source through its full state.
         assert merged_parent_shapes == [
             ((2, 2), (2, 4)),
             ((2, 2), (2, 4)),
@@ -471,6 +475,7 @@ def test_direct_catalog_is_model_generic_and_covers_identity_finalizers(
             ((2, 2), (4, 2)),
             ((2, 2), (4, 2)),
             ((2, 2), (4, 2)),
+            ((2, 4), (4, 4)),
         ]
     direct = build_recurrence_direct_template_catalog(
         semantic,

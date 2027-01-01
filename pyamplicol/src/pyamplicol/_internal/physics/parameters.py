@@ -268,7 +268,7 @@ class SymbolicaEvaluatorBundle:
         cls,
         payload: dict[str, object],
     ) -> SymbolicaEvaluatorBundle:
-        from symbolica import Evaluator
+        from .reservation import load_state
 
         encoded = payload.get("evaluator_state_b64")
         param_builder_payload = payload.get("param_builder")
@@ -283,7 +283,7 @@ class SymbolicaEvaluatorBundle:
         if not isinstance(name, str):
             raise ValueError("bundle payload is missing name")
         param_builder = ParamBuilder.from_json_dict(param_builder_payload)
-        evaluator = Evaluator.load(base64.b64decode(encoded))
+        evaluator = load_state(base64.b64decode(encoded))
         if param_builder.real_valued_inputs:
             evaluator.set_real_params(param_builder.real_valued_inputs)
         return cls(

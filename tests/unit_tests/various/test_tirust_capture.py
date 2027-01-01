@@ -1,10 +1,15 @@
 """Pure tests of the TIRust capture/replay tooling (no bridge, compiler or physics)."""
 import importlib.util
 import json
+import os
 from pathlib import Path
+import shutil
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 TOOLS = ROOT / "tools" / "tirust_capture"
@@ -120,6 +125,29 @@ class ReplayPreparationTests(unittest.TestCase):
     def test_vendor_bridge_has_one_production_headroom(self):
         self.assertIsInstance(prepare.production_headroom((ROOT / "vendor/tirust/src/lib.rs").read_text()), int)
 
+    def test_replay_build_leaves_cargo_build_dir_to_the_environment(self):
+        # Shared build hosts may require Cargo intermediates in a site cache.
+        with tempfile.TemporaryDirectory() as tmp:
+            sources, workspace = Path(tmp) / "sources", Path(tmp) / "replay"
+            (sources / "crates" / "iregi-rust").mkdir(parents=True)
+            (sources / "crates" / "iregi-rust" / "Cargo.toml").write_text("[package]\n")
+
+            def cargo(command, cwd, env, check):
+                binary = workspace / "target" / "replay" / "replay"
+                binary.parent.mkdir(parents=True, exist_ok=True)
+                binary.write_bytes(b"replay")
+
+            for build_dir in (None, str(Path(tmp) / "site-build-cache")):
+                with self.subTest(build_dir=build_dir), mock.patch.dict(os.environ), \
+                        mock.patch.object(prepare.subprocess, "run", side_effect=cargo) as run:
+                    os.environ.pop("CARGO_BUILD_BUILD_DIR", None)
+                    if build_dir:
+                        os.environ["CARGO_BUILD_BUILD_DIR"] = build_dir
+                    prepare.prepare(workspace, sources, "h26", build=True)
+                    env = run.call_args.kwargs["env"]
+                    self.assertEqual(env.get("CARGO_BUILD_BUILD_DIR"), build_dir)
+                    self.assertEqual(env["CARGO_TARGET_DIR"], str(workspace.resolve() / "target"))
+
     def test_manifest_points_at_local_sources_and_pinned_symbolica(self):
         revision = prepare.symbolica_revision()
         manifest = prepare.cargo_manifest("/w/bridge-h40", "/w/sources/tirust", revision)
@@ -137,6 +165,103 @@ def call(i, delta, *, seg=0, n=4, rank=3, status=0, rec_status=0, identical=True
 DIRECT = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 DD = [0, 1, 1, 0, 0, 0, 0, 1, 0, 0]
 T256 = [0, 1, 0, 1, 0, 0, 0, 0, 1, 0]
+
+
+# Models how `cargo metadata` resolves the directories the script asks about:
+# CARGO_HOME's config.toml, the environment, and {cargo-cache-home}.
+FAKE_CARGO = """\
+import json, os, sys, tomllib
+from pathlib import Path
+if os.environ.get("FAKE_CARGO_FAILS"):
+    sys.exit(101)
+home = Path(os.environ.get("CARGO_HOME") or Path(os.environ["HOME"]) / ".cargo")
+config = tomllib.loads((home / "config.toml").read_text()) if (home / "config.toml").is_file() else {}
+build = config.get("build", {})
+root = Path.cwd() / "vendor" / "tirust"
+target = (os.environ.get("CARGO_TARGET_DIR") or os.environ.get("CARGO_BUILD_TARGET_DIR")
+          or build.get("target-dir") or str(root / "target"))
+build_dir = os.environ.get("CARGO_BUILD_BUILD_DIR") or build.get("build-dir") or target
+print(json.dumps({"target_directory": target, "workspace_root": str(root),
+                  "build_directory": build_dir.replace("{cargo-cache-home}", str(home))}))
+"""
+
+
+@unittest.skipUnless(shutil.which("bash"), "bash is required")
+class EnvironmentScriptTests(unittest.TestCase):
+    """tools/tirust_env.sh may choose CARGO_HOME but never Cargo's build-dir."""
+    TOOLS = ("rustc cc gcc c++ gfortran ar make patch m4 cmake pkg-config "
+             "typst pdftoppm curl wget").split()
+    LOCAL_HOME = str(ROOT / ".tirust-build" / "cargo-home")
+    LOCAL_TARGET = str(ROOT / ".tirust-build" / "target")
+    SITE = "/site/{workspace-path-hash}"
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.stubs = self.root / "bin"
+        self.stubs.mkdir()
+        for tool in self.TOOLS:  # The script only checks that each tool exists.
+            (self.stubs / tool).write_text("#!/bin/sh\nexit 0\n")
+            (self.stubs / tool).chmod(0o755)
+        (self.stubs / "python3").symlink_to(sys.executable)
+        (self.stubs / "cargo").write_text(f"#!{sys.executable}\n" + FAKE_CARGO)
+        (self.stubs / "cargo").chmod(0o755)
+
+    def source(self, cargo_config=None, path=None, **environment):
+        home = self.root / "home"
+        shutil.rmtree(home, ignore_errors=True)
+        (home / ".cargo").mkdir(parents=True)
+        if cargo_config is not None:
+            (home / ".cargo" / "config.toml").write_text(cargo_config)
+        environment = dict(environment, HOME=str(home), PATH=path or f"{self.stubs}:{os.environ['PATH']}",
+                           MPLCONFIGDIR=str(self.root / "mpl"), SYMBOLICA_LOCK_DIR=str(self.root / "locks"))
+        script = ('set -u; source "$1" >/dev/null || exit 1; '
+                  'for v in CARGO_HOME CARGO_BUILD_BUILD_DIR CARGO_TARGET_DIR; do echo "${!v-unset}"; done')
+        # --norc and no inherited stdin: a shell that believes sshd started it reads
+        # the host's bashrc, which may export site Cargo settings.
+        result = subprocess.run([shutil.which("bash"), "--norc", "--noprofile", "-c", script, "bash",
+                                 str(ROOT / "tools" / "tirust_env.sh")], env=environment,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, check=True)
+        return result.stdout.splitlines()
+
+    def test_local_cargo_home_only_where_cargo_resolves_the_same_directories(self):
+        site, local, target = self.SITE, self.LOCAL_HOME, self.LOCAL_TARGET
+        cache_home = "{cargo-cache-home}/build/{workspace-path-hash}"
+        for config, environment, expected in (
+                (None, {}, [local, "unset", target]),
+                ('[net]\noffline = true\n# build-dir = "/old"\n', {}, [local, "unset", target]),
+                # A build-dir only ~/.cargo/config.toml sets, in any TOML form.
+                (f'[build]\nbuild-dir = "{site}"\n', {}, ["unset", "unset", target]),
+                (f'build = {{ "build-dir" = "{site}" }}\n', {}, ["unset", "unset", target]),
+                # An exported build-dir does not depend on CARGO_HOME ...
+                (f'[build]\nbuild-dir = "{site}"\n', {"CARGO_BUILD_BUILD_DIR": site}, [local, site, target]),
+                # ... unless it is based on the Cargo home.
+                (None, {"CARGO_BUILD_BUILD_DIR": cache_home}, ["unset", cache_home, target]),
+                (f'[build]\nbuild-dir = "{site}"\n', {"CARGO_HOME": "/cargo"}, ["/cargo", "unset", target]),
+                (None, {"CARGO_HOME": "/cargo", "CARGO_BUILD_BUILD_DIR": site}, ["/cargo", site, target]),
+                # A configured target-dir is exported instead of the default.
+                ('[build]\ntarget-dir = "/site-target"\n', {}, ["unset", "unset", "/site-target"]),
+                (None, {"CARGO_BUILD_TARGET_DIR": "/cbtd"}, [local, "unset", "/cbtd"]),
+                (None, {"CARGO_TARGET_DIR": "/ctd"}, [local, "unset", "/ctd"]),
+                # When Cargo cannot tell, keep its own home and the old target default.
+                (None, {"FAKE_CARGO_FAILS": "1"}, ["unset", "unset", target])):
+            with self.subTest(config=config, environment=environment):
+                self.assertEqual(self.source(config, **environment), expected)
+
+    @unittest.skipUnless(shutil.which("cargo"), "cargo is required")
+    def test_real_cargo_keeps_a_build_dir_set_only_in_the_users_cargo_home(self):
+        real = self.root / "real-bin"
+        real.mkdir()
+        (real / "cargo").symlink_to(shutil.which("cargo"))
+        (self.stubs / "cargo").unlink()
+        path = f"{real}:{self.stubs}:{os.environ['PATH']}"
+        rustup = {"RUSTUP_HOME": os.environ.get("RUSTUP_HOME", str(Path.home() / ".rustup"))}
+        build = str(self.root / "site" / "{workspace-path-hash}")
+        self.assertEqual(self.source(None, path, **rustup)[:2], [self.LOCAL_HOME, "unset"])
+        for config in (f'[build]\nbuild-dir = "{build}"\n', f'build = {{ build-dir = "{build}" }}\n'):
+            with self.subTest(config=config):
+                self.assertEqual(self.source(config, path, **rustup)[:2], ["unset", "unset"])
 
 
 class DoubleDoubleGateTests(unittest.TestCase):

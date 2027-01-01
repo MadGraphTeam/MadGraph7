@@ -130,9 +130,15 @@ def _release_channel_generators(process) -> None:
     owning Python objects are collected, and process.event_generator /
     process.phasespaces sit in a reference cycle that plain refcounting
     never breaks -- only an explicit gc.collect() does, promptly, instead of
-    leaving it to whenever the cyclic GC next runs on its own."""
+    leaving it to whenever the cyclic GC next runs on its own.
+
+    The run's StatusFile goes too: it finishes info.json from its destructor,
+    which has to run while the run directory is still there. Left to the
+    cyclic GC, it can run after an 'output' in the same session has removed
+    the process directory, or at interpreter exit."""
     process.event_generator = None
     process.phasespaces = None
+    process.status_file = None
     gc.collect()
     if getattr(process, "auto_temp_path", False):
         shutil.rmtree(process.temp_path, ignore_errors=True)
@@ -145,7 +151,7 @@ class ExistingRun:
     """The run directory Events/<run_name> of an earlier generation, with
     what run_reweighting() needs of a MadgraphProcess: run_path, events_path
     (the file the generation wrote: events.npy for the npy formats, else
-    events.lhe[.gz]) and run_card["run"]["output_format"] (from the files)."""
+    events.lhe[.gz]) and run_card["output"]["output_format"] (from the files)."""
 
     def __init__(self, run_name, events_dir="Events"):
         self.run_path = os.path.abspath(os.path.join(events_dir, run_name))
@@ -166,7 +172,7 @@ class ExistingRun:
         if self.events_path is None:
             raise ValueError("no event file (events.npy, events.lhe[.gz]) in %s"
                              % self.run_path)
-        self.run_card = {"run": {"output_format": output_format}}
+        self.run_card = {"run": {}, "output": {"output_format": output_format}}
 
 
 def list_runs(events_dir="Events") -> list:
@@ -201,9 +207,10 @@ _SWITCH_BACKENDS = {"classic": "classic", "density": "classic", "madtrex": "madt
 def prepare_reweighting(switch, cli_backend=None, options=None):
     """The reweight_backend.Decision for this run, or None when it does not
     reweight: the reweight switch is off, or Cards/reweight_card.dat is
-    missing or has no "launch". Chosen before the generation, so that a card
-    that cannot run fails before the events are generated, and the event
-    format the backend needs is known (force_lhe_output_if_needed).
+    missing or has no "launch" (which a density card does not need). Chosen
+    before the generation, so that a card that cannot run fails before the
+    events are generated, and the event format the backend needs is known
+    (force_lhe_output_if_needed).
 
     Precedence: cli_backend (--reweight-backend), then a switch value naming
     a backend (classic/density/madtrex; ON is auto), then the card's
@@ -215,7 +222,8 @@ def prepare_reweighting(switch, cli_backend=None, options=None):
         return None
     with open(REWEIGHT_CARD) as f:
         traits = rb.classify_card(f.read())
-    if not traits.launches:
+    # the density mode launches by itself at the end of its card
+    if not traits.launches and not traits.density and value != "density":
         logger.info("reweighting is on but %s has no 'launch': nothing to reweight",
                     REWEIGHT_CARD)
         return None
@@ -331,9 +339,9 @@ def run_reweighting(process, card_path=REWEIGHT_CARD, requested=None, decision=N
     # after the systematics weights): events.npy or events.lhe[.gz]
 
     if decision.backend == "madtrex":
-        if process.run_card["run"]["output_format"] == "compact_npy":
+        if process.run_card["output"]["output_format"] == "compact_npy":
             raise ValueError(
-                "MadtRex reweighting requires run_card [run] output_format to be "
+                "MadtRex reweighting requires run_card [output] output_format to be "
                 "'lhe' or 'lhe_npy': 'compact_npy' discards the per-event flavor/"
                 "helicity information MadtRex needs to match events to the "
                 "matrix element library")
@@ -394,7 +402,7 @@ def lhe_via_binary(process, reweight) -> bool:
     (deliver_lhe_from_binary()): MadtRex reads and extends the npy events
     much faster than an LHE file, which it would decompress, parse and
     rewrite in full. Not when an LHE-only step runs before the reweighting:
-    the run_card [postprocessing] time_of_flight or legacy systematics (see
+    the run_card [output] time_of_flight (see
     run_lhe_postprocessing()), nor for a validation MadtRex cannot run (see
     madtrex_unavailable())."""
     if reweight is None:
@@ -407,15 +415,13 @@ def lhe_via_binary(process, reweight) -> bool:
         return False
     if process.gridpack_run_mode != "regular":
         return False
-    if process.run_card["run"]["output_format"] != "lhe":
+    if process.run_card["output"]["output_format"] != "lhe":
         return False
-    cfg = process.run_card["postprocessing"]
+    cfg = process.run_card["output"]
     try:
         if float(cfg.get("time_of_flight", -1.0)) >= 0:
             return False
     except (TypeError, ValueError):
-        return False
-    if cfg.get("systematics") and not process.run_card["systematics"]["enable"]:
         return False
     return True
 
@@ -452,12 +458,24 @@ def deliver_lhe_from_binary(process) -> None:
 def validation_fptype(run_card):
     """The FPTYPE of run_card [run] validation -- a precision name (all64,
     ...) mapped to its FPTYPE, any other value as given -- or None when it
-    is unset ("", "none")."""
+    is unset ("", "none"). The value is "FPTYPE" or "FPTYPE:N" (see
+    validation_events)."""
     from madgraph.mg7.common import fptype_of
     value = run_card["run"].get("validation", "")
-    if value is None or str(value).strip().lower() in ("", "none"):
+    fptype = str(value or "").partition(":")[0].strip()
+    if fptype.lower() in ("", "none"):
         return None
-    return fptype_of(str(value).strip())
+    return fptype_of(fptype)
+
+
+def validation_events(run_card) -> int:
+    """How many events run_card [run] validation checks, from its
+    "FPTYPE:N" value, evenly spaced through the sample; 0 is all of them."""
+    _, colon, events = str(run_card["run"].get("validation", "") or "").partition(":")
+    try:
+        return int(events) if colon else 0
+    except ValueError:
+        return 0
 
 
 def madtrex_unavailable() -> str:
@@ -506,7 +524,7 @@ def run_precision_validation(process):
     if fptype is None:
         return None
     log = logging.getLogger("madevent")
-    if process.run_card["run"]["output_format"] == "compact_npy":
+    if process.run_card["output"]["output_format"] == "compact_npy":
         log.warning(
             "run_card [run] validation = %s is skipped: MadtRex needs the per-event "
             "flavor/helicity information that output_format 'compact_npy' discards "
@@ -521,7 +539,7 @@ def run_precision_validation(process):
         from madgraph.iolibs.template_files.mg7 import madtrex
         return madtrex.run_precision_validation(
             fptype, events_path=process.events_path, process_directory=os.getcwd(),
-            max_events=int(process.run_card["run"].get("validation_events", 0) or 0))
+            max_events=validation_events(process.run_card))
     except Exception as error:
         _report_failure(log, "precision validation", error, process.run_path)
         return None
@@ -540,6 +558,26 @@ def cluster_enabled() -> bool:
         if "enable" in section:
             return bool(section["enable"])
     return False
+
+
+def check_gridpack_madspin(switch=None) -> None:
+    """Before the run: when it makes a gridpack ([gridpack] save_gridpack, or
+    the cluster mode, which always merges one) that carries MadSpin, check the
+    madspin card now rather than once the gridpack is written (see
+    gridpack_madspin.check_madspin). Raises GridpackMadSpinError."""
+    from madgraph.mg7 import gridpack_madspin
+    path = os.path.join("Cards", "run_card.toml")
+    if not os.path.exists(path):
+        return
+    try:
+        card = RunCardMG7(path)
+    except Exception:
+        # a scan card: run_scan reads it point by point
+        return
+    if not (cluster_enabled() or card["gridpack"]["save_gridpack"]):
+        return
+    switch_on = None if not switch else not _off(switch.get("madspin"))
+    gridpack_madspin.check_madspin(card, switch_on)
 
 
 def run_cluster_job(job_dir: str) -> None:
@@ -564,7 +602,18 @@ def run_single(switch=None, reweight=None) -> "MadgraphProcess":
     (systematics) and before the post-processing tools."""
     compute_auto_widths()
     process = MadgraphProcess()
+    try:
+        return _run_single(process, switch, reweight)
+    except BaseException:
+        # the traceback keeps the process alive: finish its info.json now
+        _release_channel_generators(process)
+        raise
+
+
+def _run_single(process, switch, reweight) -> "MadgraphProcess":
     process.store_matrix_elements = getattr(reweight, "backend", None) == "madtrex"
+    if switch:
+        process.madspin_switch = not _off(switch.get("madspin"))
     process.survey()
     process.train_madnis()
     process.lhe_from_binary = lhe_via_binary(process, reweight)
@@ -643,7 +692,8 @@ def run_scan(iterator, card_path, switch=None, reweight=None) -> None:
     forwarded to run_single() so every scan point is reweighted in turn."""
     import tomllib
     with open(os.path.join("Cards", "run_card.toml"), "rb") as f:
-        run_name = tomllib.load(f).get("run", {}).get("run_name", "run")
+        card = tomllib.load(f)
+        run_name = card.get("output", {}).get("run_name", "run")
 
     from madgraph.models import check_param_card as param_card_mod
     is_param_scan = isinstance(iterator, param_card_mod.ParamCardIterator)
@@ -706,7 +756,7 @@ def run_generation(switch=None, reweight=None) -> None:
 def _lhe_needed_by(switch, card, reweight=None) -> "str | None":
     """Why the run needs an LHE event file, or None when it does not: every
     post-processing tool run_selected_tools drives, the classic reweighting
-    module and the run_card [postprocessing] steps read the LHE file. MadtRex
+    module and the run_card [output] time_of_flight read the LHE file. MadtRex
     also reads the npy events. ``card`` is the raw TOML content of the
     run_card, ``reweight`` the prepare_reweighting() decision."""
     if reweight is not None and reweight.backend == "classic":
@@ -714,17 +764,12 @@ def _lhe_needed_by(switch, card, reweight=None) -> "str | None":
     tools = selected_tools(switch) if switch else []
     if tools:
         return tools[0]
-    cfg = card.get("postprocessing", {})
+    cfg = card.get("output", {})
     try:
         if float(cfg.get("time_of_flight", -1.0)) >= 0:
             return "time_of_flight"
     except (TypeError, ValueError):
         pass
-    # the legacy systematics.py path only runs when madspace did not compute
-    # the weights itself (see run_lhe_postprocessing)
-    if cfg.get("systematics") \
-            and not card.get("systematics", {}).get("enable", True):
-        return "systematics"
     return None
 
 
@@ -744,8 +789,8 @@ def force_lhe_output_if_needed(switch, reweight=None) -> None:
         return
     with open(path, "rb") as f:
         card = tomllib.load(f)
-    output_format = card.get("run", {}).get(
-        "output_format", RunCardMG7()["run"]["output_format"])
+    output_format = card.get("output", {}).get(
+        "output_format", RunCardMG7()["output"]["output_format"])
     if output_format == "lhe":
         return
     reason = _lhe_needed_by(switch, card, reweight)
@@ -756,10 +801,10 @@ def force_lhe_output_if_needed(switch, reweight=None) -> None:
     text, count = re.subn(r'(?m)^(\s*output_format\s*=\s*)("[^"]*"|\'[^\']*\'|\S+)',
                           r'\g<1>"lhe"', text, count=1)
     if not count:
-        text, count = re.subn(r'(?m)^\[run\][^\n]*\n', '\\g<0>output_format = "lhe"\n',
+        text, count = re.subn(r'(?m)^\[output\][^\n]*\n', '\\g<0>output_format = "lhe"\n',
                               text, count=1)
     if not count:
-        text += '\n[run]\noutput_format = "lhe"\n'
+        text += '\n[output]\noutput_format = "lhe"\n'
     with open(path, "w") as f:
         f.write(text)
     logging.getLogger("madevent").info(

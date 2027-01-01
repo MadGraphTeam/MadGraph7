@@ -646,12 +646,12 @@ V_dxcGm = CTVertex(name = 'V_dxcGm',
               couplings = {(0,0,0):C.R2_dxcGm, (0,1,0):C.R2_dxcGmA},
               type = 'R2')
 
-V_sxcGm = CTVertex(name = 'V_sxcGpm',
+V_sxcGpm = CTVertex(name = 'V_sxcGpm',
               particles = [ P.s__tilde__, P.c, P.G__minus__ ],
               color = [ 'Identity(1,2)' ],
               lorentz = [ L.FFS4, L.FFS2 ],
               loop_particles = [[[P.c, P.s, P.G]]],
-              couplings = {(0,0,0):C.R2_sxcGm, (0,1,0):C.R2_sxcGmA},
+              couplings = {(0,0,0):C.R2_cxsGm, (0,1,0):C.R2_sxcGmA},
               type = 'R2')
 
 V_bxcGm = CTVertex(name = 'V_bxcGm',
@@ -962,7 +962,7 @@ V_R2ee = CTVertex(name = 'V_R2ee',
                       color = [ '1' ],
                       lorentz = [ L.R2_QQ_2, L.R2_QQ_3, L.R2_QQ_4 ],
                       loop_particles = [[[P.e__minus__, P.Z]],[[P.W__plus__,P.ve]]],
-                      couplings = {(0,0,0):C.R2_EEC0,(0,1,0):C.R2_LLCm,(0,2,0):C.R2_LLCp0,(0,2,1):C.R2_LLCplv},
+                      couplings = {(0,0,0):C.R2_EEC0,(0,1,0):C.R2_LLCm,(0,2,0):C.R2_LLCp0,(0,2,1):C.R2_QQCplv},
                       type = 'R2')
 
 V_R2mm = CTVertex(name = 'V_R2mm',
@@ -970,7 +970,7 @@ V_R2mm = CTVertex(name = 'V_R2mm',
                       color = [ '1' ],
                       lorentz = [ L.R2_QQ_2, L.R2_QQ_3, L.R2_QQ_4 ],
                       loop_particles = [[[P.m__minus__, P.Z]],[[P.W__plus__,P.vm]]],
-                      couplings = {(0,0,0):C.R2_MMC0,(0,1,0):C.R2_LLCm,(0,2,0):C.R2_LLCp0,(0,2,1):C.R2_LLCplv},
+                      couplings = {(0,0,0):C.R2_MMC0,(0,1,0):C.R2_LLCm,(0,2,0):C.R2_LLCp0,(0,2,1):C.R2_QQCplv},
                       type = 'R2')
 
 V_R2tautau = CTVertex(name = 'V_R2tautau',
@@ -978,7 +978,7 @@ V_R2tautau = CTVertex(name = 'V_R2tautau',
                       color = [ '1' ],
                       lorentz = [ L.R2_QQ_2, L.R2_QQ_3, L.R2_QQ_4 ],
                       loop_particles = [[[P.tt__minus__, P.Z]],[[P.W__plus__,P.vt]]],
-                      couplings = {(0,0,0):C.R2_TATAC0,(0,1,0):C.R2_LLCm,(0,2,0):C.R2_LLCp0,(0,2,1):C.R2_LLCplv},
+                      couplings = {(0,0,0):C.R2_TATAC0,(0,1,0):C.R2_LLCm,(0,2,0):C.R2_LLCp0,(0,2,1):C.R2_QQCplv},
                       type = 'R2')
 
 V_R2veve = CTVertex(name = 'V_R2veve',
@@ -986,7 +986,7 @@ V_R2veve = CTVertex(name = 'V_R2veve',
                       color = [ '1' ],
                       lorentz = [ L.R2_QQ_4 ],
                       loop_particles = [[[P.ve,P.Z]],[[P.W__plus__,P.e__minus__]]],
-                      couplings = {(0,0,0):C.R2_nunuCp0,(0,0,1):C.R2_LLCplv},
+                      couplings = {(0,0,0):C.R2_nunuCp0,(0,0,1):C.R2_QQCplv},
                       type = 'R2')
 
 V_R2vmvm = CTVertex(name = 'V_R2vmvm',
@@ -994,7 +994,7 @@ V_R2vmvm = CTVertex(name = 'V_R2vmvm',
                       color = [ '1' ],
                       lorentz = [ L.R2_QQ_4 ],
                       loop_particles = [[[P.vm, P.Z]],[[P.W__plus__,P.m__minus__]]],
-                      couplings = {(0,0,0):C.R2_nunuCp0,(0,0,1):C.R2_LLCplv},
+                      couplings = {(0,0,0):C.R2_nunuCp0,(0,0,1):C.R2_QQCplv},
                       type = 'R2')
 
 V_R2vtvt = CTVertex(name = 'V_R2vtvt',
@@ -1002,7 +1002,7 @@ V_R2vtvt = CTVertex(name = 'V_R2vtvt',
                       color = [ '1' ],
                       lorentz = [ L.R2_QQ_4 ],
                       loop_particles = [[[P.vt, P.Z]],[[P.W__plus__,P.tt__minus__]]],
-                      couplings = {(0,0,0):C.R2_nunuCp0,(0,0,1):C.R2_LLCplv},
+                      couplings = {(0,0,0):C.R2_nunuCp0,(0,0,1):C.R2_QQCplv},
                       type = 'R2')
 
 # R2 with 3 external legs
@@ -1819,7 +1819,7 @@ V_R2AGmGp = CTVertex(name = 'V_R2AGmGp',
                                  (0,0,10):C.R2_AGmGptd,(0,0,11):C.R2_AGmGpts,(0,0,12):C.R2_AGmGptb},
                     type = 'R2')
 
-V_R2ZGmGp = CTVertex(name = 'V_R2AGmGp',
+V_R2ZGmGp = CTVertex(name = 'V_R2ZGmGp',
                     particles = [ P.Z, P.G__minus__, P.G__plus__ ],
                     color = [ '1' ],
                     lorentz = [ L.VSS1 ],
@@ -2620,7 +2620,7 @@ V_R2GBB2 = CTVertex(name = 'V_R2GBB2',
               lorentz = [ L.FFV2, L.FFV6 ],
               loop_particles =[[[P.b,P.Z]],[[P.W__plus__,P.u]],[[P.W__plus__,P.c]],[[P.W__plus__,P.t]]],
               couplings = {(0,0,0):C.R2_GBB2Cp,(0,1,0):C.R2_GBB2Cm,
-                           (0,0,1):C.R2_GBB2Cpu,(0,1,1):C.R2_GBB2Cmu,
+                           (0,0,1):C.R2_GBB2Cpu,(0,1,1):C.R2_GBB2Cu,
                            (0,0,2):C.R2_GBB2Cpc,(0,1,2):C.R2_GBB2Cmc,
                            (0,0,3):C.R2_GBB2Cpt,(0,1,3):C.R2_GBB2Cmt},
               type = 'R2')
@@ -2678,14 +2678,14 @@ V_UV1eps3G = CTVertex(name = 'V_UV1eps3G',
               type = 'UVtree')
 
 # gggg
-V_UV4G = CTVertex(name = 'V_UV1eps4G',
+V_UV1eps4G = CTVertex(name = 'V_UV1eps4G',
               particles = [ P.G, P.G, P.G, P.G ],
               color = [ 'f(-1,1,2)*f(3,4,-1)', 'f(-1,1,3)*f(2,4,-1)', 'f(-1,1,4)*f(2,3,-1)' ],
               lorentz = [ L.VVVV1, L.VVVV3, L.VVVV4 ],
               loop_particles = [[[P.u],[P.d],[P.c],[P.s]],[[P.b]],[[P.t]],[[P.G]]],
-              couplings = {(0,0,0):C.UV_4Gq,(0,0,1):C.UV_4Gb,(0,0,2):C.UV_4Gt,(0,0,3):C.UV_4Gg,
-                           (1,1,0):C.UV_4Gq,(1,1,1):C.UV_4Gb,(1,1,2):C.UV_4Gt,(1,1,3):C.UV_4Gg,
-                           (2,2,0):C.UV_4Gq,(2,2,1):C.UV_4Gb,(2,2,2):C.UV_4Gt,(2,2,3):C.UV_4Gg},
+              couplings = {(0,0,0):C.UV_4Gq,(0,0,1):C.UV_4Gb,(0,0,2):C.UV_4Ggt,(0,0,3):C.UV_4Gg,
+                           (1,1,0):C.UV_4Gq,(1,1,1):C.UV_4Gb,(1,1,2):C.UV_4Ggt,(1,1,3):C.UV_4Gg,
+                           (2,2,0):C.UV_4Gq,(2,2,1):C.UV_4Gb,(2,2,2):C.UV_4Ggt,(2,2,3):C.UV_4Gg},
               type = 'UVtree')
 
 # gdd~
@@ -4660,6 +4660,14 @@ V_UVHtt = CTVertex(name = 'V_UVHtt',
               couplings = {(0,0,0):C.UV_Htt},
               type = 'UVtree')
 
+V_UVHcc = CTVertex(name = 'V_UVHcc',
+              particles = [ P.c__tilde__, P.c, P.H ],
+              color = [ 'Identity(1,2)' ],
+              lorentz = [ L.FFS5 ],
+              loop_particles = [[[P.G,P.c]]],
+              couplings = {(0,0,0):C.UV_Hcc},
+              type = 'UVtree')
+
 V_UVHbb = CTVertex(name = 'V_UVHbb',
               particles = [ P.b__tilde__, P.b, P.H ],
               color = [ 'Identity(1,2)' ],
@@ -4712,6 +4720,22 @@ V_UV_txtG0 = CTVertex(name = 'V_UV_txtG0',
                      couplings = {(0,0,0):C.GC_UV_1095},
                      type = 'UVtree')
 
+V_UV_cxdGp = CTVertex(name = 'V_UV_cxdGp',
+                     particles = [ P.c__tilde__, P.d, P.G__plus__ ],
+                     color = [ 'Identity(1,2)' ],
+                     lorentz = [ L.FFS3 ],
+                     loop_particles = [[[P.G,P.c,P.d]]],
+                     couplings = {(0,0,0):C.GC_UV_1016},
+                     type = 'UVtree')
+
+V_UV_txdGp = CTVertex(name = 'V_UV_txdGp',
+                     particles = [ P.t__tilde__, P.d, P.G__plus__ ],
+                     color = [ 'Identity(1,2)' ],
+                     lorentz = [ L.FFS3 ],
+                     loop_particles = [[[P.G,P.t,P.d]]],
+                     couplings = {(0,0,0):C.GC_UV_1017},
+                     type = 'UVtree')
+
 V_UV_cxsGp = CTVertex(name = 'V_UV_cxsGp',
                      particles = [ P.c__tilde__, P.s, P.G__plus__ ],
                      color = [ 'Identity(1,2)' ],
@@ -4747,7 +4771,7 @@ V_UV_cxbGp = CTVertex(name = 'V_UV_cxbGp',
 V_UV_bxuGm = CTVertex(name = 'V_UV_bxuGm',
                      particles = [ P.b__tilde__, P.u, P.G__minus__ ],
                      color = [ 'Identity(1,2)' ],
-                     lorentz = [ L.FFS1 ],
+                     lorentz = [ L.FFS3 ],
                      loop_particles = [[[P.G,P.u,P.b]]],
                      couplings = {(0,0,0):C.GC_UV_1028},
                      type = 'UVtree')

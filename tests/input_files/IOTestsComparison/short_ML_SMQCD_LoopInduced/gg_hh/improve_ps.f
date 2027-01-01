@@ -1,6 +1,20 @@
+      BLOCK DATA ML5_0_DENSITY_POS_INIT
+C     No density legs unless GET_DENSITY fills it. The improve_ps
+C     routines below read DENS_NPOS for every output (FKS V0 dirs,
+C     MatchBox, standalone), but only GET_DENSITY assigns it.
+      IMPLICIT NONE
+      INTEGER    NEXTERNAL
+      PARAMETER (NEXTERNAL=4)
+      INTEGER DENS_NPOS, DENS_POS(NEXTERNAL)
+      COMMON/ML5_0_DENSITY_POS/DENS_NPOS, DENS_POS
+      DATA DENS_NPOS/0/
+      END
+
+
       SUBROUTINE ML5_0_IMPROVE_PS_POINT_PRECISION(KEEP_OFFSHELL_MASS,
      $  P)
       IMPLICIT NONE
+      EXTERNAL ML5_0_DENSITY_POS_INIT
 C     
 C     CONSTANTS
 C     
@@ -110,7 +124,9 @@ C     Now restore the precision
      $   ,WARNED)
       ENDIF
       IF (ERRCODE.NE.0) THEN
-        IF (WARNED.LT.20) THEN
+C       ERRCODE=600: ORIG declined since its P1 is a density leg.
+C       Expected fallback to PSMC, so no message and no WARNED count.
+        IF ((ERRCODE.NE.600).AND.(WARNED.LT.20)) THEN
           WRITE(*,*) 'INFO:: Attempting to rescue the precision'
      $     //' improvement with an alternative method.'
           WARNED=WARNED+1
@@ -612,6 +628,9 @@ C     GLOBAL VARIABLES
 C     
 
       INCLUDE 'mp_coupl.inc'
+C     Legs of the density matrix (set by GET_DENSITY, 0 otherwise)
+      INTEGER DENS_NPOS, DENS_POS(NEXTERNAL)
+      COMMON/ML5_0_DENSITY_POS/DENS_NPOS, DENS_POS
 
 
       MASSES(1)=MP__ZERO
@@ -676,6 +695,17 @@ C      POSITIVE PZ
         ERRCODE = 500
         GOTO 100
       ENDIF
+
+C     Density mode: P1 absorbs the transverse residual of momentum
+C     conservation (see below), it must not be a leg of the density
+C      matrix
+C     (see PSMC_IMPROVE_PS_POINT_PRECISION). The a la PSMC method,
+C      which
+C     avoids these legs, is then used instead.
+      DO I=1,DENS_NPOS
+        IF (DENS_POS(I).EQ.P1) ERRCODE = 600
+      ENDDO
+      IF (ERRCODE.NE.0) GOTO 100
 
 C     Now we calculate the shift to bring to P1 and P2
 C     Mathematica gives
@@ -778,12 +808,17 @@ C
       INTEGER I,J, P1, P2, IABSORB
       REAL*16 NEWP(0:3,NEXTERNAL), PBUFF(0:3)
       REAL*16 BUFF, BUFF2, XSCALE, APPROX_ZEROS(NAPPROXZEROS)
+      REAL*16 PNORM2, PBEST2
       REAL*16 MASSES(NEXTERNAL)
+      LOGICAL INPOS
 C     
 C     GLOBAL VARIABLES
 C     
 
       INCLUDE 'mp_coupl.inc'
+C     Legs of the density matrix (set by GET_DENSITY, 0 otherwise)
+      INTEGER DENS_NPOS, DENS_POS(NEXTERNAL)
+      COMMON/ML5_0_DENSITY_POS/DENS_NPOS, DENS_POS
 
 C     ----------
 C     BEGIN CODE
@@ -811,39 +846,83 @@ C     Start by copying the momenta
         ENDDO
       ENDDO
 
-C     First make sur that the space like momentum is exactly conserved
+C     First make sur that the space like momentum is exactly conserved:
+C     the 3-momentum of one leg (IABSORB) is rebuilt from all the
+C      others.
+C     
+C     Density mode (DENS_NPOS > 0, set by GET_DENSITY): IABSORB is the
+C     leg NOT in the density matrix with the largest p_T/|p| (ties:
+C     largest |p|). The momenta are in the helicity frame of the
+C     reference leg (ROTATIONP), where it and the leg back-to-back with
+C     it lie exactly along z; if a density leg absorbed the residual,
+C     HELAS would see a ~1e-15 p_T, give it a random azimuth and twist
+C     its spin frame event by event. A leg outside the density matrix
+C     is summed over, so a twist of its frame (a phase per helicity)
+C     cancels. Legs at rest are skipped (see below).
+      IABSORB=0
+      IF (DENS_NPOS.GT.0) THEN
+        BUFF=-ONE
+        PBEST2=ZERO
+        DO I=1,NEXTERNAL
+          INPOS=.FALSE.
+          DO J=1,DENS_NPOS
+            IF (DENS_POS(J).EQ.I) INPOS=.TRUE.
+          ENDDO
+          IF (INPOS) CYCLE
+          PNORM2=NEWP(1,I)**2+NEWP(2,I)**2+NEWP(3,I)**2
+          IF (PNORM2.LE.ZERO) CYCLE
+          BUFF2=(NEWP(1,I)**2+NEWP(2,I)**2)/PNORM2
+          IF ((BUFF2.GT.BUFF).OR.
+     &        ((BUFF2.EQ.BUFF).AND.(PNORM2.GT.PBEST2))) THEN
+          BUFF=BUFF2
+          PBEST2=PNORM2
+          IABSORB=I
+          ENDIF
+        ENDDO
+        IF ((IABSORB.EQ.0).AND.(WARNED.LT.20)) THEN
+          WRITE(*,*) 'WARNING:: Every moving leg is in the density',
+     &     ' matrix: the momentum conservation residual is absorbed',
+     &     ' by one of them, whose helicity frame may be twisted.'
+          WARNED=WARNED+1
+        ENDIF
+      ENDIF
+C     Default: the final-state leg with the largest |p|, not leg
+C     NEXTERNAL: that leg is never at rest, so an exactly vanishing
+C     three-momentum survives. HELAS reads the spin axis of a
+C     polarised leg off 'pp.eq.0', so a 1e-14 residual there builds
+C     the longitudinal vector along noise. Largest |p| is also the
+C     smallest relative distortion.
+      IF (IABSORB.EQ.0) THEN
+        IABSORB=NEXTERNAL
+        BUFF=ZERO
+        DO I=NINITIAL+1,NEXTERNAL
+          BUFF2=NEWP(1,I)**2+NEWP(2,I)**2+NEWP(3,I)**2
+          IF (BUFF2.GT.BUFF) THEN
+            BUFF=BUFF2
+            IABSORB=I
+          ENDIF
+        ENDDO
+      ENDIF
+C     Sum_initial p = Sum_final p, solved for leg IABSORB
       DO J=0,3
         PBUFF(J)=ZERO
       ENDDO
-      DO I=1,NINITIAL
+      DO I=1,NEXTERNAL
+        IF (I.EQ.IABSORB) CYCLE
         DO J=1,3
-          PBUFF(J)=PBUFF(J)+NEWP(J,I)
+          IF (I.LE.NINITIAL) THEN
+            PBUFF(J)=PBUFF(J)+NEWP(J,I)
+          ELSE
+            PBUFF(J)=PBUFF(J)-NEWP(J,I)
+          ENDIF
         ENDDO
       ENDDO
-C     Absorb the residual in the final-state leg with the largest
-C     |p|, not in leg NEXTERNAL: that leg is never at rest, so an
-C     exactly vanishing three-momentum survives. HELAS reads the
-C     spin axis of a polarised leg off 'pp.eq.0', so a 1e-14
-C     residual there builds the longitudinal vector along noise.
-C     Largest |p| is also the smallest relative distortion.
-      IABSORB=NEXTERNAL
-      BUFF=ZERO
-      DO I=NINITIAL+1,NEXTERNAL
-        BUFF2=NEWP(1,I)**2+NEWP(2,I)**2+NEWP(3,I)**2
-        IF (BUFF2.GT.BUFF) THEN
-          BUFF=BUFF2
-          IABSORB=I
-        ENDIF
-      ENDDO
-      DO I=NINITIAL+1,NEXTERNAL
-        IF (I.NE.IABSORB) THEN
-          DO J=1,3
-            PBUFF(J)=PBUFF(J)-NEWP(J,I)
-          ENDDO
-        ENDIF
-      ENDDO
       DO J=1,3
-        NEWP(J,IABSORB)=PBUFF(J)
+        IF (IABSORB.LE.NINITIAL) THEN
+          NEWP(J,IABSORB)=-PBUFF(J)
+        ELSE
+          NEWP(J,IABSORB)=PBUFF(J)
+        ENDIF
       ENDDO
 
 C     Now find the 'x' rescaling factor

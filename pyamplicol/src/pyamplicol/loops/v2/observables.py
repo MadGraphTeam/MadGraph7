@@ -25,9 +25,9 @@ colour-basis elements on the Born (bra) side.
   wavefunction of their legs in the Born and in every block (the tree runtime's
   source slots, crossing phase applied once, nothing else); each source leg
   keeps one helicity row. Spin sources need the full tree kernels (blocks with
-  a non-transverse source, ``blocks.KERNEL_VARIANT_BY_BLOCK_CLASS``), so a slice
-  declaring spin classes is generated on ``compile_tree_kernel_variant(...,
-  "full")``.
+  a non-transverse source, ``blocks.KERNEL_VARIANT_BY_BLOCK_CLASS``), the only
+  ones every model lowers; a slice declaring spin classes is generated on
+  ``compile_tree_kernel_variant(..., "full")``.
 * **Asymmetric Ward mode** (§8.4, oracle O10). The Born bra keeps physical
   polarisations; blocks, counterterm currents and the field insertions' Born
   amplitudes (the loop side) read epsilon_j -> c p_j for one vector leg j and
@@ -101,10 +101,12 @@ from .assemble import (
     LAURENT,
     LOCAL_COMPONENTS,
     Laurent,
+    LazyLanes,
     LoopSlice,
     PointResult,
     Precision,
     SliceRequest,
+    _Formed,
     _fraction,
     _interfere,
     _max,
@@ -753,6 +755,23 @@ def require_vector_spin_sources(
             )
 
 
+def _resolved_correlators(
+    compiled: Any, process: str, correlators: CorrelatorConfig
+) -> CorrelatorConfig:
+    """``correlators`` with its automatic colour catalogue expanded on the
+    colour legs of ``process`` (``CorrelatorConfig._resolve_color``, on the
+    process IR ``LoopSlice.generate`` builds); unchanged when it declares
+    none."""
+
+    if correlators.all_color_through_order is None:
+        return correlators
+    from pyamplicol.color.correlator_matrices import process_color_legs
+    from pyamplicol.processes.model import build_model_process_ir
+
+    ir = build_model_process_ir(process, compiled.ir, color_accuracy="full")
+    return correlators._resolve_color(process_color_legs(ir))
+
+
 @dataclass
 class ObservableSlice:
     """A generated slice and its declared observables.
@@ -805,13 +824,20 @@ class ObservableSlice:
         require_vector_spin_sources(
             compiled, request.process, correlators.spin_correlations
         )
+        # The declaration as the process resolves it (an automatic catalogue,
+        # ``CorrelatorConfig.all_color``, expanded on the process's colour
+        # legs, as ``of`` expands it): the pruning decision below reads the
+        # histories themselves, however they were declared.
+        correlators = _resolved_correlators(compiled, request.process, correlators)
         full = bool(correlators.spin_correlations) or ward
         if full:
             from .catalogue import compile_tree_kernel_variant
 
             compiled = compile_tree_kernel_variant(compiled, "full")
-        # LC/NLC colour histories prune with their own seed tables (``of``).
-        prune = not correlators.color_correlations
+        # LC/NLC directed colour histories prune with their own seed tables
+        # (``of``): the slice is pruned for the inclusive virtual alone only
+        # when the resolved declaration holds none.
+        prune = not any(history.bra for history in correlators.color_correlations)
         slice_ = LoopSlice.generate(
             compiled,
             request,
@@ -879,10 +905,19 @@ class ObservableSlice:
         directed = [history for history in out.histories if history.bra]
         if slice_.request.accuracy != "full":
             if slice_.colour_pruned and directed:
-                raise ValueError(
-                    "an LC/NLC slice pruned for the inclusive virtual cannot "
-                    "serve directed colour histories; generate it with "
-                    "ObservableSlice.generate"
+                # Reached only by a caller that prunes a slice itself
+                # (``LoopSlice.generate`` with its default ``prune``) and then
+                # declares directed histories here; ``generate`` prunes with
+                # the histories' tables instead.
+                from .refusals import LoopRequestUnsupportedValue
+
+                raise LoopRequestUnsupportedValue(
+                    "directed-histories-on-pruned-slice",
+                    f"{slice_.request.process!r}: an LC/NLC slice pruned for "
+                    "the inclusive virtual cannot serve the directed colour "
+                    "histories "
+                    + ", ".join(repr(history.id) for history in directed)
+                    + "; generate it with ObservableSlice.generate",
                 )
             if not slice_.colour_pruned:
                 criteria: list = []
@@ -1675,9 +1710,13 @@ class ColumnPlan:
         local = [result.components[name] for name in LOCAL_COMPONENTS]
         average = reference.average
         wide = reference.numbers.wide
+        # The output's own lanes (its numerator columns), in each mapping's
+        # order: ``_budget`` skips every other lane.
+        mine = self._lanes_of(key)
+        own = dict(_lanes_in(reference, "families", mine))
         scale = self._budget(
             key,
-            {lane: value.coefficients for lane, value in reference.families.items()},
+            {lane: value.coefficients for lane, value in own.items()},
             width,
             local,
             average,
@@ -1694,19 +1733,20 @@ class ColumnPlan:
                 runs.append((CROSS, cross[0]))
         for name, (evaluation, results) in runs:
             other = results[key]
+            theirs = dict(_lanes_in(evaluation, "families", mine))
             lanes = {
                 lane: tuple(
                     a - b
                     for a, b in zip(
-                        evaluation.families.get(lane, zero).coefficients,
-                        reference.families.get(lane, zero).coefficients,
+                        theirs.get(lane, zero).coefficients,
+                        own.get(lane, zero).coefficients,
                         strict=True,
                     )
                 )
                 # Insertion order, not a set: the budget sums its lanes in
                 # this order, and a set's follows the string hashes
                 # (PYTHONHASHSEED moved E in the last ulp).
-                for lane in dict.fromkeys([*reference.families, *evaluation.families])
+                for lane in dict.fromkeys([*own, *theirs])
             }
             changes = [
                 differences(result.components[name], other.components[name])
@@ -1717,7 +1757,6 @@ class ColumnPlan:
         if reduction is not None:
             if reference.retest_families is None:
                 raise ValueError(f"the {reduction} check did not run")
-            mine = self._lanes_of(key)
             deviations = {
                 lane: tuple(
                     abs(a - b)
@@ -1727,8 +1766,7 @@ class ColumnPlan:
                         strict=True,
                     )
                 )
-                for lane, value in reference.families.items()
-                if lane[2] in mine
+                for lane, value in own.items()
             }
             budgets[reduction] = self._budget(key, deviations, width, (), average, wide)
         magnitudes = {
@@ -1774,15 +1812,32 @@ class _Assembly:
             if key[0] == column.key:
                 index[direct] = (key[1], "direct")
                 index.setdefault(swapped, (key[1], "swapped"))
-        for (family, loop, k), value in evaluation.families.items():
-            if k not in index:
-                continue
-            terms = omega.setdefault(k, [numbers.zero] * width)
-            for i, coefficient in enumerate(value.coefficients):
-                terms[i] = terms[i] + coefficient
-            sector, part = index[k]
-            if part == "direct":
-                families[family, loop, sector] = value
+        sums = evaluation.__dict__.get("native_column_sums")
+        if sums is not None:
+            # The executor's sums of each column's lanes in lane order
+            # (``StoredColumns._evaluations``): the sums below; the output's
+            # lanes are formed on first read.
+            omega = {k: list(sums[k]) for k in index if k in sums}
+
+            def own(evaluation=evaluation, index=index) -> dict:
+                return {
+                    (family, loop, index[k][0]): value
+                    for (family, loop, k), value in _lanes_in(
+                        evaluation, "families", index
+                    )
+                    if index[k][1] == "direct"
+                }
+
+            families = LazyLanes(_Formed(own))
+        else:
+            # Only this column's lanes, in the evaluation's lane order.
+            for (family, loop, k), value in _lanes_in(evaluation, "families", index):
+                terms = omega.setdefault(k, [numbers.zero] * width)
+                for i, coefficient in enumerate(value.coefficients):
+                    terms[i] = terms[i] + coefficient
+                sector, part = index[k]
+                if part == "direct":
+                    families[family, loop, sector] = value
         real = not column.directed
         zero = numbers.zero
         # "uv" and "ir": the combined Laurent and the UV part of every lane
@@ -1791,9 +1846,9 @@ class _Assembly:
         combined: dict[int, list[Any]] = {}
         ultraviolet: dict[int, list[Any]] = {}
         if split is not None:
-            for (_family, _loop, k), value in split.items():
-                if k not in index:
-                    continue
+            for (_family, _loop, k), value in _lanes_in(
+                evaluation, "split_lanes", index
+            ):
                 whole = combined.setdefault(k, [zero] * 3)
                 uv = ultraviolet.setdefault(k, [zero] * 3)
                 for i in range(3):
@@ -2006,6 +2061,38 @@ class _Assembly:
                             )
         inverse = 1 / numbers.real(average)
         return dict(born), {key: value * inverse for key, value in local.items()}
+
+
+def _column_runs(owner: Any, name: str) -> dict[int, list[tuple[int, Any, Any]]]:
+    """``owner.<name>``'s lanes (a mapping keyed (family, loop, column))
+    grouped by numerator column: per column its (position, lane, value)
+    triples in the mapping's order. Built once per mapping (kept on
+    ``owner`` while its attribute holds the same mapping), so that every
+    output reads only its own columns' lanes instead of every lane."""
+
+    mapping = getattr(owner, name)
+    cache = owner.__dict__.setdefault("_column_runs", {})
+    found = cache.get(name)
+    if found is not None and found[0] is mapping:
+        return found[1]
+    runs: dict[int, list[tuple[int, Any, Any]]] = {}
+    for position, (lane, value) in enumerate(mapping.items()):
+        runs.setdefault(lane[2], []).append((position, lane, value))
+    cache[name] = (mapping, runs)
+    return runs
+
+
+def _lanes_in(owner: Any, name: str, columns: Iterable[int]) -> list[tuple[Any, Any]]:
+    """The (lane, value) pairs of ``owner.<name>`` whose numerator column is
+    one of ``columns``, in the mapping's own order: the same lanes, in the
+    same order, as a pass over every lane that skips the other columns."""
+
+    runs = _column_runs(owner, name)
+    parts = [runs[column] for column in columns if column in runs]
+    if len(parts) == 1:
+        return [(lane, value) for _position, lane, value in parts[0]]
+    merged = sorted((item for part in parts for item in part), key=lambda item: item[0])
+    return [(lane, value) for _position, lane, value in merged]
 
 
 def _add(values: Iterable[Any], zero: Any) -> Any:
@@ -2247,9 +2334,10 @@ class _Batch:
 
 def _member_key(member: FlavourMember, key: Hashable) -> Hashable:
     """A member's output key: resolved (row, component) keys carry member
-    helicity rows; history ids are unchanged."""
+    helicity rows; history ids and selection columns' keys (which name the
+    selection, ``selection.column``) are unchanged."""
 
-    if isinstance(key, tuple):
+    if isinstance(key, tuple) and len(key) == 2:
         row, component = key
         return (None if row is None else member.row(row), component)
     return key
@@ -2358,9 +2446,41 @@ class FlavourMember:
         )
 
 
-def admit_member(slice_: LoopSlice, process: str) -> FlavourMember:
+@dataclass(frozen=True)
+class MemberAdmission:
+    """What ``admit_member`` reads of a representative's slice: its process,
+    its model's IR, the structure, counterterms and vertex rules of its
+    prepared request model, its corrections and its source-colour
+    continuation. A multiprocess generation keeps this record of a written
+    representative instead of its slice, which it releases
+    (``generation.loop_service._generate_v2``)."""
+
+    process: Any
+    model_ir: Any
+    structure: Any
+    counterterms: Any
+    vertex_rules: tuple[str, ...]
+    corrections: tuple[str, ...]
+    continuation: Any
+
+    @classmethod
+    def of(cls, slice_: LoopSlice) -> MemberAdmission:
+        prepared = slice_.prepared
+        return cls(
+            slice_.blocks.process,
+            slice_.compiled.ir,
+            prepared.structure,
+            prepared.counterterms,
+            tuple(rule.name for rule in prepared.structure.native.vertex_rules),
+            tuple(slice_.request.corrections),
+            slice_.continuation,
+        )
+
+
+def admit_member(slice_: LoopSlice | MemberAdmission, process: str) -> FlavourMember:
     """Admit ``process`` as an identity-port member or a permutation alias of
-    the slice's process, or raise ``ValueError``.
+    the slice's process, or raise ``ValueError``. ``slice_`` is the
+    representative's slice or its ``MemberAdmission`` record.
 
     The species substitution, if any, is proved exactly on the slice's
     retained source plan (``prove_flavor_relabeling``); a leg permutation
@@ -2375,12 +2495,14 @@ def admit_member(slice_: LoopSlice, process: str) -> FlavourMember:
     )
     from pyamplicol.processes.model import build_model_process_ir
 
-    representative = slice_.blocks.process
-    member = build_model_process_ir(process, slice_.compiled.ir, color_accuracy="full")
+    admission = (
+        slice_ if isinstance(slice_, MemberAdmission) else MemberAdmission.of(slice_)
+    )
+    representative = admission.process
+    member = build_model_process_ir(process, admission.model_ir, color_accuracy="full")
     rep_legs, mem_legs = representative.legs, member.legs
     if [leg.side for leg in rep_legs] != [leg.side for leg in mem_legs]:
         raise ValueError("a flavour member keeps the initial and final leg counts")
-    prepared = slice_.prepared
     plan = None
     candidates = []
     for order in _member_orders(rep_legs, mem_legs):
@@ -2398,11 +2520,11 @@ def admit_member(slice_: LoopSlice, process: str) -> FlavourMember:
         if species:
             if plan is None:
                 plan = RetainedFlavorPlan(
-                    prepared.structure,
-                    prepared.counterterms,
-                    tuple(rule.name for rule in prepared.structure.native.vertex_rules),
-                    tuple(slice_.request.corrections),
-                    slice_.continuation,
+                    admission.structure,
+                    admission.counterterms,
+                    admission.vertex_rules,
+                    admission.corrections,
+                    admission.continuation,
                 )
             try:
                 symmetry = prove_flavor_relabeling(plan, species)
@@ -2539,6 +2661,7 @@ __all__ = [
     "ColumnSeeds",
     "DirectedColour",
     "FlavourMember",
+    "MemberAdmission",
     "MemberObservables",
     "NativeObservables",
     "ObservableSlice",

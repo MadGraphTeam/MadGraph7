@@ -19,6 +19,19 @@ on:
       - main
     # NB both filters must match: a push to main that touches none of
     # these paths does not warm anything either.
+    #
+    # The paths are of two kinds, and a push only warms what its kind needs
+    # (the "scope" step of delete-cache decides; keep its TOOLCHAIN_PATHS in
+    # sync with the first group):
+    #  - toolchain: this file and the heptools/ROOT/Delphes/PDF actions. These
+    #    caches are saved under run-id keys, so warming them means rebuilding
+    #    them (~1h of serial jobs, ~3.5GB). Only such a push, a
+    #    workflow_dispatch, or (for the cheap restores) the schedule runs them.
+    #  - sources: pyamplicol/, madspace/, madtrex/ and their build actions.
+    #    Their caches are keyed on a hash of the source, so a merge there must
+    #    warm them, or every mg7/pyamplicol PR run misses until the next
+    #    schedule. A push touching only these runs only the source-keyed jobs.
+    # Before this split, every madspace merge rebuilt the whole heptools chain.
     paths:
       - '.github/workflows/warm_cache.yml'
       - '.github/actions/restore_heptools/**'
@@ -29,6 +42,7 @@ on:
       - 'pyamplicol/**'
       - '.github/actions/build_pyamplicol/**'
       - '.github/actions/install_pyamplicol/**'
+      - '.github/actions/pyamplicol_prepared_models/**'
       - 'madspace/**'
       - 'madtrex/**'
       - '.github/actions/build_madspace/**'
@@ -54,6 +68,19 @@ on:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
+# One running and at most one pending run per event kind: with
+# cancel-in-progress false, a new push replaces the push run still waiting in
+# the queue instead of stacking another full run behind it (four merges in a
+# row used to queue four). The running one is never cancelled, as that would
+# strand its intermediate caches. Coalescing is safe for the scope decision:
+# delete-cache diffs against the last run that was not cancelled, so a skipped
+# toolchain change is folded into the run that replaced it. schedule and
+# workflow_dispatch get groups of their own so that a push can never cancel a
+# pending keep-warm or a requested reset.
+concurrency:
+  group: warm-cache-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: false
+
 jobs:
 
   delete-cache:
@@ -62,12 +89,63 @@ jobs:
     strategy:
       matrix:
         os: [ubuntu-24.04]
+    outputs:
+      # 'full' or 'sources', see the scope step below
+      scope: ${{ steps.scope.outputs.scope }}
 #
     steps:
       - uses: actions/checkout@v5
 #
       - name: Set cache key
         run: echo "CACHE_KEY=$ImageOS" >> $GITHUB_ENV
+
+      # Which caches this run warms:
+      #  - 'full': everything the event normally warms. Any schedule or
+      #    workflow_dispatch run, and a push that touched a toolchain path.
+      #  - 'sources': a push that touched only pyamplicol/madspace/madtrex (or
+      #    their build actions). Only the source-keyed jobs run: madspace_cache,
+      #    madtrex_cache, pyamplicol_cache, pip_cache_pyamplicol.
+      # The diff base is the head of the last push/dispatch run of this workflow
+      # on main that was not cancelled, rather than github.event.before: a run
+      # replaced in the queue (see concurrency above) never ran, so its changes
+      # must count for the run that replaced it. Anything that goes wrong here
+      # falls back to 'full', which is what every push did before.
+      # A toolchain build that failed is not retried by a later sources-only
+      # push: fix it (that push touches this file) or re-run it by dispatch.
+      - name: Decide the scope of this run
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TOOLCHAIN_PATHS: '^\.github/(workflows/warm_cache\.yml|actions/(restore_heptools[^/]*|check_heptools|restore_root|restore_delphes|install_lhapdf_pdfset)/)'
+        run: |
+          set -u
+          scope=full
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            base=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow warm_cache.yml \
+                     --branch main --limit 50 \
+                     --json databaseId,headSha,event,conclusion \
+                     --jq "[.[] | select(.databaseId < $GITHUB_RUN_ID
+                                         and (.event == \"push\" or .event == \"workflow_dispatch\")
+                                         and .conclusion != \"cancelled\")][0].headSha // empty" \
+                     2>/dev/null || true)
+            if [ -z "$base" ]; then
+              echo "no earlier warm run found: full scope"
+            elif ! git fetch --no-tags --depth=1 origin "$base" 2>/dev/null; then
+              echo "could not fetch the base $base: full scope"
+            else
+              changed=$(git diff --name-only "$base" "$GITHUB_SHA")
+              toolchain=$(printf '%s\n' "$changed" | grep -E "$TOOLCHAIN_PATHS" || true)
+              if [ -n "$toolchain" ]; then
+                echo "toolchain files changed since $base:"
+                printf '  %s\n' $toolchain
+              else
+                echo "no toolchain file changed since $base: sources scope"
+                scope=sources
+              fi
+            fi
+          fi
+          echo "scope=$scope"
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
 #
       # Every cache is now saved under a generation-suffixed key
       # "<name>-<ImageOS>-<run_id>" (see the design note at the top of the
@@ -249,14 +327,24 @@ jobs:
           python -m pip download --dest "$RUNNER_TEMP/pyamplicol-wheels" -r "$RUNNER_TEMP/pyamplicol-reqs.txt"
 
       - name: Save the new pip cache generation
+        id: save-pip
         if: steps.cache-pip.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
         with:
           path: ~/.cache/pip
           key: pip-pyamplicol-${{ env.CACHE_KEY }}-py${{ matrix.python-version }}-${{ hashFiles('pyamplicol/pyproject.toml') }}
 
+      # One generation per Python: PRs restore the newest through restore-keys,
+      # older ones only count against the 10 GB quota (see the pyamplicol_cache job).
+      - name: Delete the older pip cache generations
+        if: steps.save-pip.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/prune_cache_generations.sh "pip-pyamplicol-${{ env.CACHE_KEY }}-py${{ matrix.python-version }}-${{ hashFiles('pyamplicol/pyproject.toml') }}"
+        shell: bash
+
   rebuild-numpy-cache:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && needs.delete-cache.outputs.scope == 'full'
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
@@ -338,6 +426,14 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-1.99.1-
 
+      # Before the build: on an install-cache miss build_pyamplicol reuses the
+      # archive this step leaves in pyamplicol/.artifacts/prepared-models/
+      # instead of regenerating it a second time, and on a hit this is the
+      # only place the archive is made for the save below.
+      - name: Prepared models (restore, fetch or regenerate)
+        id: prepared
+        uses: ./.github/actions/pyamplicol_prepared_models
+
       - name: Build pyamplicol (restore or build)
         id: pac
         uses: ./.github/actions/build_pyamplicol
@@ -352,25 +448,65 @@ jobs:
             ~/.cargo/git/db
           key: ${{ runner.os }}-cargo-1.99.1-${{ hashFiles('pyamplicol/Cargo.lock', 'pyamplicol/dependencies/contributor-lock.toml') }}
 
+      # Read by every pyamplicol_prepared_models call (pyamplicol.yml on PRs
+      # and main, build_pyamplicol): without it each of them regenerates the
+      # packs, ~95 min, whenever the latest release's archive is stale.
+      - name: Save the prepared-model archive
+        id: save-prepared
+        if: steps.prepared.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: pyamplicol/.artifacts/prepared-models/pyamplicol-prepared-models.tar.gz
+          key: ${{ steps.prepared.outputs.cache-key }}
+
       - name: Save the pyamplicol install
+        id: save-install
         if: steps.pac.outputs.install-hit != 'true'
         uses: actions/cache/save@v5
         with:
           path: pyamplicol/install
           key: ${{ steps.pac.outputs.install-key }}
 
-      # The du listing records what the Cargo entry holds, for whoever trims it next.
-      - name: Size of the Cargo build tree
+      # Keeps the compiled dependencies only (8.2 GB on disk, 2.7 GB cached,
+      # untrimmed); prints the du listing before and after.
+      - name: Trim the Cargo build tree before saving it
         if: steps.pac.outputs.install-hit != 'true' && steps.pac.outputs.cargo-hit != 'true'
-        run: du -h --max-depth=3 pyamplicol/build/cache | sort -h | tail -n 15
+        run: |
+          crates=$(python3 - <<'PY'
+          import pathlib, tomllib
+          root = pathlib.Path("pyamplicol")
+          for member in tomllib.loads((root / "Cargo.toml").read_text())["workspace"]["members"]:
+              print(tomllib.loads((root / member / "Cargo.toml").read_text())["package"]["name"])
+          PY
+          )
+          echo "workspace crates:" $crates
+          .github/scripts/trim_cargo_cache.sh pyamplicol/build/cache $crates
         shell: bash
 
       - name: Save the Cargo build tree
+        id: save-cargo
         if: steps.pac.outputs.install-hit != 'true' && steps.pac.outputs.cargo-hit != 'true'
         uses: actions/cache/save@v5
         with:
           path: pyamplicol/build/cache
           key: ${{ steps.pac.outputs.cargo-key }}
+
+      # Keep one generation of each: the keys are content-addressed, so every
+      # pyamplicol change used to leave the previous install, Cargo tree (~2.7
+      # GB each) and prepared-model archive behind, until LRU eviction over the
+      # 10 GB quota started picking caches, heptools among them.
+      - name: Delete the older generations of what was just saved
+        if: always() && (steps.save-prepared.outcome == 'success' || steps.save-install.outcome == 'success' || steps.save-cargo.outcome == 'success')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREPARED: ${{ steps.save-prepared.outcome == 'success' && steps.prepared.outputs.cache-key || '' }}
+          INSTALL: ${{ steps.save-install.outcome == 'success' && steps.pac.outputs.install-key || '' }}
+          CARGO: ${{ steps.save-cargo.outcome == 'success' && steps.pac.outputs.cargo-key || '' }}
+        run: |
+          keys=()
+          for k in "$PREPARED" "$INSTALL" "$CARGO"; do [ -n "$k" ] && keys+=("$k"); done
+          .github/scripts/prune_cache_generations.sh "${keys[@]}"
+        shell: bash
 
   # The madspace install (madspace/install), read by every mg7 test job through
   # install_madspace. Built and saved here only, on main; PR jobs restore it and,
@@ -401,7 +537,7 @@ jobs:
 
   # The LHAPDF grid that install_lhapdf_pdfset restores (check_xsec_processes_mg7).
   lhapdf_data_cache:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && needs.delete-cache.outputs.scope == 'full'
     runs-on: ubuntu-24.04
     needs: delete-cache
     steps:
@@ -423,7 +559,7 @@ jobs:
           key: lhapdf-data-NNPDF23_lo_as_0130_qed
 
   ufo_cache:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && needs.delete-cache.outputs.scope == 'full'
     runs-on: ubuntu-24.04
     needs: delete-cache
 
@@ -468,7 +604,7 @@ jobs:
           key: ufomodel-${{ github.run_id }}
            
   lhapdf_cache:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'schedule' && needs.delete-cache.outputs.scope == 'full'
     needs: delete-cache
     runs-on: ${{ matrix.os }}
     strategy:
@@ -824,7 +960,7 @@ jobs:
        #     GH_TOKEN: ${{ github.token }}
 
   looptools_cache:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'schedule' && needs.delete-cache.outputs.scope == 'full'
     runs-on: ${{ matrix.os }}
     strategy:
      matrix:
@@ -974,14 +1110,15 @@ jobs:
   # their exact key when that run is re-run.
   # ---------------------------------------------------------------------------
   heptools_cache:
-    if: always() && github.ref == 'refs/heads/main' && github.event_name != 'schedule'
+    if: always() && github.ref == 'refs/heads/main' && github.event_name != 'schedule' && needs.delete-cache.outputs.scope == 'full'
     runs-on: ${{ matrix.os }}       
     strategy:
       matrix:
         os: [ubuntu-24.04]
     # runs even if a dependency failed (see always() in the job 'if' above), but
-    # never on the scheduled keep-warm run
-    needs: [lhapdf_cache, boost_cache, pythia8_cache, emela_cache, looptools_cache, contur_cache, heptools_core_cache]
+    # never on the scheduled keep-warm run, nor on a sources-only push (its
+    # always() would otherwise run it with every sub-cache job skipped)
+    needs: [delete-cache, lhapdf_cache, boost_cache, pythia8_cache, emela_cache, looptools_cache, contur_cache, heptools_core_cache]
     env:
       # Every sub-cache job reported success. Not enough on its own (see the
       # content check below), but a necessary condition for touching the
@@ -1200,7 +1337,7 @@ jobs:
   # branch and PR reads main's entries (restore_root/restore_delphes).
   # ---------------------------------------------------------------------------
   root_cache:
-     if: github.ref == 'refs/heads/main'
+     if: github.ref == 'refs/heads/main' && needs.delete-cache.outputs.scope == 'full'
      runs-on: ${{ matrix.os }}
      needs: delete-cache
      strategy:

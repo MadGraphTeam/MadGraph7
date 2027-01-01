@@ -468,7 +468,7 @@ C ----------
 c      WRITE (*,*) '  -> AMP = ', AMP
        call %(proc_prefix)sGET_JAMP(AMP,JAMP)
 c      WRITE (*,*) '  -> JAMP = ', JAMP
-       call %(proc_prefix)sGET_MATRIX(JAMP, RES)
+       call %(proc_prefix)sGET_MATRIX(JAMP, RES)%(eik_hook)s
 c      write (*,*) "  -> col.ave. |M|^2 for HEL=[", NHEL ,"] = ", %(proc_prefix)sMATRIX
 
  %(amp2_lines)s

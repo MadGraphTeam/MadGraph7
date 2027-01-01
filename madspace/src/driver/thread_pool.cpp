@@ -1,10 +1,68 @@
 #include "madspace/driver/thread_pool.hpp"
 
+#include <algorithm>
 #include <stdexcept>
+
+#ifdef __linux__
+#include <fstream>
+#include <sched.h>
+#include <string>
+#endif
 
 #include "madspace/util.hpp"
 
 using namespace madspace;
+
+namespace {
+
+#ifdef __linux__
+// cgroup v2 cpu.max of this process's cgroup and its ancestors, 0 if unlimited.
+int cgroup_cpu_limit() {
+    std::ifstream cgroup_file("/proc/self/cgroup");
+    std::string line, path;
+    while (std::getline(cgroup_file, line)) {
+        if (line.starts_with("0::")) {
+            path = line.substr(3);
+        }
+    }
+    if (path.empty()) {
+        return 0;
+    }
+    int limit = 0;
+    while (true) {
+        std::ifstream max_file("/sys/fs/cgroup" + path + "/cpu.max");
+        std::string quota;
+        long period = 0;
+        if (max_file >> quota >> period && quota != "max" && period > 0) {
+            int cpus = std::max(1L, (std::stol(quota) + period - 1) / period);
+            limit = limit == 0 ? cpus : std::min(limit, cpus);
+        }
+        if (path == "/") {
+            return limit;
+        }
+        std::size_t slash = path.rfind('/');
+        path = slash == 0 || slash == std::string::npos ? "/" : path.substr(0, slash);
+    }
+}
+#endif
+
+// hardware_concurrency ignores the affinity mask and the cgroup CPU quota,
+// oversubscribing pinned or limited jobs.
+int available_cpu_count() {
+    int count = std::thread::hardware_concurrency();
+#ifdef __linux__
+    cpu_set_t cpus;
+    if (sched_getaffinity(0, sizeof(cpus), &cpus) == 0) {
+        count = CPU_COUNT(&cpus);
+    }
+    if (int limit = cgroup_cpu_limit(); limit > 0) {
+        count = std::min(count, limit);
+    }
+#endif
+    return count;
+}
+
+} // namespace
 
 ThreadPool::ThreadPool(int thread_count) { set_thread_count(thread_count); }
 
@@ -13,7 +71,7 @@ ThreadPool::~ThreadPool() { set_thread_count(0); }
 void ThreadPool::set_thread_count(int new_count) {
     {
         std::unique_lock<std::mutex> lock(_mutex);
-        _thread_count = new_count < 0 ? std::thread::hardware_concurrency() : new_count;
+        _thread_count = new_count < 0 ? available_cpu_count() : new_count;
     }
 
     // the per-thread resources grow before the new threads can run a job

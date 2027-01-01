@@ -201,10 +201,13 @@ KERNELSPEC void kernel_chili_inverse(
             r[2 * n_out - 1 + i] = r_phi;
         }
 
-        // ---- compute y from momentum (same rapidity used forward)
-        auto y = 0.5 * log((E + pz) / (E - pz));
+        // ---- compute y from momentum (same rapidity used forward), from
+        // E + |pz| = m_T e^|y| with the given mass, as E - |pz| cancels for a
+        // particle along the beam
         auto mt2 = pt2 + m_out_i * m_out_i;
         auto mt = sqrt(mt2);
+        auto y_abs = log((E + fabs(pz)) / mt);
+        auto y = where(pz < 0., -y_abs, y_abs);
         auto y_max_calc = log(sqrt(e_cm2 / 4. / mt2) + sqrt(e_cm2 / 4. / mt2 - 1.0));
         y_max_calc = min(y_max_i, y_max_calc);
 
@@ -242,8 +245,9 @@ KERNELSPEC void kernel_chili_inverse(
     auto dely = y_max_calc - y_min_calc;
     det_tmp = det_tmp * (e_cm2 / dely);
 
-    // invert yn from last momentum
-    auto yn = 0.5 * log((E_n + pz_n) / (E_n - pz_n));
+    // invert yn from last momentum, with its transverse mass qt as above
+    auto yn_abs = log((E_n + fabs(pz_n)) / qt);
+    auto yn = where(pz_n < 0., -yn_abs, yn_abs);
     auto r_y = (yn - y_min_calc) / dely;
     r[2 * n_out - 2] = r_y;
 

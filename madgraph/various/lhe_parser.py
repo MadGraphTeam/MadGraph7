@@ -49,6 +49,17 @@ except Exception as error:
 
 
 logger = logging.getLogger("madgraph.lhe_parser")
+
+# A Fortran D or E field with a two-digit exponent writes an exponent beyond
+# 99 without its letter (0.389379660000-190), which float() refuses.
+_letterless_exponent = re.compile(r'(?<=\d)([+-]\d{3}\b)')
+
+
+def _fortran_reals(text):
+    """Fortran numbers in text as float() reads them: D exponents as e,
+    and the exponent letter restored where Fortran dropped it."""
+    return _letterless_exponent.sub(r'e\1', text.lower().replace('d', 'e'))
+
 # Parsing/writing timers. Off by default (the perf_counter calls are not free
 # on the per-particle path); set MG_LHE_TIMERS=1 in the environment to collect
 # them. MadSpin prints the summary through _log_lhe_timers at the end of a run.
@@ -1822,7 +1833,7 @@ class MultiEventFile(EventFile):
                 % misc.get_pkg_info()['version']
         
         # cross_information:
-        cross_info = "%(cross)e %(error)e %(wgt)e %(id)i"
+        cross_info = "%(cross).10e %(error).10e %(wgt).10e %(id)i"
         init_information["cross_info"] = []
         for id in grouped_cross:
             conv = {"id": int(id), "cross": grouped_cross[id], "error": math.sqrt(grouped_error[id]),
@@ -3036,7 +3047,7 @@ class Event(list):
         if start != -1 != stop:
             text = self.tag[start+8:stop]
             all_line = text.split('\n')
-            text = text.lower().replace('d','e')
+            text = _fortran_reals(text)
             all_line = text.split('\n')
             for line in all_line:
                 data = line.split()
@@ -3049,7 +3060,7 @@ class Event(list):
         start, stop = self.tag.find('<mgrwgt>'), self.tag.find('</mgrwgt>')
         if start != -1 != stop:
             text = self.tag[start+8:stop]
-            text = text.lower().replace('d','e')
+            text = _fortran_reals(text)
             all_line = text.split('\n')
             for line in all_line:
                 data = line.split()
@@ -4320,7 +4331,7 @@ class Event(list):
         sequential accept/reject that is a failure to *report*: the caller owns
         the retry policy (redraw one decay's mass, or trash the whole set), so
         the resampling recursion inside reshuffle_production must not fire here.
-        See doc/madspin_sequential_plan.md.
+        See dev/notes/madspin_sequential_plan.md.
 
         Resonance aware, by construction: it runs the real code on a copy. In a
         production like ``p p > t t~ j`` where an onshell resonance decays into
@@ -6424,7 +6435,7 @@ class NLO_PARTIALWEIGHT(object):
 #0.929944817736d-03 0.000000000000d+00 0.000000000000d+00  5 21 3 -11 11 3 2 0.12112732d-02 0.45047393d-01 0.58606724d+03 0.58606724d+03 0.58606724d+03  2 11  3 0.835109616010d+02
         
         
-        text = text.lower().replace('d','e')
+        text = _fortran_reals(text)
         all_line = text.split('\n')
         #get global information
         first_line =''
@@ -6471,7 +6482,8 @@ class NLO_PARTIALWEIGHT(object):
             p = momenta[size_momenta*(key-1):key*size_momenta]
             evt = self.BasicEvent(p, wgts, self.event, self.real_type) 
             if len(evt) == size_momenta: #real type 
-                for wgt in wgts:
+                # a copy: moving a weight to its Born removes it from wgts
+                for wgt in list(wgts):
                     if not wgt.type in self.real_type:
                         continue
                     if evt.check_fks_singularity(wgt.to_merge_pdg[0]-1,
