@@ -45,6 +45,8 @@ C
 
       integer lunlhe
       parameter (lunlhe=98)
+      integer lunwgt
+      double precision overweight
 c
 c     Global
 c
@@ -182,6 +184,7 @@ c Only do the reweighting when actually generating the events
       if (abs(lpp(1)) .ge. 1) ndim=ndim+1
       if (abs(lpp(2)) .ge. 1) ndim=ndim+1
       nndim=ndim
+      max_overweight=max_overweight_truncation
       call born_spread_configure(born_spreading.and..not.only_virt
      $     .and.(abrv.eq.'all'.or.abrv.eq.'novi'),nexternal,
      $     nincoming,fks_configs,ndim)
@@ -318,6 +321,11 @@ c determine how many events for the virtual and how many for the no-virt
      $        ,ncall_novi
 
          open(unit=lunlhe,file='events.lhe',status='unknown')
+c The events get equal weights here. This file keeps the part above the
+c upper bound, which madgraph/various/mcatnlo_weights.py includes once
+c all the channels are done: one line per event with the stream (vn),
+c |f|/bound (at least 1) and the absolute weight in events.lhe
+         open(newunit=lunwgt,file='event_weights.dat',status='replace')
 
 c fill the information for the write_header_init common block
          ifile=lunlhe
@@ -359,11 +367,14 @@ c Randomly pick the contribution that will be written in the event file
                call decision_context(current_draw,0,stage_output)
                call select_native_event(event_weight,x,weight)
                call finalize_event(x,weight,lunlhe,putonshell,p_label)
+               overweight=accepted_overweight
                call trace_mc_draw('WRITE')
             else
                call write_requested_event(abrv,vn,native_mc_capacity,
-     $              event_weight,putonshell,p_label,lunlhe)
+     $              event_weight,putonshell,p_label,lunlhe,weight
+     $              ,overweight)
             endif
+            write(lunwgt,'(i1,2(1x,es22.15))') vn,overweight,abs(weight)
          enddo
          if (native_mc_capacity.gt.1) call finish_native_generation()
          call deallocate_weight_lines
@@ -371,6 +382,7 @@ c Randomly pick the contribution that will be written in the event file
          call gen(sigintF,3,vn,x) ! print counters generation efficiencies
          write (lunlhe,'(a)') "</LesHouchesEvents>"
          close(lunlhe)
+         close(lunwgt)
       endif
 
       if(rejected_born_flow_points.gt.0)write(*,*)

@@ -368,6 +368,32 @@ class MECmdShell(IOTests.IOTestManager):
         self.assertTrue(os.path.exists('%s/Events/run_01/alllogs_1.html' % self.path))
         self.assertTrue(os.path.exists('%s/Events/run_01/alllogs_2.html' % self.path))
 
+        # Events above the upper bound of the event generation: their weights
+        # are rescaled in each channel (all its split jobs together)
+        ratios = []
+        for path in misc.glob(pjoin('SubProcesses', 'P*', 'GF*', 'event_weights.dat'), self.path):
+            with open(path) as stream:
+                ratios += [float(line.split()[1]) for line in stream]
+        self.assertEqual(len(ratios), 10000)
+        self.assertGreater(max(ratios), 1.)
+        weights = []
+        lhe = lhe_parser.EventFile('%s/Events/run_01/events.lhe.gz' % self.path)
+        for event in lhe:
+            weights.append(event.wgt)
+            # The scale and PDF weights follow the weight of the event. They are
+            # recomputed from rounded numbers: 0.1% for one event in 10000.
+            variations = event.parse_reweight()
+            self.assertAlmostEqual(variations['1001']/event.wgt, 1., delta=1e-2)
+        self.assertEqual(len(weights), 10000)
+        self.assertGreater(len(set('%.4e' % abs(weight) for weight in weights)), 1)
+        # The absolute sum does not change (XMAXUP), and the sum of the weights
+        # is the integrated cross section
+        init = lhe.get_banner()['init'].split('\n')
+        rate, error, absolute = [float(value) for value in init[1].split()[:3]]
+        self.assertAlmostEqual(sum(map(abs, weights))/10000/absolute, 1., delta=1e-3)
+        statistical = math.sqrt(sum(weight**2 for weight in weights))/10000
+        self.assertAlmostEqual(sum(weights)/10000, rate, delta=5*(error + statistical))
+
 
     def test_ttbar_ewsudakov(self):
         self.generate(['p p > t t~ [QCD] '], 'loop_qcd_qed_sm_Gmu_forSudakov')

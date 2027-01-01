@@ -86,6 +86,7 @@ except ImportError:
     import internal.lhe_parser as lhe_parser
     import internal.collect_events as collect_events
     import internal.mcatnlo_shower as mcatnlo_shower
+    import internal.mcatnlo_weights as mcatnlo_weights
 else:
     # import from madgraph directory
     aMCatNLO = False
@@ -104,6 +105,7 @@ else:
     from madgraph import InvalidCmd, aMCatNLOError, MadGraph5Error,MG5DIR
     import madgraph.various.collect_events as collect_events
     import madgraph.various.mcatnlo_shower as mcatnlo_shower
+    import madgraph.various.mcatnlo_weights as mcatnlo_weights
 
 class aMCatNLOError(Exception):
     pass
@@ -2135,6 +2137,8 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                 self.update_status(status, level='parton')
                 self.run_all_jobs(jobs_to_run,mint_step,fixed_order=False)
                 self.collect_log_files(jobs_to_run,mint_step)
+                if mint_step == 1 and nevents:
+                    self.check_bound_factors(jobs_to_run)
                 jobs_to_run,jobs_to_collect=self.collect_the_results(options,req_acc,jobs_to_run, \
                                 jobs_to_collect,mint_step,mode,mode_dict[mode],fixed_order=False)
                 if mint_step+1==2 and nevents==0:
@@ -3627,7 +3631,7 @@ RESTART = %(mint_mode)s
         return
 
 
-    def print_summary(self, options, step, mode, scale_pdf_info=[], done=True):
+    def print_summary(self, options, step, mode, scale_pdf_info=[], done=True, overweight=None):
         """print a summary of the results contained in self.cross_sect_dict.
         step corresponds to the mintMC step, if =2 (i.e. after event generation)
         some additional infos are printed"""
@@ -3693,6 +3697,8 @@ RESTART = %(mint_mode)s
             message = message + \
                       '\n      %(xsec_string)s: %(xsect)8.3e +- %(errt)6.1e %(unit)s' % \
                       self.cross_sect_dict
+            if overweight:
+                message = message + '\n      ' + overweight.summary()
             message = message + \
                       '\n   --------------------------------------------------------------'
             if scale_pdf_info and (self.run_card['nevents']>=10000 or mode in ['NLO', 'LO']):
@@ -4233,10 +4239,62 @@ RESTART = %(mint_mode)s
         return message, debug_msg
 
 
+    def check_bound_factors(self, jobs, threshold=100.):
+        """Warn if max_overweight_truncation can make the event generation of a
+        channel very slow. This is known at the end of the MINT step 1."""
+        factors = [(mcatnlo_weights.bound_factor(pjoin(job['dirname'], 'log_MINT1.txt')),
+                    os.path.relpath(job['dirname'], pjoin(self.me_dir, 'SubProcesses')))
+                   for job in jobs]
+        slow = sorted((entry for entry in factors if entry[0] > threshold), reverse=True)
+        if slow:
+            logger.warning('The event generation can be very slow for %i of the %i channels: '
+                           'max_overweight_truncation = %s raises an upper bound by up to %.3g '
+                           '(%s). A larger value in the run_card (or 0: no limit) avoids it; the '
+                           'grids have to be computed again.'
+                           % (len(slow), len(factors),
+                              self.run_card['max_overweight_truncation'], *slow[0]))
+
+
+    def set_event_weights(self, event_norm):
+        """Give the events above the upper bound of the event generation their
+        true weight (see mcatnlo_weights). Return its Report, or None if the
+        events keep the weights they were generated with."""
+        with open(pjoin(self.me_dir, 'SubProcesses', 'nevents_unweighted')) as file:
+            lines = [line.split() for line in file if line.strip()]
+        paths = [pjoin(self.me_dir, 'SubProcesses', line[0]) for line in lines if line[1] != '0']
+        # Here the event file declares equal weights (IDWTUP=-3), and showers
+        # only use their sign
+        equal_weights = event_norm.lower() not in ('average', 'bias')
+        try:
+            report = mcatnlo_weights.set_event_weights(paths, equal_weights)
+        except mcatnlo_weights.EventWeightError as error:
+            logger.warning('The weights above the upper bound of the event generation are not '
+                           'included: %s\nThe sum of the event weights can differ from the '
+                           'integrated cross section.' % error)
+            return None
+        logger.debug('Weights of the events above the upper bound: %s' % vars(report))
+        if report.applied:
+            if report.efficiency < 0.5:
+                logger.warning('A few events have a large weight: the largest is %.2g%% of the '
+                               'absolute sum, and the sample is worth %.2g%% of its number of '
+                               'events. Its statistical errors are larger than for equal weights.'
+                               % (100*report.heaviest, 100*report.efficiency))
+        elif report.above:
+            logger.warning('The events do not include the %.2g%% of the absolute cross section '
+                           'above the upper bound of the event generation. The estimated effect on '
+                           'the sum of the event weights is %s; the integrated cross section is '
+                           "not affected. Use 'average' for event_norm to include it."
+                           % (100*report.lost, report.bias_text()))
+        return report
+
+
     def reweight_and_collect_events(self, options, mode, nevents, event_norm):
         """this function calls the reweighting routines and creates the event file in the 
         Event dir. Return the name of the event file created
         """
+        # The scale and PDF weights are computed from the weight of the event
+        overweight = self.set_event_weights(event_norm)
+
         if any(self.run_card['reweight_scale']) or any(self.run_card['reweight_PDF']) or \
            len(self.run_card['dynamical_scale_choice']) > 1 or len(self.run_card['lhaid']) > 1\
            or self.run_card['store_rwgt_info']:
@@ -4283,7 +4341,7 @@ RESTART = %(mint_mode)s
         )
         
         if not options['reweightonly']:
-            self.print_summary(options, 2, mode, scale_pdf_info)
+            self.print_summary(options, 2, mode, scale_pdf_info, overweight=overweight)
             res_files = misc.glob('res*.txt', pjoin(self.me_dir, 'SubProcesses'))
             for res_file in res_files:
                 files.mv(res_file,pjoin(self.me_dir, 'Events', self.run_name))
