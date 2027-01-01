@@ -41,21 +41,21 @@ The paths are those of the scratch workspace in which the scripts ran.
 
 | Case | Stable points (√s, GeV) | Finite | Estimate there | 1/ε | 1/ε² | Points reported unstable |
 |---|---|---|---|---|---|---|
-| g g > etac g | 16 (3.102–203.1) | 1.2e-10 | 1.1e-8 | 3.4e-10 | 2.7e-11 | 0 |
-| g u > etac u | 16 (3.102–203.1) | 3.7e-9 | 6.1e-9 | 2.2e-8 | 1.7e-9 | 0 |
-| u g > etac u | 16 (3.102–203.1) | 2.5e-9 | 1.7e-8 | 2.3e-8 | 6.5e-9 | 0 |
-| u u~ > etac g | 16 (3.102–203.1) | 3.4e-7 | 1.1e-6 | 1.1e-5 | 1.4e-6 | 0 |
-| g g > Jpsi g | 16 (3.102–203.1) | 1.4e-8 | 1.4e-5 | 1.1e-7 | 1.1e-8 | 0 |
-| g g > etab g | 17 (9.506–200) | 6.5e-10 | 1.8e-10 | 2.7e-8 | 3.4e-9 | 0 |
-| g u > etab u | 16 (9.506–200) | 1.6e-12 | 1.5e-10 | 2.2e-11 | 6.4e-12 | 0 |
-| u g > etab u | 16 (9.506–200) | 2.6e-11 | 9.8e-11 | 6.4e-10 | 1.3e-10 | 0 |
-| u u~ > etab g | 16 (9.506–200) | 1.0e-7 | 4.7e-7 | 4.1e-6 | 1.5e-6 | 0 |
-| g g > Upsilon g | 16 (9.506–200) | 1.3e-8 | 3.1e-8 | 5.3e-8 | 4.0e-9 | 0 |
+| g g > etac g | 16 (3.102–203.1) | 1.3e-10 | 1.1e-8 | 2.1e-10 | 2.4e-11 | 0 |
+| g u > etac u | 16 (3.102–203.1) | 6.4e-12 | 7.6e-9 | 1.5e-11 | 7.1e-12 | 0 |
+| u g > etac u | 16 (3.102–203.1) | 2.1e-11 | 1.3e-9 | 1.9e-9 | 4.7e-10 | 0 |
+| u u~ > etac g | 16 (3.102–203.1) | 1.1e-10 | 2.8e-9 | 2.2e-9 | 5.5e-10 | 0 |
+| g g > Jpsi g | 16 (3.102–203.1) | 9.3e-9 | 1.4e-5 | 3.0e-8 | 3.9e-9 | 0 |
+| g g > etab g | 17 (9.506–200) | 3.9e-10 | 0 (code 323) | 2.7e-8 | 3.4e-9 | 0 |
+| g u > etab u | 16 (9.506–200) | 1.4e-12 | 4.9e-10 | 3.7e-11 | 6.4e-12 | 0 |
+| u g > etab u | 16 (9.506–200) | 6.7e-12 | 4.5e-11 | 6.4e-10 | 1.3e-10 | 0 |
+| u u~ > etab g | 16 (9.506–200) | 3.4e-10 | 5.2e-10 | 1.7e-8 | 1.3e-9 | 0 |
+| g g > Upsilon g | 16 (9.506–200) | 3.9e-10 | 1.4e-6 | 4.5e-8 | 3.5e-9 | 0 |
 
-With b, t excluded and the TIRust pin 6ba4b53 (2026-11-27, at `47557d1af4`). Every point is stable; the largest deviations are at the near-threshold points, each within MadLoop's estimate ("Estimate there": its accuracy estimate at the point of the largest deviation). With the old pin 1c130a81, 38 of the 161 points were reported unstable (√s ≤ 3.15 GeV for charmonium, ≤ 11.2 GeV for bottomonium) and the others agreed within 3.7e-9 (`docs/benchmarkfolder/data/raw/v16all/pinned1c130a81_cmp_<case>.json`). With b, t at 10⁴ GeV the finite parts were within 2.3e-6 (g g > etac g), 1.0e-6, 3.4e-7, 3.3e-7, 1.3e-8, 6.5e-8, 6.5e-7, 3.8e-7, 2.8e-7 and 2.8e-9, in the order of the table (`docs/benchmarkfolder/data/raw/v16all/pinned1e4_cmp_<case>.json`); the polarisation items below keep that setup.
+With b, t excluded and the TIRust pin e4f03f1 (2027-01-01, at `e88930756f`). Every point is stable, nine near threshold after the quadruple-precision rescue (code 323). "Estimate there" is MadLoop's accuracy estimate at the point of the largest deviation; it is 0 for g g > etab g, whose point is a rescued one. MadLoop's side was rerun by `docs/benchmarkfolder/data/raw/pin_e4f/campaign/mg255_v16.py` at the same points; the references are those of the first runs. With the former pin 6ba4b53 (2026-11-27, at `47557d1af4`; `git show e88930756f:docs/benchmarkfolder/research/mg255_swave/data/cmp_<case>.json`) every point was stable too, and the largest deviations were 3.4e-7 (u u~ > etac g) and 1.0e-7 (u u~ > etab g), within MadLoop's estimate. With the old pin 1c130a81, 38 of the 161 points were reported unstable (√s ≤ 3.15 GeV for charmonium, ≤ 11.2 GeV for bottomonium) and the others agreed within 3.7e-9 (`docs/benchmarkfolder/data/raw/v16all/pinned1c130a81_cmp_<case>.json`). With b, t at 10⁴ GeV the finite parts were within 2.3e-6 (g g > etac g), 1.0e-6, 3.4e-7, 3.3e-7, 1.3e-8, 6.5e-8, 6.5e-7, 3.8e-7, 2.8e-7 and 2.8e-9, in the order of the table (`docs/benchmarkfolder/data/raw/v16all/pinned1e4_cmp_<case>.json`); the polarisation items below keep that setup.
 
 - **Borns.** The Borns agree up to the LDMEs of the model: 0.3867 against 1.16/3 for η_c (ratio 1.000086), 3.093 against 9.28/3 for η_b (ratio 0.999892), and 1.16 for J/ψ and Υ (ratio 1).
-- **J/ψ.** `Jpsi_double_cs_NEW` evaluates the virtual directly, and MadLoop agrees with it to 1.3e-8. Its grid differs from that evaluation by up to 6.8e-4, and the earlier comparison with the grid of `2.5.5_Onia` gave 1.3e-4. The other grids (`calcoption=1`) agree with their direct evaluation to 1e-8, except for Υ, where they differ by up to 1.1e-4.
+- **J/ψ.** `Jpsi_double_cs_NEW` evaluates the virtual directly, and MadLoop agrees with it to 9.3e-9. Its grid differs from that evaluation by up to 6.8e-4, and the earlier comparison with the grid of `2.5.5_Onia` gave 1.3e-4. The other grids (`calcoption=1`) agree with their direct evaluation to 1e-8, except for Υ, where they differ by up to 1.1e-4.
 - **J/ψ polarisation.** `Jpsi_double_cs_NEW` also gives the transverse and longitudinal J/ψ in the helicity frame of the partonic centre-of-mass frame. `pol_jpsi.py` evaluates MadLoop with `ONIA_SELECT_JZ` (J_z = ±1 and 0) at the same points (`data/pol_gg_jpsig.json`). The polarised Borns agree to 1e-12.
   - **The old pin 1c130a81, at the 12 stable points.** T agrees within 2.3e-8 and L within 9.2e-7. L's double-precision value carries MadLoop's rounding of ~1e-7 relative to its suppressed Born.
   - **TIRust 08edee3 in forced quadruple precision, at all 16 points.** T, L and their sum agree within 3e-12, and the 1/ε coefficients within 5e-11.

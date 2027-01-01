@@ -75,7 +75,7 @@ are computed with bound states too (@li).
       ..meta.commits.map(((sha, subject)) => (raw(sha), subject)).flatten())
     #v(-0.3em)
     #text(8.2pt)[*Model* `loop_sm_onia` (`loop_sm` with the Fock states of `sm_onia`, by
-      `tools/make_onia_model.py`). *Reducer* TIRust (pin `6ba4b53` since 2026-11-27, @pin6ba; before: `1c130a81`), alone by default.]
+      `tools/make_onia_model.py`). *Reducer* TIRust (pin `e4f03f1` since 2026-12-08, @pine4f; before: `6ba4b53`, @pin6ba, and `1c130a81`), alone by default.]
   ],
   block(width: 100%, stroke: 0.6pt + luma(195), inset: 9pt, radius: 3pt, {
     set text(9pt)
@@ -131,7 +131,7 @@ are skipped point by point. The public `SLOOPMATRIX` takes the physical momenta.
 *Integrals.* With $p_Q = p_(overline(Q))$ every Gram determinant of a loop with
 both constituents vanishes, and in the Coulomb-exchange loops the propagators
 are linearly dependent, $2 D_g = D_Q + D_(overline(Q))$. TIRust (huashengshao/TIRust\#38,
-in every pin since `1c130a81`; now `6ba4b53`) reduces them by partial fractions with Taylor jets and
+in every pin since `1c130a81`; now `e4f03f1`) reduces them by partial fractions with Taylor jets and
 closed-form IR-singular bases, in dimensional regularisation at $v = 0$.
 
 *Poles.* `ONIA_IR_POLES` evaluates the Catani–Dittmaier–Trócsányi structure
@@ -155,9 +155,9 @@ integrals with one doubled propagator, reduced by TIRust
 
 100 deterministic points per process of `tools/tirust_benchmark_points.py`
 (2 → 1: the rest frame and longitudinal boosts with rapidity in $[-2, 2]$),
-saved with the results (`data/raw/validate.json`, at `feb08a8fb2`), charm mass
-$m_c = 1.55$ GeV unless stated, $mu = M$, TIRust in double precision with
-MadLoop's stability checks. Coefficients in units of the Born times
+saved with the results (`data/raw/validate.json`, at `e88930756f` on the pin
+`e4f03f1`), charm mass $m_c = 1.55$ GeV unless stated, $mu = M$, TIRust in
+double precision with MadLoop's stability checks. Coefficients in units of the Born times
 $alpha_s\/2pi$; literature values in units of $alpha_s\/pi$ doubled (sources in
 @sources and `research/literature.md`).
 
@@ -188,14 +188,14 @@ $alpha_s\/2pi$; literature values in units of $alpha_s\/pi$ doubled (sources in
   *Two bound states.* With the old pin `1c130a81` every $e^+ e^- -> J\/psi thin eta_c$
   point met refused lanes (a threshold bubble pinch, and pentagons holding the
   Coulomb relations of both onia) and was reported exceptional. The first row
-  is now the pin `6ba4b53` (@pin6ba), which serves them. The second row
-  uses TIRust 08cca00 and the third TIRust da7902b with the
+  is now the pin `e4f03f1` (@pine4f), which serves them, as `6ba4b53`
+  (@pin6ba) did. The second row uses TIRust 08cca00 and the third TIRust da7902b with the
   bridge patch v16 (TIRust PR \#71, the candidate of @twopw16). The fix is in
   huashengshao/TIRust\#56 and \#58 (08cca00 is \#58 stacked on \#56, which holds
   the earlier 370b632), both merged into TIRust's main branch on 2026-11-24
-  and in the pin.
+  and in both pins since.
   - *Double precision.* Every point is stable (code 213). The poles are zero to
-    $3.4 dot 10^(-13)$. The finite part is within $5.1 dot 10^(-9)$ of Gong and
+    $3.4 dot 10^(-13)$. The finite part is within $5.6 dot 10^(-9)$ of Gong and
     Wang's $K_1$ (their appendix A, evaluated at full precision in
     `research/ee_refs`, converted to $n_l = 3$). The two candidate revisions ran
     before the threshold snap `d5d9eb6f83` and are within $1.3 dot 10^(-8)$,
@@ -228,6 +228,25 @@ $v = 0.001 ... 0.02$ is extrapolated to $v = 0$ (quartic fit).
       dec(c.relmom.at("9").v0, 6), dec(c.relmom.at("9").intercept, 6), dec(c.relmom.at("7").intercept, 6),
       dev-cell(c.relmom.at("9").relative, target: 1e-4),
       [#dec(c.relmom.at("9").coulomb, 5) / #dec(c.relmom.at("9").expected, 5)])).flatten()))
+]
+
+#box-note[
+  *Frames and Ward identity* (2026-12-09, pin `e4f03f1`, `research/swave22`).
+  Nine $2 -> 2$ S-wave processes, colour singlets and octets, were evaluated in
+  six frames: the points themselves, a rotation, two boosts along $z$, a generic
+  boost, and that boost after the rotation.
+  - *Double precision:* the finite part is the same in every frame to
+    $1.8 dot 10^(-11)$ and the poles to $1.6 dot 10^(-11)$. So it is in MadLoop's
+    default mode, where every point is stable (code 213).
+  - *Quadruple precision:* the finite part is the same to $2.2 dot 10^(-13)$ where
+    TIRust serves the point. It refuses 30 of 108 evaluations, all in the boosts
+    along $z$ (@pine4f).
+  - *Ward identity.* The polarisation vector of an external gluon or photon is
+    replaced by its momentum in the loop amplitude. The contraction with the Born
+    then vanishes, to $1.0 dot 10^(-12)$ in double and $4.4 dot 10^(-15)$ in
+    quadruple precision. With every second loop group left out it does not (finite
+    part $5 dot 10^(-3)$ to 0.98). For the two $e^+ e^-$ processes this test is
+    trivial: every diagram satisfies it by itself.
 ]
 
 = S-wave onium + jet against MG5 2.5.5 <mg255>
@@ -263,7 +282,7 @@ compared with the `V0` virtuals of the MG5 2.5.5 onia outputs of
   sum is compared.
 
 #let mg-target(c) = if c.reference == "direct" { 1e-8 } else { 1e-3 }
-#block(breakable: false)[#figure(caption: [MadLoop against the 2.5.5 virtuals at the points MadLoop reports stable (return codes `1xx` to `3xx`): the largest relative difference of $c_0$ and the largest absolute differences of $c_1$, $c_2$, green within $10^(-8)$, or MadLoop's accuracy estimate at the point of the largest deviation when that is larger (the pin `6ba4b53`; $b$, $t$ excluded from the loops). "grid" is the 2.5.5 grid against its own direct evaluation; "unstable" counts the points with a soft or low-$p_T$ jet that TIRust refuses (largest $sqrt(s)$ among them).])[
+#block(breakable: false)[#figure(caption: [MadLoop against the 2.5.5 virtuals at the points MadLoop reports stable (return codes `1xx` to `3xx`): the largest relative difference of $c_0$ and the largest absolute differences of $c_1$, $c_2$, green within $10^(-8)$, or MadLoop's accuracy estimate at the point of the largest deviation when that is larger (the pin `e4f03f1`; $b$, $t$ excluded from the loops). "grid" is the 2.5.5 grid against its own direct evaluation; "unstable" counts the points with a soft or low-$p_T$ jet that TIRust refuses (largest $sqrt(s)$ among them).])[
   #tstyle(table(columns: (auto, auto, auto, auto, auto, auto, auto, auto, auto),
     stroke: tstroke, fill: thead-fill, align: (left, right, left, right, right, right, right, right, right),
     [Process], [$m_Q$, $n_l$], [ref.], [stable ($sqrt(s)$, GeV)], [$c_0$ dev.], [$c_1$ dev.], [$c_2$ dev.], [grid], [unstable],
@@ -290,13 +309,15 @@ compared with the `V0` virtuals of the MG5 2.5.5 onia outputs of
     $10^(-8)$, except for $Upsilon$ ($1.1 dot 10^(-4)$) and the $J\/psi$
     package ($6.8 dot 10^(-4)$); against the grid of the `2.5.5_Onia` output,
     $J\/psi$ agreed within $1.3 dot 10^(-4)$.
-  - *Soft jets.* With the pin `6ba4b53` every point is stable. With the old
+  - *Soft jets.* With the pin `e4f03f1` every point is stable, nine of them
+    rescued in quadruple precision (code 323). With the old
     pin `1c130a81`, 38 points were reported unstable, each with a soft or
     low-$p_T$ jet: $p_T < 0.05$ GeV for charmonium, and up to 0.86 GeV in
     $g g -> eta_b\/Upsilon thin g$, which were stable from 1.05 GeV. All of
     them were in the $g g$ and $u overline(u)$ channels; the $q g$ channels
-    were stable down to $p_T = 6$ MeV. The pin serves them within MadLoop's
-    estimate, up to $3.4 dot 10^(-7)$ from the reference (@pin6ba).
+    were stable down to $p_T = 6$ MeV. The pin serves them within
+    $9.3 dot 10^(-9)$ of the reference, where `6ba4b53` was up to
+    $3.4 dot 10^(-7)$ off, within MadLoop's estimate (@pin6ba, @pine4f).
   - *The earlier setup.* The next items were found with the $b$ and $t$
     quarks at $10^4$ GeV, before the switch to their exclusion; they
     explain why it was made.
@@ -379,10 +400,11 @@ Those soft points are rescued in quadruple precision.
 
 = P-wave bound states <pwave>
 
-The $2 -> 1$ P-wave processes run on the pin `6ba4b53` at 100 saved points
+The $2 -> 1$ P-wave processes run on the pin `e4f03f1` at 100 saved points
 (`tools/onia_loop_validate.py --cases pwave`, `data/raw/pwave/validate_pwave21.json`,
-at `feb08a8fb2`); the $2 -> 2$ ones on TIRust 48958d1 (in huashengshao/TIRust PR \#56, stacked on
-\#47 and \#55; these PRs are in the pin, @pin6ba). 48958d1 serves every integral
+at `e88930756f`); the $2 -> 2$ ones on TIRust 48958d1 (in huashengshao/TIRust PR \#56, stacked on
+\#47 and \#55; these PRs are in the pin since `6ba4b53`, @pin6ba; rerun on `e4f03f1`
+in @pine4f). 48958d1 serves every integral
 of the $2 -> 1$ processes at zero relative momentum, including the Coulomb box
 with its gluon line doubled. Earlier revisions refuse that box, and the point is
 then reported unstable (`H = 4`). The settings are $mu = M = 2 m_c = 3.1$ GeV,
@@ -495,7 +517,7 @@ The closed form is converted mechanically from the paper's LaTeX source
 The settings are $sqrt(s) = 10.58$ GeV, $m_c = 1.5$ GeV and $mu = 2 m_c$,
 with TIRust 08cca00 (huashengshao/TIRust\#58, stacked on \#56, now in the
 pin). The old pin `1c130a81` had no raised powers, and MadGraph refused the
-P-wave output with it; the pin `6ba4b53` has them (@pin6ba).
+P-wave output with it; the pins since `6ba4b53` have them (@pin6ba).
 
 #block(breakable: false)[#figure(caption: [The angular average of the finite part against Wang, Ma and Chao, in double precision with MadLoop's stability test (`CTModeRun` −1, threshold $10^(-3)$; every node returns 213) and in quadruple precision (`CTModeRun` 4; 120). "dev." is relative, green within $10^(-6)$ in double precision, MadLoop's accuracy estimate ("acc.", the largest over the nodes) when that is larger, and within $10^(-12)$ in quadruple precision. "poles" is the largest $|c_1|$, $|c_2|$ over the nodes in double (top) and quadruple precision; the prediction is 0.])[
   #tstyle(table(columns: (auto, auto, auto, auto, auto, auto, auto, auto, auto),
@@ -596,11 +618,11 @@ counterterm of the eight-quark operators.
 
 The virtual needs TIRust integrals with two dotted or one tripled
 propagator, at the thresholds of both pairs. TIRust 4f1b06c serves them; it
-is in TIRust's main branch (PR \#58) and in the pin `6ba4b53`. It ran with the
-bridge patch v9; the tables of this section use it. The pin serves these
-processes with MadGraph's own bridge (@pin6ba). TIRust
-da7902b with the bridge patch v16 also serves the rank-7 pentagons of a
-process with a jet; @twopw16 has the processes run on it, which cover every
+is in TIRust's main branch (PR \#58) and in the pins since `6ba4b53`. It ran with the
+bridge patch v9; the tables of this section use it. The pins serve these
+processes with MadGraph's own bridge (@pin6ba, @pine4f). TIRust
+da7902b with the bridge patch v16, both in the pin `e4f03f1`, also serves the
+rank-7 pentagons of a process with a jet; @twopw16 has the processes run on it, which cover every
 colour assignment of the two states, and the rerun of @tab:gg2p.
 
 No one-loop finite part of a process with two P-wave states is published.
@@ -716,7 +738,7 @@ $g g -> chi_(c 0) thin chi_(c 0)$ the check is not feasible this way: at these
 relative momenta its first dual evaluation had not finished after 35 minutes,
 and a step needs 34 evaluations.
 
-#figure(caption: [The mixed dual derivative of the two-P-wave virtual against mixed central differences, $sqrt(s) = 10.58$ GeV, $q_(0 1) = (0.3, 0.2, 0.4)$, $q_(0 2) = (-0.25, 0.35, 0.15)$ GeV, $mu_R = sqrt(s)$, double precision (`CTModeRun` 1): the relative difference of the finite part and of the 1/ε and 1/ε² coefficients at each step $h$, and the return code of the dual derivative. Below about $4 dot 10^(-3)$ GeV the rounding of the second difference grows like $1\/h^2$ (the parts of the virtual are far larger than its total); above, the difference is the floor of the double-precision finite differences. On the pin `6ba4b53` TIRust refuses pentagons with raised powers at these points (code 410), so that the dual derivative misses them.])[
+#figure(caption: [The mixed dual derivative of the two-P-wave virtual against mixed central differences, $sqrt(s) = 10.58$ GeV, $q_(0 1) = (0.3, 0.2, 0.4)$, $q_(0 2) = (-0.25, 0.35, 0.15)$ GeV, $mu_R = sqrt(s)$, double precision (`CTModeRun` 1): the relative difference of the finite part and of the 1/ε and 1/ε² coefficients at each step $h$, and the return code of the dual derivative. Below about $4 dot 10^(-3)$ GeV the rounding of the second difference grows like $1\/h^2$ (the parts of the virtual are far larger than its total); above, the difference is the floor of the double-precision finite differences. On the former pin `6ba4b53` TIRust refuses pentagons with raised powers at these points (code 410), so that the dual derivative misses them. This check was not repeated on `e4f03f1`.])[
   #tstyle(table(columns: 7,
     stroke: tstroke, fill: thead-fill, align: (left, left, right, right, right, right, center),
     [Process], [TIRust], [$h$ (GeV)], [finite part], [1/ε], [1/ε²], [code],
@@ -822,7 +844,8 @@ The numbers:
   The computed 1/ε matches the manuscript's table 2 to all seven printed
   digits, and `ONIA_IR_POLES` matches it to its rounding. That includes its
   footnote value, $m_c = 1.55$ GeV at 10.6 GeV. At 100 and 1000 GeV double
-  precision loses the pole, and quadruple precision restores it.
+  precision loses the pole, and quadruple precision restores it (on the pin
+  `e4f03f1` one of the two points at each energy is refused, @pine4f).
 - *$g g -> chi_(c 0) thin chi_(c 0)$* (@tab:appb-gg). All of eq. (B.2)
   contributes except the massive lines, since only the gluons are coloured.
   Each part is at least #calc.round(calc.min(..ab.terms_gg.map(r => calc.min(calc.abs(r.term3_f1), calc.abs(r.term3_f2), r.term2.at(0)))), digits: 1) per Born, and the computed pole matches their
@@ -840,7 +863,7 @@ The numbers:
   ggg: [$c overline(c)[""^3 P_2^((8))] thin c overline(c)[""^3 P_1^((8))] thin g$],
   so: [$chi_(c 0) thin c overline(c)[""^3 P_0^((8))]$],
   cb: [$chi_(c 1) thin chi_(b 0)$])
-TIRust da7902b (TIRust PR \#71, not yet pinned) with the bridge patch v16
+TIRust da7902b (TIRust PR \#71, in the pin `e4f03f1`) with the bridge patch v16
 reduces the pentagons of raised-power plans without Gram determinants up to
 rank 7, and keeps the UV remainders of the dropped $(D - 4)$ terms at ranks 6
 and 7. It serves every integral of three more processes, which cover the
@@ -1187,7 +1210,7 @@ and two doubled lines.
 #let caught = rgb("#f8d4cc")
 #let state-fill(st) = if st == "ok" { good } else if st == "flagged" { warm } else if st == "guarded" { caught } else if st == "silent" { rgb("#d6604d") } else { luma(240) }
 #let lib-keys = red.at(0).libs.keys()
-#figure(caption: [The same points with each reduction library alone (MadLoop's stability checks on). Each cell gives the largest deviation from the reference (the analytic $c_0$ and the predicted poles; for the $2 -> 2$ processes without an analytic result TIRust's value at the same point, validated in @twotwo), the return codes (`2xx` stable, `4xx` unstable or exceptional) and the median time per point. Green: every point agrees within $10^(-6)$; amber: MadLoop's stability tests catch every wrong point; red: a wrong point passes MadLoop's tests and is reported unstable only because a bound-state result of a library other than TIRust always is (the guard of `onia_loop.f`); dark red: a wrong point is reported stable; grey: no result within 120 s or a crash. Before that guard, the red cells were reported stable.])[
+#figure(caption: [The same points with each reduction library alone (MadLoop's stability checks on). Each cell gives the largest deviation from the reference (the analytic $c_0$ and the predicted poles; for the $2 -> 2$ processes without an analytic result TIRust's value at the same point, validated in @twotwo), the return codes (`2xx` stable, `4xx` unstable or exceptional) and the median time per point. Green: every point agrees within $10^(-6)$; amber: MadLoop's stability tests catch every wrong point; red: a wrong point passes MadLoop's tests and is reported unstable only because a bound-state result of a library other than TIRust always is (the guard of `onia_loop.f`); dark red: a wrong point is reported stable; grey: no result within 240 s or a crash. Before that guard, the red cells were reported stable.])[
 #tstyle(table(columns: (auto,) + lib-keys.map(_ => 1fr),
   stroke: tstroke, fill: thead-fill, align: left,
   [Process], ..lib-keys.map(k => [#meta.libnames.at(k)]),
@@ -1215,9 +1238,9 @@ and two doubled lines.
   relative momentum: only TIRust adds the integrals of its doubled lines. Separately, IREGI drops the loop of the
   leptonium process at its scale ($M = 2 m_e$; also at $M = 20$ MeV, while it is
   right at 2 GeV) and reports it stable: a limitation of IREGI at small
-  scales, outside the default chain. The TIRust column is the pin `6ba4b53`
-  (@pin6ba). Its PRs \#47, \#55, \#56 and \#58 fix three limits of the old
-  pin `1c130a81`:
+  scales, outside the default chain. The TIRust column is the pin `e4f03f1`
+  (@pine4f). TIRust's PRs \#47, \#55, \#56 and \#58, in the pin since `6ba4b53`
+  (@pin6ba), fix three limits of the old pin `1c130a81`:
   (1) the binary128 path refused the degenerate lanes even with exact inputs,
   so there was no QP rescue for bound states (reproducers in
   `research/tirust_qp_repro/`);
@@ -1268,7 +1291,7 @@ and the 80-bit switch on da7902b are in @stability-v16 and @ep.
 
 #box-note[
   *What da7902b changes.* Every point the old pin `1c130a81` refused is served
-  and stable (so it is with the pin `6ba4b53`, @pin6ba):
+  and stable (so it is with the pins since, @pin6ba, @pine4f):
   - the $e^+ e^- -> J\/psi thin eta_c$ points (@analytic);
   - the #vmg.soft.len() soft-jet points of the 2.5.5 comparison (@mg255). The
     $J\/psi$ and $Upsilon$ ones are rescued in quadruple precision (code 323)
@@ -1299,7 +1322,7 @@ and the 80-bit switch on da7902b are in @stability-v16 and @ep.
   the reference to #sci(vx.qp_vs_ref) ($c_1$ to #sci(vx.qp_vs_ref_c1)) and
   double precision to #sci(vx.dev_now), the soft points included
   (#sci(vx.soft_dp_vs_qp) from quadruple precision). @tab:mg255 now uses this
-  setup too (with the pin `6ba4b53`, @pin6ba).
+  setup too (with the pin `e4f03f1`, @pine4f).
 
   *MadLoop's estimate against forced quadruple precision.* It is below the
   double-precision error at #vmg.estimate_below.count of the #vmg.points points
@@ -1342,30 +1365,32 @@ and the 80-bit switch on da7902b are in @stability-v16 and @ep.
   poles are closer to the prediction than on 48958d1 and 370b632, and the
   $e^+ e^-$ two-onium results are bit-identical. The tables of the sections
   above stay on the revisions of their records, apart from those rerun on the
-  pin (@pin6ba).
+  pin (@pine4f).
 ]
 
-= The pin 6ba4b53 <pin6ba>
+= The former pin 6ba4b53 <pin6ba>
 
 On 2026-11-27 MadGraph's TIRust pin moved from `1c130a81` to TIRust main
-`6ba4b53` (MadGraph7 PR \#557, on `onia_loop` as `47557d1af4`). The new pin has
+`6ba4b53` (MadGraph7 PR \#557, on `onia_loop` as `47557d1af4`). It was the pin
+until 2026-12-08 (@pine4f); in this chapter "the pin" is `6ba4b53`. It has
 TIRust PRs \#47, \#55, \#56 and \#58: the degenerate lanes of the binary128
 path, the raised powers at threshold, the two-onium lanes and two dotted
-propagators. MadGraph's bridge is unchanged apart from the pin.
+propagators. MadGraph's bridge was unchanged apart from the pin.
 - *The tables on the pin.* @analytic, @tab:mg255 and the TIRust column of
-  @tab:reducers are rerun on it. The records of the old pin are kept as
+  @tab:reducers were rerun on it. These records are in git at `e88930756f`; the
+  tables now show those of `e4f03f1`. The records of the old pin are kept as
   `data/raw/v16all/pinned1c130a81_*`, and @tab:v16all compares with them.
   - $e^+ e^- -> J\/psi thin eta_c$: every point is stable (code 213). On
     2026-11-27 the results were bit-identical to those of 08cca00 and
     da7902b. The rerun of @analytic at `feb08a8fb2`, after the threshold snap
     `d5d9eb6f83`, is within $8 dot 10^(-9)$ of them and closer to Gong and Wang.
-  - The 2.5.5 comparison: all #mg.map(c => c.stable).sum() points are stable (one rescued in quadruple precision), against
-    123 with the old pin. The near-threshold points the old pin refused are
-    within MadLoop's estimate. The largest deviation is $3.4 dot 10^(-7)$, at
+  - The 2.5.5 comparison: all 161 points were stable (one rescued in quadruple precision), against
+    123 with the old pin. The near-threshold points the old pin refused were
+    within MadLoop's estimate. The largest deviation was $3.4 dot 10^(-7)$, at
     $u overline(u) -> eta_c thin g$, $sqrt(s) = 3.11$ GeV (estimate
     $1.1 dot 10^(-6)$). da7902b with the bridge patch v16 is closer there
     ($<= 1.4 dot 10^(-8)$, @v16all): its pentagon commits (TIRust PR \#71) are
-    not in the pin.
+    not in this pin, but in `e4f03f1`.
 - *Every example of @v16all on the pin.* That campaign was repeated with a
   build of the pin's source and bridge (`data/raw/pin6ba/campaign`). Against
   the da7902b records, no return code changes anywhere:
@@ -1378,7 +1403,7 @@ propagators. MadGraph's bridge is unchanged apart from the pin.
   - the 1000 GeV double-precision rows of table 2 of @appb are unstable with
     both.
 - *P waves on MadGraph's bridge.* The pin's installation has raised powers,
-  so MadGraph now writes P-wave outputs with it. The two-P-wave acceptance
+  so MadGraph writes P-wave outputs with it. The two-P-wave acceptance
   tests pass on it without a bridge patch: $e^+ e^- -> chi_(c 0) thin h_c$,
   $g g -> chi_(c 0) thin chi_(c 0)$ and
   $u overline(u) -> chi_(c 0) thin c overline(c)[""^3 P_0^((8))]$. The other
@@ -1400,19 +1425,98 @@ propagators. MadGraph's bridge is unchanged apart from the pin.
   ($|t|\/s approx 10^(-9)$) stays unstable even in quadruple precision with
   every revision. Its weight is negligible: the Born is flat there, and the
   phase space goes as $theta^2$.
-- *Stability profiles* (@stability-pin): every S- and P-wave profile is
+- *Stability profiles* (@stability-pin): every S- and P-wave profile was
   rerun on the pin. No point is refused, and no S-wave point is at or
-  above $10^(-3)$. MadGraph's bridge has neither the binary64 gate nor the
-  relation tiers, so the $J\/psi$, $Upsilon$ tail above $10^(-6)$ stays
+  above $10^(-3)$. MadGraph's bridge had neither the binary64 gate nor the
+  relation tiers then, so the $J\/psi$, $Upsilon$ tail above $10^(-6)$ stays
   (1.9% and 1.7% at 1 TeV), and the P-wave estimates are those of 48958d1
   and 370b632: at 1 TeV 75% of the $u overline(u) -> chi_(c 0) thin g$
-  points still need the quadruple-precision rescue.
-- *Still outside the pin:* TIRust PR \#71 (da7902b, the rank-7 pentagons
+  points need the quadruple-precision rescue.
+- *Not in this pin:* TIRust PR \#71 (da7902b, the rank-7 pentagons
   without Gram determinants; merged into TIRust main as 654045f on
   2026-11-28) and the bridge patch v16 (the 80-bit switch, @ep, with the
-  gate and the relation tiers). MadGraph's bridge refuses loops with more
-  than six propagators or rank above 6. TIRust main has moved on (PRs \#76,
-  \#77, \#93), for a later pin.
+  gate and the relation tiers). MadGraph's bridge refused loops with more
+  than six propagators or rank above 6. All of this came with `e4f03f1`
+  (@pine4f).
+
+= The pin e4f03f1 <pine4f>
+
+On 2026-12-08 the pin moved from `6ba4b53` to TIRust main `e4f03f1`, and
+MadGraph's bridge to version 16 (`899bfb3dc4`, `d94fb2ec7c`; fixes that go with
+them in `231725ba8a`). TIRust now has the rank-7 pentagons (PR \#71) and the
+integrals of two bound states with unequal constituent masses (PR \#110). The
+bridge has the binary64 gate, the relation tiers and the extended inputs of the
+80-bit switch (@ep), and takes loops of up to seven propagators and rank 7. Unless a
+date is given, the checks below ran on 2027-01-01 at `16d04046cc` and `e88930756f`, which
+differ only in the documentation (`data/raw/pin_e4f`).
+- *The tables on the pin.* @analytic, @twotwo, @tab:reducers, @tab:mg255 and
+  @tab:pwave now show it. The times per point in them are those of a busy host.
+  - The validation: all 2000 points of 20 cases are stable in double
+    precision (code 213). They equal the `6ba4b53` records or agree within
+    MadLoop's accuracy estimate, except two $g g -> J\/psi thin g$ points, which
+    moved by 1.29 and 1.20 times it ($1.1 dot 10^(-10)$ and $6.3 dot 10^(-10)$, relative).
+  - The reducers: every library is in the state of the earlier record.
+  - The 2.5.5 comparison: all #mg.map(c => c.stable).sum() points are stable, at most
+    #sci(worst-mg) from the reference ($3.4 dot 10^(-7)$ with `6ba4b53`). Eight
+    points near threshold that passed in double precision before are now
+    rescued in quadruple precision (code 213 → 323).
+- *The campaign of @v16all*, repeated against the `6ba4b53` records:
+  - the 16 P-wave checks agree within $10^(-10)$ (the poles within
+    $7 dot 10^(-9)$), and are identical to the da7902b records;
+  - $J\/psi thin chi_(c J)$ agrees within $2 dot 10^(-7)$, and the poles of the
+    $B_c$ P waves within $1.7 dot 10^(-11)$;
+  - with $b$, $t$ at $10^4$ GeV all 161 points are stable, as on da7902b.
+- *Two P waves.* $g g -> chi_(c 1) thin chi_(b 0)$ at 20 GeV reproduces its da7902b
+  record (@tab:v16) to $3 dot 10^(-14)$ at both points. None of the 3470
+  integral calls of a loop direction is refused.
+- *Weak point 1: quadruple precision.* When it is forced (`CTModeRun` 4), TIRust
+  refuses some integrals, and MadLoop always reports the point unstable (code 420,
+  accuracy 1). Its values must not be used then: some are right, but the finite
+  part was off by up to 61% at the points of @tab:mg255 and by up to 3.1 times its
+  size in `research/swave22`.
+  - It happens at 5 of the 161 points of @tab:mg255 (one kinematic point,
+    $sqrt(s) = 203.1$ GeV, in the five charm channels), at the same point for each
+    $J\/psi$ polarisation, at one of the two points of the manuscript's table 2
+    (@tab:appb-ee) at 100 GeV and at 1 TeV, and in 30 of 108 evaluations of
+    `research/swave22` (2026-12-09).
+  - The cause, traced at the five points of @tab:mg255 and for $g u -> eta_c thin u$
+    boosted along $z$: in the gluon–charm–gluon triangle whose outer lines join the
+    constituents, the propagators are linearly dependent. TIRust checks this
+    identity. It holds to $3.7 dot 10^(-31)$–$4.4 dot 10^(-30)$ there, and the limit
+    is $1.2 dot 10^(-32)$. The other refusals of this list were not traced.
+  - MadLoop's default mode serves these S-wave points in double precision, the
+    five of @tab:mg255 within $1.3 dot 10^(-10)$ of the reference. Double precision
+    does not replace the two refused points of the manuscript's table 2: it fails at
+    1 TeV (code 410), and at 100 GeV its 1/ε is off by $2.6 dot 10^(-4)$.
+  - *Two $B_c$ states* lose points in the default mode too. The 43 points checked
+    here ($g g$, $u overline(u)$ and $e^+ e^- -> B_c^+ B_c^-$, 2026-12-08,
+    `docs/onia_loop.md`) are stable in double precision. In an FKS run of
+    `onia_fks` (2026-12-09), 0.6–1% of the $g g -> B_c^+ B_c^-$ points were unstable
+    and not rescued. One of them, at 700 GeV, was traced here: TIRust refuses
+    integrals in both precisions, and MadLoop flags the point (code 420).
+- *Weak point 2: $chi_(c 0)$ with a jet at high energy.* At 1 TeV (setup A of
+  @stability) TIRust refuses 1154 of 2000 $u overline(u) -> chi_(c 0) thin g$ points
+  and 1212 of 2000 $g g -> chi_(c 0) thin g$ points in double precision, with
+  `6ba4b53` none.
+  - The quadruple-precision rescue rarely helps. Of 24 points at 1 TeV
+    (2026-12-08), 13 ($u overline(u)$) and 15 ($g g$) end unstable in the default
+    mode. Forced quadruple precision is refused at 21 of the 24 ($u overline(u)$).
+  - With `#PWaveExtendedPrecision` on (@ep) none of the 2000 $u overline(u)$ points
+    is refused, and none of the 24 $g g$ points. At 20 GeV no point is refused, even
+    with the switch off. Nor is any $u overline(u) -> chi_(b 0) thin g$ point at 1 TeV.
+  - Use the switch for a charmonium P wave with a jet at high energy. It costs 5 to
+    6 times the time. FKS outputs do not have it, so their virtuals at high energy
+    need the TIRust fix.
+- *Next.* TIRust's developers are preparing a fix for both. Some $B_c$ integrals
+  are expected to stay refused, and whether the fix serves
+  $e^+ e^- -> chi_(c 0) thin h_c$ is not known.
+- *Not rerun yet:* the stability profiles and
+  $g g -> c overline(c)[""^3 P_2^((8))] thin c overline(c)[""^3 P_1^((8))] thin g$
+  (both running); $g g -> chi_(c 0) thin chi_(c 0)$ and
+  $u overline(u) -> chi_(c 0) thin c overline(c)[""^3 P_0^((8))]$; the finite differences of
+  @tab:fd2; the paired timing (@perf);
+  and the sections on decays and loop-induced processes, which keep their
+  `6ba4b53` results.
 
 = Stability profiles <stability>
 
@@ -1426,7 +1530,7 @@ estimate over random phase-space points.
   by one unit in its last place, and one Lorentz rotation of the point
   (`NRotations_DP = 1`). For bound states it is at least the counterterm
   rounding estimate (@mg255), and, since 2026-11-27, the contraction-rounding
-  estimate (@v16all; not in the profiles below but in those of the pin,
+  estimate (@v16all; not in the profiles below but in those of the pin `6ba4b53`,
   @stability-pin, and in a rerun of @stability-v16).
 - *No rescue.* The quadruple-precision rescue is switched off
   (`MLStabThres` $= 10^(99)$), so what is recorded is the double-precision
@@ -1448,15 +1552,17 @@ estimate over random phase-space points.
   Every P wave is run a third time with the _80-bit switch_ on
   (`#PWaveExtendedPrecision`, @ep): TIRust d17085a (PR \#56) with the
   bridge patch v2, which adds low words and extended inputs to the gate and
-  the relation tiers. Neither is in MadGraph yet.
+  the relation tiers. MadGraph's own bridge has all of this since the pin
+  `e4f03f1` (@pine4f).
 - *P-wave colour octets.* $e^+ e^- -> Q overline(Q) thin [n^((8))] thin g$ for
   $n = ""^3 P_0, ""^3 P_1, ""^3 P_2, ""^1 P_1$, the charmonium octets of the
   $2 -> 2$ pole checks (@tab:pwave22) and their bottomonium analogues, in a
   figure of their own (@fig:stability-octets).
 - *Reference.* $g g -> t overline(t) thin g$, of the paper's first process
   class, with MadLoop's default chain, as a reference.
-- *The pin.* Every S and P wave again on the pin `6ba4b53`, since
-  2026-11-27 (@stability-pin).
+- *The former pin.* Every S and P wave again on `6ba4b53`, the pin from
+  2026-11-27 to 2026-12-08 (@stability-pin). The profiles on `e4f03f1` are not
+  finished (@pine4f).
 
 #figure(caption: [Fraction of the points whose double-precision accuracy estimate is at least $Delta$ (cumulative, logarithmic axes), charmonium top, bottomonium bottom. Colour: the process (a bottomonium process has that of its charmonium analogue). Line style: the TIRust build, solid the old pin `1c130a81` (S waves), 48958d1 or 370b632 (P waves), dotted 5025e12 (PR \#56) with the bridge's gate and relation tiers, dash-dotted the P waves with the 80-bit switch (@ep); dashed: the reference. The vertical line marks $Delta = 10^(-3)$, MadLoop's rescue threshold (`MLStabThres`).])[
   #image("figures/stability.svg", width: 100%)
@@ -1466,7 +1572,7 @@ estimate over random phase-space points.
   #image("figures/stability_octets.svg", width: 100%)
 ] <fig:stability-octets>
 
-#figure(caption: [The profiles in numbers (the table view of @fig:stability, @fig:stability-octets and, for TIRust da7902b and the pin `6ba4b53`, @fig:stability-v16, @fig:stability-v16-octets, @fig:stability-pin and @fig:stability-pin-octets): the reducer, the number of points, the fractions of points with an estimate of at least $10^(-3)$ and $10^(-6)$, the median estimate and the median time per point with the three double-precision evaluations of the test.])[
+#figure(caption: [The profiles in numbers (the table view of @fig:stability, @fig:stability-octets and, for TIRust da7902b and the former pin `6ba4b53`, @fig:stability-v16, @fig:stability-v16-octets, @fig:stability-pin and @fig:stability-pin-octets): the reducer, the number of points, the fractions of points with an estimate of at least $10^(-3)$ and $10^(-6)$, the median estimate and the median time per point with the three double-precision evaluations of the test.])[
   #tstyle(table(columns: (auto, auto, 1fr, auto, auto, auto, auto, auto),
     stroke: tstroke, fill: thead-fill, align: (left, center, left, right, right, right, right, right),
     table.header([Process], [setup], [reducer], [points], [$>= 10^(-3)$], [$>= 10^(-6)$], [median], [ms/pt]),
@@ -1488,7 +1594,7 @@ estimate over random phase-space points.
       where $t approx u$: 16% to 42% of the points with $|cos theta| < 0.05$.
     - TIRust 5025e12 (PR \#56) serves all of them. With the bridge's binary64
       gate no S-wave point is then above $10^(-6)$, in either setup, and
-      every point is stable. The pin `6ba4b53` serves them too, without
+      every point is stable. The former pin `6ba4b53` serves them too, without
       the gate (@stability-pin).
   - *S waves otherwise.* Apart from the refusals, the S-wave profiles are
     steep: the median estimate is $10^(-13)$ to $10^(-8)$, and no point is
@@ -1530,7 +1636,9 @@ estimate over random phase-space points.
     - The reversed-loop pass meets the same pentagons less accurately (up to
       2.3 off), so MadLoop's estimate is pessimistic as well. With accurate
       pentagons both passes agree to about $10^(-6)$.
-    - In production these points are rescued in quadruple precision. Sending
+    - With these builds the points are rescued in quadruple precision in
+      production. On the pin `e4f03f1` TIRust refuses this rescue at most of
+      the $chi_(c 0)$ points checked (@pine4f). Sending
       these lanes from MadLoop through TIRust's quadruple-precision path works
       for $u overline(u) -> chi_(c 0) g$ (largest error $5 dot 10^(-5)$), but not
       for $g g -> chi_(c 0) g$: its threshold relations hold only to
@@ -1608,7 +1716,7 @@ and the bridge patch v16, the candidate of @twopw16 and @v16all (case suffix
 @fig:stability-v16-octets show them against the builds of the records, and
 @tab:stability lists them after the others.
 
-#figure(caption: [As @fig:stability, on TIRust da7902b with the bridge patch v16 (dotted) and with the 80-bit switch on that build (dash-dotted, P waves), against the builds of the records (solid: the pinned TIRust for the S waves, 48958d1 and 370b632 for the P waves). Dashed: the reference.])[
+#figure(caption: [As @fig:stability, on TIRust da7902b with the bridge patch v16 (dotted) and with the 80-bit switch on that build (dash-dotted, P waves), against the builds of the records (solid: the old pin `1c130a81` for the S waves, 48958d1 and 370b632 for the P waves). Dashed: the reference.])[
   #image("figures/stability_v16.svg", width: 100%)
 ] <fig:stability-v16>
 
@@ -1650,20 +1758,20 @@ and the bridge patch v16, the candidate of @twopw16 and @v16all (case suffix
     switch is in @tab:ep-cost.
 ]
 
-== The profiles on the pin 6ba4b53 <stability-pin>
+== The profiles on the former pin 6ba4b53 <stability-pin>
 
-Every S- and P-wave profile was run again on 2026-11-27 on the pin `6ba4b53`
-as installed in HEPTools, with MadGraph's bridge (@pin6ba; case suffix `6ba`,
+Every S- and P-wave profile was run again on 2026-11-27 on `6ba4b53`, then the
+pin, as installed in HEPTools, with MadGraph's bridge (@pin6ba; case suffix `6ba`,
 outputs of `018f772126`). Unlike the profiles above, these estimates include
 the contraction-rounding term (@v16all). @fig:stability-pin and
 @fig:stability-pin-octets show them against the builds of the records, and
 @tab:stability lists them last.
 
-#figure(caption: [As @fig:stability, on the pin `6ba4b53` (dotted), against the builds of the records (solid: the old pin `1c130a81` for the S waves, 48958d1 and 370b632 for the P waves). At 1 TeV each P-wave dotted curve lies on its solid one. Dashed: the reference.])[
+#figure(caption: [As @fig:stability, on the former pin `6ba4b53` (dotted), against the builds of the records (solid: the old pin `1c130a81` for the S waves, 48958d1 and 370b632 for the P waves). At 1 TeV each P-wave dotted curve lies on its solid one. Dashed: the reference.])[
   #image("figures/stability_pin.svg", width: 100%)
 ] <fig:stability-pin>
 
-#figure(caption: [As @fig:stability-octets, on the pin `6ba4b53` (dotted), against 48958d1 (solid). At 1 TeV the dotted curves of the $""^3 P_0^((8))$, $""^3 P_2^((8))$ and $""^1 P_1^((8))$ octets lie on their solid ones.])[
+#figure(caption: [As @fig:stability-octets, on the former pin `6ba4b53` (dotted), against 48958d1 (solid). At 1 TeV the dotted curves of the $""^3 P_0^((8))$, $""^3 P_2^((8))$ and $""^1 P_1^((8))$ octets lie on their solid ones.])[
   #image("figures/stability_pin_octets.svg", width: 100%)
 ] <fig:stability-pin-octets>
 
@@ -1671,8 +1779,9 @@ the contraction-rounding term (@v16all). @fig:stability-pin and
   - *No refusals.* The pin serves every point of the 36 profiles (no
     estimate is 1). No S-wave point is at or above $10^(-3)$, in either
     setup: the plateaus of the old pin (3% at 1 TeV) are gone.
-  - *The S-wave tail stays.* MadGraph's bridge has neither the binary64 gate
-    (patch 0006, MadGraph7\#528) nor the relation tiers of @stability.
+  - *The S-wave tail stays.* The bridge of this pin has neither the binary64 gate
+    (patch 0006, MadGraph7\#528) nor the relation tiers of @stability; the
+    bridge v16 of `e4f03f1` has both.
     - At 1 TeV 1.90% of the $g g -> J\/psi thin g$ points and 1.68% of the
       $g g -> Upsilon thin g$ points are at or above $10^(-6)$, the largest
       at $10^(-4)$, as with 5025e12 without the gate (1.8% and 1.7%). At
@@ -1710,7 +1819,7 @@ the contraction-rounding term (@v16all). @fig:stability-pin and
   - *Time.* The median times per point are 1.0 to 2.1 times those of the
     records. These runs are unpaired, three at once on a shared host under
     a load of 200 to 350 of its 384 threads, so this does not measure
-    TIRust; the paired timing on the pin is in @pin6ba.
+    TIRust; the paired timing on this pin is in @perf.
 ]
 
 == The 80-bit switch <ep>
@@ -1728,10 +1837,11 @@ invariants) as binary64 hi + lo words and returns the result as hi + lo.
   in the templates. Outputs without a P-wave state are unchanged but for the
   card parameter.
 - *TIRust.* The code is written only for an installation whose metadata
-  has `raised_power_extended_inputs`. Here that is TIRust d17085a (PR \#56)
+  has `raised_power_extended_inputs`. In the tables below that is TIRust d17085a (PR \#56)
   with the bridge patch v2 (gate, relation tiers, low words, extended
   inputs), and TIRust da7902b with the bridge patch v16, which has them
-  too. The bridge is not in MadGraph yet.
+  too. Since 2026-12-08 MadGraph's own installation has them: the pin
+  `e4f03f1` with the bridge v16 (@pine4f).
 - *Check pass.* In its check pass (the reversed loop of MadLoop's
   stability test) TIRust moves the invariants by $2^(-52)$, one binary64
   unit. With extended inputs the bridge v2 moves them by
@@ -1805,8 +1915,8 @@ bit and are now on `onia_loop`:
 - *B2:* split-order tables in `CREATE_LOOP_COEFS`;
 - *D:* the IEEE rounding and halting modes, which the private DP-terminal updaters need, checked once per coefficient batch instead of in every call. The fail-closed proof of these updaters certifies the new caller statements: a canonical block at the top level of the batch, no jump target between it and the private calls, its result ANDed into each captured INEXACT flag. Combined with the batch check, the updaters' frozen IEEE admission corpus (384 000 trials, every rounding mode and trap) gives the same answers as before;
 - *E:* the `DHELAS` and `MODEL` libraries of the standalone output at `-O2` (`ALOHA_FLAG`, `MODEL_FLAG` in `make_opts`, which the proof admits with exactly that value).
-The final campaign ran on 2026-12-03 at `9b466c0e3b`, the code of this report,
-on the pin `6ba4b53` (the earlier one, at `4ba297a911`, is kept in
+The final campaign ran on 2026-12-03 at `9b466c0e3b`, on the pin of that day,
+`6ba4b53` (not rerun on `e4f03f1`; the earlier one, at `4ba297a911`, is kept in
 `data/raw/timing_4ba297a911`; its upper bounds were 0.67–0.86). Paired
 alternating runs on this shared host (AMD EPYC 9754, shared with other
 users' jobs), 15 pairs per process, each process pinned to a core that
@@ -1870,22 +1980,26 @@ with a PASSED/FAILED verdict at `#OniaIRPoleCheckThreshold` (plan item F).
 = Sources and reproducibility <sources>
 
 #set text(9pt)
-- Campaign revisions: validation and reducers at `feb08a8fb2` (before 2026-12-03: `a82b34d314`), timing at `9b466c0e3b`
+- Campaign revisions: validation and reducers at `e88930756f` (2026-12-03: `feb08a8fb2`; before: `a82b34d314`), timing at `9b466c0e3b`
   (the final campaign; the earlier ones, at `4ba297a911` with 15 pairs and at `5aadddcbd8` with 9 pairs, gave upper
-  bounds ≤ 0.86 too), the 2.5.5 comparison at `8effaa7a29`, the P-wave checks at
+  bounds ≤ 0.86), the 2.5.5 comparison at `e88930756f` (first at `8effaa7a29`), the $2 -> 2$ P-wave checks at
   `eda7d7fe04`. The timing campaign compares the results of every process.
 - Model: `tools/make_onia_model.py models/loop_sm models/loop_sm_onia`.
-- Validation (2026-12-03, at `feb08a8fb2`, the pin `6ba4b53`; `data/raw/validate.json`, `data/raw/pwave/validate_pwave21.json`, the points saved):
+- Validation (2027-01-01, at `e88930756f`, the pin `e4f03f1`, at the points saved on 2026-12-03 at `feb08a8fb2`; `data/raw/validate.json`, `data/raw/pwave/validate_pwave21.json`; `data/raw/pin_e4f/val/run_val.sh`):
   `tools/onia_loop_validate.py --work DIR --cases swave --libs 9 --npoints 100 --jobs 11 --json validate.json`, and `--cases pwave` for the $2 -> 1$ P waves; `collect.py` with `--git $(git rev-parse --short=10 HEAD) --date YYYY-MM-DD` stamps the revision
   (cases and references in the tool, `research/literature.md` and `research/ee_refs`; `--momenta validate.json` evaluates the saved points again; MadGraph scripts of each process in `commands/`).
-- Reducers (`data/raw/reducers.json`): the same with `--libs 9 3 8 6 7 1 --npoints 10 --timeout 120`; NinjaRS (8) on the $2 -> 2$ cases with `--timeout 900 --momenta reducers.json`.
+- Reducers (`data/raw/reducers.json`): the same with `--libs 9 3 8 6 7 1 --npoints 10 --timeout 240`, at the saved points (`--momenta reducers.json`).
+- The pin `e4f03f1` (@pine4f; `data/raw/pin_e4f/`): `campaign/` is the campaign of @v16all with its launcher, and `compare.txt` its comparison with the `6ba4b53` and da7902b records (`compare_v16.py`); `val/compare_val.txt` compares the validation and the reducers with the `6ba4b53` records they replaced (`compare_val.py` reads them from git at `e88930756f`); `two_pwave/` has $g g -> chi_(c 1) thin chi_(b 0)$; `stability/` has the finished profiles quoted in @pine4f (`stability.py` cases with the suffix `e4f`, and `e4fep` with the 80-bit switch on; `A`: 1 TeV, `B`: 20 GeV). The traces of the refusals and the 24 points of 2026-12-08 (at `231725ba8a`) are outside the repository, in the workspace of this branch: `references/tirust_traces/swave_qp_e4f03f1`, `pwave_jet_pin_e4f03f1` and `bcbc_unequal/qp_identity_e4f03f1`.
+- Frames and Ward identity of the $2 -> 2$ S waves (`research/swave22`, 2026-12-09, at `16d04046cc`): `frames.py CASE`, `ward.py CASE` and `summarize.py` (options in the README there).
 - Before 2026-12-03 (records kept): validation and reducers in one campaign at 10 points (`--libs 9 3 8 6 7 1 --npoints 10`).
-  The two $e^+ e^-$ cases with $b$, $t$ excluded from the loops were rerun on 2026-11-24 at `344dfcaa9a` (`--cases ee_etac_a ee_psi_etac`, the same libraries) and replace the earlier entries. The second $e^+ e^- -> J\/psi thin eta_c$ row: the same with `--cases ee_psi_etac --libs 9 --tirust LIB --tirust-label '08cca00 (PR #58 on #56, candidate)' --json data/raw/validate_tirust08cca00.json`, `LIB` the TIRust 08cca00 installation of @sp. The third row (2026-11-27, at `86b1b68571`): `--tirust-label 'da7902b + v16 (PR #71, candidate)' --json data/raw/validate_tirustda7902b.json`, `LIB` the TIRust da7902b installation with the bridge patch v16 of @twopw16. The TIRust column (`--libs 9`, every case) was rerun on 2026-11-27 at `47557d1af4` with the pin `6ba4b53` and replaces the earlier one; the records of the old pin `1c130a81` are `data/raw/v16all/pinned1c130a81_validate.json`.
+  The two $e^+ e^-$ cases with $b$, $t$ excluded from the loops were rerun on 2026-11-24 at `344dfcaa9a` (`--cases ee_etac_a ee_psi_etac`, the same libraries) and replace the earlier entries. The second $e^+ e^- -> J\/psi thin eta_c$ row: the same with `--cases ee_psi_etac --libs 9 --tirust LIB --tirust-label '08cca00 (PR #58 on #56, candidate)' --json data/raw/validate_tirust08cca00.json`, `LIB` the TIRust 08cca00 installation of @sp. The third row (2026-11-27, at `86b1b68571`): `--tirust-label 'da7902b + v16 (PR #71, candidate)' --json data/raw/validate_tirustda7902b.json`, `LIB` the TIRust da7902b installation with the bridge patch v16 of @twopw16. The TIRust column (`--libs 9`, every case) was rerun on 2026-11-27 at `47557d1af4` with the pin `6ba4b53` and replaced the earlier one; the records of the old pin `1c130a81` are `data/raw/v16all/pinned1c130a81_validate.json`.
 - Timing (`data/raw/timing/`): `tools/onia_loop_timing.py --root base=... --root cand=... --process ... --pairs 15`, settings as in @perf.
 - One process: `tools/onia_loop_check.py --model loop_sm_onia-c_mass --process "g g > etac(1|1S01) [virt=QCD]" --out DIR --libs 9`.
 - S-wave onium + jet against MG5 2.5.5 (`research/mg255_swave/data`): `build_ref.sh`,
   `gen.py`, `compare.py <case>` of `research/mg255_swave` (README there), with `REGEN=1` and the
-  pinned TIRust (`6ba4b53`, rerun on 2026-11-27 at `47557d1af4`; the records of the old pin
+  pinned TIRust. MadLoop's side was rerun on the pin `e4f03f1` on 2027-01-01 at the same points
+  (`data/raw/pin_e4f/campaign/mg255_v16.py`); the references are those of the first runs. The records of
+  `6ba4b53` (2026-11-27, at `47557d1af4`) are in git at `e88930756f` (those of the old pin
   `1c130a81` are `data/raw/v16all/pinned1c130a81_cmp_<case>.json`); the cases (`ml_side.py`'s `CASES`) exclude $b$, $t$ from the loops since
   2026-11-27 (rerun at `25a823e463`); the earlier records, with them at $10^4$ GeV (`CASES_1E4`), are
   `data/raw/v16all/pinned1e4_cmp_<case>.json`. @tab:jpsipol (`pol_gg_jpsig.json`, `pol_jpsi.py`)
@@ -1899,13 +2013,13 @@ with a PASSED/FAILED verdict at `#OniaIRPoleCheckThreshold` (plan item F).
 - Two P-wave states (`data/raw/two_pwave/`): `hkw_phase0.json` collects the outputs of `research/two_pwave/kernel_check.py` and `sigma3_check.py` (the derivation) and its $e^+ e^- -> chi_(c 0) thin h_c$ reference; `ee_dp.json`, `ee_qp.json`, `gg_dp_*.json` are `research/two_pwave/qp_check.py OUTDIR OUT ...` ($e^+ e^-$: `7:1 10.58:2 30:1 --modes 1,2` and `10.58:1 --modes 4`; $g g$: `8:2 12:2`, `20:4`, `50:2 200:2` with `--modes 1,2,-1 --thres 1.0d-3`), and `gg_qp_*.json` are `research/two_pwave/qp_point.py OUTDIR OUT E 1 4`, on outputs generated with TIRust 4f1b06c and the bridge patch v9 (`research/pwave_fd/build.sh`).
 - Two P-wave states on TIRust da7902b with the bridge patch v16 (@twopw16; `data/raw/two_pwave/v16_*.json`, described in `research/two_pwave/FIXTURES.md`): `v16_gg_chic0_chic0.json` is the rerun of the $g g -> chi_(c 0) thin chi_(c 0)$ points with `qp_check.py` and `qp_point.py`, with its comparison against the records above; `v16_ggg_3p28_3p18_ct1.json`, `_ct2.json` (one loop direction each), `v16_uu_chic0_3p08.json` (with a `CTModeRun` 4 point and `appendix_b.py terms`) and `v16_gg_chic1_chib0.json` (with the Born at the tree output's check point) are `qp_check.py` records.
 - The examples on TIRust da7902b (@v16all; `data/raw/v16all/`, 2026-11-27, outputs generated at `86b1b68571` with `set tirust LIB`, `LIB` the installation of @twopw16): the same commands as above with `LIB` in place of the earlier builds: `tools/onia_loop_validate.py --libs 9 --tirust LIB` (`validate.json`); the 2.5.5 points with `research/mg255_swave/ml_side.py`'s `CASES_1E4` and its settings, then again in `CTModeRun` 4 (`mg255_<case>.json`: `dp`, `qp` and the reference `ref`), and the same with its `CASES`, $b$, $t$ excluded (`mg255excl_<case>.json`); `research/mg255_swave/pol_jpsi.py OUTDIR LIB -1,4` (`pol.json`); `research/pwave_fd/pw_check.py` with `TIRUST_LIB=LIB` (`ENERGY` 10 for the $e^+ e^-$ cases, 20 for $g g -> chi_(c 0) g$ and the quark ones); `psi_chic.py --tirust LIB` and `--exact --modes=-1,4,5`; `qp_floor.py`; `research/two_pwave/qp_check.py` and `appendix_b.py table2` with the specifications of the records; `research/pwave_fd/unequal_mass.py OUTDIR OUT 20:2 30:2 --modes 1,2`.
-- Stability profiles (`data/raw/stability/`): `research/stability/stability.py WORK data/raw/stability CASE:SETUP ...` (cases and setups in the script; `TIRUST_LIB48958`, `TIRUST_LIB370`, `TIRUST_LIB08`, `TIRUST_LIB56`, `TIRUST_LIBEP`, `TIRUST_LIB16` for the scratch TIRust builds, the last the da7902b installation of @twopw16 for the cases `...16` and `...16ep`, run on 2026-11-27 with `NWORKERS=24`; the cases `...6ba` run on the configured TIRust, the pin `6ba4b53` in HEPTools, on 2026-11-27 at `018f772126` with `NWORKERS=24`, three runs at once; the last, for the 80-bit cases `...ep`, is TIRust d17085a built by `research/pwave_fd/build.sh` with the vendor part of `madloop-tirust-gate-relation-tiers-low-words-extended-inputs-v2.patch` and the metadata key `raised_power_extended_inputs` of its installer; 5025e12 is built by `research/pwave_fd/build.sh` with `BRIDGE_PATCH=madloop-tirust-gate-and-relation-tiers.patch` and `ONELOOP_REV=cdbc912ab7b8…`), then `scripts/stability_plot.py data/raw/stability figures/stability.svg`, which also writes `figures/stability_octets.svg`, `figures/stability_v16.svg`, `figures/stability_v16_octets.svg`, `figures/stability_pin.svg` and `figures/stability_pin_octets.svg`. The tail check on the pin: `research/pwave_stability/tail.py jpsig A data/raw/stability/jpsig6ba_A.json 1e-6 16 OUTDIR`, `OUTDIR` the profile's output.
+- Stability profiles (`data/raw/stability/`): `research/stability/stability.py WORK data/raw/stability CASE:SETUP ...` (cases and setups in the script; `TIRUST_LIB48958`, `TIRUST_LIB370`, `TIRUST_LIB08`, `TIRUST_LIB56`, `TIRUST_LIBEP`, `TIRUST_LIB16` for the scratch TIRust builds, the last the da7902b installation of @twopw16 for the cases `...16` and `...16ep`, run on 2026-11-27 with `NWORKERS=24`; the cases `...6ba` ran on the configured TIRust, then the pin `6ba4b53` in HEPTools, on 2026-11-27 at `018f772126` with `NWORKERS=24`, three runs at once; the last, for the 80-bit cases `...ep`, is TIRust d17085a built by `research/pwave_fd/build.sh` with the vendor part of `madloop-tirust-gate-relation-tiers-low-words-extended-inputs-v2.patch` and the metadata key `raised_power_extended_inputs` of its installer; 5025e12 is built by `research/pwave_fd/build.sh` with `BRIDGE_PATCH=madloop-tirust-gate-and-relation-tiers.patch` and `ONELOOP_REV=cdbc912ab7b8…`), then `scripts/stability_plot.py data/raw/stability figures/stability.svg`, which also writes `figures/stability_octets.svg`, `figures/stability_v16.svg`, `figures/stability_v16_octets.svg`, `figures/stability_pin.svg` and `figures/stability_pin_octets.svg`. The tail check on that pin: `research/pwave_stability/tail.py jpsig A data/raw/stability/jpsig6ba_A.json 1e-6 16 OUTDIR`, `OUTDIR` the profile's output.
 - The 80-bit switch (@ep): `research/pwave_stability/ep_switch.py OUTDIR ESTIM.json NWORKERS MODE ...` at the 24 points (data in `research/pwave_stability/data/ep_switch_*`), and `research/pwave_stability/cost.py CASE SETUP OFF_OUTDIR ON_OUTDIR NPOINTS 4 production+ep 8` for the cost; on TIRust da7902b with the bridge patch v16 the same, with outputs generated at `86b1b68571` (`ep_switch_*_da7902b_v16.json`, `cost_*_production_ep_v16.json`).
-- Decays (@decays; `research/onium_decay/data`, TIRust pin `6ba4b53`): `hh.py generate <state> <lepton>`, then
+- Decays (@decays; `research/onium_decay/data`, on the former pin `6ba4b53`): `hh.py generate <state> <lepton>`, then
   `HH_CUT_MODE=mH-m12 hh.py run <state> <lepton> 24` (the m12 cut; without it the
   $E_gamma$ cut), `octet.py` and `ppwave.py` (README there), on `onia_loop` at
   `85c29a2be0` to `0204039a8b`.
-- Loop-induced processes (@li; `research/loop_induced/data`, TIRust pin `6ba4b53`):
+- Loop-induced processes (@li; `research/loop_induced/data`, on the former pin `6ba4b53`):
   `LI_WORK=DIR li_check.py ups_etac_a gg_jpsi_ups chib0_jpsi_a chib0_hc_a`, `pw_fd.py`
   (finite differences), `helac_psiY.py` (HELAC-Onia 2.8.9 built in a scratch copy,
   README there) and the pole predictions that `li_check.py` prints

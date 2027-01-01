@@ -47,7 +47,8 @@ def patch(pdir):
         return True
     pre = [l for l in s.splitlines() if 'SUBROUTINE' in l and 'ONIA_IR_POLES(' in l][0].split()[1]
     pre = pre[:pre.index('ONIA_IR_POLES')]
-    a = "      CALL %sONIA_PW_SOFT_POLE(P_PHYS,PMASS,CMASS,PSPOLE)\n" % pre
+    # the call line (its argument list grew in d82fd5973a: PSIPI, PSDD)
+    a = "      CALL %sONIA_PW_SOFT_POLE(P_PHYS,PMASS,CMASS,PSPOLE" % pre
     b = "        CONTR=CONTR-2D0/(3D0*KTOT2)*CEFF*GMN-8D0/(MQ*MQB)*CLDME*MR\n"
     assert s.count(a) == 1, s.count(a)
     if s.count(b) == 0:

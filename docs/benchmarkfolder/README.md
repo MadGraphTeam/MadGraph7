@@ -10,18 +10,19 @@ states and the loop-induced processes with bound states.
 |---|---|
 | `benchmark.typ`, `style.typ` | the report (Typst 0.15), in the style of the pyAmpliCol one-loop report |
 | `data/*.json` | the tables of the report, written by `scripts/collect.py` |
-| `data/raw/` | the campaign records behind them (`validate.json`: TIRust, 100 saved points per case, at feb08a8fb2 on the pin 6ba4b53, 2026-12-03; `reducers.json`: every library, 10 points; `pwave/validate_pwave21.json`: the 2 -> 1 P waves, 100 saved points; `validate_before_guard.json`, the first three cases before the bound-state reducer guard; `timing/*.json`: changes A to E, timed at 9b466c0e3b on 2026-12-03 (15 pairs, each process on an idle core; `timing_4ba297a911/`: the campaign before); `timing_A_B_B2/`: the first three alone; `pwave/`: `pw_check.py` and `ps_term.py` of the P-wave cases, and the J/psi chi_cJ runs; `two_pwave/`: the two-P-wave comparison and runs, and `appb_*` of `research/two_pwave/appendix_b.py` and `research/pwave_fd/unequal_mass.py` against app. B of the two-P-wave manuscript; `validate_tirust*.json`: the J/psi eta_c case on unpinned TIRust builds; `v16all/`: every example rerun on TIRust da7902b + bridge v16, with the 2.5.5 points also in quadruple precision and with the heavy quarks excluded from the loops, and `pinned1c130a81_*`, the validation and 2.5.5 records of the old pin; `pin6ba/`: the pin 6ba4b53, its scratch build script, the v16all campaign on it with `compare_v16.py` against the da7902b records, and the near-threshold g g > Jpsi g points of `onia_fks`), scratch paths replaced by `WORK` |
+| `data/raw/` | the campaign records behind them (`validate.json`: TIRust, 100 saved points per case, at e88930756f on the pin e4f03f1, 2027-01-01; `reducers.json`: every library, 10 points, and `pwave/validate_pwave21.json`: the 2 -> 1 P waves, 100 saved points, both of the same run (the records of the former pin 6ba4b53, 2026-12-03 at feb08a8fb2, are in git: `git show e88930756f:docs/benchmarkfolder/data/raw/validate.json`, and so on for the other two and `research/mg255_swave/data/cmp_*.json`, those of 2026-11-27 at 47557d1af4); `validate_before_guard.json`, the first three cases before the bound-state reducer guard; `timing/*.json`: changes A to E, timed at 9b466c0e3b on 2026-12-03 (15 pairs, each process on an idle core; `timing_4ba297a911/`: the campaign before); `timing_A_B_B2/`: the first three alone; `pwave/`: `pw_check.py` and `ps_term.py` of the P-wave cases, and the J/psi chi_cJ runs; `two_pwave/`: the two-P-wave comparison and runs, and `appb_*` of `research/two_pwave/appendix_b.py` and `research/pwave_fd/unequal_mass.py` against app. B of the two-P-wave manuscript; `validate_tirust*.json`: the J/psi eta_c case on unpinned TIRust builds; `v16all/`: every example rerun on TIRust da7902b + bridge v16, with the 2.5.5 points also in quadruple precision and with the heavy quarks excluded from the loops, and `pinned1c130a81_*`, the validation and 2.5.5 records of the old pin; `pin_e4f/`: the pin e4f03f1 (since 2026-12-08): `campaign/`, the v16all campaign on it with `compare_v16.py` against the 6ba4b53 and da7902b records (`compare.txt`), `val/`, the run script of the validation and the reducers with `compare_val.py` against the 6ba4b53 records in git, `two_pwave/`, g g > chic1 chib0, and `stability/`, the finished profiles of chic0 and chib0 with a jet that the report quotes (the full set is not finished); `pin6ba/`: the former pin 6ba4b53, its scratch build script, the v16all campaign on it with `compare_v16.py` against the da7902b records, and the near-threshold g g > Jpsi g points of `onia_fks`), scratch paths replaced by `WORK` |
 | `scripts/collect.py` | campaign results to `data/*.json` |
 | `research/literature.md` | analytic references and their conventions |
 | `research/perf_audit.md`, `research/perf_audit_results/` | the MadLoop Fortran performance audit |
 | `research/tirust_qp_repro/` | reproducers of the open TIRust items |
 | `research/mg255_swave/` | the S-wave onium + jet comparison with MG5 2.5.5 (`data/cmp_*.json`) |
+| `research/swave22/` | the 2 -> 2 S-wave processes in six frames and their Ward identity, in double and quadruple precision (README there) |
 | `research/pwave_fd/` | the P-wave checks: finite differences, literature values, poles |
 | `research/onium_decay/` | the one-loop decays of bound states: He and Huang's H > l+ l- a, colour octets against their productions, P waves into P waves (`data/`, read by `collect.py --decays`) |
 | `research/loop_induced/` | the loop-induced processes: frames, precision, HELAC-Onia, finite differences, the pole of two P waves (`data/`, read by `collect.py --loop-induced`) |
 | `research/stability/` | the stability profiles (after appendix C of arXiv:1604.01363): `stability.py` |
 | `research/estimate_gap/` | the trace of MadLoop's estimate gap at the softest u u~ > eta_c g point (double-precision loop coefficients of two nearly degenerate pentagons, amplified by the contraction) |
-| `scripts/stability_plot.py`, `figures/stability.svg`, `figures/stability_octets.svg`, `figures/stability_v16.svg`, `figures/stability_v16_octets.svg`, `figures/stability_pin.svg`, `figures/stability_pin_octets.svg` | their figures (the P-wave colour octets in the second; then TIRust da7902b + bridge v16, and the pin 6ba4b53, against the builds of the records) and `data/stability.json` |
+| `scripts/stability_plot.py`, `figures/stability.svg`, `figures/stability_octets.svg`, `figures/stability_v16.svg`, `figures/stability_v16_octets.svg`, `figures/stability_pin.svg`, `figures/stability_pin_octets.svg` | their figures (the P-wave colour octets in the second; then TIRust da7902b + bridge v16, and the former pin 6ba4b53, against the builds of the records) and `data/stability.json` |
 
 ## Reproduction
 
@@ -31,13 +32,14 @@ TIRust installed (`install tirust`):
 ```sh
 source tools/tirust_env.sh
 # validation: every S-wave case and the 2 -> 1 P waves, TIRust, 100 saved points
+# (--momenta RECORD.json evaluates the points saved in a record: data/raw/pin_e4f/val/run_val.sh)
 python3 tools/onia_loop_validate.py --work WORK/val --cases swave --libs 9 \
     --npoints 100 --jobs 11 --json WORK/validate.json
 python3 tools/onia_loop_validate.py --work WORK/val --cases pwave --libs 9 \
     --npoints 100 --jobs 9 --json WORK/validate_pwave21.json
 # reducers: every S-wave case, every library, 10 points each
 python3 tools/onia_loop_validate.py --work WORK/red --cases swave --libs 9 3 8 6 7 1 \
-    --npoints 10 --timeout 120 --jobs 11 --json WORK/reducers.json
+    --npoints 10 --timeout 240 --jobs 11 --json WORK/reducers.json
 # timing: one call per process, baseline checkout first (see the report)
 python3 tools/onia_loop_timing.py --root base=BASELINE_CHECKOUT --root cand=. \
     --model loop_sm --process "g g > t t~ [virt=QCD]" --work WORK/gg_ttx \
