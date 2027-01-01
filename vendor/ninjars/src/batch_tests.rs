@@ -51,9 +51,9 @@ pub(crate) fn load(path: &std::path::Path, lanes: usize) -> Lanes {
 const MARK: C64 = C64 { re: 991., im: 992. };
 
 /// Status, Laurent coefficients and rational term of each lane.
-type Values = Vec<(i32, [C64; 3], C64)>;
+pub(crate) type Values = Vec<(i32, [C64; 3], C64)>;
 
-fn batch(context: *mut Context, x: &Lanes, pole_mode: i32) -> (i32, Values) {
+pub(crate) fn batch(context: *mut Context, x: &Lanes, pole_mode: i32) -> (i32, Values) {
     batch_in_direction(context, x, pole_mode, 0)
 }
 
@@ -92,7 +92,7 @@ fn batch_in_direction(context: *mut Context, x: &Lanes, pole_mode: i32, directio
     (status, (0..lanes).map(lane).collect())
 }
 
-fn singly(context: *mut Context, x: &Lanes, pole_mode: i32) -> Values {
+pub(crate) fn singly(context: *mut Context, x: &Lanes, pole_mode: i32) -> Values {
     let (n, lanes) = (x.n, x.mu2.len());
     let nc = x.coeff.len() / lanes;
     let one = |l: usize| {
@@ -123,7 +123,7 @@ fn singly(context: *mut Context, x: &Lanes, pole_mode: i32) -> Values {
     (0..lanes).map(one).collect()
 }
 
-fn bits(values: &Values) -> Vec<(i32, [u64; 8])> {
+pub(crate) fn bits(values: &Values) -> Vec<(i32, [u64; 8])> {
     let bits = |(status, l, r): &(i32, [C64; 3], C64)| {
         let all = [l[0], l[1], l[2], *r];
         let part = |k: usize| if k % 2 == 0 { all[k / 2].re } else { all[k / 2].im };
@@ -132,7 +132,7 @@ fn bits(values: &Values) -> Vec<(i32, [u64; 8])> {
     values.iter().map(bits).collect()
 }
 
-fn with_context(body: impl FnOnce(*mut Context)) {
+pub(crate) fn with_context(body: impl FnOnce(*mut Context)) {
     let mut context = std::ptr::null_mut();
     assert_eq!(unsafe { ninjars_context_create(ABI_VERSION, &mut context) }, SUCCESS);
     body(context);

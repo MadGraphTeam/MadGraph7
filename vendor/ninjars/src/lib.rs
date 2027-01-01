@@ -10,6 +10,8 @@
 mod batch_tests;
 mod cache;
 mod guarded;
+#[cfg(target_arch = "x86_64")]
+mod lanes;
 #[cfg(test)]
 mod pole_bridge_tests;
 mod poles;
@@ -204,6 +206,46 @@ fn limit_simd(lanes: usize) {
 struct DpEntry {
     amplitude: FastAmplitude,
     tensor: TensorNumerator,
+    /// The whole reduction in vectors, made by the first batch; Some(None) if
+    /// this CPU or this rank has none.
+    #[cfg(target_arch = "x86_64")]
+    lanes: Option<Option<lanes::LaneEngine>>,
+}
+impl DpEntry {
+    /// NinjaRS's own engine, which reduces the numerators one after the other.
+    fn evaluate(
+        &mut self,
+        coeff: &[C64],
+        s: &[f64],
+        p: &[f64],
+        m: &[C64],
+        mu2: &[f64],
+        masters: &mut cache::CachedMasters<OneLoopNativeMasters>,
+        results: &mut [FastResult],
+        statuses: &mut [FastStatus],
+    ) -> ninjars::Result<()> {
+        let lanes = mu2.len();
+        limit_simd(lanes);
+        self.tensor.set_coefficients(lanes, coeff)?;
+        self.amplitude.evaluate(
+            &FastInput {
+                lanes,
+                shifts: p.as_chunks::<4>().0,
+                masses_squared: m,
+                scales_squared: mu2,
+                s_matrix: Some(s),
+            },
+            &mut self.tensor,
+            masters,
+            results,
+            statuses,
+        )
+    }
+}
+/// The rows of `width` numbers at the places `at`.
+#[cfg(target_arch = "x86_64")]
+fn rows<T: Copy>(x: &[T], width: usize, at: &[usize]) -> Vec<T> {
+    at.iter().flat_map(|l| &x[l * width..(l + 1) * width]).copied().collect()
 }
 struct DpState {
     entries: HashMap<(usize, usize), DpEntry>,
@@ -235,38 +277,52 @@ impl DpState {
     ) -> Result<()> {
         check_dp_inputs(coeff, s, p, m, mu2)?;
         self.masters.order = order;
-        let lanes = mu2.len();
-        limit_simd(lanes);
         if !self.entries.contains_key(&(n, rank)) {
             self.entries.insert(
                 (n, rank),
                 DpEntry {
                     amplitude: FastAmplitude::new(n, rank, FastOptions::default())
                         .map_err(|e| e.to_string())?,
-                    tensor: TensorNumerator::new(rank, lanes),
+                    tensor: TensorNumerator::new(rank, mu2.len()),
+                    #[cfg(target_arch = "x86_64")]
+                    lanes: None,
                 },
             );
         }
-        let state = self.entries.get_mut(&(n, rank)).unwrap();
-        state
-            .tensor
-            .set_coefficients(lanes, coeff)
-            .map_err(|e| e.to_string())?;
-        state
-            .amplitude
-            .evaluate(
-                &FastInput {
-                    lanes,
-                    shifts: p.as_chunks::<4>().0,
-                    masses_squared: m,
-                    scales_squared: mu2,
-                    s_matrix: Some(s),
-                },
-                &mut state.tensor,
-                &mut self.masters,
-                results,
-                statuses,
-            )
+        let entry = self.entries.get_mut(&(n, rank)).unwrap();
+        let masters = &mut self.masters;
+        #[cfg(target_arch = "x86_64")]
+        if mu2.len() > 1
+            && let Some(vectors) = entry.lanes.get_or_insert_with(|| lanes::LaneEngine::new(n, rank))
+        {
+            let batch = lanes::Batch { coeff, s, p, m, mu2 };
+            let left = vectors.reduce(&batch, masters, results, statuses).map_err(|e| e.to_string())?;
+            if left.len() < mu2.len() {
+                if left.is_empty() {
+                    return Ok(());
+                }
+                let mut values = vec![FastResult::default(); left.len()];
+                let mut status = vec![FastStatus::NotEvaluated; left.len()];
+                entry
+                    .evaluate(
+                        &rows(coeff, coeff.len() / mu2.len(), &left),
+                        &rows(s, n * n, &left),
+                        &rows(p, 4 * n, &left),
+                        &rows(m, n, &left),
+                        &rows(mu2, 1, &left),
+                        masters,
+                        &mut values,
+                        &mut status,
+                    )
+                    .map_err(|e| e.to_string())?;
+                for (k, &l) in left.iter().enumerate() {
+                    (results[l], statuses[l]) = (values[k], status[k]);
+                }
+                return Ok(());
+            }
+        }
+        entry
+            .evaluate(coeff, s, p, m, mu2, masters, results, statuses)
             .map_err(|e| e.to_string())
     }
     fn evaluate(
