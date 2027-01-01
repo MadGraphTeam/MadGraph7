@@ -93,11 +93,13 @@ def compare_with_reference(run):
     checked = 0
     for integrand in run.integrands[:REALS]:
         rng = np.random.default_rng(31)
+        process = integrand.real_process(run.context)
+        assert process.channel_count() == integrand.channel_count
+        assert process.dipole_count() == len(integrand.dipoles)
         for channel in channels_of(integrand):
             function = integrand.channel_integrand(channel, run.context)
             assert function.random_dim() == integrand.channel_dimension(channel)
-            assert function.channel_count() == integrand.channel_count
-            assert function.dipole_count() == len(integrand.dipoles)
+            assert function.channel() == channel
             runtime = Runtime(function, run.context)
             x = rng.random((POINTS, integrand.channel_dimension(channel)))
             theirs = integrand.evaluate(channel, x, None, None, None, rng)
@@ -183,32 +185,78 @@ def test_channel_weights(name):
             )
 
 
+@pytest.mark.parametrize("name", ["pp_ttx", "epem_jjj", "t_bwg", "epem_ttx_isr"])
+def test_process_of_mixed_channels(name):
+    """The process (CSRealProcess) at the events of several channels in one
+    batch gives what the integrand of each channel gives, also for dressed
+    leptons, whose events have 1 - x. The weights agree to their rounding, which
+    depends on the place of a point in the batch (the last ones are not
+    vectorized)."""
+    with cs_setup(name) as run:
+        for integrand in run.integrands[:REALS]:
+            rng = np.random.default_rng(17)
+            process = Runtime(integrand.real_process(run.context), run.context)
+            events, expected = [], []
+            for channel in channels_of(integrand):
+                x = rng.random((POINTS, integrand.channel_dimension(channel)))
+                out = integrand.forward[channel].call([x])
+                event = [np.array(np.from_dlpack(t)) for t in out]
+                events.append([*event, np.full(POINTS, channel, dtype=np.int32)])
+                expected.append(
+                    Runtime(
+                        integrand.channel_integrand(channel, run.context), run.context
+                    )(x)
+                )
+            order = rng.permutation(len(events) * POINTS)
+            mixed = process(*(np.concatenate(part)[order] for part in zip(*events)))
+            assert np.count_nonzero(mixed["cross_section"]) > 0
+            theirs = {
+                key: np.concatenate([out[key] for out in expected])[order]
+                for key in expected[0]
+            }
+            for key in ("momenta", "born_momenta"):
+                np.testing.assert_allclose(mixed[key], theirs[key], rtol=1e-12)
+            np.testing.assert_allclose(
+                mixed["channel_weight"], theirs["channel_weight"], rtol=1e-10
+            )
+            parts = np.abs(theirs["real_weight"]) + np.abs(
+                theirs["dipole_weights"]
+            ).sum(1)
+            for key in ("cross_section", "real_weight", "dipole_weights"):
+                bound = 1e-10 * parts + 1e-300
+                if key == "dipole_weights":
+                    bound = bound[:, None]
+                assert np.all(np.abs(mixed[key] - theirs[key]) <= bound), key
+
+
 def test_refusals():
-    """The integrand refuses a channel outside its channels and a real
-    library with another number of orders than the powers of g_s."""
+    """The process refuses a real library with another number of orders than the
+    powers of g_s, no channel at all, and a channel outside its channels."""
     from madgraph.mg7.nlo.core import madspace
 
     ms = madspace()
     captured = {}
     with cs_setup("pp_epem") as run:
         integrand = run.integrands[0]
-        original = ms.CSRealChannelIntegrand
+        original = ms.CSRealProcess
 
         def capture(*args, **kwargs):
             captured.update(args=args, kwargs=kwargs)
             return original(*args, **kwargs)
 
-        ms.CSRealChannelIntegrand = capture
+        ms.CSRealProcess = capture
         try:
-            integrand.channel_integrand(0, run.context)
+            process = integrand.real_process(run.context)
         finally:
-            ms.CSRealChannelIntegrand = original
+            ms.CSRealProcess = original
         args, kwargs = list(captured["args"]), captured["kwargs"]
-        for position, value in (
-            (4, integrand.channel_count),  # channel
-            (10, args[10] + [2.0]),  # real_powers
+        for changes in (
+            {9: args[9] + [2.0]},  # real_powers
+            {2: [], 3: []},  # dipole_channels, real_channels
         ):
-            bad = list(args)
-            bad[position] = value
+            bad = [changes.get(k, value) for k, value in enumerate(args)]
             with pytest.raises(ValueError):
                 original(*bad, **kwargs)
+        assert process.channel_count() == integrand.channel_count
+        with pytest.raises(ValueError):
+            ms.CSRealChannelIntegrand(process, integrand.channel_count)

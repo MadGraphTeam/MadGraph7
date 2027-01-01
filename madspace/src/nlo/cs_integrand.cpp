@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <format>
 #include <limits>
+#include <memory>
 #include <numbers>
 #include <stdexcept>
 #include <string>
@@ -732,12 +733,11 @@ CSRealDipole::CSRealDipole(
     }
 }
 
-CSRealChannelIntegrand::CSRealChannelIntegrand(
+CSRealProcess::CSRealProcess(
     const CSDipoles& dipoles,
     const std::vector<CSRealDipole>& borns,
     const std::vector<CSMapping>& dipole_channels,
     const std::vector<PhaseSpaceMapping>& real_channels,
-    std::size_t channel,
     const NLOCuts& cuts,
     const NLOScale& scale,
     const RunningCoupling& running_coupling,
@@ -749,22 +749,19 @@ CSRealChannelIntegrand::CSRealChannelIntegrand(
     const std::optional<CustomFunction>& reference_scale
 ) :
     FunctionGenerator(
-        "CSRealChannelIntegrand",
+        "CSRealProcess",
         [&] {
-            std::size_t dimension = 0;
-            if (channel < dipole_channels.size()) {
-                dimension = dipole_channels.at(channel).random_dim();
-            } else if (channel - dipole_channels.size() < real_channels.size()) {
-                dimension =
-                    real_channels.at(channel - dipole_channels.size()).random_dim();
-            } else {
-                throw std::invalid_argument(
-                    std::format("CSRealChannelIntegrand: no channel {}", channel)
-                );
+            if (dipole_channels.empty() && real_channels.empty()) {
+                throw std::invalid_argument("CSRealProcess: no channel");
             }
-            return NamedVector<Type>{
-                {"random", batch_float_array(static_cast<int>(dimension))}
-            };
+            const Mapping& mapping = dipole_channels.empty()
+                ? static_cast<const Mapping&>(real_channels.front())
+                : dipole_channels.front();
+            // momenta, x1, x2, and omx1 and omx2 for dressed leptons
+            NamedVector<Type> args = mapping.output_types();
+            args.push_back("det", batch_float);
+            args.push_back("channel", batch_int);
+            return args;
         }(),
         [&] {
             int d = static_cast<int>(dipoles.dipole_count());
@@ -783,7 +780,6 @@ CSRealChannelIntegrand::CSRealChannelIntegrand(
     _borns(borns),
     _dipole_channels(dipole_channels),
     _real_channels(real_channels),
-    _channel(channel),
     _cuts(cuts),
     _scale(scale),
     _running_coupling(running_coupling),
@@ -793,28 +789,33 @@ CSRealChannelIntegrand::CSRealChannelIntegrand(
     _g_ew(g_ew),
     _energy(energy),
     _reference_scale(reference_scale),
-    _random_dim(arg_types().at("random").shape.at(0)),
     _particles(real.particle_count()),
-    _decay(false) {
+    _decay(false),
+    _shared_functions(std::make_shared<SharedFunctions>()) {
     std::size_t n = _particles;
     if (borns.size() != dipoles.dipole_count() || borns.empty()) {
         throw std::invalid_argument(
-            "CSRealChannelIntegrand: a Born per dipole, and at least one dipole"
+            "CSRealProcess: a Born per dipole, and at least one dipole"
         );
     }
     for (auto& mapping : dipoles.mappings()) {
         if (mapping.particle_count() != n) {
             throw std::invalid_argument(
-                "CSRealChannelIntegrand: the dipoles have another real process than "
+                "CSRealProcess: the dipoles have another real process than "
                 "the real library"
             );
+        }
+    }
+    for (std::size_t c = 0; c < channel_count(); ++c) {
+        if (mapping(c).output_types().keys() != mapping(0).output_types().keys()) {
+            throw std::invalid_argument("CSRealProcess: channels of other beams");
         }
     }
     _decay = dipoles.mappings().front().born().is_decay();
     for (auto& mapping : dipole_channels) {
         if (mapping.particle_count() != n || mapping.born().is_decay() != _decay) {
             throw std::invalid_argument(
-                "CSRealChannelIntegrand: a channel of a dipole has another real "
+                "CSRealProcess: a channel of a dipole has another real "
                 "process"
             );
         }
@@ -823,7 +824,7 @@ CSRealChannelIntegrand::CSRealChannelIntegrand(
         if (mapping.particle_count() != n || mapping.is_decay() != _decay ||
             mapping.channel_count() > 1) {
             throw std::invalid_argument(
-                "CSRealChannelIntegrand: a channel of a diagram has another real "
+                "CSRealProcess: a channel of a diagram has another real "
                 "process or permutations"
             );
         }
@@ -831,7 +832,7 @@ CSRealChannelIntegrand::CSRealChannelIntegrand(
     for (std::size_t m = 0; m < borns.size(); ++m) {
         if (borns[m].born.particle_count() + 1 != n) {
             throw std::invalid_argument(
-                "CSRealChannelIntegrand: a Born of a dipole has not one particle "
+                "CSRealProcess: a Born of a dipole has not one particle "
                 "less than the real process"
             );
         }
@@ -845,35 +846,50 @@ CSRealChannelIntegrand::CSRealChannelIntegrand(
         real.outputs() != std::vector<Output>{MatrixElement::squared_orders_out} ||
         real.squared_order_count() != real_powers.size() || real_powers.empty()) {
         throw std::invalid_argument(
-            "CSRealChannelIntegrand: the real library has other keys or another "
+            "CSRealProcess: the real library has other keys or another "
             "number of orders than the powers of g_s"
         );
     }
     if (cuts.layouts().size() != 1 || cuts.layouts().at(0).size() != n ||
         scale.particle_count() != n) {
         throw std::invalid_argument(
-            "CSRealChannelIntegrand: the cuts and the scales have other particles "
+            "CSRealProcess: the cuts and the scales have other particles "
             "than the real library"
         );
     }
     if (luminosity.group_count() != 1 || !luminosity.all_groups()) {
         throw std::invalid_argument(
-            "CSRealChannelIntegrand: the luminosity of the real emission is one "
+            "CSRealProcess: the luminosity of the real emission is one "
             "group with all_groups"
         );
     }
     if (scale.user() && !reference_scale) {
         throw std::invalid_argument(
-            "CSRealChannelIntegrand: the scales of the user need the reference scale"
+            "CSRealProcess: the scales of the user need the reference scale"
         );
     }
 }
 
-NamedVector<Value> CSRealChannelIntegrand::build_function_impl(
+const Mapping& CSRealProcess::mapping(std::size_t channel) const {
+    std::size_t dipole_channels = _dipole_channels.size();
+    if (channel >= channel_count()) {
+        throw std::invalid_argument(
+            std::format("CSRealProcess: no channel {}", channel)
+        );
+    }
+    if (channel < dipole_channels) {
+        return _dipole_channels.at(channel);
+    }
+    return _real_channels.at(channel - dipole_channels);
+}
+
+NamedVector<Value> CSRealProcess::build_function_impl(
     FunctionBuilder& fb, const NamedVector<Value>& args
 ) const {
-    Value random = args.at("random");
-    auto batch_size = fb.batch_size({random});
+    Value momenta = args.at("momenta");
+    Value det = args.at("det");
+    Value channel = args.at("channel");
+    auto batch_size = fb.batch_size({momenta});
     auto full = [&](double value) { return fb.full({value, batch_size}); };
     auto scatter = [&](Value indices, Value source, const std::vector<int>& shape) {
         ValueVec full_args{0., batch_size};
@@ -887,21 +903,15 @@ NamedVector<Value> CSRealChannelIntegrand::build_function_impl(
     constexpr double tiny = std::numeric_limits<double>::min();
     constexpr double huge = std::numeric_limits<double>::max();
     std::size_t d = _borns.size();
-    std::size_t dipole_channels = _dipole_channels.size();
 
-    // the real emission of the channel
-    auto mapped = _channel < dipole_channels
-        ? _dipole_channels.at(_channel).build_forward(fb, {random}, {})
-        : _real_channels.at(_channel - dipole_channels).build_forward(fb, {random}, {});
-    Value momenta = mapped.at("momenta");
-    Value det = mapped.at("det");
+    // the real emission of the channels
     NamedVector<Value> event{
-        {"momenta", momenta}, {"x1", mapped.at("x1")}, {"x2", mapped.at("x2")}
+        {"momenta", momenta}, {"x1", args.at("x1")}, {"x2", args.at("x2")}
     };
-    bool dressed = mapped.index_map().contains("omx1");
+    bool dressed = args.index_map().contains("omx1");
     if (dressed) {
-        event.push_back("omx1", mapped.at("omx1"));
-        event.push_back("omx2", mapped.at("omx2"));
+        event.push_back("omx1", args.at("omx1"));
+        event.push_back("omx2", args.at("omx2"));
     }
 
     // the densities of the mappings of all channels, zero where a mapping cannot
@@ -923,19 +933,23 @@ NamedVector<Value> CSRealChannelIntegrand::build_function_impl(
     for (auto& mapping : _real_channels) {
         add_density(mapping);
     }
-    Value total = fb.reduce_sum(fb.stack(densities));
+    Value all_densities = fb.stack(densities);
+    Value total = fb.reduce_sum(all_densities);
     Value channel_weight = fb.mul(
         fb.cut_one(total, tiny, huge),
-        fb.div(densities.at(_channel), fb.max(total, full(tiny)))
+        fb.div(fb.gather(channel, all_densities), fb.max(total, full(tiny)))
     );
 
     // the dipoles at the event; a channel of a diagram covers the events where
     // the variables of all dipoles are at or above the technical cut
     auto projected = _dipoles.build_function(fb, event);
     Value keep = fb.sub(full(1.), is_zero(det));
-    if (_channel >= dipole_channels) {
+    if (!_real_channels.empty()) {
+        std::vector<double> is_dipole(channel_count(), 0.);
+        std::fill_n(is_dipole.begin(), _dipole_channels.size(), 1.);
+        Value dipole_channel = fb.gather(channel, is_dipole);
         for (Value covered : fb.unstack(projected.at("covered"))) {
-            keep = fb.mul(keep, covered);
+            keep = fb.mul(keep, fb.max(dipole_channel, covered));
         }
     }
     ValueVec fractions{event.at("x1"), event.at("x2")};
@@ -1130,6 +1144,32 @@ NamedVector<Value> CSRealChannelIntegrand::build_function_impl(
     };
 }
 
+CSRealChannelIntegrand::CSRealChannelIntegrand(
+    const std::shared_ptr<const CSRealProcess>& process, std::size_t channel
+) :
+    FunctionGenerator(
+        "CSRealChannelIntegrand",
+        {{"random", process->mapping(channel).input_types().at("random")}},
+        process->return_types()
+    ),
+    _process(process),
+    _channel(channel),
+    _random_dim(arg_types().at("random").shape.at(0)) {}
+
+NamedVector<Value>
+CSRealChannelIntegrand::build_event(FunctionBuilder& fb, Value random) const {
+    auto event = _process->mapping(_channel).build_forward(fb, {random}, {});
+    Value batch = fb.batch_size({random});
+    event.push_back("channel", fb.full({static_cast<me_int_t>(_channel), batch}));
+    return event;
+}
+
+NamedVector<Value> CSRealChannelIntegrand::build_function_impl(
+    FunctionBuilder& fb, const NamedVector<Value>& args
+) const {
+    return _process->build_function(fb, build_event(fb, args.at("random")));
+}
+
 namespace {
 
 NamedVector<Type> cs_event_types(
@@ -1175,15 +1215,27 @@ NamedVector<Type> cs_event_types(
     return out;
 }
 
-NamedVector<Type> cs_channel_types(std::size_t random_dim) {
+NamedVector<Type> cs_channel_types(
+    const CSIntegrand::ChannelIntegrand& integrand, std::size_t random_dim
+) {
     auto dim = static_cast<int>(random_dim);
-    return {
+    NamedVector<Type> types{
         {"random", batch_float_array(dim)},
         {"x", batch_float_array(dim)},
         {"map_det", batch_float},
         {"virtual_random", batch_float},
-        {"indices_acc", batch_int},
     };
+    if (auto real = std::get_if<CSRealChannelIntegrand>(&integrand)) {
+        // the event of the channel, so that the common part is the same for all
+        // channels of a process
+        auto& event = real->process().arg_types();
+        auto keys = event.keys();
+        for (auto [key, type] : zip(keys, event)) {
+            types.push_back(key, type);
+        }
+    }
+    types.push_back("indices_acc", batch_int);
+    return types;
 }
 
 } // namespace
@@ -1289,7 +1341,7 @@ CSIntegrand::CSIntegrand(
         _nlo_orders = born->nlo_order_count();
         _virtual_features = virtual_feature_count(_particle_count);
     }
-    _channel_types = cs_channel_types(_random_dim);
+    _channel_types = cs_channel_types(integrand, _random_dim);
     std::size_t map_dim = std::visit(
         Overloaded{
             [&](std::monostate) { return _random_dim; },
@@ -1371,6 +1423,19 @@ Function CSIntegrand::common_function() const {
     return CSIntegrandPart(*this, CSIntegrandPart::common).function();
 }
 
+std::shared_ptr<SharedFunction> CSIntegrand::common_part() const {
+    auto real = std::get_if<CSRealChannelIntegrand>(&_integrand);
+    if (!real) {
+        return GeneratorIntegrand::common_part();
+    }
+    // what the common part of a channel takes besides its process
+    auto key =
+        std::format("{} {} {}", _random_dim, _histograms.has_value(), _madnis_training);
+    return real->process().shared_functions().get(key, [&] {
+        return common_function();
+    });
+}
+
 Function CSIntegrand::concat_function() const {
     return CSIntegrandPart(*this, CSIntegrandPart::concat).function();
 }
@@ -1406,7 +1471,7 @@ const std::vector<me_int_t>& CSIntegrand::channel_indices() const {
     return none;
 }
 
-std::optional<std::pair<Function, std::vector<Histogram>>>
+std::optional<std::pair<std::shared_ptr<SharedFunction>, std::vector<Histogram>>>
 CSIntegrand::histograms() const {
     if (!_histograms) {
         return std::nullopt;
@@ -1421,7 +1486,7 @@ CSIntegrand::histograms() const {
             .bin_errors = std::vector<double>(item.bin_count + 2),
         });
     }
-    return std::make_pair(_histograms->function(), empty);
+    return std::make_pair(_histograms->shared_function(), empty);
 }
 
 std::vector<std::string> CSIntegrand::histogram_inputs() const {
@@ -1472,8 +1537,14 @@ NamedVector<Value> CSIntegrand::build_channel_part(
         },
         _adaptive_map
     );
-    Value indices = fb.nonzero(fb.full({1., batch}));
-    return {_channel_types.keys(), {random, x, map_det, virtual_random, indices}};
+    ValueVec values{random, x, map_det, virtual_random};
+    if (auto real = std::get_if<CSRealChannelIntegrand>(&_integrand)) {
+        for (Value value : real->build_event(fb, x)) {
+            values.push_back(value);
+        }
+    }
+    values.push_back(fb.nonzero(fb.full({1., batch})));
+    return {_channel_types.keys(), values};
 }
 
 NamedVector<Value> CSIntegrand::build_common_part(
@@ -1496,7 +1567,12 @@ NamedVector<Value> CSIntegrand::build_common_part(
         out =
             born->build_function(fb, {x, virtual_mask, coefficients, virtual_fraction});
     } else {
-        out = std::get<CSRealChannelIntegrand>(_integrand).build_function(fb, {x});
+        auto& process = std::get<CSRealChannelIntegrand>(_integrand).process();
+        ValueVec event;
+        for (auto& key : process.arg_types().keys()) {
+            event.push_back(args.at(key));
+        }
+        out = process.build_function(fb, event);
     }
     Value cross_section = out.at("cross_section");
     NamedVector<Value> result;

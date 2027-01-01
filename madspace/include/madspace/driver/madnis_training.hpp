@@ -210,7 +210,11 @@ private:
         std::shared_ptr<GeneratorIntegrand> integrand;
         std::shared_ptr<FunctionGenerator> integrand_prob;
         std::vector<std::size_t> resonances;
+        // the whole integrand, or its channel part and the common part it shares
+        // with other channels
         RuntimePtr generator_runtime = nullptr;
+        std::shared_ptr<SharedFunction> common_part = nullptr;
+        std::shared_ptr<Runtime> common_runtime = nullptr;
         RuntimePtr unweighter_runtime = nullptr;
         SampleBatch buffer;
         // commit-ordering state for single-channel generator jobs (see

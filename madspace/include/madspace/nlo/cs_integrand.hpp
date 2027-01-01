@@ -7,6 +7,7 @@
 #include <variant>
 #include <vector>
 
+#include "madspace/driver/shared_function.hpp"
 #include "madspace/nlo/common.hpp"
 #include "madspace/nlo/cs_histograms.hpp"
 #include "madspace/nlo/cs_integrated.hpp"
@@ -288,22 +289,20 @@ struct CSRealDipole {
 };
 
 /**
- * The real stream of the Catani-Seymour integrand of one real process and
- * channel at given random numbers, with its matrix elements from UMAMI
- * libraries, as the fixed-order driver of MadGraph7 evaluates a channel of
- * the real stream of a real process (CSRealIntegrand.evaluate of
- * madgraph/mg7/nlo/cs.py with the combined channels).
+ * The real stream of the Catani-Seymour integrand of one real process at the
+ * events of its channels, with its matrix elements from UMAMI libraries. A
+ * @ref CSRealChannelIntegrand gives it the events of one channel. Everything
+ * here is the same for all channels of the process, so that they share it.
  *
  * The channels are those of the dipoles, a @ref CSMapping per dipole and
  * Born diagram of its Born, and those of the diagrams of the real process,
- * a @ref PhaseSpaceMapping each. The mapping of the channel gives the real
- * emission, the weight of the channel is the density of its mapping over the
- * sum of those of all channels at the event (as @ref MappingChannelWeights,
- * zero for a channel that cannot produce the event), so that the weights add
- * up to one at every event [4]. The technical cut is the cutoff of the
- * mappings of the dipoles: a channel of a dipole covers the events where the
- * two variables of its dipole are at or above it, one of a diagram those
- * where the variables of all dipoles are.
+ * a @ref PhaseSpaceMapping each. The weight of the channel of an event is the
+ * density of its mapping over the sum of those of all channels at the event
+ * (as @ref MappingChannelWeights, zero for a channel that cannot produce the
+ * event), so that the weights add up to one at every event [4]. The technical
+ * cut is the cutoff of the mappings of the dipoles: a channel of a dipole
+ * covers the events where the two variables of its dipole are at or above it,
+ * one of a diagram those where the variables of all dipoles are.
  *
  * The real emission takes its cuts (@ref NLOCuts), scales (@ref NLOScale),
  * @f$\alpha_s@f$ (@ref RunningCoupling) and luminosity (@ref NLOLuminosity),
@@ -331,6 +330,127 @@ struct CSRealDipole {
  * The weight is that of the real emission minus the dipoles times the
  * Jacobian of the mapping, the weight of the channel and the flux (with the
  * conversion to pb, @f$1 / (2 M)@f$ for a decay).
+ *
+ * `batch` is the leading batch dimension, `d` the number of dipoles and `n` the
+ * number of particles of the real emission.
+ *
+ * **Arguments**
+ * - `momenta` – `float`, shape `(batch, n, 4)` – the real emission.
+ * - `x1`, `x2` – `float`, shape `(batch,)` – its momentum fractions.
+ * - `omx1`, `omx2` – `float`, shape `(batch,)` – one minus them, for dressed
+ *   leptons.
+ * - `det` – `float`, shape `(batch,)` – the Jacobian of the mapping of its
+ *   channel.
+ * - `channel` – `int`, shape `(batch,)` – the channel, an index of the channels
+ *   of the dipoles followed by those of the diagrams.
+ *
+ * **Returns**
+ * - `cross_section` – `float`, shape `(batch,)` – the weight.
+ * - `real_weight` – `float`, shape `(batch,)` – its part of the real
+ *   emission.
+ * - `dipole_weights` – `float`, shape `(batch, d)` – its parts of the
+ *   dipoles, @f$-D@f$.
+ * - `channel_weight` – `float`, shape `(batch,)` – the weight of the
+ *   channel.
+ * - `momenta` – `float`, shape `(batch, n, 4)` – the real emission.
+ * - `born_momenta` – `float`, shape `(batch, d, n - 1, 4)` – the Borns of the
+ *   dipoles, in the order of the particles of their libraries.
+ *
+ * **References**
+ * - [1] T. Heimel, O. Mattelaer, R. Winterhalder, "MadSpace",
+ *   https://arxiv.org/abs/2602.06895
+ * - [2] S. Catani, M. H. Seymour, "A general algorithm for calculating jet
+ *   cross sections in NLO QCD", https://arxiv.org/abs/hep-ph/9605323
+ * - [3] S. Catani, S. Dittmaier, M. H. Seymour, Z. Trocsanyi, "The dipole
+ *   formalism for next-to-leading order QCD calculations with massive
+ *   partons", https://arxiv.org/abs/hep-ph/0201036
+ * - [4] R. Kleiss, R. Pittau, "Weight optimization in multichannel Monte
+ *   Carlo", https://arxiv.org/abs/hep-ph/9405257
+ */
+class CSRealProcess : public FunctionGenerator {
+public:
+    /**
+     * @param dipoles       The dipoles of the real process.
+     * @param borns         Per dipole its Born.
+     * @param dipole_channels The channels of the dipoles, a @ref CSMapping
+     *                      per dipole and Born diagram.
+     * @param real_channels The channels of the diagrams of the real process.
+     * @param cuts          The cuts of the real emission.
+     * @param scale         The scales of the real emission.
+     * @param running_coupling The running of @f$\alpha_s@f$.
+     * @param luminosity    The luminosity of the real emission, one group
+     *                      with all its flavors (`all_groups`).
+     * @param real          The real library: inputs `momenta_in`,
+     *                      `alpha_s_in`, `g_ew_in`, output
+     *                      `squared_orders_out`.
+     * @param real_powers   Per NLO order its power of @f$g_s@f$.
+     * @param g_ew          The electroweak coupling of the libraries, the
+     *                      @f$e@f$ of the model.
+     * @param energy        The energy of the beams, the mass of the decaying
+     *                      particle for a decay.
+     * @param reference_scale The reference scale of the user at the real
+     *                      emission.
+     * @throws std::invalid_argument if the pieces do not fit together: the
+     *         mappings, dipoles, libraries or Borns with other particles,
+     *         orders, beams or keys, no channel, or the scales of the user
+     *         without a reference scale.
+     */
+    CSRealProcess(
+        const CSDipoles& dipoles,
+        const std::vector<CSRealDipole>& borns,
+        const std::vector<CSMapping>& dipole_channels,
+        const std::vector<PhaseSpaceMapping>& real_channels,
+        const NLOCuts& cuts,
+        const NLOScale& scale,
+        const RunningCoupling& running_coupling,
+        const NLOLuminosity& luminosity,
+        const MatrixElement& real,
+        const std::vector<double>& real_powers,
+        double g_ew,
+        double energy,
+        const std::optional<CustomFunction>& reference_scale = std::nullopt
+    );
+    /// Number of channels, those of the dipoles and of the diagrams.
+    std::size_t channel_count() const {
+        return _dipole_channels.size() + _real_channels.size();
+    }
+    /// Number of dipoles.
+    std::size_t dipole_count() const { return _borns.size(); }
+    /// The mapping of a channel.
+    /// @throws std::invalid_argument for a channel outside the channels.
+    const Mapping& mapping(std::size_t channel) const;
+    /// The functions the channels share.
+    SharedFunctions& shared_functions() const { return *_shared_functions; }
+
+private:
+    NamedVector<Value> build_function_impl(
+        FunctionBuilder& fb, const NamedVector<Value>& args
+    ) const override;
+
+    CSDipoles _dipoles;
+    std::vector<CSRealDipole> _borns;
+    std::vector<CSMapping> _dipole_channels;
+    std::vector<PhaseSpaceMapping> _real_channels;
+    NLOCuts _cuts;
+    NLOScale _scale;
+    RunningCoupling _running_coupling;
+    NLOLuminosity _luminosity;
+    MatrixElement _real;
+    std::vector<double> _real_powers;
+    double _g_ew, _energy;
+    std::optional<CustomFunction> _reference_scale;
+    std::size_t _particles;
+    bool _decay;
+    std::shared_ptr<SharedFunctions> _shared_functions;
+};
+
+/**
+ * The real stream of the Catani-Seymour integrand of one real process and
+ * channel at given random numbers, as the fixed-order driver of MadGraph7
+ * evaluates a channel of the real stream of a real process
+ * (CSRealIntegrand.evaluate of madgraph/mg7/nlo/cs.py with the combined
+ * channels): the real emission of the mapping of the channel and the
+ * @ref CSRealProcess at it.
  *
  * `batch` is the leading batch dimension, `r` the number of random numbers
  * of the mapping of the channel, `d` the number of dipoles and `n` the number
@@ -366,78 +486,31 @@ struct CSRealDipole {
 class CSRealChannelIntegrand : public FunctionGenerator {
 public:
     /**
-     * @param dipoles       The dipoles of the real process.
-     * @param borns         Per dipole its Born.
-     * @param dipole_channels The channels of the dipoles, a @ref CSMapping
-     *                      per dipole and Born diagram.
-     * @param real_channels The channels of the diagrams of the real process.
+     * @param process       The real process, which the channels share.
      * @param channel       The channel, an index of the channels of the
      *                      dipoles followed by those of the diagrams.
-     * @param cuts          The cuts of the real emission.
-     * @param scale         The scales of the real emission.
-     * @param running_coupling The running of @f$\alpha_s@f$.
-     * @param luminosity    The luminosity of the real emission, one group
-     *                      with all its flavors (`all_groups`).
-     * @param real          The real library: inputs `momenta_in`,
-     *                      `alpha_s_in`, `g_ew_in`, output
-     *                      `squared_orders_out`.
-     * @param real_powers   Per NLO order its power of @f$g_s@f$.
-     * @param g_ew          The electroweak coupling of the libraries, the
-     *                      @f$e@f$ of the model.
-     * @param energy        The energy of the beams, the mass of the decaying
-     *                      particle for a decay.
-     * @param reference_scale The reference scale of the user at the real
-     *                      emission.
-     * @throws std::invalid_argument if the pieces do not fit together: the
-     *         mappings, dipoles, libraries or Borns with other particles,
-     *         orders or keys, a channel outside the channels, or the scales
-     *         of the user without a reference scale.
+     * @throws std::invalid_argument for a channel outside the channels.
      */
     CSRealChannelIntegrand(
-        const CSDipoles& dipoles,
-        const std::vector<CSRealDipole>& borns,
-        const std::vector<CSMapping>& dipole_channels,
-        const std::vector<PhaseSpaceMapping>& real_channels,
-        std::size_t channel,
-        const NLOCuts& cuts,
-        const NLOScale& scale,
-        const RunningCoupling& running_coupling,
-        const NLOLuminosity& luminosity,
-        const MatrixElement& real,
-        const std::vector<double>& real_powers,
-        double g_ew,
-        double energy,
-        const std::optional<CustomFunction>& reference_scale = std::nullopt
+        const std::shared_ptr<const CSRealProcess>& process, std::size_t channel
     );
     /// Number of random numbers.
     std::size_t random_dim() const { return _random_dim; }
-    /// Number of channels, those of the dipoles and of the diagrams.
-    std::size_t channel_count() const {
-        return _dipole_channels.size() + _real_channels.size();
-    }
-    /// Number of dipoles.
-    std::size_t dipole_count() const { return _borns.size(); }
+    /// The real process.
+    const CSRealProcess& process() const { return *_process; }
+    /// The channel.
+    std::size_t channel() const { return _channel; }
+    /// The arguments of the process for the event of the channel at the random
+    /// numbers.
+    NamedVector<Value> build_event(FunctionBuilder& fb, Value random) const;
 
 private:
     NamedVector<Value> build_function_impl(
         FunctionBuilder& fb, const NamedVector<Value>& args
     ) const override;
 
-    CSDipoles _dipoles;
-    std::vector<CSRealDipole> _borns;
-    std::vector<CSMapping> _dipole_channels;
-    std::vector<PhaseSpaceMapping> _real_channels;
-    std::size_t _channel;
-    NLOCuts _cuts;
-    NLOScale _scale;
-    RunningCoupling _running_coupling;
-    NLOLuminosity _luminosity;
-    MatrixElement _real;
-    std::vector<double> _real_powers;
-    double _g_ew, _energy;
-    std::optional<CustomFunction> _reference_scale;
-    std::size_t _random_dim, _particles;
-    bool _decay;
+    std::shared_ptr<const CSRealProcess> _process;
+    std::size_t _channel, _random_dim;
 };
 
 /**
@@ -552,6 +625,10 @@ public:
     const NamedVector<Type>& event_types() const override { return return_types(); }
     Function channel_function() const override;
     Function common_function() const override;
+    /// For the real stream the one of all channels of the process.
+    std::shared_ptr<SharedFunction> common_part() const override;
+    /// True for the real stream.
+    bool shares_common_part() const override { return !_nbody; }
     Function concat_function() const override;
     std::optional<std::string> vegas_grid_name() const override;
     std::size_t vegas_dimension() const override;
@@ -571,7 +648,7 @@ public:
     bool unweighted() const override { return false; }
     /// The function of the histograms and the histograms it fills, none
     /// without histograms.
-    std::optional<std::pair<Function, std::vector<Histogram>>>
+    std::optional<std::pair<std::shared_ptr<SharedFunction>, std::vector<Histogram>>>
     histograms() const override;
     /// The outputs of the integrand the histograms take.
     std::vector<std::string> histogram_inputs() const override;

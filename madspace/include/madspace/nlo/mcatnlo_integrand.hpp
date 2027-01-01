@@ -546,7 +546,7 @@ public:
     const std::vector<me_int_t>& channel_indices() const override;
     bool unweighted() const override { return _events; }
     /// None, the integrand has no histograms yet.
-    std::optional<std::pair<Function, std::vector<Histogram>>>
+    std::optional<std::pair<std::shared_ptr<SharedFunction>, std::vector<Histogram>>>
     histograms() const override {
         return std::nullopt;
     }

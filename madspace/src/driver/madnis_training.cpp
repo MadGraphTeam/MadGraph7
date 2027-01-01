@@ -230,6 +230,8 @@ void MadnisTraining::build_runtimes_and_optimizer() {
     for (auto& channel : _channels) {
         functions.push_back(channel.integrand_prob);
         channel.generator_runtime.reset();
+        channel.common_runtime.reset();
+        channel.common_part.reset();
     }
     Function madnis_func =
         MadnisLoss(
@@ -259,11 +261,20 @@ void MadnisTraining::build_runtimes_and_optimizer() {
         _generator_context->reallocate_globals_contiguously(_optimizer->param_names());
     if (_generator_context->device()->device_type() == DeviceType::cpu) {
         for (auto& channel : _channels) {
-            channel.generator_runtime = build_runtime(
-                channel.integrand->function_generator().function(),
-                _generator_context,
-                false
-            );
+            if (channel.integrand->shares_common_part()) {
+                channel.generator_runtime = build_runtime(
+                    channel.integrand->channel_function(), _generator_context, false
+                );
+                channel.common_part = channel.integrand->common_part();
+                channel.common_runtime =
+                    channel.common_part->runtime(_generator_context);
+            } else {
+                channel.generator_runtime = build_runtime(
+                    channel.integrand->function_generator().function(),
+                    _generator_context,
+                    false
+                );
+            }
             if (_config.buffer_capacity > 0) {
                 channel.unweighter_runtime = build_runtime(
                     BufferUnweighter(
@@ -561,6 +572,9 @@ void MadnisTraining::start_single_job(
                 ));
             }
             auto samples = channel.generator_runtime->run({Tensor({batch_size})});
+            if (channel.common_runtime) {
+                samples = channel.common_runtime->run(samples);
+            }
             job.samples.tensors = permute_tensors(samples);
             job.samples.size = samples.at(0).size(0);
             job.samples.channel_index = channel_index;

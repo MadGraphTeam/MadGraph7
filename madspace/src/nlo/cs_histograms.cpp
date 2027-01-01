@@ -92,7 +92,8 @@ CSObservableHistograms::CSObservableHistograms(
             return items;
         }(),
         jets.size()
-    ) {
+    ),
+    _shared_functions(std::make_shared<SharedFunctions>()) {
     for (const auto& histogram : histograms) {
         if (histogram.observables.size() != jets.size()) {
             throw std::invalid_argument(

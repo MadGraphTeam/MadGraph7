@@ -155,7 +155,7 @@ ChannelEventGenerator::ChannelEventGenerator(
     _batch_size(config.start_batch_size),
     _particle_count(integrand.particle_count()),
     _integrand_channel_function(integrand.channel_function()),
-    _integrand_common_function(integrand.common_function()),
+    _integrand_common_part(integrand.common_part()),
     _integrand_concat_function(integrand.concat_function()),
     _unweighter_function(
         Unweighter([&] {
@@ -217,7 +217,8 @@ ChannelEventGenerator::ChannelEventGenerator(
     }
     auto integrand_histograms = integrand.histograms();
     if (histograms) {
-        _histogram_function = histograms.value().function();
+        _histogram_function =
+            std::make_shared<SharedFunction>(histograms.value().function());
         for (auto& item : histograms.value().observables()) {
             _histograms.push_back({
                 .name = item.observable.name(),
@@ -237,8 +238,7 @@ ChannelEventGenerator::ChannelEventGenerator(
             _histogram_input_indices.push_back(index_map.at(input));
         }
         for (auto [context, runtimes] : zip(contexts, _runtimes)) {
-            runtimes.observable_histograms =
-                build_runtime(_histogram_function.value(), context, false);
+            runtimes.observable_histograms = _histogram_function->runtime(context);
         }
     }
 }
@@ -295,10 +295,13 @@ ChannelEventGenerator::ChannelEventGenerator(
     _batch_size(config.start_batch_size),
     _particle_count(particle_count),
     _integrand_channel_function(integrand_channel_function),
-    _integrand_common_function(integrand_common_function),
+    _integrand_common_part(std::make_shared<SharedFunction>(integrand_common_function)),
     _integrand_concat_function(integrand_concat_function),
     _unweighter_function(unweighter_function),
-    _histogram_function(histogram_function),
+    _histogram_function(
+        histogram_function ? std::make_shared<SharedFunction>(*histogram_function)
+                           : nullptr
+    ),
     _histograms(histograms) {
     init_used_globals();
     init_runtimes();
@@ -306,8 +309,7 @@ ChannelEventGenerator::ChannelEventGenerator(
     if (histogram_function) {
         _histogram_input_indices = {_field_indices.weight, _field_indices.momenta};
         for (auto [context, runtimes] : zip(contexts, _runtimes)) {
-            runtimes.observable_histograms =
-                build_runtime(_histogram_function.value(), context, false);
+            runtimes.observable_histograms = _histogram_function->runtime(context);
         }
     }
 }
@@ -316,7 +318,7 @@ void ChannelEventGenerator::init_used_globals() {
     for (auto& item : _integrand_channel_function.globals()) {
         _used_globals.insert(item.first);
     }
-    for (auto& item : _integrand_common_function.globals()) {
+    for (auto& item : _integrand_common_part->function().globals()) {
         _used_globals.insert(item.first);
     }
     for (auto& item : _integrand_concat_function.globals()) {
@@ -329,8 +331,7 @@ void ChannelEventGenerator::init_runtimes() {
         _runtimes.push_back(
             {.integrand_channel =
                  build_runtime(_integrand_channel_function, context, false),
-             .integrand_common =
-                 build_runtime(_integrand_common_function, context, false),
+             .integrand_common = _integrand_common_part->runtime(context),
              .integrand_concat =
                  build_runtime(_integrand_concat_function, context, false),
              .unweighter = build_runtime(_unweighter_function, context, false)}
@@ -346,7 +347,7 @@ void ChannelEventGenerator::init_field_indices() {
             key, Type(value.type.dtype, madspace::batch_size, value.type.shape)
         );
     }
-    auto index_map = _integrand_common_function.outputs().index_map();
+    auto index_map = _integrand_common_part->function().outputs().index_map();
     // the fields of an event, which a fixed-order integrand does not have
     auto event_field = [&](const std::string& name) {
         if (!_unweighted && !index_map.contains(name)) {
@@ -1720,7 +1721,7 @@ void madspace::to_json(nlohmann::json& j, const ChannelEventGenerator& channel) 
     json histograms = json::array();
     json histogram_function;
     if (channel._histogram_function) {
-        histogram_function = json(channel._histogram_function.value());
+        histogram_function = json(channel._histogram_function->function());
         for (auto& hist : channel._histograms) {
             histograms.push_back(
                 json{
@@ -1735,7 +1736,7 @@ void madspace::to_json(nlohmann::json& j, const ChannelEventGenerator& channel) 
     j = json{
         {"particle_count", channel._particle_count},
         {"integrand_channel_function", json(channel._integrand_channel_function)},
-        {"integrand_common_function", json(channel._integrand_common_function)},
+        {"integrand_common_function", json(channel._integrand_common_part->function())},
         {"integrand_concat_function", json(channel._integrand_concat_function)},
         {"unweighter_function", json(channel._unweighter_function)},
         {"histogram_function", histogram_function},

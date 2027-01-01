@@ -1,5 +1,9 @@
 #pragma once
 
+#include <memory>
+#include <vector>
+
+#include "madspace/driver/shared_function.hpp"
 #include "madspace/nlo/histograms.hpp"
 #include "madspace/nlo/jets.hpp"
 #include "madspace/phasespace/base.hpp"
@@ -91,6 +95,10 @@ public:
     const std::vector<NLOJets>& jets() const { return _jets; }
     /// Whether the kinematics are those of the real stream.
     bool real() const { return _real; }
+    /// The function with its runtimes, the same for all copies of the histograms.
+    std::shared_ptr<SharedFunction> shared_function() const {
+        return _shared_functions->get("", [this] { return function(); });
+    }
 
 private:
     NamedVector<Value> build_function_impl(
@@ -101,6 +109,7 @@ private:
     std::vector<NLOJets> _jets;
     bool _real;
     NLOHistograms _binning;
+    std::shared_ptr<SharedFunctions> _shared_functions;
 };
 
 } // namespace madspace

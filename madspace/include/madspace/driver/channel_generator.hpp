@@ -505,12 +505,13 @@ private:
 
     struct ContextRuntimes {
         RuntimePtr integrand_channel = nullptr;
-        RuntimePtr integrand_common = nullptr;
+        // of a @ref SharedFunction, which other channels can use as well
+        std::shared_ptr<Runtime> integrand_common = nullptr;
         RuntimePtr integrand_concat = nullptr;
         RuntimePtr unweighter = nullptr;
         RuntimePtr vegas_histogram = nullptr;
         RuntimePtr discrete_histogram = nullptr;
-        RuntimePtr observable_histograms = nullptr;
+        std::shared_ptr<Runtime> observable_histograms = nullptr;
         RuntimePtr step_random = nullptr;
     };
 
@@ -549,12 +550,12 @@ private:
     std::size_t _batch_size;
     std::size_t _particle_count;
     Function _integrand_channel_function;
-    Function _integrand_common_function;
+    std::shared_ptr<SharedFunction> _integrand_common_part;
     Function _integrand_concat_function;
     Function _unweighter_function;
     bool _unweighted = true;
     std::shared_ptr<IterationState> _iteration_state;
-    std::optional<Function> _histogram_function;
+    std::shared_ptr<SharedFunction> _histogram_function;
     // the outputs of the integrand passed to the histograms
     std::vector<int> _histogram_input_indices;
     RunningIntegral _cross_section;

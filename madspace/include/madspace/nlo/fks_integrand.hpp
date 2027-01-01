@@ -423,7 +423,7 @@ public:
     /// None, the integrand has no channel weights.
     const std::vector<me_int_t>& channel_indices() const override;
     bool unweighted() const override { return false; }
-    std::optional<std::pair<Function, std::vector<Histogram>>>
+    std::optional<std::pair<std::shared_ptr<SharedFunction>, std::vector<Histogram>>>
     histograms() const override;
     std::vector<std::string> histogram_inputs() const override;
     std::shared_ptr<IterationState> iteration_state() const override;

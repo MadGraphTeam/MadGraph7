@@ -1086,7 +1086,7 @@ const std::vector<me_int_t>& FKSIntegrand::channel_indices() const {
     return none;
 }
 
-std::optional<std::pair<Function, std::vector<Histogram>>>
+std::optional<std::pair<std::shared_ptr<SharedFunction>, std::vector<Histogram>>>
 FKSIntegrand::histograms() const {
     if (!_histograms) {
         return std::nullopt;
@@ -1101,7 +1101,9 @@ FKSIntegrand::histograms() const {
             .bin_errors = std::vector<double>(item.bin_count + 2),
         });
     }
-    return std::make_pair(_histograms->function(), empty);
+    return std::make_pair(
+        std::make_shared<SharedFunction>(_histograms->function()), empty
+    );
 }
 
 std::vector<std::string> FKSIntegrand::histogram_inputs() const {

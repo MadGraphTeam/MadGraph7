@@ -239,6 +239,7 @@ add_library(
     src/driver/vegas_optimizer.cpp
     src/driver/discrete_optimizer.cpp
     src/driver/backend.cpp
+    src/driver/shared_function.cpp
     src/driver/lhe_output.cpp
     src/driver/systematics.cpp
     src/driver/event_histograms.cpp

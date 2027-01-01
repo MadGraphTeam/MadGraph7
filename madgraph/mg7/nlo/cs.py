@@ -46,7 +46,9 @@ alone, as at LO, and combined all dipoles on all Born diagrams as well (as
 MoCaNLO). The weight of every channel is then the density of its mapping
 over the sum of those of all channels at the event (as
 MappingChannelWeights), which is the C++ integrand of a channel
-(CSRealChannelIntegrand). Real-stream errors at the same points per channel
+(CSRealChannelIntegrand). The channels of a real process differ only in the
+mapping that gives the event, all the rest is one function that they share
+(CSRealProcess). Real-stream errors at the same points per channel
 (pairs / reals / combined): p p > t t~ 0.29 / 0.32 / 0.20 with 66 / 46 /
 154 channels, p p > e+ e- j 2.9 / 4.8 / 2.5 with 672 / 544 / 1568. Each
 dipole takes the blocks of the Born of its own subprocess, the spin
@@ -321,8 +323,12 @@ class CSGeneratorIntegrand:
 
     def generator_histograms(self, histograms, jets):
         """The CSObservableHistograms of the histograms with the jets of the
-        run card, those of histogram_runtime."""
-        return self.histogram_runtime(histograms, jets).generator()
+        run card, those of histogram_runtime, the same for all channels."""
+        known = getattr(self, "_histograms", None)
+        if known is None or known[:2] != (histograms, jets):
+            function = self.histogram_runtime(histograms, jets).generator()
+            self._histograms = known = histograms, jets, function
+        return known[2]
 
     def generator_integrand(
         self,
@@ -770,6 +776,8 @@ class CSRealIntegrand(CSGeneratorIntegrand):
         source = subprocesses[entry["subprocess"]]
         self.source = source
         self.context = context
+        # the context and the CSRealProcess of the channels in it
+        self._process = None
         self.configuration = entry["configuration"]
         self.name = f"{source.name} real {self.configuration + 1}"
         configurations = source.configurations
@@ -906,11 +914,17 @@ class CSRealIntegrand(CSGeneratorIntegrand):
 
     def channel_integrand(self, channel, context, sample_helicity=False):
         """The C++ integrand of a channel (CSRealChannelIntegrand of
-        madspace) with the matrix elements of the providers as UMAMI libraries
-        in the context, the same integrand as evaluate with the combined
-        channels at the same random numbers. The libraries evaluate at the e
-        of the model, so that the blocks are those of the providers. It has no
+        madspace) of the real process, which all channels share. It has no
         virtual with helicities to sample."""
+        return madspace().CSRealChannelIntegrand(self.real_process(context), channel)
+
+    def real_process(self, context):
+        """The CSRealProcess of madspace with the matrix elements of the
+        providers as UMAMI libraries in the context, made once per context. The
+        libraries evaluate at the e of the model, so that the blocks are those of
+        the providers."""
+        if self._process is not None and self._process[0] is context:
+            return self._process[1]
         ms = madspace()
         element = ms.MatrixElement
         source = self.source
@@ -974,12 +988,11 @@ class CSRealIntegrand(CSGeneratorIntegrand):
             for mapping, (m, _) in zip(self.channel_mappings, self.channels)
             if m is None
         ]
-        return ms.CSRealChannelIntegrand(
+        process = ms.CSRealProcess(
             self.subtraction.function,
             borns,
             dipole_channels,
             real_channels,
-            channel,
             self.cuts.function,
             self.scale.function,
             source.couplings.running,
@@ -990,6 +1003,8 @@ class CSRealIntegrand(CSGeneratorIntegrand):
             self.energy,
             reference_scale=reference,
         )
+        self._process = context, process
+        return process
 
     def histogram_runtime(self, histograms, jets):
         return CSRealHistograms(self, histograms, jets)

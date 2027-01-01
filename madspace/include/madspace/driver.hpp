@@ -13,6 +13,7 @@
 #include "driver/lhe_output.hpp"
 #include "driver/logger.hpp"
 #include "driver/madnis_training.hpp"
+#include "driver/shared_function.hpp"
 #include "driver/status_file.hpp"
 #include "driver/systematics.hpp"
 #include "driver/tar.hpp"

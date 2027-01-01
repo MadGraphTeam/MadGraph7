@@ -4874,6 +4874,12 @@ PYBIND11_MODULE(_madspace_py, m) {
         );
 
     py::classh<IterationState>(m, "IterationState", pydoc::doc("IterationState"));
+    py::classh<SharedFunction>(m, "SharedFunction", pydoc::doc("SharedFunction"))
+        .def(
+            "function",
+            &SharedFunction::function,
+            pydoc::doc("SharedFunction::function")
+        );
     py::classh<GeneratorIntegrand>(
         m, "GeneratorIntegrand", pydoc::doc("GeneratorIntegrand")
     )
@@ -4886,6 +4892,16 @@ PYBIND11_MODULE(_madspace_py, m) {
             "event_types",
             &GeneratorIntegrand::event_types,
             pydoc::doc("GeneratorIntegrand::event_types")
+        )
+        .def(
+            "common_part",
+            &GeneratorIntegrand::common_part,
+            pydoc::doc("GeneratorIntegrand::common_part")
+        )
+        .def(
+            "shares_common_part",
+            &GeneratorIntegrand::shares_common_part,
+            pydoc::doc("GeneratorIntegrand::shares_common_part")
         );
 
     py::classh<CSBornChannelIntegrand, FunctionGenerator>(
@@ -4999,8 +5015,8 @@ PYBIND11_MODULE(_madspace_py, m) {
         )
         .def_readonly("color_pair", &CSRealDipole::color_pair);
 
-    py::classh<CSRealChannelIntegrand, FunctionGenerator>(
-        m, "CSRealChannelIntegrand", pydoc::doc("CSRealChannelIntegrand")
+    py::classh<CSRealProcess, FunctionGenerator>(
+        m, "CSRealProcess", pydoc::doc("CSRealProcess")
     )
         .def(
             py::init<
@@ -5008,7 +5024,6 @@ PYBIND11_MODULE(_madspace_py, m) {
                 const std::vector<CSRealDipole>&,
                 const std::vector<CSMapping>&,
                 const std::vector<PhaseSpaceMapping>&,
-                std::size_t,
                 const NLOCuts&,
                 const NLOScale&,
                 const RunningCoupling&,
@@ -5022,7 +5037,6 @@ PYBIND11_MODULE(_madspace_py, m) {
             py::arg("borns"),
             py::arg("dipole_channels"),
             py::arg("real_channels"),
-            py::arg("channel"),
             py::arg("cuts"),
             py::arg("scale"),
             py::arg("running_coupling"),
@@ -5032,6 +5046,28 @@ PYBIND11_MODULE(_madspace_py, m) {
             py::arg("g_ew"),
             py::arg("energy"),
             py::arg("reference_scale") = std::nullopt,
+            pydoc::doc("CSRealProcess::CSRealProcess")
+        )
+        .def(
+            "channel_count",
+            &CSRealProcess::channel_count,
+            pydoc::doc("CSRealProcess::channel_count")
+        )
+        .def(
+            "dipole_count",
+            &CSRealProcess::dipole_count,
+            pydoc::doc("CSRealProcess::dipole_count")
+        );
+
+    py::classh<CSRealChannelIntegrand, FunctionGenerator>(
+        m, "CSRealChannelIntegrand", pydoc::doc("CSRealChannelIntegrand")
+    )
+        .def(
+            py::init([](std::shared_ptr<CSRealProcess> process, std::size_t channel) {
+                return std::make_unique<CSRealChannelIntegrand>(process, channel);
+            }),
+            py::arg("process"),
+            py::arg("channel"),
             pydoc::doc("CSRealChannelIntegrand::CSRealChannelIntegrand")
         )
         .def(
@@ -5040,14 +5076,9 @@ PYBIND11_MODULE(_madspace_py, m) {
             pydoc::doc("CSRealChannelIntegrand::random_dim")
         )
         .def(
-            "channel_count",
-            &CSRealChannelIntegrand::channel_count,
-            pydoc::doc("CSRealChannelIntegrand::channel_count")
-        )
-        .def(
-            "dipole_count",
-            &CSRealChannelIntegrand::dipole_count,
-            pydoc::doc("CSRealChannelIntegrand::dipole_count")
+            "channel",
+            &CSRealChannelIntegrand::channel,
+            pydoc::doc("CSRealChannelIntegrand::channel")
         );
 
     py::classh<FKSChannelIntegrand, FunctionGenerator>(

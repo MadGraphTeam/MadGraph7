@@ -2,8 +2,11 @@
 
 #include <array>
 #include <memory>
+#include <utility>
+#include <vector>
 
 #include "madspace/driver/generator_data.hpp"
+#include "madspace/driver/shared_function.hpp"
 #include "madspace/phasespace/channel_weight_network.hpp"
 #include "madspace/phasespace/channel_weights.hpp"
 #include "madspace/phasespace/cross_section.hpp"
@@ -90,6 +93,16 @@ public:
     /// The common part, from the outputs of the channel part to
     /// @ref event_types.
     virtual Function common_function() const = 0;
+    /// The common part with its runtimes, by default one of this integrand
+    /// alone. The integrands of several channels with the same common part can
+    /// return the same one.
+    virtual std::shared_ptr<SharedFunction> common_part() const {
+        return std::make_shared<SharedFunction>(common_function());
+    }
+    /// Whether @ref common_part is that of several channels. A @ref MadnisTraining
+    /// then runs the channel part and the common part in place of the function of
+    /// the whole integrand.
+    virtual bool shares_common_part() const { return false; }
     /// The concatenation of two outputs of the channel part along the batch.
     virtual Function concat_function() const = 0;
     /// Global name of the VEGAS grid, if an adaptive @ref VegasMapping is used.
@@ -124,10 +137,11 @@ public:
     virtual const std::vector<me_int_t>& channel_indices() const = 0;
     /// Whether the events are unweighted. False for a fixed-order integrand.
     virtual bool unweighted() const { return true; }
-    /// The histograms the integrand fills itself, as their function and the
-    /// empty histograms, for an integrand whose events do not fill an
-    /// @ref ObservableHistograms.
-    virtual std::optional<std::pair<Function, std::vector<Histogram>>>
+    /// The histograms the integrand fills itself, as their function, which
+    /// several channels can share, and the empty histograms, for an integrand
+    /// whose events do not fill an @ref ObservableHistograms.
+    virtual std::optional<
+        std::pair<std::shared_ptr<SharedFunction>, std::vector<Histogram>>>
     histograms() const {
         return std::nullopt;
     }

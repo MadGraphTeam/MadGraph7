@@ -6,6 +6,7 @@
   CSBornChannelIntegrand (the virtual on the points that draw it, no
   ratios) and CSRealChannelIntegrand at the same random numbers, bit for
   bit;
+- the common part that the channels of a real process share;
 - the adaptation of the virtual trick of the n-body stream after an
   iteration against VirtualTrick of nlo_reference on the same points, the
   globals it writes, and the results of the states of both streams against
@@ -180,6 +181,54 @@ def test_first_iteration(name):
             if born:
                 assert_weighted_virtual(out, expected)
         assert streams == {False, True}
+
+
+def test_shared_common_part():
+    """The channels of a real process share their common part, with and without
+    histograms and a training each, those of another process or of a Born have
+    their own."""
+    with cs_setup("pp_ttx") as run:
+        context = run.context
+        histograms, jets = run.histograms, run.jets()
+        born = next(i for i in run.integrands if nbody(i))
+        reals = [i for i in run.integrands if not nbody(i)][:2]
+
+        def parts(integrand, tag, *options, flow=False):
+            generators = []
+            for channel in range(3):
+                prefix = f"{tag}.{integrand.name}.{channel}"
+                extra = {}
+                if flow:
+                    dimension = integrand.channel_dimension(channel)
+                    extra["flow"] = ms.Flow(input_dim=dimension, prefix=prefix)
+                    extra["madnis_training"] = True
+                generators.append(
+                    integrand.generator_integrand(
+                        channel,
+                        context,
+                        prefix,
+                        FRACTION,
+                        0.005,
+                        50,
+                        *(options or (None, None)),
+                        **extra,
+                    )
+                )
+            shared = {g.shares_common_part() for g in generators}
+            assert shared == {not nbody(integrand)}
+            return [g.common_part() for g in generators]
+
+        groups = [
+            parts(reals[0], "plain"),
+            parts(reals[0], "histograms", histograms, jets),
+            parts(reals[0], "training", flow=True),
+            parts(reals[1], "plain"),
+        ]
+        for group in groups:
+            assert all(part is group[0] for part in group)
+        assert len({id(group[0]) for group in groups}) == len(groups)
+        own = parts(born, "plain")
+        assert len({id(part) for part in own}) == len(own)
 
 
 def test_adaptation():
