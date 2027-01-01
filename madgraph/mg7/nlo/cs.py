@@ -156,6 +156,13 @@ logger = logging.getLogger("madgraph.mg7.nlo.cs")
 FAMILIES = ("ff", "fi", "if", "ii")
 STREAMS = ("nbody", "real")
 CHANNELS = ("pairs", "reals", "combined")
+# the default of alpha of the dipoles, which subtract only events with variables
+# below it. The result does not depend on it, but the number of Borns and the
+# errors do. Against 1, 0.1 takes about 0.4 to 0.7 of the CPU time for the same
+# error for e+ e- > j j j and p p > t t~ j, 0.6 to 0.8 for p p > t t~ and 1 to 1.5
+# for p p > e+ e- and w+, which take seconds. At 0.03 and below the streams cancel
+# each other and the errors grow or become unreliable.
+ALPHA = 0.1
 
 
 def spin_configuration(provider, leg, mother=21):
@@ -1117,7 +1124,7 @@ class CSRun(NLORun):
     def __init__(
         self,
         output,
-        alpha=1.0,
+        alpha=ALPHA,
         kappa=2.0 / 3.0,
         technical_cut=1e-6,
         streams=STREAMS,
@@ -1127,7 +1134,7 @@ class CSRun(NLORun):
         super().__init__(output, **options)
         if not isinstance(alpha, dict):
             alpha = {family: alpha for family in FAMILIES}
-        self.alpha = {family: float(alpha.get(family, 1.0)) for family in FAMILIES}
+        self.alpha = {family: float(alpha.get(family, ALPHA)) for family in FAMILIES}
         self.kappa = kappa
         self.technical_cut = technical_cut
         if channels not in CHANNELS:
@@ -1217,7 +1224,9 @@ def main(argv=None):
         default=0,
         help="batches of a MadNIS training per subprocess",
     )
-    parser.add_argument("--alpha", type=float, default=1.0, help="alpha of the dipoles")
+    parser.add_argument(
+        "--alpha", type=float, default=ALPHA, help="alpha of the dipoles"
+    )
     parser.add_argument(
         "--technical-cut",
         type=float,
