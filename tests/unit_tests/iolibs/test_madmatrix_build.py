@@ -152,6 +152,19 @@ class TestHostBlasBuild(unittest.TestCase):
                 else:
                     self.assertNotIn('_strict1', result.stdout)
 
+            # FPTYPE=v keeps fast-math; its FP64 companions of the xi gate stay strict.
+            mixed = subprocess.run([flag.replace('FPTYPE=d', 'FPTYPE=v') for flag in command] +
+                                   ['-f', 'nlo_real.mk', 'libraries'],
+                                   cwd=native, capture_output=True, text=True, timeout=30)
+            self.assertEqual(mixed.returncode, 0, mixed.stderr)
+            precisions = {}
+            for line in mixed.stdout.splitlines():
+                if ' -c CPPProcess.cc ' in line:
+                    flags = shlex.split(line)
+                    fptype = 'v' if '-DMADMATRIX_FPTYPE_FLOAT' in flags else 'd'
+                    precisions[fptype] = '-ffast-math' in flags and '-fno-fast-math' not in flags
+            self.assertEqual(precisions, {'v': True, 'd': False}, mixed.stdout)
+
             # Reusing fast-math objects must fail instead of silently relinking.
             probe = self.make(process)
             tag = probe.stdout.strip().splitlines()[-1].split('|')[1]

@@ -6429,7 +6429,7 @@ class RunCardNLO(RunCard):
         self.add_param(
             'nlo_gen_vector_size', 0, include=False, hidden=True,
             comment='maximum generation candidates per batch, capped by vector_size. '
-                    '0 chooses up to 8 CPU candidates or the integration capacity on GPU')
+                    '0 chooses one real-ME SIMD page (at least 8) on CPU or the integration capacity on GPU')
         self.add_param(
             'nlo_real_backend', 'auto', include=False, hidden=True,
             allowed=['auto', 'fortran', 'scalar', 'simd_128', 'simd_256',

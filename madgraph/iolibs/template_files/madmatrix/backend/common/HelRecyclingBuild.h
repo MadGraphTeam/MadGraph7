@@ -15,7 +15,11 @@
 // FPTYPE=dd: the recycled calls skip the amplitudes the FP64 warm-up judged
 // vanishing, an error of up to ~1e-14 on a double-double result.
 // Not DUAL=1: the warm-up did not look at the derivative of what they skip.
-#if __has_include( "HelRecycling.inc" ) and !defined MADMATRIX_GPUIMPL and !defined MG_HR_PROBE and !defined MADMATRIX_DOUBLEDOUBLE and !defined MADMATRIX_DUAL
+// Not the NLO reals in FPTYPE=v: they have no FP64 pair currents (NLORealPairFP64.h).
+#if __has_include( "NLORealPairRoutines.h" ) and defined MADMATRIX_FPTYPE_FLOAT and defined MADMATRIX_FPTYPE_MOMENTA_DOUBLE
+#define MADMATRIX_NLO_REAL_V 1
+#endif
+#if __has_include( "HelRecycling.inc" ) and !defined MADMATRIX_GPUIMPL and !defined MG_HR_PROBE and !defined MADMATRIX_DOUBLEDOUBLE and !defined MADMATRIX_DUAL and !defined MADMATRIX_NLO_REAL_V
 #define MADMATRIX_HR_BUILD 1
 #endif
 

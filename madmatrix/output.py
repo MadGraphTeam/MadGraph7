@@ -22,6 +22,7 @@ from . import model_handling
 from . import hel_recycling_filter
 from . import nlo_born
 from . import nlo_ewsudakov
+from . import nlo_pair_fp64
 
 # AV - create a plugin-specific logger
 import logging
@@ -535,6 +536,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         self._wanted_couplings = []
         # the loop routines of the C++ virtuals (src/LoopHelAmps_<model>.h)
         self._wanted_loop_lorentz = []
+        self._wanted_pair_routines = []
 
     @staticmethod
     def _append_unique(destination, values):
@@ -544,12 +546,15 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
 
     def _collect_couplings(self, cpp_helas_call_writer):
         """Add the couplings of the matrix element that the HELAS writer has
-        just written to those of the shared model library."""
+        just written, and its FP64 pair routines, to those of the shared
+        model library."""
         for attribute in ('wanted_ordered_dep_couplings',
                           'wanted_ordered_indep_couplings',
                           'wanted_ordered_flv_couplings'):
             self._append_unique(self._wanted_couplings,
                                 getattr(cpp_helas_call_writer, attribute, []))
+        self._append_unique(self._wanted_pair_routines,
+                            sorted(getattr(cpp_helas_call_writer, 'pair_fp64_routines', ())))
 
     def prepare_nlo_tree(self, model):
         """Install only the common files required by generated real MEs."""
@@ -583,6 +588,8 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
                 files.cp(pjoin(arithmetics_src, name),
                          pjoin(arithmetics_dst, name))
             shutil.copytree(pjoin(arithmetics_src, 'CompleXDW'), pjoin(arithmetics_dst, 'CompleXDW'), dirs_exist_ok=True)
+        files.cp(pjoin(self.madmatrix_templates, 'src', nlo_pair_fp64.SUPPORT_HEADER),
+                 pjoin(self.dir_path, 'src', nlo_pair_fp64.SUPPORT_HEADER))
         self._nlo_model_prepared = True
 
     def nlo_tree_dependencies(self):
@@ -591,6 +598,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             'lorentz': self._wanted_lorentz,
             'couplings': self._wanted_couplings,
             'loop_lorentz': self._wanted_loop_lorentz,
+            'pair_routines': self._wanted_pair_routines,
         }
 
     def merge_nlo_tree_dependencies(self, dependencies):
@@ -603,6 +611,8 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
                             dependencies.get('couplings', []))
         self._append_unique(self._wanted_loop_lorentz,
                             dependencies.get('loop_lorentz', []))
+        self._append_unique(self._wanted_pair_routines,
+                            dependencies.get('pair_routines', []))
 
     def _configure_nlo_process_exporter(self, matrix_element,
                                         cpp_helas_call_writer, **options):
@@ -612,6 +622,9 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         self.check_split_orders(matrix_element)
         cpp_helas_call_writer.use_flavor_mask = self.use_flavor_mask
         cpp_helas_call_writer.physical_flavor_indices = True
+        # The reals only: the Borns run in FP64 (madmatrix_nlo.mk)
+        cpp_helas_call_writer.pair_fp64 = not (
+            options.get('library_unit') or 'nlo_born_data' in options)
         cpp_helas_call_writer.zero_width_parameters = self.nlo_zero_widths(
             matrix_element.get('processes')[0])
         cpp_helas_call_writer.cmd_options = self.nlo_output_options(**options)
@@ -1559,6 +1572,8 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             '  // evaluated at the physical G, not at unit G and rescaled by g**QCD:',
             '  // running, or not g**QCD at unit G (born_support.scales_as_qcd)',
             '  int physical_g;',
+            '  // bit a: leg a is a final-state QCD parton in some flavour (the xi gate)',
+            '  unsigned parton_legs;',
             '};',
             'static const int MG7_NLO_PARTICLE_COUNT = %d;' %
             manifest['nexternal'],
@@ -1574,12 +1589,16 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
             len(manifest['real_matrix_elements']),
             'static const MG7NLORealConfig MG7_NLO_REAL_CONFIGS[] = {']
         for real in manifest['real_matrix_elements']:
-            lines.append('  {"%s", "%s", %d, %d, "%s", %d},' % (
+            parton_legs = sum(
+                1 << leg for leg in range(2, manifest['nexternal'])
+                if any(abs(row[leg]) <= 6 or row[leg] == 21
+                       for row in real['local_flavours']))
+            lines.append('  {"%s", "%s", %d, %d, "%s", %d, 0x%xu},' % (
                 real['library_process_id'], real['process_fingerprint'],
                 len(real['local_squared_orders']),
                 len(real['local_flavours']),
                 ','.join(entry['block'] for entry in real['running'] or ()),
-                bool(real.get('physical_g') or real['running'])))
+                bool(real.get('physical_g') or real['running']), parton_legs))
         lines.extend(['};', '#endif'])
         with open(pjoin(process_path, 'nlo_real_bridge_config.h'), 'w') as stream:
             stream.write('\n'.join(lines) + '\n')
@@ -1723,8 +1742,9 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         definitions = [
             '#define MG7_NLO_REAL_FPTYPE "$(FPTYPE)"',
             '#define MG7_NLO_REAL_LIBTAG "$(LIBTAG)"',
+            '#define MG7_NLO_REAL_HARD_FPTYPE "$(NLO_REAL_HARD_FPTYPE)"',
             '// backend=$(BACKEND) born_backend=$(NLO_BORN_BACKEND) CPPBLAS=$(CPPBLAS) '
-            'HELINL=$(HELINL) NLO_REAL_STRICT=1']
+            'HELINL=$(HELINL) NLO_REAL_STRICT=1 except v']
         quoted = ' '.join("'"+line+"'" for line in definitions)
         return [
             'NLO_REAL_BRIDGE := libnlo_real_bridge.so',
@@ -2973,6 +2993,9 @@ C     slot, which the model sets for the active events only
                 wanted_lorentz,
                 hel_recycle.amplitude_split_lorentz(self._wanted_lorentz))
         self.convert_model(tree_model, wanted_lorentz, tree_couplings)
+        if self._wanted_pair_routines:
+            nlo_pair_fp64.write_routines(pjoin(self.dir_path, 'src'),
+                                         self._wanted_pair_routines)
         self.finalize_nlo_virtuals(model)
 
     def _finalize_hel_recycling(self):

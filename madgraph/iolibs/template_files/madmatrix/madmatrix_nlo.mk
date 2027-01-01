@@ -32,10 +32,18 @@ ifneq (,$(filter $(NLO_BORN_BUILD_BACKEND),cuda hip))
 NLO_BORN_BUILD_BACKEND := auto
 endif
 
+# FPTYPE=v on a CPU: the reals also need their FP64 library, for the events past
+# the xi gate (nlo_real_bridge.cc), and the Borns stay in FP64. The FP64 builds are
+# strict, v keeps fast-math: its FP32 error dominates.
+NLO_REAL_HARD_FPTYPE := $(if $(filter v,$(FPTYPE)),$(if $(filter cuda hip,$(BACKEND)),,d))
+NLO_BORN_FPTYPE := $(if $(filter v,$(FPTYPE)),d,$(FPTYPE))
+
 NLO_SUBMAKE = $(MAKE) --no-print-directory USEBUILDDIR=1 LIBTAG=$(LIBTAG) \
   HELINL=$(HELINL) NLO_REAL_STRICT=1
-NLO_REAL_SUBMAKE = $(NLO_SUBMAKE) BACKEND=$(BACKEND) FPTYPE=$(FPTYPE)
-NLO_BORN_SUBMAKE = $(NLO_SUBMAKE) BACKEND=$(NLO_BORN_BUILD_BACKEND) FPTYPE=$(FPTYPE)
+NLO_REAL_SUBMAKE = $(NLO_SUBMAKE) BACKEND=$(BACKEND) FPTYPE=$(FPTYPE) \
+  $(if $(NLO_REAL_HARD_FPTYPE),NLO_REAL_STRICT=0)
+NLO_REAL_HARD_SUBMAKE = $(NLO_SUBMAKE) BACKEND=$(BACKEND) FPTYPE=$(NLO_REAL_HARD_FPTYPE)
+NLO_BORN_SUBMAKE = $(NLO_SUBMAKE) BACKEND=$(NLO_BORN_BUILD_BACKEND) FPTYPE=$(NLO_BORN_FPTYPE)
 # the virtual is in double precision
 NLO_VIRTUAL_SUBMAKE = $(NLO_SUBMAKE) BACKEND=$(NLO_BORN_BUILD_BACKEND) FPTYPE=d
 
@@ -44,6 +52,7 @@ NLO_VIRTUAL_OBJECTS := $(addprefix objects@,$(NLO_VIRTUAL_DIRS))
 NLO_VIRTUAL_COMMON := $(if $(NLO_VIRTUAL_DIRS),PMM_V)
 NLO_BORN_TARGETS := $(addprefix library@,$(NLO_BORN_DIRS))
 NLO_REAL_TARGETS := $(addprefix library@,$(NLO_REAL_BUILD_DIRS))
+NLO_REAL_HARD_TARGETS := $(if $(NLO_REAL_HARD_FPTYPE),$(addprefix library_hard@,$(NLO_REAL_BUILD_DIRS)))
 # the derivative of the parameter renormalisation of the EW Sudakov amplitudes
 NLO_DUAL_TARGETS := $(addprefix library_dual@,$(NLO_SUDAKOV_DIRS))
 
@@ -52,13 +61,13 @@ NLO_DUAL_TARGETS := $(addprefix library_dual@,$(NLO_SUDAKOV_DIRS))
 NLO_REAL_OBJECTS := $(if $(filter $(BACKEND),cuda hip),,$(addprefix objects@,$(NLO_REAL_BUILD_DIRS)))
 NLO_BORN_OBJECTS := $(addprefix objects@,$(NLO_BORN_DIRS))
 
-.PHONY: libraries virtual_libraries library_objects commonlib commonlib_real \
+.PHONY: libraries virtual_libraries library_objects commonlib commonlib_real commonlib_hard \
   commonlib_born commonlib_virtual commonlib_dual clean_libraries virtual_common \
   $(NLO_VIRTUAL_TARGETS) $(NLO_VIRTUAL_OBJECTS) $(NLO_BORN_TARGETS) $(NLO_REAL_TARGETS) \
-  $(NLO_DUAL_TARGETS) $(NLO_REAL_OBJECTS) $(NLO_BORN_OBJECTS)
+  $(NLO_DUAL_TARGETS) $(NLO_REAL_HARD_TARGETS) $(NLO_REAL_OBJECTS) $(NLO_BORN_OBJECTS)
 
 # The virtuals first: they take the longest
-libraries: virtual_libraries $(NLO_BORN_TARGETS) $(NLO_REAL_TARGETS) $(NLO_DUAL_TARGETS)
+libraries: virtual_libraries $(NLO_BORN_TARGETS) $(NLO_REAL_TARGETS) $(NLO_REAL_HARD_TARGETS) $(NLO_DUAL_TARGETS)
 virtual_libraries: $(NLO_VIRTUAL_TARGETS)
 library_objects: $(NLO_BORN_OBJECTS) $(NLO_REAL_OBJECTS)
 
@@ -70,7 +79,11 @@ commonlib_real:
 ifneq (,$(NLO_REAL_BUILD_DIRS))
 	+@$(NLO_REAL_SUBMAKE) -C $(SUBPROCESSES)/$(firstword $(NLO_REAL_BUILD_DIRS)) commonlib
 endif
-commonlib_born: commonlib_real
+commonlib_hard: commonlib_real
+ifneq (,$(NLO_REAL_HARD_TARGETS))
+	+@$(NLO_REAL_HARD_SUBMAKE) -C $(SUBPROCESSES)/$(firstword $(NLO_REAL_BUILD_DIRS)) commonlib
+endif
+commonlib_born: commonlib_hard
 ifneq (,$(NLO_BORN_DIRS))
 	+@$(NLO_BORN_SUBMAKE) -C $(SUBPROCESSES)/$(firstword $(NLO_BORN_DIRS)) commonlib
 endif
@@ -86,6 +99,10 @@ endif
 ifneq (,$(NLO_REAL_TARGETS))
 $(NLO_REAL_TARGETS): library@%: commonlib_real
 	+@$(NLO_REAL_SUBMAKE) -C $(SUBPROCESSES)/$* MADMATRIX_COMMONLIB_EXTERNAL=1
+endif
+ifneq (,$(NLO_REAL_HARD_TARGETS))
+$(NLO_REAL_HARD_TARGETS): library_hard@%: commonlib_hard library@%
+	+@$(NLO_REAL_HARD_SUBMAKE) -C $(SUBPROCESSES)/$* MADMATRIX_COMMONLIB_EXTERNAL=1
 endif
 ifneq (,$(NLO_BORN_TARGETS))
 $(NLO_BORN_TARGETS): library@%: commonlib_born

@@ -579,7 +579,7 @@ UmamiStatus umami_free(UmamiHandle) { return UMAMI_SUCCESS; }
 '''
 
     @staticmethod
-    def fixture_directory(root, matrix_element, running=None):
+    def fixture_directory(root, matrix_element, running=None, flavours=((1, -1, 21, 21),)):
         """The P directory of an output with one real ME, PMM_B1_R1, whose
         couplings use the parameters that running.py evolves of the blocks
         of running, its manifest entry (None: an ordinary real): its bridge
@@ -592,7 +592,7 @@ UmamiStatus umami_free(UmamiHandle) { return UMAMI_SUCCESS; }
                         'library_process_id': 'PMM_B1_R1',
                         'process_fingerprint': 'fixture',
                         'local_squared_orders': [[4, 2]],
-                        'local_flavours': [[1, -1, 21, 21]],
+                        'local_flavours': [list(row) for row in flavours],
                         'running': running,
                         'backend_capabilities': {'cuda': not running}}]}
         directory = os.path.join(root, 'SubProcesses', 'P0_fixture')
@@ -795,6 +795,77 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
                 self.assertEqual(bridge.mg7_nlo_real_evaluate_ew(
                     context, 1, 1, momenta, g, None, 3., flavour, result), 0)
                 self.assertEqual(result[0], 2.**4 * 3.**2)
+            finally:
+                self.assertEqual(bridge.mg7_nlo_real_finalize(ctypes.byref(context)), 0)
+
+    @unittest.skipUnless(shutil.which('g++') and shutil.which('make'),
+                         'requires C++ and make')
+    def test_bridge_sends_hard_partons_to_the_fp64_library(self):
+        """FPTYPE=v: the events past the xi gate go to the FP64 library, with
+        their own momenta, coupling and flavour, and come back in place. The
+        lepton of leg 2 is past the gate in all of them and does not count."""
+        with tempfile.TemporaryDirectory() as root:
+            directory = self.fixture_directory(root, '', flavours=((1, -1, -11, 21), (2, -2, -11, 21)))
+            library = TestNLORealOffloadContract.FIXTURE_LIBRARY.replace(
+                '    default: return UMAMI_ERROR_UNSUPPORTED_META;',
+                '    case UMAMI_META_DIAGRAM_COUNT: *static_cast<int*>(value)=2; break;\n'
+                '    default: return UMAMI_ERROR_UNSUPPORTED_META;')
+            with open(os.path.join(directory, 'fixture.cc'), 'w') as stream:
+                stream.write(library + '''
+UmamiStatus umami_matrix_element(UmamiHandle, size_t count, size_t, size_t,
+  size_t n_inputs, const UmamiInputKey* keys, const void* const* inputs,
+  size_t n_outputs, const UmamiOutputKey*, void* const* outputs) {
+  if (keys[n_inputs-1] == UMAMI_IN_G_EW) return UMAMI_ERROR_UNSUPPORTED_OUTPUT;
+  if (n_outputs != 2) return UMAMI_ERROR;
+  for (size_t i = 0; i < count; ++i) {
+    static_cast<double*>(outputs[0])[i] = 100 * FIXTURE_VALUE + count;
+    static_cast<double*>(outputs[1])[i] = static_cast<const double*>(inputs[0])[3*count+i];
+    static_cast<double*>(outputs[1])[count+i] =
+      static_cast<const double*>(inputs[1])[i] + 10*static_cast<const unsigned int*>(inputs[2])[i];
+  }
+  return UMAMI_SUCCESS;
+}
+}
+''')
+            fp64 = 'libmadmatrix_v_fixture_plus_model_PMM_B1_R1_scalar_d.so'
+            _, bridge = self.build_bridge(directory, 'v', '_v', 'hard.so', value=1)
+            double_p = ctypes.POINTER(ctypes.c_double)
+            bridge.mg7_nlo_real_evaluate_ew_diagrams.argtypes = [
+                ctypes.c_void_p, ctypes.c_int, ctypes.c_size_t, double_p, double_p,
+                double_p, ctypes.c_double, ctypes.POINTER(ctypes.c_int32), double_p,
+                double_p]
+            context = ctypes.c_void_p()
+            arguments = (ctypes.byref(context), b'unused', directory.encode(), b'scalar')
+            self.assertNotEqual(bridge.mg7_nlo_real_initialize(*arguments), 0)
+            self.assertIn(fp64, bridge.mg7_nlo_real_last_error(None).decode())
+            subprocess.run(['g++', '-std=c++17', '-shared', '-fPIC', '-I.', '-DFIXTURE_VALUE=2',
+                            'fixture.cc', '-o', fp64], cwd=directory, check=True, capture_output=True)
+            context.value = None
+            self.assertEqual(bridge.mg7_nlo_real_initialize(*arguments), 0)
+            try:
+                def evaluate(gluon_energies):
+                    count = len(gluon_energies)
+                    # [component][leg][event]: beams along z, lepton and gluon along x
+                    energies = [[1.] * count, [1.] * count, [1.] * count, gluon_energies]
+                    nothing = [0.] * count
+                    rows = energies + [nothing, nothing, energies[2], gluon_energies] + \
+                        [nothing] * 4 + [[1.] * count, [-1.] * count, nothing, nothing]
+                    momenta = (ctypes.c_double * (16 * count))(*[x for row in rows for x in row])
+                    g = (ctypes.c_double * count)(*[1. + event for event in range(count)])
+                    flavour = (ctypes.c_int32 * count)(*[event % 2 for event in range(count)])
+                    result = (ctypes.c_double * count)()
+                    weights = (ctypes.c_double * (2 * count))()
+                    self.assertEqual(bridge.mg7_nlo_real_evaluate_ew_diagrams(
+                        context, 1, count, momenta, g, None, 3., flavour, result, weights),
+                        0, bridge.mg7_nlo_real_last_error(context))
+                    self.assertEqual(list(weights), gluon_energies + [
+                        1. + event + 10 * (event % 2) for event in range(count)])
+                    return list(result)
+
+                self.assertEqual(evaluate([0.5, 0.995, 0.98, 0.999, 0.1]),
+                                 [103., 202., 103., 202., 103.])
+                self.assertEqual(evaluate([0.5, 0.98]), [102., 102.])
+                self.assertEqual(evaluate([0.995, 1.]), [202., 202.])
             finally:
                 self.assertEqual(bridge.mg7_nlo_real_finalize(ctypes.byref(context)), 0)
 
@@ -1385,6 +1456,13 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
             command.write_input_file(job, fixed_order=False)
             self.assertEqual(native_width(), 8)
             self.assertEqual(job['vecsize'], 256)
+
+            # One real-ME SIMD page: FPTYPE=v has 16 lanes on simd_512.
+            command.run_card['nlo_real_backend'] = 'simd_512'
+            for fptype, width in (('d', 8), ('v', 16)):
+                with patch.dict(os.environ, {'NLO_REAL_FPTYPE': fptype}):
+                    command.write_input_file(job, fixed_order=False)
+                self.assertEqual(native_width(), width)
 
             command.run_card['nlo_real_backend'] = 'cuda'
             command.write_input_file(job, fixed_order=False)
