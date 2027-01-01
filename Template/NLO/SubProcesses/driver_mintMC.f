@@ -111,9 +111,9 @@ c Write the process PID in the log.txt files (i.e., to the screen)
       call cpu_time(job_started)
       fixed_order=.false.
       nlo_ps=.true.
-      if (nincoming.ne.2) then
-         write (*,*) 'Decay processes not supported for'/
-     &        /' event generation'
+      if (nincoming.ne.1 .and. nincoming.ne.2) then
+         write (*,*) 'Only 1->n decays and 2->n scattering are'/
+     &        /' supported for event generation'
          stop 1
       endif
 
@@ -218,6 +218,12 @@ c     Prepare the MINT folding
       ifold(ifold_energy)=ixi_i
       ifold(ifold_phi)=iphi_i
       ifold(ifold_yij)=iy_ij
+
+      if (nincoming.eq.1 .and. (ickkw.eq.3 .or. mcatnlo_delta)) then
+         write (*,*) 'FxFx merging and MC@NLO-Delta are not supported'/
+     &        /' for decay processes'
+         stop 1
+      endif
 
       ! initialise the global, but process dependent, information in the process module.
       call init_process_module_global(shower_mc,abrv,nexternal,nincoming

@@ -7399,8 +7399,7 @@ c         the dressed-lepton densities read 1-x from OMX_EE, not from x
         if default_compiler['f2py'] and misc.which(default_compiler['f2py']):
             f2py_compiler = default_compiler['f2py']
         elif misc.default_f2py():
-            # this Python's own f2py first: f2py3 on the PATH may build
-            # modules for another Python
+            # the f2py of the running Python (which imports the compiled module)
             f2py_compiler = misc.default_f2py()
 
 
@@ -8732,18 +8731,20 @@ CF2PY integer, intent(out) :: NCALL
                 % prefix]) + ['              found = .true.'],
             maxpart, f2py_prefix, '.true.' if max_ncomb else 'nhel.lt.1')
 
-    def get_leg_exchanges(self, process, crossing_perms):
+    @staticmethod
+    def get_leg_exchanges(process, crossing_perms, signed=True):
         """The exchanges of external legs that only rename the legs of a
         process and of the crossed processes folded into it, as {0 or K:
         (classes, exchanges)}: see base_objects.LegSymmetry and
         FLAVOR_ORDER_MATCH. crossing_perms is {crossing-table row K: base leg
-        in each slot}, see recorded_crossing_codes."""
+        in each slot}, see recorded_crossing_codes; signed: see
+        LegSymmetry.leg_classes."""
         symmetry = process.get_leg_symmetry()
-        out = {0: (symmetry.leg_classes(), symmetry.block_exchanges())}
-        if crossing_perms:
-            anti = crossing_table.make_anti(self.model)
+        out = {0: (symmetry.leg_classes(signed=signed),
+                   symmetry.block_exchanges())}
+        anti = crossing_table.make_anti(process.get('model'))
         for K, perm in crossing_perms.items():
-            out[K] = (symmetry.leg_classes(perm, anti),
+            out[K] = (symmetry.leg_classes(perm, anti, signed),
                       symmetry.block_exchanges(perm))
         return out
 
@@ -8758,6 +8759,21 @@ CF2PY integer, intent(out) :: NCALL
                 for name, values in flat] + [
                 '      data %s /%s/' % (name, ','.join(map(str, values)))
                 for name, values in flat]
+
+    def write_flavor_order_madspin(self, writer, matrix_element, prefix=''):
+        """flavor_order.inc, included by MadSpin/src/driver.f: the order of the
+        legs in which the matrix element has the flavors MadSpin asks for"""
+
+        template_dir = pjoin(_file_path, 'iolibs', 'template_files')
+        template = open(pjoin(template_dir, 'madspin_flavor_order.inc')).read()
+        text = template % {
+            'leg_exchanges': '\n'.join(self._leg_exchanges_data(
+                                         prefix, [0], 'legcls', 'blocks')),
+            'nblk': len(self.leg_exchanges[prefix][0][1]),
+            'nflav': self._build_flav_table_flat(matrix_element)[0]}
+        for name in ('order_match', 'order_repair'):
+            text += open(pjoin(template_dir, 'f2py_flavor_%s.inc' % name)).read()
+        writer.writelines(text)
 
     def _prefix_ncomb(self, prefix):
         """NCOMB of the matrix element written with proc_prefix `prefix`."""
@@ -9316,6 +9332,12 @@ C     of a density move with their legs).
             ncomb=matrix_element.get_helicity_combinations()
             self.write_helamp_madspin(writers.FortranWriter(filename),
                              ncomb)
+
+            self.leg_exchanges[proc_prefix] = self.get_leg_exchanges(
+                                 matrix_element.get('processes')[0], {})
+            self.write_flavor_order_madspin(
+                writers.FortranWriter(pjoin(dirpath, 'flavor_order.inc')),
+                matrix_element, proc_prefix)
             
         filename = pjoin(dirpath, 'nexternal.inc')
         self.write_nexternal_file(writers.FortranWriter(filename),
@@ -11308,7 +11330,11 @@ class ProcessExporterFortranMW(ProcessExporterFortran):
         2) Adding the definition of cut_bw at the file.
         """
         
-        template = open(pjoin(MG5DIR,'Template','LO','SubProcesses','cuts.f'))
+        template = open(pjoin(MG5DIR,'Template','LO','SubProcesses','cuts.f')).read()
+        # MW does not link to_cuts.inc, so inline it
+        to_cuts = open(pjoin(MG5DIR,'Template','LO','SubProcesses','to_cuts.inc')).read()
+        template = template.replace("      include 'to_cuts.inc'\n", to_cuts)
+        template = template.splitlines(True)
         
         text = StringIO()
         #1) remove all dependencies in ickkw >1:
@@ -12595,6 +12621,10 @@ class ProcessExporterFortranME(ProcessExporterFortran):
                      'setscales.f',
                      'sudakov.inc',
                      'symmetry.f',
+                     'to_cuts.inc',
+                     'to_forest.inc',
+                     'to_sprop.inc',
+                     'to_stot.inc',
                      'unwgt.f',
                      'dummy_fct.f',
                      'ldme.inc'
@@ -12607,6 +12637,8 @@ class ProcessExporterFortranME(ProcessExporterFortran):
         ln(self.dir_path + '/Source/genps.inc', 
                                      self.dir_path + '/SubProcesses', log=False)
         ln(self.dir_path + '/Source/maxconfigs.inc',
+                                     self.dir_path + '/SubProcesses', log=False)
+        ln(self.dir_path + '/Source/to_forest.inc',
                                      self.dir_path + '/SubProcesses', log=False)
 
         linkfiles = self.link_Sub_files

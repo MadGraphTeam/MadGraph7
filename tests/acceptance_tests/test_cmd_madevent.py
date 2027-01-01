@@ -2602,6 +2602,39 @@ class TestMECmdShell(unittest.TestCase):
                         'common madmatrix library not built: %s' % libs)
 
 
+    def test_split_survey_tchannel(self):
+        """check that splitting the survey in partial jobs does not change the
+           cross-section of channels with more than one t-channel propagator"""
+
+        mg_cmd = MGCmd.MasterCmd()
+        mg_cmd.no_notification()
+        mg_cmd.exec_cmd('set automatic_html_opening False --save')
+        mg_cmd.exec_cmd('generate u d > u d g')
+        mg_cmd.exec_cmd('output madevent %s/' % self.run_dir)
+        self.cmd_line = MECmd.MadEventCmdShell(me_dir=self.run_dir)
+        self.cmd_line.no_notification()
+        self.cmd_line.exec_cmd('set automatic_html_opening False')
+        self.cmd_line.exec_cmd('set run_mode 2')
+        self.cmd_line.exec_cmd('set nb_core 2')
+
+        card_path = pjoin(self.run_dir, 'Cards', 'run_card.dat')
+        cross = {}
+        for name, splitting in [('nosplit', -1), ('split', 4)]:
+            run_card = banner.RunCardLO(card_path)
+            run_card.set('ptj', 30., user=True)
+            run_card.set('iseed', 77, user=True)
+            run_card.set('survey_splitting', splitting, user=True)
+            run_card.write(card_path)
+            self.do('survey %s' % name)
+            cross[name] = (self.cmd_line.results.current['cross'],
+                           self.cmd_line.results.current['error'])
+
+        # the split survey was about 40% too low
+        ratio = cross['split'][0] / cross['nosplit'][0]
+        self.assertLess(abs(ratio - 1), 0.2,
+            'split survey: %s +- %s, not split: %s +- %s' %
+                        (cross['split'] + cross['nosplit']))
+
     def test_eva_collision(self):
         """check that w+ w- > t t~ with EVA gives the correct result
         assuming x > MV/Ebeam restriction (eva_xcut=1) [2502.07878]"""
@@ -2688,11 +2721,12 @@ class TestMECmdShell(unittest.TestCase):
         val1 = self.cmd_line.results.current['cross']
         err1 = self.cmd_line.results.current['error']
         
-        target = 0.02187245
-        self.assertTrue(abs(val1 - target) / err1 < 2., 'large difference between %s and %s +- %s (%s sigma)'%
-                        (target, val1, err1, abs(val1 - target) / err1))    
+        # average of 12 runs of MG5aMC 3.8.2: 6 iseed, with and without the seeded unweighting
+        target, target_err = 0.021860, 0.000015
+        err = (err1**2 + target_err**2)**0.5
+        self.assertTrue(abs(val1 - target) / err < 2., 'large difference between %s and %s +- %s (%s sigma)'%
+                        (target, val1, err, abs(val1 - target) / err))
 
-        
     def test_ieva_collision(self):
         """check that w+ w- > t t~ with EVA at full LP gives the correct result"""
 
@@ -3430,6 +3464,25 @@ C
         self.assertLessEqual(mll['min'] + peak * bin_width, 80.419)
         self.assertGreater(mll['min'] + (peak + 1) * bin_width, 80.419)
 
+    def test_decay_chain_of_a_decay_mg7(self):
+        """mg7 partial width of a decay with two levels:
+        z > ta+ ta-, ta- > vt e- ve~, ta+ > vt~ mu+ vm.
+
+        The phase space had a subchannel with an on-shell W in the decay of the
+        tau, and the weights of the subchannels expected two beams: the run
+        stopped with 'Invalid shape, expected (8, 4), got (7, 4) [in
+        SubchannelWeights]', also as decay generator of MadSpin.
+        madevent: 0.002482 +- 0.000005 GeV.
+        Self-skips where the mg7 runtime stack is unavailable.
+        """
+        datadir = _mg7_datadir_or_skip(self)
+        width, error = _run_mg7_xsec(self,
+            ['set automatic_html_opening False --no_save',
+             'import model sm-full',
+             'generate z > ta+ ta-, ta- > vt e- ve~, ta+ > vt~ mu+ vm'],
+            pjoin(self.path, 'MG7_z_decay_chain'), datadir)
+        self.assertAlmostEqual(width, 0.002482, delta=max(2.5e-5, 5 * error))
+
     def load_result(self, run_name):
         
         import madgraph.iolibs.save_load_object as save_load_object
@@ -4116,13 +4169,12 @@ class TestMEfromfile(unittest.TestCase):
                          cwd=pjoin(_file_path, os.path.pardir),
                         stdout=stdout,stderr=stdout)
 
-        # Width : 1.3760e-05 (GeV) for 40k events: mean of 8 seeds. The former
-        # 1.3303e-05 +- 2.1e-08 was the (x/sigma)^2 average of the refine
-        # iterations, biased low by ~3.5% (the reported cross-section is now the
-        # last iteration's mean). The error is the one a run reports (~7.5e-08):
-        # the 8 seeds lie within 2.5 sigma, the old estimator 4.4-5.8 sigma away.
-        # (The seed-to-seed spread, 1.6e-07, would let the old value pass.)
-        self.check_parton_output(cross= 1.3760e-05, error=tolerance*7.5e-08,target_event=40000)
+        # Width : 1.3710e-05 (GeV), from the numerical quadrature of the matrix
+        # element. The mean of 8 seeds with 40k events is 1.3760e-05 +- 6e-08.
+        # The error is the one a run reports (~7.5e-08). The former reference,
+        # 1.3303e-05 +- 2.1e-08, was the (x/sigma)^2 average of the refine
+        # iterations, biased low by ~3.5%.
+        self.check_parton_output(cross= 1.3710e-05, error=tolerance*7.5e-08,target_event=40000)
 
         #
         #  START REAL CODE (3/3)

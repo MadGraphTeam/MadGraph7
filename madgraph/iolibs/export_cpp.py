@@ -331,10 +331,15 @@ class UFOModelConverterCPP(object):
                                self.write_set_parameters(self.params_dep)
         replace_dict['set_dependent_couplings'] = \
                                self.write_set_parameters(list(self.coups_dep.values()))
-        # Only independent flavored couplings use the FLV_COUPLING value[] pointer mechanism;
-        # dependent (running-alphas) ones are gathered event-by-event (see model_handling / Step 3).
-        replace_dict['set_flv_couplings'] = \
-                                self.write_flv_couplings(self.coups_flv_indep)
+        # The tables hold pointers to the couplings, so those of the dependent
+        # (running alpha_s) couplings are filled once too: the values behind
+        # them are the ones setDependentCouplings updates. (The madmatrix
+        # converter gathers the dependent ones event by event instead.)
+        replace_dict['set_flv_couplings'] = self.write_flv_couplings(
+            self.coups_flv_indep + self.coups_flv_dep)
+        merged_particles = self.model.get('merged_particles') or {}
+        replace_dict['max_flavor'] = max(
+            [1] + [len(ids) for ids in merged_particles.values()])
 
         replace_dict['register_parameters'] = \
                                self.write_register_parameters(
@@ -626,6 +631,12 @@ class UFOModelConverterCPP(object):
                 if not line:
                     continue
                 template_file_string += line.strip() + '\n'
+            if any(p.get('spin') in (4, 5) for p in self.model.get('particles')):
+                # the routines write the 16 components of a spin 3/2 or spin 2
+                # particle in the common type of the wavefunctions
+                template_file_string = re.sub(
+                    r'(static const int nw = )\d+;', r'\g<1>16;',
+                    template_file_string)
             template_files.append(template_file_string)
 
         return template_files
@@ -1966,17 +1977,11 @@ class OneProcessExporterCPP(object):
 
     def get_flavor_table(self, matrix_element):
         flavors = list(matrix_element.get_external_flavors_with_iden())
-        flavor_dict = {
-            1: 0, 2: 1, 3: 2, 4: 3, # quarks
-            11: 0, 13: 1, 15: 2,    # charged leptons
-            12: 0, 14: 1, 16: 2,    # neutrinos
-        }
-        flavor_table = []
-        flavor_mirror_table = []
-        for flavor in flavors:
-            aloha_flavor = [flavor_dict.get(abs(f), 0) for f in flavor[0]]
-            flavor_table.append(",".join(str(f) for f in aloha_flavor))
-        full_flavor_table = "{{" + "}, {".join(flavor_table) + "}}"
+        # same rows as the flavor-mask and the FLV_COUPLING tables: the
+        # position of the particle in its merged group
+        flavor_table = self._cpp_flav_rows(matrix_element,
+                                           [flavor[0] for flavor in flavors])
+        full_flavor_table = "{" + ", ".join(flavor_table) + "}"
         flavor_count = len(flavor_table)
         ext_count = len(flavors[0][0])
         return f"""
@@ -2359,8 +2364,10 @@ class OneProcessExporterMatchbox(OneProcessExporterCPP):
         ret_lines = []
         if self.single_helicities:
             ret_lines.append(\
-                "void %s::calculate_wavefunctions(const int perm[], const int hel[]){" % \
+                "void %s::calculate_wavefunctions(const int perm[], const int hel[], const int flavor[]){" % \
                 class_name)
+            ret_lines.append("Parameters_%s& pars = *model_pars;" % \
+                             self.model_name)
             ret_lines.append("// Calculate wavefunctions for all processes")
             ret_lines.append(self.get_calculate_wavefunctions(\
                 self.wavefunctions, self.amplitudes))

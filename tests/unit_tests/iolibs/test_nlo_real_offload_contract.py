@@ -734,7 +734,8 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
             command.banner = Mock()
             command.update_status = Mock()
             command.get_characteristics = Mock()
-            command.proc_characteristics = {'has_loops': False, 'has_fsr': False}
+            command.proc_characteristics = {'has_loops': False, 'has_fsr': False,
+                                            'colored_decay': False}
             command.do_treatcards = Mock(side_effect=AssertionError('nothing may be compiled'))
             command.get_lhapdf_pdfsetsdir = Mock(return_value='pdfsets')
             command.copy_lhapdf_set = Mock()

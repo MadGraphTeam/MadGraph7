@@ -218,7 +218,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py test_fd_gauge_import test_fd_gauge_unverified_tag test_get_symmetric_color test_get_symmetric_lorentz test_merge_iden_couplings_with_minus test_remove_interactions2 test_remove_interactions3 test_reshape_FFV_coeff test_reshape_FFV_coeff_gamma5_and_vector test_reshape_FFV_coeff_unknown_structure_ignored test_read_feynman_diagram_count test_read_feynman_diagram_count_missing_file -t0
+            ./tests/test_manager.py test_fd_gauge_import test_fd_gauge_unverified_tag test_get_symmetric_color test_get_symmetric_lorentz test_import_single_FFV_structure_fd_gauge test_merge_iden_couplings_with_minus test_optimise_FFV_keeps_the_vertex test_remove_interactions2 test_remove_interactions3 test_reshape_FFV_coeff test_reshape_FFV_coeff_gamma5_and_vector test_reshape_FFV_coeff_unknown_structure_ignored test_read_feynman_diagram_count test_read_feynman_diagram_count_missing_file -t0
 
       # ---- unittest_33 ----
       # Uncovered unit tests in tests/unit_tests/fks/test_ewsudakov.py
@@ -361,7 +361,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py test_autodef_nomissmatch test_basic test_check_valid_LO test_custom_fcts test_default test_fixed_fac_scale_block test_guess_entry_fromname test_negative_iseed test_pdlabel_block test_analyse_card_analyse test_analyse_card_default test_create_param_dict test_define_not_dep_param test_order_param test_write_block test_write_param test_write_qnumber test_define_not_dep_param test_full_write test_write_orders test_write_particles test_write_vertices test_add_external_parameters test_add_particle test_couplings test_identify_particle -t0
+            ./tests/test_manager.py test_autodef_nomissmatch test_basic test_check_valid_LO test_custom_fcts test_default test_fixed_fac_scale_block test_blocks_of_each_run_card_class test_guess_entry_fromname test_negative_iseed test_pdlabel_block test_analyse_card_analyse test_analyse_card_default test_create_param_dict test_define_not_dep_param test_order_param test_write_block test_write_param TestLoopSMParamCardScript test_write_qnumber test_define_not_dep_param test_full_write test_write_orders test_write_particles test_write_vertices test_add_external_parameters test_add_particle test_couplings test_identify_particle -t0
 
       # ---- unittest_21 ----
       - name: "unittest_21"
@@ -731,7 +731,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py test_plugin_diagram_filter test_tree_interference DDMColorBasisTest DDMColorSingletTest TestQuarticUnrolling TestSeedRule TestAsymmetricFlavorRestriction TestDiagramFlavorCheck TestDiagramFlavorCheckQQG TestDiagramFlavorCheckQQbarG TestExternalFlavorsQGTTXQG TestFlavorStore TestFlavorStoreDecayChain TestFlavorStoreNoMerged TestIdenticalFlavorFactor TestLeptoquarkFlavorClasses FLVCouplingTableTest test_depends_on_scale test_get_running_blocks test_rge_parameters_used test_running_coupling_indexed_by_event test_nice_string_offshell_and_polarization test_nice_string_offshell_last_leg test_color_basis_symmetry test_color_basis_symmetry_no_symmetry test_color_factor_simplify_merges_like_strings test_color_matrix_matches_direct_computation test_permute_immutable test_relabel_canonical test_spanning_generators test_spanning_tree_rebuilds_color_matrix test_born_basis_link_matrices -t0
+            ./tests/test_manager.py test_plugin_diagram_filter test_tree_interference test_ignore_six_quark TestFlavorClassAllCouplings TestCombinedAlohaFlavor DDMColorBasisTest DDMColorSingletTest TestQuarticUnrolling TestSeedRule TestAsymmetricFlavorRestriction TestDiagramFlavorCheck TestDiagramFlavorCheckQQG TestDiagramFlavorCheckQQbarG TestExternalFlavorsQGTTXQG TestFlavorStore TestFlavorStoreDecayChain TestFlavorStoreNoMerged TestIdenticalFlavorFactor TestLeptoquarkFlavorClasses FLVCouplingTableTest test_depends_on_scale test_get_running_blocks test_rge_parameters_used test_running_coupling_indexed_by_event test_nice_string_offshell_and_polarization test_nice_string_offshell_last_leg test_color_basis_symmetry test_color_basis_symmetry_no_symmetry test_color_factor_simplify_merges_like_strings test_color_matrix_matches_direct_computation test_permute_immutable test_relabel_canonical test_spanning_generators test_spanning_tree_rebuilds_color_matrix test_born_basis_link_matrices -t0
 
       - name: "unittest_interface_uncovered"
         if: ${{ !cancelled() }}
@@ -743,7 +743,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py test_madmatrix_writer test_mg7_gridpack_compression test_mg7_launcher_script AlohaModelPathTest DDMColorFlowMG7Test CPPTemplateWriterTest TestBornGscale F2PYSplitterFlavorOrderTest OptimiseJampTest AxialGaugeReferenceTest CombineNameHashTest test_flavor_mask_placeholders_present_in_nonstandalone_templates test_splitorders_entry_points_agree_with_their_callers test_standalone_files_next_to_matrix_file test_UFO_cpp_flavor_mask_prefix_uses_index_bits test_UFO_fortran_flavor_mask_prefix_uses_index_bits TestFlavorTableGuard -t0
+            ./tests/test_manager.py test_madmatrix_writer test_mg7_gridpack_compression test_mg7_launcher_script AlohaModelPathTest DDMColorFlowMG7Test CPPTemplateWriterTest TestBornGscale F2PYSplitterFlavorOrderTest OptimiseJampTest AxialGaugeReferenceTest CombineNameHashTest test_flavor_mask_placeholders_present_in_nonstandalone_templates test_splitorders_entry_points_agree_with_their_callers test_standalone_files_next_to_matrix_file test_UFO_cpp_flavor_mask_prefix_uses_index_bits test_UFO_fortran_flavor_mask_prefix_uses_index_bits TestFlavorTableGuard TestMergedFlavorCPP -t0
 
       - name: "unittest_loop_madevent_uncovered"
         if: ${{ !cancelled() }}
@@ -782,6 +782,15 @@ jobs:
             cd $GITHUB_WORKSPACE
             ./tests/test_manager.py test_flavor_leg_symmetry -t0
 
+      # the Fortran driver of the madspin_v1 mode for the flavors of two equal
+      # decays, against the process without flavor grouping (needs gfortran:
+      # compiles both). Named by module, so tests added to it later run too.
+      - name: "unittest_madspin_v1_flavors"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_madspin_v1_flavors -t0
+
       # gamma-UPC run_card labels, makefiles and exporters, plus the gamma-UPC
       # Fortran library compiled and checked directly (needs gfortran: the
       # module would be skipped without it, which fails the step).
@@ -791,7 +800,7 @@ jobs:
         run: |
             cd $GITHUB_WORKSPACE
             gfortran --version
-            ./tests/test_manager.py test_gamma_upc -t0
+            ./tests/test_manager.py test_gamma_upc test_gamma_upc_geometry -t0
 
       # Leave /tmp empty for the next job on this self-hosted machine.
       - if: always()
@@ -853,7 +862,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py TestReweightGenerationFoldsCrossings TestReweightGenerationUnfoldsIncompleteRecords TestFindMatrixElement TestSameCodes TestSameGroupedCodes TestCrossingRecordsCoverTheFoldedSubprocesses TestFoldedCrossingHelicity CrossingDisplayTest TestSvgCurls TestMultiSvgFiles -t0
+            ./tests/test_manager.py TestReweightGenerationFoldsCrossings TestEWSchemeOfTheProcCard TestReweightGenerationUnfoldsIncompleteRecords TestFindMatrixElement TestSameCodes TestSameGroupedCodes TestCrossingRecordsCoverTheFoldedSubprocesses TestFoldedCrossingHelicity CrossingDisplayTest TestSvgCurls TestMultiSvgFiles -t0
 
       # Leave /tmp empty for the next job on this self-hosted machine.
       - if: always()
@@ -885,7 +894,7 @@ jobs:
         run: |
             cd $GITHUB_WORKSPACE
             gfortran --version
-            ./tests/test_manager.py TestRealChannelExport TestBornGscale test_amcatnlo_real_channels test_real_channels_weights test_real_channels_phase_space test_born_spreading test_fks_explicit_sum test_mc_flow_sum test_born_flow_rejection test_squared_order_selection test_tau_cut_cache test_mint_channels test_mint_uncertainty test_folding_virtual test_virtual_surrogate test_virtual_surrogate_mixed test_nlo_call_arguments test_real_channels_auto -t0
+            ./tests/test_manager.py TestRealChannelExport TestExternalOLP TestBornGscale test_amcatnlo_real_channels test_real_channels_weights test_real_channels_phase_space test_born_spreading test_fks_explicit_sum test_mc_flow_sum test_born_flow_rejection test_squared_order_selection test_tau_cut_cache test_mint_channels test_mint_uncertainty test_folding_virtual test_virtual_surrogate test_virtual_surrogate_mixed test_nlo_call_arguments test_real_channels_auto -t0
       - name: Cancel the other CI runs of this commit (fail fast)
         if: ${{ failure() && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'run-ci') }}
         env:
@@ -1055,7 +1064,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py AmplicolExportTest BackendLineSplitTest LaunchCopiesOnlyRunTimeSetsTest NoCrossingAliasTest TestGenerateInfoWithoutModel TestLowMemModeOfAddProcess TestMergeProcCharacteristics test_amcatnlo_shower test_amcatnlo_split_grids test_copy_lep_densities test_dollar_massless_is_refused test_energy_shortcut_with_unit test_invalid_set_is_an_error_in_scripted_runs test_invalid_set_warns_interactively test_mg7_cluster_enable_adds_the_cluster_sections test_mg7_update_option_group test_nlo_job_directory test_no_diagrams_are_generated test_polarised_propagator_gauges test_qed_ps_option test_rejected_param_value_changes_nothing test_reweight_beampol test_reweight_nlo_weights test_set_emela test_set_with_energy_unit test_unsupported_options_are_refused test_zerowidth_external_poles -e test_mg7_launch -t0
+            ./tests/test_manager.py AmplicolExportTest BackendLineSplitTest LaunchCopiesOnlyRunTimeSetsTest NoCrossingAliasTest TestGenerateInfoWithoutModel TestDecayAtNLO TestLowMemModeOfAddProcess TestMergeProcCharacteristics test_amcatnlo_shower test_amcatnlo_split_grids test_copy_lep_densities test_dollar_massless_is_refused test_energy_shortcut_with_unit test_invalid_set_is_an_error_in_scripted_runs test_invalid_set_warns_interactively test_mg7_cluster_enable_adds_the_cluster_sections test_mg7_update_option_group test_nlo_job_directory test_nlo_launch test_no_diagrams_are_generated test_polarised_propagator_gauges test_qed_ps_option test_rejected_param_value_changes_nothing test_reweight_beampol test_reweight_nlo_weights test_set_emela test_set_with_energy_unit test_unsupported_options_are_refused test_zerowidth_external_poles -e test_mg7_launch -t0
 
       - name: "unittest_iolibs_uncovered_2"
         if: ${{ !cancelled() }}

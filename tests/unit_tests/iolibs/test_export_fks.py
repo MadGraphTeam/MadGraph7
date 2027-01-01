@@ -1826,3 +1826,137 @@ class TestColorMatrixEncodingGate(unittest.TestCase):
                               '%s calls INIT_CF but never defines it' % name)
                 seen.add(name)
         self.assertEqual(seen, set(export_v4.COLOR_MATRIX_ENCODING_TEMPLATES))
+
+
+class TestExternalOLP(unittest.TestCase):
+    """The interface to an external one-loop provider (set OLP GoSam)"""
+
+    # the environment of BinothLHA_OLP.f, with an OLP returning known numbers
+    includes = {
+        'nexternal.inc': """
+      integer nexternal
+      parameter (nexternal=5)
+""",
+        'coupl.inc': """
+      double precision g,mu_r
+      common /stub_coupl/g,mu_r
+""",
+        'pmass.inc': """
+      data pmass /nexternal*0d0/
+""",
+        'Binoth_proc.inc': """
+      integer proc_label
+      parameter (proc_label=1)
+""",
+        'orders.inc': """
+      integer amp_split_size,amp_split_size_born
+      parameter (amp_split_size=%d)
+      parameter (amp_split_size_born=1)
+      integer nsplitorders
+      parameter (nsplitorders=1)
+""",
+        'born_nhel.inc': """
+      integer ngraphs,max_bhel
+      parameter (ngraphs=1,max_bhel=1)
+"""}
+
+    # %s: BinothLHA or BinothLHA_vec, which has the same arguments
+    program = """
+      module FKSParams
+      double precision :: IRPoleCheckThreshold=1d-5
+      end module
+      include 'BinothLHA_OLP.f'
+      program test
+      implicit none
+      include 'nexternal.inc'
+      include 'coupl.inc'
+      include 'orders.inc'
+      include 'born_nhel.inc'
+      double precision amp_split_finite(amp_split_size)
+      double precision amp_split_born(amp_split_size)
+      double complex born_amp_split_cnt(amp_split_size,2,nsplitorders)
+      double complex saveamp(ngraphs,max_bhel)
+      double precision qes2
+      common /coupl_es/qes2
+      integer isum_hel
+      logical multi_channel
+      common/to_matrix/isum_hel,multi_channel
+      double precision p(0:3,nexternal-1),virt_wgt
+      isum_hel=0
+      qes2=1d4
+      g=1d0
+      p=1d0
+      amp_split_finite=99d0
+      call %s(p,4d0,virt_wgt,amp_split_born,saveamp,
+     &     amp_split_finite,born_amp_split_cnt)
+      write(*,'(a,9f8.3)') 'FINITE',virt_wgt,amp_split_finite
+      end
+      subroutine update_as_param()
+      end
+      subroutine getpoles(p,xmu2,double,single,fksprefact)
+      double precision p(*),xmu2,double,single
+      logical fksprefact
+      double=1d0
+      single=2d0
+      end
+      subroutine OLP_Start(filename,ierr)
+      character*(*) filename
+      integer ierr
+      ierr=1
+      end
+      subroutine OLP_EvalSubProcess(label,p,mu,alphas,res)
+      integer label
+      double precision p(*),mu,alphas,res(4)
+      res=(/1d0,2d0,3d0,4d0/)
+      end
+"""
+
+    def setUp(self):
+        if misc.which('gfortran') is None:
+            self.skipTest('gfortran not available')
+        self.path = tempfile.mkdtemp('', 'TMPOLPTest', None)
+
+    def tearDown(self):
+        shutil.rmtree(self.path)
+
+    def run_olp(self, amp_split_size, routine):
+        """return the exit code and the output of the program"""
+        for name, text in self.includes.items():
+            if name == 'orders.inc':
+                text = text % amp_split_size
+            with open(os.path.join(self.path, name), 'w') as fsock:
+                fsock.write(text)
+        with open(os.path.join(self.path, 'test_olp.f'), 'w') as fsock:
+            fsock.write(self.program % routine)
+        template = os.path.join(root_path, os.path.pardir, os.path.pardir,
+                                'Template', 'NLO', 'SubProcesses')
+        # DRtoCDR (optional and not called) needs the FKS configuration
+        with open(os.path.join(template, 'BinothLHA_OLP.f')) as fsock:
+            code = fsock.read().split('      subroutine DRtoCDR')[0]
+        with open(os.path.join(self.path, 'BinothLHA_OLP.f'), 'w') as fsock:
+            fsock.write(code)
+        subprocess.check_call(['gfortran', '-ffixed-line-length-132',
+                               'test_olp.f', '-o', 'test_olp'], cwd=self.path)
+        p = subprocess.Popen(['./test_olp'], cwd=self.path,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        out = p.communicate()[0].decode(errors='ignore')
+        return p.returncode, out
+
+    def test_olp_finite_part_is_kept(self):
+        """The finite part of the OLP has to be in amp_split_finite, at the
+        position of the NLO coupling orders: the code uses that array, so the
+        virtual was silently dropped when it was not filled."""
+        for routine in ('BinothLHA', 'BinothLHA_vec'):
+            code, out = self.run_olp(2, routine)
+            self.assertEqual(code, 0, out)
+            self.assertIn('POLES CANCELLED', out)
+            values = [l.split()[1:] for l in out.split('\n') if 'FINITE' in l]
+            self.assertEqual([[float(v) for v in l] for l in values],
+                             [[3.0, 0.0, 3.0]])
+
+    def test_olp_with_several_coupling_orders_stops(self):
+        """The OLP returns only the sum over the coupling orders"""
+        for routine in ('BinothLHA', 'BinothLHA_vec'):
+            code, out = self.run_olp(3, routine)
+            self.assertNotEqual(code, 0)
+            self.assertIn('single combination of coupling orders', out)

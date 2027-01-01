@@ -104,10 +104,21 @@ c Scales
      #                         muF2_id_str,QES_id_str
       character*7 event_norm
       common /event_normalisation/event_norm
+c Masses of the external particles
+      include 'nexternal.inc'
+      include 'coupl.inc'
+      double precision pmass(nexternal),zero
+      parameter (zero=0d0)
 
       lunlhe=ifile
 c get info on beam and PDFs
       call setrun
+      if (nincoming.eq.1) then
+c A decay: the decaying particle at rest, not the beams of the run_card
+         include 'pmass.inc'
+         ebmup(1)=pmass(1)
+         ebmup(2)=0d0
+      endif
       call write_lhef_header(lunlhe,ievents,MonteCarlo)
       call write_lhef_init(lunlhe,
      #  IDBMUP,EBMUP,PDFGUP,PDFSUP,IDWTUP,NPRUP,

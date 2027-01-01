@@ -620,8 +620,7 @@ c      common/to_helicity/hel_buf
       integer           mincfig, maxcfig
       common/to_configs/mincfig, maxcfig
 
-      double precision stot,m1,m2
-      common/to_stot/stot,m1,m2
+      include 'to_stot.inc'
 
       INTEGER IMIRROR
       INTEGER IPROC
@@ -1028,8 +1027,7 @@ c************************************************************************
       include 'cuts.inc'
       integer jpart(7,-nexternal+3:2*nexternal-3)
       double precision ptclus(nexternal)
-      double precision stot,m1,m2
-      common/to_stot/stot,m1,m2
+      include 'to_stot.inc'
       integer i, id
       double precision flag, hardest
       logical light
