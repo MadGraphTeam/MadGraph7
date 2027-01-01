@@ -13,6 +13,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+import aloha
 from madgraph.core import base_objects, diagram_generation, helas_objects
 from madgraph.models import import_ufo
 from madmatrix import gluon_vertices, model_handling
@@ -239,6 +240,17 @@ class TestGluonExport(unittest.TestCase):
                       ['EvaluateDiagrams.inc'])
         self.assertNotIn('VVVV', self.export(four, gluon_tensor='True')
                          ['EvaluateDiagrams.inc'])
+
+    def test_complex_mass_scheme(self):
+        """The ALOHA calls have no width in the complex-mass scheme: the
+        routines make the same calls as with one."""
+        ids = (21, 21, 21, 21, 21)
+        real = self.export(ids, gluon_tensor='True')['EvaluateDiagrams.inc']
+        with mock.patch.object(aloha, 'complex_mass', True):
+            plain = self.export(ids)['EvaluateDiagrams.inc']
+            complex_mass = self.export(ids, gluon_tensor='True')['EvaluateDiagrams.inc']
+        self.assertRegex(plain, r'VVV1P0_1<[^(]*\([^,]*,[^,]*,[^,]*, 1\.0, 0\., aloha_obj')
+        self.assertEqual(complex_mass, real)
 
     def test_exported_twice(self):
         """The matrix element is as it was after an export: another one of the
