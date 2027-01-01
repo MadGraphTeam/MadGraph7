@@ -1103,6 +1103,40 @@ $mu = M = 9.4$ GeV, two points at rest and boosted).
   quadruple precision to #sci(r.qp_finite)]]).join("; "), within MadLoop's
   accuracy estimates (up to #sci(calc.max(..dk.ppwave.map(r => r.accuracy)))).
 
+== A decaying P-wave octet of unequal masses <bcoct>
+
+For a decaying P wave, `ONIA_PW_SOFT_POLE` uses the soft current of the production with
+momentum $-P$ and the two constituent masses exchanged, $R = m_Q\/m_overline(Q) -> 1\/R$.
+The exchange matters only for an octet of unequal masses, a $B_c$-like state. It was
+tested on 2027-01-01 (`research/bc_octet_decay`, $mu_R = M$, pin `e4f03f1`).
+#let bco = json("research/bc_octet_decay/data/summary.json")
+#let bcrows = (
+  ("1p18_wg_dec", $attach(, tl: 1) P_1^((8)) -> W^+ g$), ("3p08_wg_dec", $attach(, tl: 3) P_0^((8)) -> W^+ g$),
+  ("3p18_wg_dec", $attach(, tl: 3) P_1^((8)) -> W^+ g$), ("3p28_wg_dec", $attach(, tl: 3) P_2^((8)) -> W^+ g$),
+  ("1p18_evg_dec", $attach(, tl: 1) P_1^((8)) -> e^+ nu_e thin g$), ("1p18_wuu_dec", $attach(, tl: 1) P_1^((8)) -> W^+ u overline(u)$),
+  ("1p18_udg_dec", $attach(, tl: 1) P_1^((8)) -> u overline(d) thin g$),
+)
+
+#figure(caption: [Decays of $c overline(b)$ P-wave octets: the computed $1\/epsilon$ per Born $alpha_s\/2pi$ (quadruple precision, first point at rest), the part that depends on the exchange $R -> 1\/R$, and the largest relative deviation of the computed $1\/epsilon$ from `ONIA_IR_POLES` at four points (two at rest, the same two boosted). Without the exchange the prediction would be off by twice the third column. Decays with an on-shell $W$: $m_c = 30$, $m_b = 90$ GeV; the others: 1.55 and 4.7 GeV.])[
+  #tstyle(table(columns: 5,
+    stroke: tstroke, fill: thead-fill, align: (left, right, right, right, right),
+    [Decay], [$1\/epsilon$], [exchange part], [DP vs prediction], [QP vs prediction],
+    ..bcrows.map(((k, l)) => { let r = bco.poles.at(k)
+      (l, dec(r.computed.at(0), 10), dec(r.t_term.at(0), 4), sci(r.max_rel_dp), sci(r.max_rel_qp)) }).flatten()))
+] <tab:bcoct>
+
+- *The exchange is right* in all seven decays (@tab:bcoct).
+- *Time reversal.* The four $W^+ g$ decays equal the productions $W^+ g -> c overline(b)$ at the same
+  momenta, for four mass ratios: the finite parts to
+  #sci(calc.max(..bco.reverse.values().map(r => r.max_rel_finite))), the $1\/epsilon$ to
+  #sci(calc.max(..bco.reverse.values().map(r => r.max_rel_single))). The production does not use the exchange.
+- *Not tested:* the same exchange for two P-wave states with one of them decaying, a
+  massive coloured final state, and $attach(, tl: 3) P_0^((8)) -> u overline(d) thin g$.
+- *Incomplete virtuals.* For $attach(, tl: 3) P_1^((8))$, $attach(, tl: 3) P_2^((8))$ and
+  $attach(, tl: 3) P_1^((1)) -> u overline(d) thin g$ the computed $1\/epsilon$ misses the prediction by 0.1 to 1.0. The
+  prediction is right. MadLoop drops the loops in which a gluon crosses the $W$ between the
+  two quark lines, and prints only its general "not pure (QCD)-perturbation" warning.
+
 = Loop-induced processes <li>
 
 A process whose lowest order is one loop, generated with `[sqrvirt=QCD]`,
