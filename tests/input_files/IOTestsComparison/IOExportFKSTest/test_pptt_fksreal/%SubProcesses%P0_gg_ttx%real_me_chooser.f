@@ -18,34 +18,10 @@
       ELSEIF (NFKSPROCESS.EQ.5) THEN
         CALL SMATRIX2_AMP(P, RET_AMP_SPLIT, WGT)
       ELSEIF (NFKSPROCESS.EQ.6) THEN
-        CALL SMATRIX2_AMP(P, RET_AMP_SPLIT, WGT)
+        CALL SMATRIX3_AMP(P, RET_AMP_SPLIT, WGT)
       ELSEIF (NFKSPROCESS.EQ.7) THEN
-        CALL SMATRIX2_AMP(P, RET_AMP_SPLIT, WGT)
+        CALL SMATRIX4_AMP(P, RET_AMP_SPLIT, WGT)
       ELSEIF (NFKSPROCESS.EQ.8) THEN
-        CALL SMATRIX2_AMP(P, RET_AMP_SPLIT, WGT)
-      ELSEIF (NFKSPROCESS.EQ.9) THEN
-        CALL SMATRIX3_AMP(P, RET_AMP_SPLIT, WGT)
-      ELSEIF (NFKSPROCESS.EQ.10) THEN
-        CALL SMATRIX3_AMP(P, RET_AMP_SPLIT, WGT)
-      ELSEIF (NFKSPROCESS.EQ.11) THEN
-        CALL SMATRIX3_AMP(P, RET_AMP_SPLIT, WGT)
-      ELSEIF (NFKSPROCESS.EQ.12) THEN
-        CALL SMATRIX3_AMP(P, RET_AMP_SPLIT, WGT)
-      ELSEIF (NFKSPROCESS.EQ.13) THEN
-        CALL SMATRIX4_AMP(P, RET_AMP_SPLIT, WGT)
-      ELSEIF (NFKSPROCESS.EQ.14) THEN
-        CALL SMATRIX4_AMP(P, RET_AMP_SPLIT, WGT)
-      ELSEIF (NFKSPROCESS.EQ.15) THEN
-        CALL SMATRIX4_AMP(P, RET_AMP_SPLIT, WGT)
-      ELSEIF (NFKSPROCESS.EQ.16) THEN
-        CALL SMATRIX4_AMP(P, RET_AMP_SPLIT, WGT)
-      ELSEIF (NFKSPROCESS.EQ.17) THEN
-        CALL SMATRIX5_AMP(P, RET_AMP_SPLIT, WGT)
-      ELSEIF (NFKSPROCESS.EQ.18) THEN
-        CALL SMATRIX5_AMP(P, RET_AMP_SPLIT, WGT)
-      ELSEIF (NFKSPROCESS.EQ.19) THEN
-        CALL SMATRIX5_AMP(P, RET_AMP_SPLIT, WGT)
-      ELSEIF (NFKSPROCESS.EQ.20) THEN
         CALL SMATRIX5_AMP(P, RET_AMP_SPLIT, WGT)
       ELSE
         WRITE(*,*) 'ERROR: invalid n in real_matrix :', NFKSPROCESS
@@ -80,48 +56,12 @@
         CALL SMATRIX2_AMP_VEC(P, RET_AMP_SPLIT, WGT, IVEC,
      $                   real_flav_idx, nfksprocess)
       ELSEIF (NFKSPROCESS.EQ.6) THEN
-        CALL SMATRIX2_AMP_VEC(P, RET_AMP_SPLIT, WGT, IVEC,
+        CALL SMATRIX3_AMP_VEC(P, RET_AMP_SPLIT, WGT, IVEC,
      $                   real_flav_idx, nfksprocess)
       ELSEIF (NFKSPROCESS.EQ.7) THEN
-        CALL SMATRIX2_AMP_VEC(P, RET_AMP_SPLIT, WGT, IVEC,
+        CALL SMATRIX4_AMP_VEC(P, RET_AMP_SPLIT, WGT, IVEC,
      $                   real_flav_idx, nfksprocess)
       ELSEIF (NFKSPROCESS.EQ.8) THEN
-        CALL SMATRIX2_AMP_VEC(P, RET_AMP_SPLIT, WGT, IVEC,
-     $                   real_flav_idx, nfksprocess)
-      ELSEIF (NFKSPROCESS.EQ.9) THEN
-        CALL SMATRIX3_AMP_VEC(P, RET_AMP_SPLIT, WGT, IVEC,
-     $                   real_flav_idx, nfksprocess)
-      ELSEIF (NFKSPROCESS.EQ.10) THEN
-        CALL SMATRIX3_AMP_VEC(P, RET_AMP_SPLIT, WGT, IVEC,
-     $                   real_flav_idx, nfksprocess)
-      ELSEIF (NFKSPROCESS.EQ.11) THEN
-        CALL SMATRIX3_AMP_VEC(P, RET_AMP_SPLIT, WGT, IVEC,
-     $                   real_flav_idx, nfksprocess)
-      ELSEIF (NFKSPROCESS.EQ.12) THEN
-        CALL SMATRIX3_AMP_VEC(P, RET_AMP_SPLIT, WGT, IVEC,
-     $                   real_flav_idx, nfksprocess)
-      ELSEIF (NFKSPROCESS.EQ.13) THEN
-        CALL SMATRIX4_AMP_VEC(P, RET_AMP_SPLIT, WGT, IVEC,
-     $                   real_flav_idx, nfksprocess)
-      ELSEIF (NFKSPROCESS.EQ.14) THEN
-        CALL SMATRIX4_AMP_VEC(P, RET_AMP_SPLIT, WGT, IVEC,
-     $                   real_flav_idx, nfksprocess)
-      ELSEIF (NFKSPROCESS.EQ.15) THEN
-        CALL SMATRIX4_AMP_VEC(P, RET_AMP_SPLIT, WGT, IVEC,
-     $                   real_flav_idx, nfksprocess)
-      ELSEIF (NFKSPROCESS.EQ.16) THEN
-        CALL SMATRIX4_AMP_VEC(P, RET_AMP_SPLIT, WGT, IVEC,
-     $                   real_flav_idx, nfksprocess)
-      ELSEIF (NFKSPROCESS.EQ.17) THEN
-        CALL SMATRIX5_AMP_VEC(P, RET_AMP_SPLIT, WGT, IVEC,
-     $                   real_flav_idx, nfksprocess)
-      ELSEIF (NFKSPROCESS.EQ.18) THEN
-        CALL SMATRIX5_AMP_VEC(P, RET_AMP_SPLIT, WGT, IVEC,
-     $                   real_flav_idx, nfksprocess)
-      ELSEIF (NFKSPROCESS.EQ.19) THEN
-        CALL SMATRIX5_AMP_VEC(P, RET_AMP_SPLIT, WGT, IVEC,
-     $                   real_flav_idx, nfksprocess)
-      ELSEIF (NFKSPROCESS.EQ.20) THEN
         CALL SMATRIX5_AMP_VEC(P, RET_AMP_SPLIT, WGT, IVEC,
      $                   real_flav_idx, nfksprocess)
       ELSE
@@ -164,13 +104,13 @@
       MC_PROVIDER_CAN_BATCH=.FALSE.
       END
 
-      SUBROUTINE MC_EVALUATE_PROVIDER_BATCH(P,G,EW,ROW,FLAV,N,
-     $             wgt,amps,ok)
+      SUBROUTINE MC_EVALUATE_PROVIDER_BATCH(P,G,G_EXTRA,EW,ROWS,
+     $             flavs,n,wgt,amps,ok)
       IMPLICIT NONE
       INCLUDE 'nexternal.inc'
       INCLUDE 'orders.inc'
-      INTEGER ROW,FLAV,N
-      DOUBLE PRECISION P(0:3,NEXTERNAL,N),G(N),EW
+      INTEGER N,ROWS(N),FLAVS(N)
+      DOUBLE PRECISION P(0:3,NEXTERNAL,N),G(N),G_EXTRA(N),EW
       DOUBLE PRECISION WGT(N),AMPS(AMP_SPLIT_SIZE,N)
       LOGICAL OK
       OK=.FALSE.
@@ -178,8 +118,47 @@
       AMPS=0D0
       END
 
+C     The strong coupling at the extra scale of running.py: an input
+C      of the
+C     MadMatrix real matrix elements only (--me_exporter=mg7). The
+C      Fortran ones
+C     read it from the model.
+      DOUBLE PRECISION FUNCTION MG7_NLO_REAL_EXTRA_SCALE_G(SLOT)
+      IMPLICIT NONE
+      INTEGER SLOT
+      MG7_NLO_REAL_EXTRA_SCALE_G=0D0
+      END
+
       LOGICAL FUNCTION MG7_NLO_REAL_IS_FORTRAN()
       IMPLICIT NONE
       MG7_NLO_REAL_IS_FORTRAN=.TRUE.
+      END
+
+C     Fixed-order real prefetch: available only with --me_exporter=mg7
+      INTEGER FUNCTION MG7_FO_REAL_PREFETCH_MODE()
+      IMPLICIT NONE
+      MG7_FO_REAL_PREFETCH_MODE=0
+      END
+
+      SUBROUTINE MG7_FO_REAL_PREFETCH_BEGIN()
+      IMPLICIT NONE
+      END
+
+      SUBROUTINE MG7_FO_REAL_PREFETCH_RECORD(LANE)
+      IMPLICIT NONE
+      INTEGER LANE
+      END
+
+      SUBROUTINE MG7_FO_REAL_PREFETCH_CONSUME(LANE)
+      IMPLICIT NONE
+      INTEGER LANE
+      END
+
+      SUBROUTINE MG7_FO_REAL_PREFETCH_DISPATCH()
+      IMPLICIT NONE
+      END
+
+      SUBROUTINE MG7_FO_REAL_PREFETCH_REPORT()
+      IMPLICIT NONE
       END
 

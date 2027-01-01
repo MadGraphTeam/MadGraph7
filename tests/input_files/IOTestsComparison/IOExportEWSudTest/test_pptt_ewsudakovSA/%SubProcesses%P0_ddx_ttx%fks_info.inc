@@ -1,4 +1,4 @@
-      INTEGER IPOS, JPOS
+      INTEGER IPOS, JPOS, IROW
       INTEGER FKS_I_D(1), FKS_J_D(1)
       INTEGER EXTRA_CNT_D(1), ISPLITORDER_BORN_D(1),
      $  ISPLITORDER_CNT_D(1)
@@ -22,6 +22,16 @@ C     N_VIRTUAL_FLAVOR_CONFIGS virtual rows, in HelFilter_<row>.dat
       INTEGER NBORN_FLAVOR_CONFIGS
       PARAMETER (NBORN_FLAVOR_CONFIGS=1)
       INTEGER BORN_FKS_CONFIG_D(NBORN_FLAVOR_CONFIGS)
+C     Grouped output: an FKS configuration sums the PDFs of a class of
+C     physical rows with identical matrix elements, one IPROC per row
+C     (FKS_NPROC_D rows, the representative first).
+      INTEGER MAX_FKS_CLASS_ROWS
+      PARAMETER (MAX_FKS_CLASS_ROWS=1)
+      INTEGER FKS_NPROC_D(1)
+      INTEGER FKS_ROW_PDG_D(1, 2, MAX_FKS_CLASS_ROWS)
+      INTEGER FKS_BORN_ROW_D(1, MAX_FKS_CLASS_ROWS)
+      INTEGER FKS_ROW_BORN_PDG_D(1, NEXTERNAL-1,
+     $     MAX_FKS_CLASS_ROWS)
       INTEGER FKS_J_FROM_I_D(1, NEXTERNAL, 0:NEXTERNAL)
       INTEGER PARTICLE_TYPE_D(1, NEXTERNAL), PDG_TYPE_D(1, NEXTERNAL)
       LOGICAL PARTICLE_TAG_D(1, NEXTERNAL)
@@ -53,6 +63,21 @@ C     (extra counterterm or virtual) is absent for this class.
       DATA FKS_TOPOLOGY_D / 1 /
       DATA BORN_FKS_MAP_D / 1 /
       DATA BORN_FKS_CONFIG_D / 1 /
+
+C     Rows of each FKS configuration: initial-state PDGs
+C      (FKS_ROW_PDG_D),
+C     position of the underlying Born row in its Born class
+C      (FKS_BORN_ROW_D,
+C     the unique IPROC of iproc_map.f) and PDGs of that Born row
+C     (FKS_ROW_BORN_PDG_D). Zero beyond FKS_NPROC_D. Every table is
+C      indexed
+C     by the FKS configuration first, as native_histories.py requires.
+      DATA FKS_NPROC_D / 1 /
+      DATA ((FKS_ROW_PDG_D(1, IPOS, IROW), IPOS=1, 2), IROW=1, 1) / 0,
+     $  0 /
+      DATA (FKS_BORN_ROW_D(1, IROW), IROW=1, 1) / 1 /
+      DATA ((FKS_ROW_BORN_PDG_D(1, IPOS, IROW), IPOS=1, NEXTERNAL-1),
+     $  IROW=1, 1) / 0, 0, 0, 0 /
 
       DATA (FKS_J_FROM_I_D(1, 5, JPOS), JPOS = 0, 1)  / 1, 4 /
 

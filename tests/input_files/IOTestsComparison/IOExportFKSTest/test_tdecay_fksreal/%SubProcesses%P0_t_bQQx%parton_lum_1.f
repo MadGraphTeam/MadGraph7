@@ -31,7 +31,9 @@ C     LOCAL VARIABLES
 C         
 C     
       INTEGER I, ICROSS
-
+      INTEGER NFKSPROCESS
+      COMMON/C_NFKSPROCESS/NFKSPROCESS
+      INCLUDE 'fks_info.inc'
 C     
 C     STUFF FOR UPC
 C     
@@ -72,12 +74,9 @@ C
 C     ----------                                                      
 C         
       LUM = 0D0
-      PD(0) = 0D0
-      IPROC = 0
-      IPROC=IPROC+1  ! t > b Q Qx g
-      PD(IPROC) = 1D0
-
-      PD(0)=PD(0)+PD(IPROC)
+      IPROC=FKS_NPROC_D(NFKSPROCESS)
+      PD(1:IPROC)=1D0
+      PD(0)=DBLE(IPROC)
       DO I=1,IPROC
         IF (NINCOMING.EQ.2) THEN
           LUM = LUM + PD(I) * CONV

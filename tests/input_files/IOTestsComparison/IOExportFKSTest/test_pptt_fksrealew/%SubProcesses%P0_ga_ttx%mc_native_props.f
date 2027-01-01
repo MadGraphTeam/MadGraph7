@@ -43,3 +43,51 @@
         POW( -1,   2) = 1
       END SELECT
       END
+      SUBROUTINE MC_NATIVE_CONFIG_PROPS(ICONF,PMASS,PWIDTH)
+      USE MC_NATIVE_CONTEXT, ONLY: ACTIVE_CONTEXT,ENSURE_NATIVE_CONTEXT
+      IMPLICIT NONE
+      INCLUDE 'nexternal.inc'
+      INCLUDE 'coupl.inc'
+      DOUBLE PRECISION ZERO
+      PARAMETER(ZERO=0D0)
+      INTEGER ICONF
+      DOUBLE PRECISION PMASS(-NEXTERNAL:0),PWIDTH(-NEXTERNAL:0)
+      CALL ENSURE_NATIVE_CONTEXT()
+      PMASS=0D0
+      PWIDTH=0D0
+      SELECT CASE(ACTIVE_CONTEXT)
+      CASE(1)
+        SELECT CASE(ICONF)
+        CASE(1)
+          PMASS(-1)=ZERO
+          PWIDTH(-1)=ZERO
+        CASE(2)
+          PMASS(-1)=ZERO
+          PWIDTH(-1)=ZERO
+        CASE(3)
+          PMASS(-1)=ABS(MDL_MZ)
+          PWIDTH(-1)=ABS(MDL_WZ)
+        END SELECT
+      CASE(2)
+        SELECT CASE(ICONF)
+        CASE(1)
+          PMASS(-1)=ZERO
+          PWIDTH(-1)=ZERO
+        CASE(2)
+          PMASS(-1)=ZERO
+          PWIDTH(-1)=ZERO
+        CASE(3)
+          PMASS(-1)=ABS(MDL_MZ)
+          PWIDTH(-1)=ABS(MDL_WZ)
+        END SELECT
+      CASE(4)
+        SELECT CASE(ICONF)
+        CASE(1)
+          PMASS(-1)=ABS(MDL_MT)
+          PWIDTH(-1)=ABS(MDL_WT)
+        CASE(2)
+          PMASS(-1)=ABS(MDL_MT)
+          PWIDTH(-1)=ABS(MDL_WT)
+        END SELECT
+      END SELECT
+      END

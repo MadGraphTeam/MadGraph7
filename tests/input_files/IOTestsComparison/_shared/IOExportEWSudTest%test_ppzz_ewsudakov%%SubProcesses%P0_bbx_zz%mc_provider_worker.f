@@ -37,7 +37,8 @@
       double precision p(0:3,nexternal),pf(0:3,nexternal)
       integer ids(nexternal),nfksprocess,slot
       logical mc_provider_can_batch
-      external mc_provider_can_batch
+      double precision mg7_nlo_real_extra_scale_g
+      external mc_provider_can_batch,mg7_nlo_real_extra_scale_g
       double precision g,all_g,wgt_me_born,wgt_me_real
       double complex gal(2)
       common/c_nfksprocess/nfksprocess
@@ -48,6 +49,7 @@
       req%context=active_context
       req%history=active_history
       req%g=g
+      req%g_extra=mg7_nlo_real_extra_scale_g(0)
       req%e=dble(gal(1))
       call get_frame_mask_real(nfksprocess,ids)
       call boost_to_me_frame(p,nexternal,ids,pf)

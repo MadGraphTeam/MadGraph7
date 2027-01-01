@@ -23,7 +23,7 @@
       request%sector=nfksprocess
       request%charges=charges
       request%helicity_frame=born_active_helicity_frame
-      call born_evaluate(3,3,p,state,request,result,status)
+      call born_evaluate(1,1,p,state,request,result,status)
       if(status.ne.0)then
       write(*,*)'Born support evaluation failed',status
       stop 1
