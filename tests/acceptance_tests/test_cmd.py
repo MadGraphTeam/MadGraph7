@@ -4890,6 +4890,11 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
             # spacelike (zerowidth_tchannel, the default); keeping it gives
             # 1.819597262304262e-20
             ['u a > Upsilon(1|3S11) u chib2(1|3P21) QCD=99 QED=99', 1.81950515062415e-20],
+            # an off-shell leg (MadSpin's decaying particles) after a bound
+            # state: within 1e-7 of the same processes with 'z' (the rounding
+            # of the mass of its momentum), which it took from another particle
+            ['e+ e- > Jpsi(1|3S11) z*', 2.0444138738092845e-05],
+            ['u u~ > Jpsi(1|3P08) z*', 4.6290831138153219e-12],
         ]
         for process in process_list:
             mg_cmd.exec_cmd('generate %s ' % process[0])
