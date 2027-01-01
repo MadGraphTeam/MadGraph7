@@ -155,6 +155,11 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
     # several matrix elements have, see load_module
     shared_tags = {}
     warned_no_decay = False # see choose_matrix_elements
+    # True if rwgt_mode is the default of the event file, not the one of the
+    # card: a rwgt_dir can be used for several event files, and keeps its own
+    # mode (see save_to_pickle)
+    rwgt_mode_from_sample = False
+    rwgt_dir_mode = ''
 
     prompt = 'Reweight>'
     debug_output = 'Reweight_debug'
@@ -381,6 +386,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                 self.rwgt_mode = 'LO'
         else:
             self.rwgt_mode = 'LO'
+        self.rwgt_mode_from_sample = bool(self.rwgt_mode)
 
         if not process:
             msg = 'Invalid proc_card information in the file (no generate line):\n %s' % self.banner['mg5proccard']
@@ -632,8 +638,10 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                     self.rwgt_mode = 'LO'
                 else:
                     self.rwgt_mode = args[1]
+                    self.rwgt_mode_from_sample = False
             else:
                 self.rwgt_mode = args[1]
+                self.rwgt_mode_from_sample = False
         elif args[0] == "rwgt_dir":
             self.rwgt_dir = args[1]
             if not os.path.exists(self.rwgt_dir):
@@ -664,6 +672,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
             if args[1] == 'True':
                 self.inc_sudakov = True
                 self.rwgt_mode = 'LO'
+                self.rwgt_mode_from_sample = False
         elif args[0] == 'sudakov_density_prescription':
             if len(args) != 2 or args[1] not in fxfx_ewsudakov.DENSITY_PRESCRIPTIONS:
                 raise self.InvalidCmd('sudakov_density_prescription must be %s' %
@@ -4735,7 +4744,9 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
             to_save['second_model'] = None
         to_save['rwgt_dir'] = self.rwgt_dir
         to_save['has_nlo'] = self.has_nlo
-        to_save['rwgt_mode'] = self.rwgt_mode
+        # not the default of this event file: the next one can be of another type
+        to_save['rwgt_mode'] = self.rwgt_dir_mode if self.rwgt_mode_from_sample \
+                               else self.rwgt_mode
         to_save['rwgt_name'] = self.options['rwgt_name']
         to_save['allow_missing_finalstate'] = self.options['allow_missing_finalstate']
         to_save['identical_particle_in_prod_and_decay'] = self.options['identical_particle_in_prod_and_decay']
@@ -4761,7 +4772,17 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         import madgraph.iolibs.save_load_object as save_load_object
         
         obj = save_load_object.load_from_file( pjoin(self.rwgt_dir, 'rw_me', 'rwgt.pkl'))
-        
+
+        self.rwgt_dir_mode = obj['rwgt_mode']
+        mode = self.rwgt_mode or self.rwgt_dir_mode or ('NLO' if obj['has_nlo'] else 'LO')
+        if obj['has_nlo'] and 'NLO' in mode and \
+                       not os.path.isdir(pjoin(self.rwgt_dir, 'rw_mevirt')):
+            # before anything is loaded: do_quit must not save this state
+            raise self.InvalidCmd("The matrix elements in %s were generated for a LO reweighting: "
+                "the virtual, needed for the NLO one, is not there. Use another directory "
+                "('change rwgt_dir') for this event file, or 'change mode LO' for "
+                "approximate weights." % self.rwgt_dir)
+
         self.has_standalone_dir = True
         if self.inc_sudakov and self.multicore == 'wait':
             sources = set(obj['sudakov_source_ids'])
@@ -4809,7 +4830,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         self._pickled_spins = obj.get('spins') or {}
         self.f2py_suffix = obj.get('f2py_suffix', {})
         if not self.rwgt_mode:
-            self.rwgt_mode = obj['rwgt_mode']
+            self.rwgt_mode = mode
             logger.info("mode set to %s" % self.rwgt_mode)
         if False:#self.has_nlo and 'NLO' in self.rwgt_mode:
             #use python version
