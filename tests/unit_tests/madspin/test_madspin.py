@@ -9604,6 +9604,8 @@ class TestOffshellRateFactor(unittest.TestCase):
         _build_z_tables = interface_madspin.MadSpinInterface._build_z_tables
         _weighted_polyfit2 = staticmethod(
                         interface_madspin.MadSpinInterface._weighted_polyfit2)
+        _interpolate_z = staticmethod(
+                        interface_madspin.MadSpinInterface._interpolate_z)
         _z_slot_keys = staticmethod(
                         interface_madspin.MadSpinInterface._z_slot_keys)
         _zhat = interface_madspin.MadSpinInterface._zhat
@@ -9764,6 +9766,262 @@ class TestOffshellRateFactor(unittest.TestCase):
                                places=10)
 
 
+class TestDecayThresholdInMassWindow(unittest.TestCase):
+    """A decay threshold inside the Breit-Wigner window of the decayed particle:
+    a scalar S of 400 GeV and width 25 GeV with S > t t~, produced with a Z.
+
+    Z_k(m) falls to zero at 2 mt. The quadratic fit of ln Z_k was then wrong by
+    orders of magnitude over the whole window, and this error went directly into
+    the accepted masses (sequential) or into the bound of the angular stage
+    (sequential_global_retry, which needed thousands of trials per event).
+
+    The functions of MadSpin run here unmodified, from the maximum-weight scan
+    to the accept/reject. Only the matrix elements are missing: S is a scalar,
+    its density matrix is 1. For a two-body decay the reshuffling jacobian
+    depends on the mass only, so the distribution of the mass is known.
+    """
+
+    POLE, WIDTH, BW_CUT = 400.0, 25.0, 15.0
+    M_TOP, M_Z, SQRTS = 173.0, 91.188, 1000.0
+
+    class _Decay(object):
+        """S > t t~ at rest: only its mass matters."""
+        class _Head(object):
+            pass
+        def __init__(self):
+            self.head = self._Head()
+        def __getitem__(self, position):
+            assert position == 0
+            return self.head
+
+    @classmethod
+    def _jac_dec(cls, mass):
+        """The jacobian of the reshuffling of S > t t~ to a new mass of S."""
+        energy = cls.POLE / 2
+        p = math.sqrt(energy ** 2 - cls.M_TOP ** 2)
+        momenta = [lhe_parser.FourMomentum(energy, 0, 0, p),
+                   lhe_parser.FourMomentum(energy, 0, 0, -p)]
+        return lhe_parser.Event.mass_shuffle(
+            momenta, cls.POLE, [cls.M_TOP] * 2, new_sqrts=mass)[1]
+
+    def _stub(self, unweighting):
+        interface = interface_madspin.MadSpinInterface
+        outer = self
+
+        class _Banner(object):
+            def get(self, card, kind, pdg):
+                class Value(object):
+                    value = outer.POLE if kind == 'mass' else outer.WIDTH
+                return Value
+
+        class Stub(object):
+            for name in ('_decaying_pdgs', '_sequential_slots', '_slot_identity',
+                         '_partial_density_contraction', '_decay_slot_order',
+                         '_sequential_spin_order', 'sequential_accept_reject',
+                         '_check_production_density', '_raise_degenerate_weight',
+                         '_dead_trial', '_upfront_production', '_z_slot_keys',
+                         '_sequential_offshell', '_sequential_upfront', '_zhat',
+                         '_unweighting_mode', '_announce_mode', '_log_once',
+                         '_production_jacobian_for', '_draw_mass_value',
+                         '_resolved_bw_cut', '_scan_maxwgt_range',
+                         '_build_z_tables', '_interpolate_z',
+                         '_weighted_polyfit2', '_complete_upfront_probe',
+                         '_combine_maxwgt'):
+                locals()[name] = inspect.getattr_static(interface, name)
+            _borrow_mass_bound_helpers(locals())
+            _borrow_decision_helpers(locals())
+            _borrow_frame_helpers(locals())
+            _production_polarization = staticmethod(lambda: {})
+            _pure_interference = staticmethod(lambda: {})
+
+            def __init__(self):
+                self.banner = _Banner()
+                self._z_tables = {}
+                self.f2py_module = None     # no matrix element to load
+                self.options = _StubOptions(
+                    {'spinmode': 'PA', 'unweighting': unweighting,
+                     'sequential_spin_order': '2 3 1', 'nb_sigma': 0.,
+                     'density_keep_jacobian': True, 'sequential_debug': False,
+                     'fixed_order': False, 'BW_cut': outer.BW_CUT,
+                     'offshell_min_recoil': 0., 'beampol': [0., 0.],
+                     'frame_id': 6})
+
+            def _density_basis(self, production, decays_key):
+                return {'decays_key': decays_key, 'helicities': [[0]],
+                        'init_part': [p for p in production if p.pid == 25],
+                        'decaying_spins': [1], 'position': [1],
+                        'allowed_hel': [], 'ncomb': 0, 'dimension': 1}
+
+            def get_density(self, *args, **opts):
+                return madspin.DensityMatrix.identity(1, [0], 1)
+
+            def _slot_density(self, *args, **opts):
+                return madspin.DensityMatrix.identity(1, [0], 1)
+
+            def _draw_one_decay(self, *args, **opts):
+                return outer._Decay()
+
+            def _decay_reshuffle_jacobian(self, decay):
+                return outer._jac_dec(decay[0].new_mass)
+
+        return Stub()
+
+    def _production(self, nb_event):
+        rng = random.Random(17)
+        events = []
+        for _ in range(nb_event):
+            event = _rambo_event(2, self.SQRTS, [self.POLE, self.M_Z], rng)
+            for particle, pid in zip(event[2:], (25, 23)):
+                particle.pid = pid
+            events.append(event)
+        return events
+
+    def _scan(self, unweighting):
+        """The maximum-weight scan: what get_sequential_maxwgt does with it."""
+        random.seed(20)
+        stub = self._stub(unweighting)
+        events = self._production(20)
+        pool = {25: {0: 'pool'}}
+        per_event, z_samples = stub._scan_maxwgt_range(
+                                    events, 0, len(events), pool, 20, 400)
+        stub._z_tables = stub._build_z_tables(z_samples)
+        per_event = [stub._complete_upfront_probe(event) for event in per_event]
+        bounds = [stub._combine_maxwgt([event[slot] for event in per_event])
+                  for slot in range(2)]
+        return stub, pool, bounds
+
+    def _exact(self, nb_bin):
+        """The mean and the edges of nb_bin bins of equal probability, for the
+        distribution of the joint weight:
+        Breit-Wigner x jacobian of the production x jacobian of the decay."""
+        nb_point = 20000
+        low = self.POLE - self.BW_CUT * self.WIDTH
+        high = self.POLE + self.BW_CUT * self.WIDTH
+        scale = self.POLE * self.WIDTH
+        r_low, r_high = [math.atan((m ** 2 - self.POLE ** 2) / scale)
+                         for m in (low, high)]
+        s, mz2 = self.SQRTS ** 2, self.M_Z ** 2
+        masses, weights = [], []
+        for i in range(nb_point):
+            r = r_low + (r_high - r_low) * (i + 0.5) / nb_point
+            m2 = self.POLE ** 2 + scale * math.tan(r)
+            jac = self._jac_dec(math.sqrt(m2))
+            masses.append(math.sqrt(m2))
+            weights.append(jac * math.sqrt((s - m2 - mz2) ** 2 - 4 * m2 * mz2))
+        total = sum(weights)
+        mean = sum(m * w for m, w in zip(masses, weights)) / total
+        edges, done = [], 0.0
+        for mass, weight in zip(masses, weights):
+            done += weight
+            if done > total * (len(edges) + 1) / nb_bin:
+                edges.append(mass)
+        return mean, edges[:nb_bin - 1]
+
+    def test_accepted_masses_follow_the_joint_distribution(self):
+        nb_event, nb_bin = 6000, 20
+        mean, edges = self._exact(nb_bin)
+        for unweighting in ('sequential', 'sequential_global_retry'):
+            stub, pool, bounds = self._scan(unweighting)
+            # w_k/Z_k is 1 for this decay. A bound far above 1 is a scheme that
+            # never ends: check it before the loop below
+            if unweighting == 'sequential_global_retry':
+                self.assertLess(bounds[1], 3.0)
+            stats = collections.defaultdict(int)
+            events = self._production(20)
+            masses = []
+            for i in range(nb_event):
+                decays = stub.sequential_accept_reject(
+                    events[i % len(events)], pool, bounds, 1, stats=stats)
+                masses.append(decays[25][0][0].new_mass)
+            self.assertGreater(min(masses), 2 * self.M_TOP)
+            self.assertLess(stats['nb_try_0'], 5 * nb_event)
+            spread = math.sqrt(sum((m - mean) ** 2 for m in masses) / nb_event)
+            self.assertLess(abs(sum(masses) / nb_event - mean),
+                            4 * spread / math.sqrt(nb_event), unweighting)
+            count = [0] * nb_bin
+            for mass in masses:
+                count[sum(mass > edge for edge in edges)] += 1
+            expected = nb_event / float(nb_bin)
+            chi2 = sum((nb - expected) ** 2 / expected for nb in count)
+            # 19 degrees of freedom: probability 1e-4
+            self.assertLess(chi2, 50.0, '%s: %s' % (unweighting, count))
+
+    def test_table_is_zero_below_and_exact_above_the_threshold(self):
+        stub, _, _ = self._scan('sequential')
+        (key, table), = stub._z_tables.items()
+        self.assertEqual(stub._zhat(key, 2 * self.M_TOP - 1), 0.0)
+        for mass, error in ((347., 0.15), (350., 0.05), (360., 0.02),
+                            (400., 0.02), (450., 0.02), (600., 0.02),
+                            (750., 0.02)):
+            self.assertLess(
+                abs(stub._zhat(key, mass) / self._jac_dec(mass) - 1), error,
+                'Z(%s) = %s, not %s' % (mass, stub._zhat(key, mass),
+                                        self._jac_dec(mass)))
+        scan = max(stub._zhat(key, 25. + 0.05 * i) for i in range(15000))
+        self.assertGreaterEqual(stub._zhat_max(key), scan)
+        self.assertLess(stub._zhat_max(key) / scan, 1.0001)
+
+    def test_threshold_of_one_channel_only(self):
+        """S > t t~ and S > b b~ in the same pool: Z_k has a kink at 2 mt but no
+        zero."""
+        rng = random.Random(5)
+        truth = lambda m: 0.3 + 0.7 * self._jac_dec(m)
+        samples = []
+        for _ in range(20000):
+            mass = rng.uniform(250., 550.)
+            samples.append((mass, 1.0 if rng.random() < 0.3
+                                  else self._jac_dec(mass)))
+        stub = self._stub('sequential')
+        stub._z_tables = stub._build_z_tables({'25_0': samples})
+        for mass in (260., 300., 335., 360., 400., 450., 540.):
+            self.assertLess(abs(stub._zhat('25_0', mass) / truth(mass) - 1),
+                            0.15, 'Z(%s)' % mass)
+
+    def test_rare_light_channel_has_no_peak_below_the_threshold(self):
+        """S > b b~ is 1% of the decays: below 2 mt Z_k is this 1%, just above
+        it rises to 1. A bin across the threshold gave ten times too many b b~
+        just below it. The probe draws again after a zero, at most 20 times."""
+        rng = random.Random(8)
+        share = 0.01
+        r_low, r_high = [math.atan((m ** 2 - self.POLE ** 2)
+                                   / (self.POLE * self.WIDTH))
+                         for m in (25., 775.)]
+        samples = []
+        for _ in range(30000):
+            r = rng.uniform(r_low, r_high)
+            mass = math.sqrt(self.POLE ** 2
+                             + self.POLE * self.WIDTH * math.tan(r))
+            for _ in range(20):
+                value = 1.0 if rng.random() < share else self._jac_dec(mass)
+                samples.append((mass, value))
+                if value > 0:
+                    break
+        stub = self._stub('sequential')
+        stub._z_tables = stub._build_z_tables({'25_0': samples})
+        below = [stub._zhat('25_0', 336. + 0.1 * i) for i in range(100)]
+        self.assertLess(abs(sum(below) / len(below) / share - 1), 0.5)
+        for mass, error in ((350., 0.15), (360., 0.03), (400., 0.02),
+                            (500., 0.02)):
+            truth = share + (1 - share) * self._jac_dec(mass)
+            self.assertLess(abs(stub._zhat('25_0', mass) / truth - 1), error,
+                            'Z(%s)' % mass)
+
+    def test_smooth_rate_factor_keeps_the_fit(self):
+        """Without threshold nothing changes: the table is the quadratic, with
+        the noise of a many-body decay and without any (W and Z decays)."""
+        rng = random.Random(6)
+        for noise in (0.0, 0.3):
+            samples = []
+            for _ in range(20000):
+                mass = rng.uniform(300., 500.)
+                samples.append((mass, (mass / self.POLE) ** 2
+                                      * rng.uniform(1 - noise, 1 + noise)))
+            table = self._stub('sequential')._build_z_tables(
+                                                {'25_0': samples})['25_0']
+            self.assertIn('coeff', table)
+            self.assertAlmostEqual(table['coeff'][1], 2.0, places=1)
+
+
 class TestTwoStageMassDistribution(unittest.TestCase):
     """The bias the Z_k factor exists to remove, and the two cures, on a model
     of the offshell chain small enough to solve exactly.
@@ -9899,6 +10157,14 @@ class TestUpfrontCache(unittest.TestCase):
         self.assertEqual(got['maxwgts'], [17.0, 2.3, 3.9])
         self.assertEqual(got['z_tables']['6_0']['pole'], 173.0)
 
+    def test_round_trip_of_an_interpolation(self):
+        payload = self._good()
+        payload['z_tables']['6_0'] = {'pole': 173.0, 'zero_below': 155.0,
+                                      'range': [155.0, 195.0],
+                                      'nodes': [[156.0, 190.0], [0.1, 1.2]]}
+        got = self._Stub()._read_upfront_cache(self._write(payload))
+        self.assertEqual(got['z_tables'], payload['z_tables'])
+
     def test_missing_file_is_not_an_error(self):
         self.assertIsNone(self._Stub()._read_upfront_cache('/no/such/file'))
         self.assertIsNone(self._Stub()._read_upfront_cache(''))
@@ -9922,6 +10188,11 @@ class TestUpfrontCache(unittest.TestCase):
         window = self._good()
         window['z_tables']['6_0']['range'] = [150.0]
         cases['a malformed range'] = window
+        nodes = self._good()
+        nodes['z_tables']['6_0'] = {'pole': 173.0, 'zero_below': 0.0,
+                                    'range': [150.0, 195.0],
+                                    'nodes': [[150.0, 195.0], [1.0]]}
+        cases['an interpolation without all its values'] = nodes
         for name, payload in cases.items():
             self.assertIsNone(
                 self._Stub()._read_upfront_cache(self._write(payload)), name)

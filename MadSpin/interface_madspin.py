@@ -15,6 +15,7 @@
 """ Command interface for MadSpin """
 from __future__ import division
 from __future__ import absolute_import
+import bisect
 import collections
 import contextlib
 import copy
@@ -9256,7 +9257,9 @@ class MadSpinInterface(extended_cmd.Cmd):
     #    not in production order, so a slot's bound now covers every channel
     #    it can be dealt. A bound measured when slot k always drew channel k
     #    can undershoot the others.
-    _UPFRONT_CACHE_FORMAT = 3
+    # 4: a table is either a fit ('coeff') or an interpolation ('nodes'). The
+    #    fits of an older file can be wrong (decay threshold in the window).
+    _UPFRONT_CACHE_FORMAT = 4
 
     def _read_upfront_cache(self, path):
         """The cached up-front-mass bounds and Z_k tables, or None if there is
@@ -9285,12 +9288,17 @@ class MadSpinInterface(extended_cmd.Cmd):
                 raise ValueError('no bounds')
             tables = cached['z_tables']
             for key, table in tables.items():
-                missing = {'pole', 'coeff', 'zero_below',
-                           'range'} - set(table)
+                shape = 'nodes' if 'nodes' in table else 'coeff'
+                missing = {'pole', shape, 'zero_below', 'range'} - set(table)
                 if missing:
                     raise ValueError('slot %s is missing %s'
                                      % (key, ', '.join(sorted(missing))))
-                if len(table['coeff']) != 3 or len(table['range']) != 2:
+                if shape == 'coeff':
+                    good = len(table['coeff']) == 3
+                else:
+                    masses, values = table['nodes']
+                    good = len(masses) == len(values) > 0
+                if not good or len(table['range']) != 2:
                     raise ValueError('slot %s has a malformed fit' % key)
         except Exception as error:
             logger.warning("MadSpin: ignoring the cached sequential maximum "
@@ -11365,6 +11373,17 @@ class MadSpinInterface(extended_cmd.Cmd):
             return 1.0
         if mass < table['zero_below']:
             return 0.0
+        if table.get('nodes'):
+            # held constant outside the first and last node, like the fit below
+            masses, values = table['nodes']
+            after = bisect.bisect_right(masses, mass)
+            if after == 0:
+                return values[0]
+            if after == len(masses):
+                return values[-1]
+            low, high = masses[after - 1], masses[after]
+            return values[after - 1] + (values[after] - values[after - 1]) \
+                                       * (mass - low) / (high - low)
         lo, hi = table['range']
         # held constant outside the probed range rather than extrapolated: the
         # fit is only constrained where the Breit-Wigner put samples
@@ -11381,15 +11400,16 @@ class MadSpinInterface(extended_cmd.Cmd):
 
         Doing it this way rather than as ``margin * <jac_bw . Zhat>`` is the
         point -- a sample mean is not a bound, and Zhat is allowed to have
-        structure (a decay threshold opening inside the window shows up as
-        ``zero_below`` plus a steep rise just above it, a narrow daughter
-        resonance as curvature). The quadratic fit is what ``_build_z_tables``
-        ships, so its exact maximum is what dominates every value ``_zhat`` can
-        return.
+        structure. What ``_build_z_tables`` ships is either a quadratic or, when
+        that does not describe the measurement (a decay threshold inside the
+        window), a linear interpolation, whose maximum is one of its nodes. In
+        both cases this is the exact maximum of what ``_zhat`` can return.
         """
         table = (getattr(self, '_z_tables', None) or {}).get(key)
         if not table:
             return 1.0
+        if table.get('nodes'):
+            return max(table['nodes'][1])
         lo, hi = table['range']
         pole = table['pole']
         c = table['coeff']
@@ -11637,7 +11657,81 @@ class MadSpinInterface(extended_cmd.Cmd):
                     mat[row][k] -= factor * mat[col][k]
         return [mat[i][3] / mat[i][i] for i in range(3)]
 
-    def _build_z_tables(self, z_samples, nb_bin=20, min_per_bin=20):
+    @staticmethod
+    def _interpolate_z(samples, nb_bin=40, min_per_bin=20):
+        """Z_k(m) as a linear interpolation between the means of ``samples``,
+        the sorted (virtuality, rate factor) pairs of one slot. Returns
+        ``(zero_below, masses, values)``, or None if every sample is zero.
+
+        The probe redraws the decay until it finds one that can reach the
+        virtuality, so a virtuality close to the threshold has many samples, and
+        one below it has only zeros. Both the bins and ``zero_below`` are
+        therefore defined on the virtualities and not on the samples, while the
+        mean over all the samples of a bin is what estimates Z_k.
+
+        A bin has at most 1/nb_bin of the virtualities. It is closed earlier if
+        it covers 1/nb_bin of the window (tails of the Breit-Wigner), and the
+        first ones are smaller, since Z_k rises fast just above a threshold.
+
+        With several channels in the pool (S > t t~ and S > b b~) Z_k is not
+        zero below the threshold of the heavy one but the share of the light
+        one, and it jumps there by orders of magnitude if that share is small. A
+        bin across the threshold would give the light channel far too many
+        events just below it. The highest virtuality with a zero sample is the
+        highest threshold: no bin crosses it, and the bins are small on both
+        sides. A lower threshold has no edge of its own.
+        """
+        # virtuality, number of samples, sum of the samples, any zero sample
+        draws = []
+        for mass, value in samples:
+            if not draws or draws[-1][0] != mass:
+                draws.append([mass, 0, 0.0, False])
+            draws[-1][1] += 1
+            draws[-1][2] += value
+            draws[-1][3] = draws[-1][3] or not value > 0
+        first = 0
+        while first < len(draws) and not draws[first][2] > 0:
+            first += 1
+        if first == len(draws):
+            return None
+        zero_below = draws[first - 1][0] if first else 0.0
+        draws = draws[first:]
+
+        largest = max(min_per_bin, len(draws) // nb_bin)
+        width = (draws[-1][0] - draws[0][0]) / float(nb_bin)
+
+        def average(part):
+            """The (virtuality, mean) points of ``part``, small bins first."""
+            points = []
+            size = min_per_bin
+            start = 0
+            for stop in range(1, len(part) + 1):
+                if stop < len(part):
+                    nb = stop - start
+                    if nb < min_per_bin or len(part) - stop < min_per_bin:
+                        continue
+                    if nb < size and \
+                            abs(part[stop][0] - part[start][0]) < width:
+                        continue
+                count = sum(draw[1] for draw in part[start:stop])
+                points.append((sum(draw[0] * draw[1]
+                                   for draw in part[start:stop]) / count,
+                               sum(draw[2] for draw in part[start:stop]) / count))
+                start = stop
+                size = min(2 * size, largest)
+            return points
+
+        edge = max([i + 1 for i, draw in enumerate(draws) if draw[3]] or [0])
+        if min(edge, len(draws) - edge) < min_per_bin:
+            edge = 0        # too few virtualities on one side for a bin
+        # away from the threshold on both sides
+        points = average(draws[:edge][::-1])[::-1] + average(draws[edge:])
+        masses = [mass for mass, _ in points]
+        values = [value for _, value in points]
+        return zero_below, masses, values
+
+    def _build_z_tables(self, z_samples, nb_bin=20, min_per_bin=20,
+                        max_deviation=0.02):
         """Fit ln Z_k(m) from the (virtuality, rate factor) pairs the max-weight
         probe collected, one table per slot key.
 
@@ -11653,6 +11747,13 @@ class MadSpinInterface(extended_cmd.Cmd):
         be reshuffled onto that virtuality): they are excluded from the fit and
         recorded as ``zero_below``, which then makes the mass-set stage reject
         those virtualities outright.
+
+        A quadratic cannot follow Z_k where a decay threshold lies inside the
+        window (a scalar of 400 GeV and width 25 GeV that decays to t t~): Z_k
+        falls to zero there, ln Z_k diverges, and the bins next to the threshold
+        spoil the fit everywhere. When a sample is zero, or when a bin is off
+        the fit by more than ``max_deviation`` and 5 statistical errors, the
+        table is the interpolation of ``_interpolate_z`` instead.
         """
         tables = {}
         for key, samples in sorted(z_samples.items()):
@@ -11668,15 +11769,18 @@ class MadSpinInterface(extended_cmd.Cmd):
             if not pole or hi <= lo:
                 continue
             width = (hi - lo) / float(nb_bin)
-            bins = [[0, 0.0, 0.0] for _ in range(nb_bin)]   # count, sum m, sum s
+            # count, sum m, sum s, sum s^2
+            bins = [[0, 0.0, 0.0, 0.0] for _ in range(nb_bin)]
             for mass, value in samples:
                 index = min(nb_bin - 1, int((mass - lo) / width))
                 bins[index][0] += 1
                 bins[index][1] += mass
                 bins[index][2] += value
+                bins[index][3] += value * value
             zero_below = 0.0
             points = []
-            for count, sum_mass, sum_value in bins:
+            errors = []         # relative statistical error of each point
+            for count, sum_mass, sum_value, sum_square in bins:
                 if count < min_per_bin:
                     continue
                 mean_mass = sum_mass / count
@@ -11685,19 +11789,42 @@ class MadSpinInterface(extended_cmd.Cmd):
                     # entirely below threshold: everything up to here is dead
                     zero_below = max(zero_below, mean_mass)
                     points = []
+                    errors = []
                     continue
                 points.append((math.log(mean_mass / pole),
                                math.log(mean_value), count))
+                variance = max(sum_square / count - mean_value ** 2, 0.0)
+                errors.append(math.sqrt(variance / count) / mean_value)
             coeff = self._weighted_polyfit2([p[0] for p in points],
                                             [p[1] for p in points],
                                             [float(p[2]) for p in points])
-            if coeff is None:
-                logger.warning("MadSpin sequential: could not fit the "
-                               "rate factor of slot %s (%d usable bins)",
-                               key, len(points))
-                continue
             fit = lambda u: math.exp(coeff[0] + u * (coeff[1] + u * coeff[2]))
-            residual = max(abs(math.exp(y) / fit(u) - 1) for u, y, _ in points)
+            deviations = [abs(math.exp(y) / fit(u) - 1)
+                          for u, y, _ in points] if coeff else []
+            if (coeff is None or any(value <= 0 for _, value in samples)
+                    or any(deviation > max(max_deviation, 5 * error)
+                           for deviation, error in zip(deviations, errors))):
+                table = self._interpolate_z(samples)
+                if table is None:
+                    logger.warning("MadSpin sequential: no decay of slot %s "
+                                   "can reach the virtualities of the "
+                                   "Breit-Wigner window", key)
+                    continue
+                zero_below, masses, values = table
+                tables[key] = {'pole': pole, 'nodes': [masses, values],
+                               'zero_below': zero_below,
+                               'range': (max(lo, zero_below), hi)}
+                logger.info("MadSpin sequential: slot %s rate factor "
+                            "interpolated between %d points, Z(%.5g)=%.3g to "
+                            "Z(%.5g)=%.3g, %s (%d samples)",
+                            key, len(masses), masses[0], values[0], masses[-1],
+                            values[-1],
+                            'zero below %.5g'
+                            % zero_below if zero_below
+                            else 'a quadratic fit does not describe it',
+                            len(samples))
+                continue
+            residual = max(deviations)
             # normalise to 1 at the pole: a constant multiplies every mass set
             # alike, so it is absorbed by the maximum weight, and it makes the
             # table readable against the running width it estimates
@@ -12328,7 +12455,10 @@ class MadSpinInterface(extended_cmd.Cmd):
                                     restart = True
                                     break
                                 nb_infeasible += 1
-                                if nb_infeasible < 200:
+                                # the probe has recorded the zeros and has no
+                                # event to complete: it needs fewer of them
+                                if nb_infeasible < (200 if probe is None
+                                                    else 20):
                                     continue
                                 stats['nb_production_restart'] += 1
                                 restart = True
