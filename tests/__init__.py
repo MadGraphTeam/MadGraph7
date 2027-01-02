@@ -15,13 +15,11 @@ def import_madspace():
     when it is installed (never installing it from a test), else whatever
     madspace is importable.
     """
+    # Not in a try: bootstrap ships with MadGraph and needs no madspace, so a
+    # failure here is a bug. Falling back instead makes every gate skip.
+    from madgraph.mg7 import bootstrap
     try:
-        from madgraph.mg7 import bootstrap
-        installed = bootstrap.madspace_is_installed()
-    except Exception:
-        bootstrap, installed = None, False
-    try:
-        if installed:
+        if bootstrap.madspace_is_installed():
             # Already installed, so this only prepends the install directory.
             bootstrap.ensure_madspace(interactive=False)
             try:
