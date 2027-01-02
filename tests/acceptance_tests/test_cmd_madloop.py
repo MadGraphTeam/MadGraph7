@@ -1518,8 +1518,10 @@ class IOTestMadLoopOutputFromInterface(IOTests.IOTestManager):
                            printcmd=False, precmd=True, postcmd=True)
         interface.exec_cmd('generate a a > etac(1|1S01) [virt=QCD]', errorhandling=False,
                            printcmd=False, precmd=True, postcmd=True)
-        interface.onecmd('output standalone %s -f' %
-                                    str(pjoin(self.IOpath, 'aaetac_IOTest')))
+        interface.exec_cmd('output standalone %s -f' %
+                           str(pjoin(self.IOpath, 'aaetac_IOTest')),
+                           errorhandling=False, printcmd=False,
+                           precmd=True, postcmd=True)
 
     @IOTests.createIOTest(groupName='MadLoop_output_from_the_interface')
     def testIO_two_pwave_standalone_output(self):
@@ -1533,10 +1535,15 @@ class IOTestMadLoopOutputFromInterface(IOTests.IOTestManager):
         # the per-state dual momenta of the loop amplitudes, the four-component
         # QP coefficient construction and the two-direction dual options.
         # A P-wave output needs a TIRust installation with raised propagator
-        # powers, which the generated code does not otherwise depend on: the
-        # capability is granted here so that the test runs on any install.
+        # powers and quadruple precision, which the generated code does not
+        # otherwise depend on: a stand-in replaces it here, so that the test
+        # gives the same files on any install, without TIRust included.
         from unittest import mock
         import madgraph.various.tirust_install as tirust_install
+        stand_in = tempfile.mkdtemp(prefix='no_tirust_')
+        self.addCleanup(shutil.rmtree, stand_in, ignore_errors=True)
+        for name in ('libtirust.a', 'mtirust.mod'):
+            open(pjoin(stand_in, name), 'w').close()
         interface = MGCmd.MasterCmd()
         interface.no_notification()
         interface.exec_cmd('import model loop_sm_onia-c_mass', errorhandling=False,
@@ -1544,10 +1551,15 @@ class IOTestMadLoopOutputFromInterface(IOTests.IOTestManager):
         interface.exec_cmd('generate e+ e- > chic0(1|3P01) hc(1|1P11) [virt=QCD]',
                            errorhandling=False, printcmd=False, precmd=True,
                            postcmd=True)
-        with mock.patch.object(tirust_install, 'supports_raised_powers',
-                               return_value=True):
-            interface.onecmd('output standalone %s -f' %
-                             str(pjoin(self.IOpath, 'eechic0hc_IOTest')))
+        with mock.patch.dict(interface.options, {'tirust': stand_in}), \
+             mock.patch.multiple(tirust_install,
+                is_available=lambda libdir: True,
+                read_config=lambda libdir: {'raised_powers': True,
+                    'quad_precision': True, 'link_before': [], 'native_libs': []}):
+            interface.exec_cmd('output standalone %s -f' %
+                               str(pjoin(self.IOpath, 'eechic0hc_IOTest')),
+                               errorhandling=False, printcmd=False,
+                               precmd=True, postcmd=True)
 
     @IOTests.createIOTest(groupName='MadLoop_output_from_the_interface')
     def testIO_loop_induced_standalone_output(self):

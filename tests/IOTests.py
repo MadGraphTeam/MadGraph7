@@ -767,6 +767,23 @@ class IOTestManager(unittest.TestCase):
             # Apply the trimming of the veto rules
             filesToCheck = [f for f in filesToCheck if f not in veto_rules]
 
+            # Every reference must have its file. Without this check a test whose
+            # output command stopped half way (the interface catches the error)
+            # compares what was written until then, or nothing, and succeeds.
+            if not update:
+                created = set(self.toFileName(f) for f in filesToCheck)
+                missing = [path.basename(ref) for ref in sorted(glob.glob(
+                                pjoin(_hc_comparison_files,folder_name,test_name,'*')))
+                           if not ref.endswith('.BackUp') and not path.isdir(ref)
+                           and path.basename(ref) not in created]
+                if missing and not verbose:
+                    iotest.clean_output()
+                    raise MadGraph5Error("Test %s does not create the files of its references %s"
+                                                     % (test_name, ', '.join(missing)))
+                for ref in missing:
+                    print("    > [ %s ] "%(colored%(31,"MISSING"))+\
+                          "%s/%s/%s"%(folder_name,test_name,ref))
+
             if update:
                 # Remove files which are no longer used for comparison
                 activeFiles = [self.toFileName(f) for f in filesToCheck]
