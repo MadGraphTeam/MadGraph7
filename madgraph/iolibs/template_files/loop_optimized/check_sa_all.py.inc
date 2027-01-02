@@ -118,11 +118,11 @@ for iProc, (process_pdgs, kinematic_config) in enumerate(p.items()):
     # If a positive integer is picked it corresponds to the position of the helicity configuration listed in the file
     # 'MadLoop5_resouces/ML5_<id>_HelConfigs.dat'
     nhel = -1 # means sum over all helicity
-    # Choice of renormalization scale
+    # Choice of renormalization scale (smatrixhel takes its square)
     renormalization_scale = 91.188
 
     finite_loop_me, return_code = allmatrix2py.smatrixhel(pdgs=list(process_pdgs), procid=-1,
-		                          p=P, alphas=alphas,scales2=renormalization_scale,nhel=nhel)
+		                          p=P, alphas=alphas,scales2=renormalization_scale**2,nhel=nhel)
 
     print( '* %-108s *'%' MadLoop evaluation for the process ')
     print( '* %-108s *'%('  %s'%str(process_pdgs)))

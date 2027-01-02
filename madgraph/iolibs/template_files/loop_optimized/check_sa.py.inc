@@ -85,13 +85,13 @@ alphas = 0.118
 # If a positive integer is picked it corresponds to the position of the helicity configuration listed in the file
 # 'MadLoop5_resouces/ML5_<id>_HelConfigs.dat'
 nhel = -1 # means sum over all helicity
-# Choice of renormalization scale
+# Choice of renormalization scale (get_me takes its square)
 renormalization_scale = 91.188
 
 try:
-    finite_loop_me, return_code = matrix2py.{2}get_me(P, alphas, renormalization_scale, nhel)
+    finite_loop_me, return_code = matrix2py.{2}get_me(P, alphas, renormalization_scale**2, nhel)
 except:
-    finite_loop_me, return_code = matrix2py.get_me(P, alphas, renormalization_scale, nhel)
+    finite_loop_me, return_code = matrix2py.get_me(P, alphas, renormalization_scale**2, nhel)
 
 print( '='*112)
 print( '* %-108s *'%' MadLoop evaluation for the process ')

@@ -294,6 +294,20 @@ class TestVirtualScale(unittest.TestCase):
         finally:
             shutil.rmtree(tmpdir)
 
+    def test_example_scripts_pass_the_squared_scale(self):
+        """check_sa.py and check_sa_all.py set mu_R and pass its square (they
+        passed mu_R: the virtual was evaluated at sqrt(mu_R))"""
+        import madgraph
+        templates = os.path.join(madgraph.MG5DIR, 'madgraph', 'iolibs', 'template_files',
+                                 'loop_optimized')
+        for name, calls in (('check_sa.py.inc', 2), ('check_sa_all.py.inc', 1)):
+            text = open(os.path.join(templates, name)).read()
+            used = [line for line in text.split('\n') if 'renormalization_scale' in line
+                    and not line.strip().startswith(('#', 'renormalization_scale ='))]
+            self.assertEqual(len(used), calls, name)
+            for line in used:
+                self.assertIn('renormalization_scale**2', line)
+
 
 if __name__ == '__main__':
     unittest.main()
