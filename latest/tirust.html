@@ -9,7 +9,7 @@
         <link rel="prefetch" href="_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>TIRust in MadLoop - MadGraph7 1.0.0 documentation</title>
+        <title>TIRust in MadLoop - MadGraph7 1.0.1 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="_static/styles/furo-extensions.css?v=8dab3a3b" />
@@ -165,7 +165,7 @@
       </label>
     </div>
     <div class="header-center">
-      <a href="index.html"><div class="brand">MadGraph7 1.0.0 documentation</div></a>
+      <a href="index.html"><div class="brand">MadGraph7 1.0.1 documentation</div></a>
     </div>
     <div class="header-right">
       <div class="theme-toggle-container theme-toggle-header">
@@ -1009,6 +1009,34 @@ precision (a lane refused there on Gram conditioning is evaluated once more at
 512 bits from the same inputs) and contracts with QP numerator coefficients
 when enabled. Higher
 working precision alone is not a guarantee of accuracy at singular kinematics.</p>
+</section>
+<section id="known-issues">
+<h2>Known issues<a class="headerlink" href="#known-issues" title="Link to this heading">¶</a></h2>
+<ul>
+<li><p><strong>Nearly collinear high-energy legs</strong>
+(<a class="reference external" href="https://github.com/huashengshao/TIRust/issues/66">huashengshao/TIRust#66</a>).
+Take a rank-2 or rank-3 triangle with two lightlike legs of energy W at a
+small angle, so the third leg’s |Q²| is small against W². Its binary64
+evaluation then loses about u (W/Q)², where u is the unit roundoff. The Gram
+gate does not see this loss, because the loss depends on the frame and the
+gate’s measures are Lorentz invariant. MadLoop’s stability check doesn’t see
+it either: the check pass uses the same frame, so it repeats the same error.</p>
+<p>Example, measured at TIRust pin <code class="docutils literal notranslate"><span class="pre">1c130a81</span></code> with <code class="docutils literal notranslate"><span class="pre">MLStabThres=1e-6</span></code>:
+<code class="docutils literal notranslate"><span class="pre">e+</span> <span class="pre">e-</span> <span class="pre">&gt;</span> <span class="pre">mu+</span> <span class="pre">mu-</span> <span class="pre">a</span> <span class="pre">a</span> <span class="pre">[virt=QED]</span></code> with a photon pair of small invariant mass Q.
+At Q = 0.5 GeV, TIRust’s DP result is accepted (<code class="docutils literal notranslate"><span class="pre">213</span></code>) while 2.1e-4 off,
+above the threshold. MadLoop’s accuracy estimate is 20 to 500 times too small
+at these points: at Q = 3 GeV the result is 1.4e-7 off, which the threshold
+allows, but the estimate is still too small. At the default
+<code class="docutils literal notranslate"><span class="pre">MLStabThres=1e-3</span></code>, Q = 0.2 GeV is accepted 2.3e-2 off. In the same check,
+the gluon pair in <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">u~</span> <span class="pre">&gt;</span> <span class="pre">z</span> <span class="pre">g</span> <span class="pre">g</span></code> and the forward jet in <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">h</span> <span class="pre">g</span></code> showed no
+such underestimate.</p>
+<p>Workaround: set <code class="docutils literal notranslate"><span class="pre">NRotations_DP</span></code> to <code class="docutils literal notranslate"><span class="pre">1</span></code> in <code class="docutils literal notranslate"><span class="pre">MadLoopParams.dat</span></code>. The rotated
+recheck then flags these points and rescues them in QP. It costs about 1.7 to
+1.9 times TIRust’s time per point (paired shared-host measurement; statuses
+unchanged on the frozen campaign points). A later TIRust pin is expected to
+remove the issue.</p>
+</li>
+</ul>
 <div class="toctree-wrapper compound">
 </div>
 </section>
@@ -1076,6 +1104,7 @@ working precision alone is not a guarantee of accuracy at singular kinematics.</
 <li><a class="reference internal" href="#partial-pole-diagnostics">Partial pole diagnostics</a></li>
 <li><a class="reference internal" href="#exports">Exports</a></li>
 <li><a class="reference internal" href="#qualification-and-reproduction">Qualification and reproduction</a></li>
+<li><a class="reference internal" href="#known-issues">Known issues</a></li>
 </ul>
 </li>
 </ul>
@@ -1087,7 +1116,7 @@ working precision alone is not a guarantee of accuracy at singular kinematics.</
       
     </aside>
   </div>
-</div><script src="_static/documentation_options.js?v=8d563738"></script>
+</div><script src="_static/documentation_options.js?v=292eb321"></script>
     <script src="_static/doctools.js?v=fd6eb6e6"></script>
     <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/scripts/furo.js?v=46bd48cc"></script>
