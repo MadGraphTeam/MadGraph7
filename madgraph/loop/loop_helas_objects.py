@@ -18,6 +18,7 @@ devoted to the treatment of Loop processes"""
 
 from __future__ import absolute_import
 import array
+import contextlib
 import copy
 import logging
 import itertools
@@ -2621,11 +2622,12 @@ class LoopHelasProcess(helas_objects.HelasMultiProcess):
     def __init__(self, argument=None, combine_matrix_elements=True,
       optimized_output = True, compute_loop_nc = False, matrix_element_opts={}):
         """ Allow for the initialization of the HelasMultiProcess with the
-        right argument 'optimized_output' for the helas_matrix_element options.
+        right argument 'optimized_output' for the helas_matrix_element options,
+        unless 'matrix_element_opts' has it already.
         """
         
         matrix_element_opts = dict(matrix_element_opts)
-        matrix_element_opts.update({'optimized_output' : optimized_output})
+        matrix_element_opts.setdefault('optimized_output', optimized_output)
         
         super(LoopHelasProcess, self).__init__(argument, combine_matrix_elements,
                         compute_loop_nc = compute_loop_nc, 
@@ -2780,3 +2782,18 @@ def set_unique_process_ids(matrix_elements):
             if (pdgs, proc.get('id')) in listed:
                 proc.set('id', me_id)
             listed.add((pdgs, proc.get('id')))
+
+@contextlib.contextmanager
+def unique_process_ids(matrix_elements):
+    """set_unique_process_ids while the files are written. The ids of the user
+    come back afterwards: with other ones, a 'madevent' output that follows
+    would group decays which it does not group otherwise."""
+
+    ids = [(proc, proc.get('id')) for me in matrix_elements
+           for proc in me.get('processes')]
+    try:
+        set_unique_process_ids(matrix_elements)
+        yield
+    finally:
+        for proc, proc_id in ids:
+            proc.set('id', proc_id)

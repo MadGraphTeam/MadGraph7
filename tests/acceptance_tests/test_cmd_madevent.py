@@ -4872,6 +4872,37 @@ set draw_rivet_plots True
         # previously PDF was nn23lo1 (lhaid 230000) with this reference value cross=15.73, error=0.04
         self.check_parton_output(cross=12.18, error=0.514)
 
+    def test_loop_induced_ggh_ungrouped(self):
+        """The same without grouping the subprocesses, whose exporter and
+        matrix.f are different. Each event has the helicities of its matrix
+        element: + + or - -, with the same probability."""
+
+        cmd = MGCmd.MasterCmd()
+        cmd.no_notification()
+        cmd.run_cmd('set automatic_html_opening False --no_save')
+        cmd.run_cmd('set group_subprocesses False --no_save')
+        cmd.run_cmd('import model loop_sm')
+        cmd.run_cmd('generate g g > h [noborn=QCD]')
+        cmd.run_cmd('output madevent %s -f' % self.run_dir)
+        run_card = banner.RunCardLO(pjoin(self.run_dir, 'Cards','run_card.dat'))
+        run_card['nevents'] = 400
+        run_card['use_syst'] = 'F'
+        run_card.write('%s/Cards/run_card.dat'% self.run_dir,
+                                    '%s/Cards/run_card_default.dat'% self.run_dir)
+
+        cmd.run_cmd('launch -f')
+        self.check_parton_output(cross=12.18, error=0.514, target_event=400)
+
+        helicities = {}
+        lhe = lhe_parser.EventFile(pjoin(self.run_dir, 'Events', 'run_01',
+                                         'unweighted_events.lhe.gz'))
+        for event in lhe:
+            hel = tuple(int(p.helicity) for p in event if p.status == -1)
+            helicities[hel] = helicities.get(hel, 0) + 1
+        self.assertEqual(sorted(helicities), [(-1, -1), (1, 1)])
+        # 5 standard deviations
+        self.assertLess(abs(helicities[(1, 1)] - 200), 50)
+
     def _get_delphes_path(self):
         """Return the configured delphes_path from the MG5 configuration, or
         None when Delphes is not configured (used to skip the parallel-Delphes

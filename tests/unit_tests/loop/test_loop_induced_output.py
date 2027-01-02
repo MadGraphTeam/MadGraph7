@@ -87,8 +87,9 @@ VIRTUAL_PROCESS = 'u u~ > d d~ [virt=QCD]'
 
 
 
-def get_interface(process=LOOP_INDUCED_PROCESS, model='loop_sm'):
+def get_interface(process=LOOP_INDUCED_PROCESS, model='loop_sm', **options):
     """A fresh MasterCmd with 'process' generated, ready to be output.
+    The options are set before (group_subprocesses removes the processes).
 
     Not cached: 'output' populates _curr_matrix_elements, and a second output
     of a different format on the same interface would reuse them.
@@ -96,6 +97,9 @@ def get_interface(process=LOOP_INDUCED_PROCESS, model='loop_sm'):
 
     interface = MGCmd.MasterCmd()
     interface.no_notification()
+    for name, value in options.items():
+        interface.exec_cmd('set %s %s --no_save' % (name, value),
+                           printcmd=False, precmd=True)
     if model:
         interface.exec_cmd('import model %s' % model, printcmd=False,
                            precmd=True)
@@ -279,6 +283,31 @@ class TestLoopInducedOutput(unittest.TestCase):
                 self.assertLess(guard, rules)
                 self.assertNotIn('MadLoop5_resources/matrix', text)
 
+    def test_ungrouped_standalone(self):
+        """'set group_subprocesses False': the loop exporters said that they
+        had written 0 calls, for which the interface drops a matrix element.
+        With none left, all the routines of the model were asked for, whose
+        compilation failed, and global_specs.inc was not written. The
+        unoptimised output got matrix elements for the optimised one
+        (KeyError)."""
+
+        outputs = {}
+        for optimized in (True, False):
+            for group in ('Auto', False):
+                interface = get_interface(group_subprocesses=group,
+                                          loop_optimized_output=optimized)
+                out_dir = pjoin(self.tmpdir, 'sa_%s_%s' % (optimized, group))
+                interface.exec_cmd('output standalone_fortran %s -f' % out_dir,
+                                   printcmd=False, precmd=True)
+                self.assertEqual(
+                    len(interface._curr_matrix_elements.get_matrix_elements()), 1)
+                files = [sorted(f for f in os.listdir(pjoin(out_dir, *path)) if
+                                f.endswith(('.f', '.inc')))
+                         for path in (['SubProcesses'], ['Source', 'DHELAS'],
+                                      ['SubProcesses', 'P0_gg_h'])]
+                self.assertEqual('global_specs.inc' in files[0], optimized)
+                self.assertEqual(outputs.setdefault(optimized, files), files)
+
     def test_no_model_imported(self):
         """validate_model is called before create_loop_induced's check_add, so
         it has to bootstrap the model itself."""
@@ -380,6 +409,48 @@ class TestLoopInducedOutput(unittest.TestCase):
         self.assertTrue(
             os.path.isdir(pjoin(out_dir, 'SubProcesses', 'MadLoop5_resources')),
             'madevent did not produce a loop-induced output')
+
+    def test_ungrouped_madevent(self):
+        """The same with 'set group_subprocesses False', which is also what
+        MadGraph7 chooses for several decays (h > g g, h > z g g). The output
+        stopped on an unknown argument, and its matrix.f had been left behind
+        when the matrix elements got their random numbers, and returned the
+        helicities, as arguments."""
+
+        interface = get_interface(group_subprocesses=False)
+        out_dir = pjoin(self.tmpdir, 'me')
+        interface.exec_cmd('output madevent %s -f' % out_dir,
+                           printcmd=False, precmd=True)
+        text = open(pjoin(out_dir, 'SubProcesses', 'P0_gg_h', 'matrix.f')).read()
+        text = ''.join(text.upper().replace('\n     $', '').split())
+        self.assertIn("INCLUDE'../../SOURCE/VECTOR.INC'", text)
+        self.assertIn('CALLSELECT_COLOR(RCOL,JAMP2,ICONFIG,1,ICOL,IVEC)', text)
+        # the helicity of the event: sampled, or chosen among the summed ones
+        self.assertIn('HEL_SELECTED=HEL_PICKED', text)
+        self.assertIn('IF(RHEL.LT.SUMHEL)THEN', text)
+        self.assertIn('HEL_SELECTED=I', text)
+        self.assertNotIn('HEL_BUFF', text)
+
+    def test_decays_after_a_standalone_output(self):
+        """Several decays with the same @N are not grouped by default. Their ids
+        differ in a standalone output: they must be back for the next one,
+        which grouped them, and stopped on the ungrouped matrix elements."""
+
+        interface = get_interface('h > g g [noborn=QCD]')
+        interface.exec_cmd('add process h > g g g [noborn=QCD]',
+                           printcmd=False, precmd=True)
+        for name, format, expected in (
+                ('sa', 'standalone_fortran', ['P0_h_ggg', 'P2_h_gg']),
+                ('me', 'madevent', ['P0_h_gg', 'P0_h_ggg',
+                                    'PV0_0_h_ggg', 'PV0_1_h_gg'])):
+            out_dir = pjoin(self.tmpdir, name)
+            interface.exec_cmd('output %s %s -f' % (format, out_dir),
+                               printcmd=False, precmd=True)
+            sub = pjoin(out_dir, 'SubProcesses')
+            self.assertEqual(sorted(pdir for pdir in os.listdir(sub) if
+                pdir.startswith('P') and os.path.isdir(pjoin(sub, pdir))), expected)
+            self.assertEqual([me.get('processes')[0].get('id') for me in
+                interface._curr_matrix_elements.get_matrix_elements()], [0, 0])
 
     def test_sqrvirt_standalone_output_still_works(self):
         """The escape hatch the refusal message recommends must actually work.

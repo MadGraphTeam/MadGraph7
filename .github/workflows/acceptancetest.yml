@@ -676,7 +676,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py test_loop_induced_ggh -pA -t0 -l INFO
+            ./tests/test_manager.py test_loop_induced_ggh test_loop_induced_ggh_ungrouped -pA -t0 -l INFO
 
       # ---- acceptancetest_fks_standalone_limits_pp_ttx ----
       # soft and collinear limits of p p > t t~ [QCD] via the FKS standalone

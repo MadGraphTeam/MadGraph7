@@ -20,6 +20,7 @@ from __future__ import division
 from __future__ import absolute_import
 import atexit
 import collections
+import contextlib
 import concurrent.futures
 import cmath
 import math
@@ -15939,21 +15940,24 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         
         # ungroup mode
         else:
+            unique_ids = contextlib.nullcontext()
             if self._export_format.startswith('standalone') and \
                any(isinstance(me, loop_helas_objects.LoopHelasMatrixElement)
                    for me in matrix_elements):
                 # MadLoop standalone of loop-induced processes ([noborn=])
-                loop_helas_objects.set_unique_process_ids(matrix_elements)
-            for nb,me in enumerate(matrix_elements[:]):
-                writer, scope = self.writer_in_gauge(me)
-                with scope:
-                    new_calls = self._curr_exporter.generate_subprocess_directory(\
-                                me, writer, nb)
-                if  isinstance(new_calls, int):
-                    if new_calls ==0:
-                        matrix_elements.remove(me)
-                    else:
-                        calls = calls + new_calls
+                unique_ids = loop_helas_objects.unique_process_ids(
+                                                               matrix_elements)
+            with unique_ids:
+                for nb,me in enumerate(matrix_elements[:]):
+                    writer, scope = self.writer_in_gauge(me)
+                    with scope:
+                        new_calls = self._curr_exporter.generate_subprocess_directory(\
+                                    me, writer, nb)
+                    if  isinstance(new_calls, int):
+                        if new_calls ==0:
+                            matrix_elements.remove(me)
+                        else:
+                            calls = calls + new_calls
 
         if self._generate_info and hasattr(self._curr_exporter, 'write_procdef_mg5'):
             # Write the procdef_mg5.dat file with process info
