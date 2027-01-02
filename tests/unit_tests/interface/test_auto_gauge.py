@@ -507,6 +507,34 @@ class TestAutomaticGauge(unittest.TestCase):
         self.assertFalse(self.cmd._auto_gauge_active)
         self.assertEqual(len(self.cmd._curr_amps), 1)
         self.assertNotIn('set gauge FD', self.cmd.history)
+        self.assertFalse(self.cmd._curr_model.merged_particles)
+
+    def test_nlo_process_after_automatic_fd(self):
+        """an NLO process after a tree-level one generated in the automatic FD
+        gauge, with the model imported again in between or not: the change of
+        gauge keeps the model without flavour grouping loaded for NLO, and the
+        process is the one of a new session"""
+
+        self.do('import model loop_sm')
+        for lines in [[], ['generate z > u d~ s c~'],
+                      ['generate z > u d~ s c~', 'import model loop_sm']]:
+            with self.subTest(lines=lines):
+                for line in lines:
+                    self.do(line)
+                if lines:
+                    self.assertEqual(self.cmd.options['gauge'], 'FD')
+                    self.assertTrue(self.cmd._auto_gauge_active)
+                self.do('generate z > u d~ s c~ [real=QCD]')
+                self.assertEqual(self.cmd.options['gauge'], 'unitary')
+                self.assertFalse(self.cmd._auto_gauge_active)
+                self.assertFalse(self.cmd._curr_model.merged_particles)
+                born, = self.cmd._fks_multi_proc.get_born_amplitudes()
+                born = born.get('process')
+                self.assertIs(born.get('model'), self.cmd._curr_model)
+                self.assertEqual(born.get_final_ids(), [2, -1, 3, -4])
+                self.assertEqual(born.get('born_sq_orders'), {'QED': 6, 'QCD': 0})
+                # the next tree-level process is grouped as before
+                self.assertTrue(self.cmd.options['apply_flavor_grouping'])
 
     def test_import_model_without_feynman_gauge_after_automatic_fd(self):
         """importing a model without goldstone boson while in the automatic FD

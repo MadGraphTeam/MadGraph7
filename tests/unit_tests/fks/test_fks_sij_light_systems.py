@@ -108,7 +108,7 @@ class TestFKSSijLightSystems(unittest.TestCase):
                 shutil.which('gfortran'), '-O2', '-std=legacy', '-fcheck=all',
                 '-ffixed-line-length-none', '-ffree-line-length-none', '-I', str(work),
                 str(TEMPLATE / 'fks_phase_space_data.f'),
-                str(TEMPLATE / 'genps_fks_helpers.f'), str(work / 'sij.f'),
+                str(TEMPLATE.parent / 'Source/BornSupport/mc_finite.f90'), str(TEMPLATE / 'genps_fks_helpers.f'), str(work / 'sij.f'),
                 str(ROOT / 'HELAS/boostx.F'), str(ROOT / 'HELAS/rotxxx.F'),
                 str(work / 'driver.f90'), '-o', str(work / 'check')],
                 cwd=work, capture_output=True, text=True)

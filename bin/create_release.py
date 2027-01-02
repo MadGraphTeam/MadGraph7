@@ -25,8 +25,8 @@ locally for testing):
 It performs the following actions:
   1. Check that VERSION agrees with --version, that madspace still derives
      its version from it, and that pyamplicol is pinned to <version>.1, the
-     pyamplicol release published with it. (UpdateNotes.txt still tracks the legacy MG5_aMC@NLO
-     3.7.x series and is not part of this check.)
+     pyamplicol release published with it. (UpdateNotes.md is not part of
+     this check.)
   2. git-archive the current HEAD into a clean MG7_v<version> directory
      (preserves the madgraph/VERSION symlink; ignores untracked/gitignored
      working-tree files).

@@ -17,6 +17,10 @@ from __future__ import absolute_import
 import random
 import io
 import os
+import shutil
+import subprocess
+import sys
+import tempfile
 
 import tests.unit_tests as unittest
 
@@ -25,6 +29,7 @@ import madgraph.core.base_objects as base_objects
 import madgraph.models.import_ufo as import_ufo
 import madgraph.models.write_param_card as writter
 import madgraph.various.misc as misc 
+from madgraph import MG5DIR
 
 
 _file_path = os.path.split(os.path.dirname(os.path.realpath(__file__)))[0]
@@ -188,6 +193,28 @@ class TestParamWritting(unittest.TestCase):
         self.assertIn('4 0', text)
  
         
+class TestLoopSMParamCardScript(unittest.TestCase):
+    """loop_sm-full has no restriction card: its default param_card is written at
+    run time by write_param_card.py, run as a script in bin/internal/ufomodel."""
+
+    def test_loop_sm_param_card_script(self):
+        """the script works outside of the models package"""
+
+        path = tempfile.mkdtemp(prefix='ufomodel_script')
+        self.addCleanup(shutil.rmtree, path)
+        model_dir = os.path.join(path, 'ufomodel')
+        shutil.copytree(os.path.join(MG5DIR, 'models', 'loop_sm'), model_dir,
+                        ignore=shutil.ignore_patterns('*.pkl', '__pycache__'))
+        run = subprocess.run([sys.executable, 'write_param_card.py'], cwd=model_dir,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.assertEqual(run.returncode, 0, run.stdout.decode(errors='replace'))
+        with open(os.path.join(model_dir, 'param_card.dat')) as fsock:
+            card = fsock.read()
+        for text in ('Block SMINPUTS', 'Block MASS', 'DECAY   6'):
+            self.assertIn(text.lower().split(),
+                          [line.lower().split()[:2] for line in card.split('\n')])
+
+
 class TestParamWrittingWithRestrict(unittest.TestCase):
     """Test that MG5 successfully writes a param_card."""
     

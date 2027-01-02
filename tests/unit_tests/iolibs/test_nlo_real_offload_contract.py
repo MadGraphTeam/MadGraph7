@@ -28,9 +28,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from madgraph import MG5DIR
 from madgraph.interface import amcatnlo_run_interface
@@ -482,6 +483,80 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
                                capture_output=True)
                 self.assertEqual(os.stat(bridge_path).st_mtime_ns, previous)
 
+    @unittest.skipUnless(shutil.which('make'), 'requires make')
+    def test_identity_change_relinks_bridge_not_older_than_header(self):
+        """A new build identity relinks the bridge whatever the timestamps.
+
+        make 3.81 (/usr/bin/make on macOS) compares mtimes to the whole
+        second, so an identity header written in the second the bridge was
+        linked is not newer than the bridge. Bridge and stamps moved into
+        the future reproduce that tie every time."""
+        exporter = object.__new__(madmatrix_output.ProcessExporterMadMatrixNLOReal)
+        manifest = {'library_model': 'fixture_plus_model', 'nexternal': 4,
+                    'split_order_names': ['QCD', 'QED'],
+                    'real_matrix_elements': [{
+                        'library_process_id': 'PMM_B1_R1',
+                        'process_fingerprint': 'fixture',
+                        'local_squared_orders': [[4, 2]],
+                        'local_flavours': [[1, -1, 21, 21]],
+                        'backend_capabilities': {'cuda': True}}]}
+        with tempfile.TemporaryDirectory() as root:
+            directory = os.path.join(root, 'SubProcesses', 'P0_fixture')
+            os.makedirs(directory)
+            exporter._write_bridge_config(manifest, directory)
+            exporter._write_nlo_build_fragment(manifest, directory)
+            process = os.path.join(root, 'SubProcesses', 'PMM_B1_R1')
+            os.makedirs(process)
+            with open(os.path.join(process, 'makefile'), 'w') as stream:
+                stream.write('.PHONY: all\nall:\n\t@:\n')
+            bridge = os.path.join(directory, 'libnlo_real_bridge.so')
+            # This "compiler" links the identity it was built with.
+            link = 'CXX=cp nlo_real_build_identity.h libnlo_real_bridge.so; true'
+
+            def build(command):
+                built = subprocess.run(command + [link], cwd=directory,
+                                       text=True, capture_output=True)
+                self.assertEqual(built.returncode, 0, built.stdout+built.stderr)
+                with open(bridge) as stream:
+                    return stream.read()
+
+            def not_older_than_header():
+                future = time.time() + 30
+                for name in os.listdir(directory):
+                    if name == 'libnlo_real_bridge.so' or \
+                            name.startswith('.nlo_real_'):
+                        os.utime(os.path.join(directory, name),
+                                 (future, future))
+
+            for fptype, tag in (('d', '_a'), ('m', '_b'), ('d', '_a')):
+                identity = build([
+                    'make', '-f', 'nlo_real_offload.mk',
+                    '.nlo_real_scalar_%s%s_cpp.stamp' % (fptype, tag),
+                    'NLO_REAL_FPTYPE='+fptype, 'NLO_REAL_LIBTAG='+tag])
+                self.assertIn('MG7_NLO_REAL_FPTYPE "%s"' % fptype, identity)
+                self.assertIn('MG7_NLO_REAL_LIBTAG "%s"' % tag, identity)
+                not_older_than_header()
+            # Options of the identity that are not in the library name.
+            with open(os.path.join(directory, 'stamp.mk'), 'w') as stream:
+                stream.write('current_stamp: $(NLO_REAL_STAMP)\n')
+            for helinl, hrdcod in ((1, 0), (0, 1), (0, 0)):
+                options = ['HELINL=%d' % helinl, 'HRDCOD=%d' % hrdcod]
+                identity = build(['make', '-f', 'nlo_real_offload.mk',
+                                  '-f', 'stamp.mk', 'current_stamp',
+                                  'NLO_REAL_LIBTAG=_a'] + options)
+                self.assertIn(' '.join(options), identity)
+                not_older_than_header()
+            # nlo_real.mk called directly, serial and parallel. In parallel
+            # the bridge must not be judged before the identity rule ends.
+            for jobs, target, fptype, tag in (
+                    ('-j1', 'bridge', 'f', '_c'), ('-j2', 'bridge', 'd', '_d'),
+                    ('-j2', 'all', 'm', '_e'), ('-j1', 'all', 'f', '_c')):
+                identity = build(['make', jobs, '-f', 'nlo_real.mk',
+                                  'FPTYPE='+fptype, 'LIBTAG='+tag, target])
+                self.assertIn('MG7_NLO_REAL_FPTYPE "%s"' % fptype, identity)
+                self.assertIn('MG7_NLO_REAL_LIBTAG "%s"' % tag, identity)
+                not_older_than_header()
+
     def test_run_card_selects_nlo_real_backend(self):
         """The real-ME backend is a run-card setting (design section 4.1)
         with the safe Fortran default; unknown backends are rejected."""
@@ -632,6 +707,128 @@ UmamiStatus umami_matrix_element(UmamiHandle, size_t, size_t, size_t,
                 (custom/'my_card.dat').write_text('different model')
                 with self.assertRaisesRegex(error, 'checkpoint differs'):
                     command.bind_native_mint_checkpoint([job], verify=True)
+
+    def test_only_generation_reuses_the_program_of_the_grids(self):
+        """'launch -o' must not compile: run_card.inc contains the seed, so for
+        new events the program would differ from the one that made the grids.
+        Compiling also completes the run card, and the grids must be accepted
+        without that."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pdir = root / 'SubProcesses/P0'
+            grid = pdir / 'GF1.0'
+            grid.mkdir(parents=True)
+            cards = root / 'Cards'
+            cards.mkdir()
+            (root / 'Events').mkdir()
+            for p in [pdir/'madevent_mintMC', grid/'mint_grids', grid/'grid.MC_integer',
+                      cards/'param_card.dat', cards/'MadLoopParams.dat', cards/'FKS_params.dat']:
+                p.write_text(p.name)
+            (root / 'SubProcesses/randinit').write_text('r=42')
+            (root / 'SubProcesses/subproc.mg').write_text('P0\n')
+            command = amcatnlo_run_interface.aMCatNLOCmd.__new__(amcatnlo_run_interface.aMCatNLOCmd)
+            command.me_dir = str(root)
+            command.stop_for_runweb = True
+            command.force_run = False
+            command.run_name, command.run_tag = 'run_01', 'tag_1'
+            command.banner = Mock()
+            command.update_status = Mock()
+            command.get_characteristics = Mock()
+            command.proc_characteristics = {'has_loops': False, 'has_fsr': False,
+                                            'colored_decay': False}
+            command.do_treatcards = Mock(side_effect=AssertionError('nothing may be compiled'))
+            command.get_lhapdf_pdfsetsdir = Mock(return_value='pdfsets')
+            command.copy_lhapdf_set = Mock()
+
+            # the integration, with a run card as it is after compiling
+            command.run_card = banner.RunCardNLO()
+            command.run_card.check_validity()
+            command.run_card['lhapdfsetname'] = ['NNPDF40_nlo_as_01180']
+            command.run_card['me_frame_ninitial'] = 2
+            job = dict(p_dir='P0', dirname=str(grid), channel='1.0', vecsize=1)
+            command.bind_native_mint_checkpoint([job])
+
+            for nocompile in (False, True):
+                command.run_card = banner.RunCardNLO()
+                command.run_card['iseed'] = 43
+                command.compile('aMC@NLO', {'nocompile': nocompile, 'only_generation': True})
+                command.bind_native_mint_checkpoint([job], verify=True)
+                # the program still needs to find its PDF set
+                command.copy_lhapdf_set.assert_called_once_with(command.run_card['lhaid'], 'pdfsets')
+                command.copy_lhapdf_set.reset_mock()
+
+            # a scale that was set by hand is still compared
+            command.run_card = banner.RunCardNLO()
+            command.run_card['muf1_over_ref'] = 2.0
+            command.compile('aMC@NLO', {'nocompile': False, 'only_generation': True})
+            with self.assertRaisesRegex(amcatnlo_run_interface.aMCatNLOError, 'checkpoint differs'):
+                command.bind_native_mint_checkpoint([job], verify=True)
+
+    def test_native_checkpoint_detects_changed_user_fortran(self):
+        """The program is not compiled again by 'launch -o': changed cuts must
+        be refused and not ignored."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subproc = root / 'SubProcesses'
+            grid = subproc / 'P0/GF1.0'
+            grid.mkdir(parents=True)
+            (root / 'Cards').mkdir()
+            custom = root / 'my_cuts.f'
+            sources = [custom] + [subproc / name for name in ('cuts.f', 'setscales.f', 'dummy_fct.f')]
+            for p in sources + [subproc/'P0/madevent_mintMC', grid/'mint_grids', grid/'grid.MC_integer',
+                                root/'Cards/param_card.dat', root/'Cards/MadLoopParams.dat',
+                                root/'Cards/FKS_params.dat']:
+                p.write_text(p.name)
+            (subproc / 'randinit').write_text('r=42')
+            command = amcatnlo_run_interface.aMCatNLOCmd.__new__(amcatnlo_run_interface.aMCatNLOCmd)
+            command.me_dir = str(root)
+            command.stop_for_runweb = True
+            command.force_run = False
+            command.run_card = banner.RunCardNLO()
+            command.run_card['custom_fcts'] = [str(custom)]
+            job = dict(p_dir='P0', dirname=str(grid), channel='1.0', vecsize=1)
+            command.bind_native_mint_checkpoint([job])
+            for path in sources:
+                path.write_text('another cut')
+                with self.assertRaisesRegex(amcatnlo_run_interface.aMCatNLOError, 'checkpoint differs'):
+                    command.bind_native_mint_checkpoint([job], verify=True)
+                path.write_text(path.name)
+                command.bind_native_mint_checkpoint([job], verify=True)
+
+    def test_reused_program_finds_a_shared_pdf_set(self):
+        """The search path of LHAPDF is only in the environment: a new session
+        that does not compile has to set it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'mirror/SETA').mkdir(parents=True)
+            (root / 'data').mkdir()
+            command = amcatnlo_run_interface.aMCatNLOCmd.__new__(amcatnlo_run_interface.aMCatNLOCmd)
+            command.me_dir = str(root)
+            command.stop_for_runweb = True
+            command.force_run = False
+            command.options = {'cvmfs_lhapdf_path': str(root/'mirror'), 'run_mode': 2,
+                               'eMELA': 'eMELA-config'}
+            command.lhapdf_pdfsets = {1: {'filename': 'SETA'}}
+            command.get_lhapdf_pdfsetsdir = Mock(return_value=str(root/'data'))
+            command.run_card = banner.RunCardNLO()
+            command.run_card['pdlabel'] = 'lhapdf'
+            command.run_card['lhaid'] = [1]
+            clean = {k: v for k, v in os.environ.items()
+                     if k not in ('LHAPATH', 'CLUSTER_LHAPATH', 'LHAPDF_DATA_PATH')}
+            with patch.dict(os.environ, clean, clear=True):
+                command.set_pdf_environment()
+                self.assertIn(str(root/'mirror'), os.environ['LHAPATH'].split(':'))
+                self.assertEqual(os.environ['CLUSTER_LHAPATH'], os.environ['LHAPATH'])
+
+            command.run_card['lpp1'], command.run_card['lpp2'] = -3, 3
+            command.run_card['pdlabel'] = 'emela'
+            process = Mock()
+            process.stdout.read.return_value = b'/emela/data\n'
+            with patch.dict(os.environ, dict(clean, LHAPDF_DATA_PATH='/other'), clear=True), \
+                 patch.object(amcatnlo_run_interface.subprocess, 'Popen', return_value=process):
+                command.set_pdf_environment()
+                command.set_pdf_environment()
+                self.assertEqual(os.environ['LHAPDF_DATA_PATH'], '/emela/data:/other')
 
     def test_nlo_generation_width_keeps_integration_batch_and_gpu_default(self):
         """Only MC generation uses the capped CPU width in native input."""

@@ -55,6 +55,7 @@ class _Stub(object):
         self.model = _Model()
         self.id_to_path = dict(((tuple(sorted(o[0])), o[1]), (o, '', {}))
                                for o in processes)
+        self.shared_tags = {}
         self._spin_cache = {}
         self._beampol_set = {}
         self.beampol = None
@@ -110,6 +111,23 @@ class TestGetBeampol(unittest.TestCase):
         self.assertEqual(stub.beampol_legs, [True, False])
         stub = _Stub(_card(-80, 30), processes=[((22, 22), (13, -13))])
         self.assertIsNone(stub.get_beampol())
+
+    def test_matrix_elements_with_the_same_particles(self):
+        """e- a > e- a @1 and a e- > a e- @2: madevent has a photon on both
+        legs. The mirror process of one definition does not count"""
+        order, mirror = [lhe_parser.LegOrder(codes) for codes in (
+            ([11, 22], [11, 22]), ([22, 11], [22, 11]))]
+        for number, legs in ((2, None), (1, [True, False])):
+            stub = _Stub(_card(-80, 30), processes=[(order[0], (11, 22))])
+            stub.id_to_path = {((11, 22), (11, 22)): (order, '', {})}
+            order.procid, mirror.procid = 1, number
+            stub.shared_tags = {('', ((11, 22), (11, 22))):
+                                [(order, {}), (mirror, {})]}
+            if legs:
+                self.assertEqual(stub.get_beampol(), (-1.8, 1.3))
+                self.assertEqual(stub.beampol_legs, legs)
+            else:
+                self.assertIsNone(stub.get_beampol())
 
     def test_job_without_model_uses_the_pickled_spins(self):
         """a --multicore=wait job is set up from rwgt.pkl and has no model: the

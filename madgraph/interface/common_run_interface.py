@@ -1030,15 +1030,7 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
 
             # add the conversion from the lhaid to the pdf set names
             if amcatnlo and run_card['pdlabel']=='lhapdf':
-                pdfsetsdir=self.get_lhapdf_pdfsetsdir()
-                pdfsets=self.get_lhapdf_pdfsets_list(pdfsetsdir)
-                lhapdfsetname=[]
-                for lhaid in run_card['lhaid']:
-                    if lhaid in pdfsets:
-                        lhapdfsetname.append(pdfsets[lhaid]['filename'])
-                    else:
-                        raise MadGraph5Error("lhaid %s is not a valid PDF identification number. This can be due to the use of an outdated version of LHAPDF, or %s is not a LHAGlue number corresponding to a central PDF set (but rather one of the error sets)." % (lhaid,lhaid))
-                run_card['lhapdfsetname']=lhapdfsetname
+                self.set_lhapdf_set_names(run_card)
             run_card.write_include_file(opt['output_dir'])
 
         if mode in ['MadLoop', 'all']:
@@ -2447,8 +2439,16 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
                         #stdout = open(pjoin(self.me_dir,'Events', self.run_name, 'reweight%s.log' % i),'w')
                         new_command.append('--multicore=wait')
                     mycluster.submit(prog=command[0], argument=new_command[1:], stdout=stdout, cwd=os.getcwd())
-                mycluster.wait(self.me_dir,update_status)
-                devnull.close()
+                try:
+                    mycluster.wait(self.me_dir,update_status)
+                except Exception:
+                    # the events are unchanged: only remove the split files
+                    for path in all_lhe:
+                        if os.path.exists(path):
+                            os.remove(path)
+                    raise
+                finally:
+                    devnull.close()
                 logger.info("Collect and combine the various output file.")
                 try:
                     os.remove(new_args[0])
@@ -3950,8 +3950,7 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
             # self.cluster update at the end of the routine
         elif args[0] == 'nb_core':
             if args[1] == 'None':
-                import multiprocessing
-                self.nb_core = multiprocessing.cpu_count()
+                self.nb_core = misc.available_cores()
                 self.options['nb_core'] = self.nb_core
                 return
             if not args[1].isdigit():
@@ -4067,8 +4066,7 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
             return value
         value = self.options.get('nb_core', None)
         if value in (None, 'None', ''):
-            import multiprocessing
-            return multiprocessing.cpu_count()
+            return misc.available_cores()
         return max(int(value), 1)
 
     @contextlib.contextmanager
@@ -4133,8 +4131,7 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
 
         if run_mode == 2:
             if not self.options['nb_core']:
-                import multiprocessing
-                self.options['nb_core'] = multiprocessing.cpu_count()
+                self.options['nb_core'] = misc.available_cores()
             nb_core = self.options['nb_core']
         elif run_mode == 0:
             nb_core = 1
@@ -5094,7 +5091,9 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
                          pdfset_dir)
             return
         try:
-            info_names = [n for n in os.listdir(pdfset_dir) if n.endswith('.info')]
+            # skip hidden files from binary AppleDouble
+            info_names = [n for n in os.listdir(pdfset_dir)
+                          if n.endswith('.info') and not n.startswith('.')]
         except OSError:
             return
         for name in info_names:
@@ -5102,7 +5101,7 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
             try:
                 with open(path, 'r') as f:
                     content = f.read()
-            except (OSError, IOError):
+            except (OSError, IOError, ValueError):
                 continue
             present = set()
             mirror = {}
@@ -5270,38 +5269,32 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
                     except Exception as error:
                         logger.debug('%s', error)
                 continue
-            if not require_local and (os.path.exists(pjoin(pdfsets_dir, pdfset)) or \
-                                    os.path.isdir(pjoin(pdfsets_dir, pdfset))):
-                self.patch_lhapdf_info_file(pjoin(pdfsets_dir, pdfset))
+            # the set can be in pdfsets_dir or in any directory of LHAPDF_DATA_PATH
+            set_dir = pdfsets_dir
+            for path in [pdfsets_dir] + os.environ.get('LHAPDF_DATA_PATH', '').split(':'):
+                if path and os.path.exists(pjoin(path, pdfset)):
+                    set_dir = path
+                    break
+            if not require_local and os.path.exists(pjoin(set_dir, pdfset)):
+                self.patch_lhapdf_info_file(pjoin(set_dir, pdfset))
                 continue
-            if not require_local:
-                if 'LHAPDF_DATA_PATH' in os.environ:
-                    found = False
-                    for path in os.environ['LHAPDF_DATA_PATH'].split(":"):
-                        if (os.path.exists(pjoin(path, pdfset)) or \
-                                    os.path.isdir(pjoin(path, pdfset))):
-                            found =True
-                            break
-                    if found:
-                        self.patch_lhapdf_info_file(pjoin(path, pdfset))
-                        continue
 
             # ensure that the set used at run time has the metadata required
             # by recent LHAPDF versions: the code can read the global copy
             # (in particular if the local one is not picked up), and the
             # local copy is created from it.
-            self.patch_lhapdf_info_file(pjoin(pdfsets_dir, pdfset))
+            self.patch_lhapdf_info_file(pjoin(set_dir, pdfset))
 
             #check that the pdfset is not already there
             if not os.path.exists(pjoin(self.me_dir, 'lib', 'PDFsets', pdfset)) and \
                not os.path.isdir(pjoin(self.me_dir, 'lib', 'PDFsets', pdfset)):
 
-                if pdfset and not os.path.exists(pjoin(pdfsets_dir, pdfset)):
+                if pdfset and not os.path.exists(pjoin(set_dir, pdfset)):
                     self.install_lhapdf_pdfset(pdfsets_dir, pdfset)
                     self.patch_lhapdf_info_file(pjoin(pdfsets_dir, pdfset))
 
-                if os.path.exists(pjoin(pdfsets_dir, pdfset)):
-                    files.cp(pjoin(pdfsets_dir, pdfset), pjoin(self.me_dir, 'lib', 'PDFsets'))
+                if os.path.exists(pjoin(set_dir, pdfset)):
+                    files.cp(pjoin(set_dir, pdfset), pjoin(self.me_dir, 'lib', 'PDFsets'))
                 elif os.path.exists(pjoin(os.path.dirname(pdfsets_dir), pdfset)):
                     self.patch_lhapdf_info_file(pjoin(os.path.dirname(pdfsets_dir), pdfset))
                     files.cp(pjoin(os.path.dirname(pdfsets_dir), pdfset), pjoin(self.me_dir, 'lib', 'PDFsets'))
@@ -5450,12 +5443,29 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
 
 
 
+    def set_lhapdf_set_names(self, run_card):
+        """add the names of the PDF sets in lhaid to the run card"""
+        pdfsets=self.get_lhapdf_pdfsets_list(self.get_lhapdf_pdfsetsdir())
+        lhapdfsetname=[]
+        for lhaid in run_card['lhaid']:
+            if lhaid in pdfsets:
+                lhapdfsetname.append(pdfsets[lhaid]['filename'])
+            else:
+                raise MadGraph5Error("lhaid %s is not a valid PDF identification number. This can be due to the use of an outdated version of LHAPDF, or %s is not a LHAGlue number corresponding to a central PDF set (but rather one of the error sets)." % (lhaid,lhaid))
+        run_card['lhapdfsetname']=lhapdfsetname
+
     def get_lhapdf_pdfsets_list(self, pdfsets_dir):
         """read the PDFsets.index file, which should be located in the same
         place as pdfsets_dir, and return a list of dictionaries with the information
-        about each pdf set"""
+        about each pdf set. The sets of the directories in LHAPDF_DATA_PATH are added:
+        for the same lhaid, the first directory has priority (as in LHAPDF)."""
         lhapdf_version = self.get_lhapdf_version()
-        return self.get_lhapdf_pdfsets_list_static(pdfsets_dir, lhapdf_version)
+        pdfsets = self.get_lhapdf_pdfsets_list_static(pdfsets_dir, lhapdf_version)
+        if not lhapdf_version.startswith('5.'):
+            for path in reversed(os.environ.get('LHAPDF_DATA_PATH', '').split(':')):
+                if path and os.path.exists(pjoin(path, 'pdfsets.index')):
+                    pdfsets.update(self.get_lhapdf_pdfsets_list_static(path, lhapdf_version))
+        return pdfsets
 
     @staticmethod
     def get_lhapdf_pdfsets_list_static(pdfsets_dir, lhapdf_version):
@@ -5711,6 +5721,9 @@ class AskforEditCard(cmd.OneLinePathCompletion):
         self.param_consistency = True
         if 'param_consistency' in opt:
             self.param_consistency = opt['param_consistency']
+        # alphas_from_pdf=False: 'update dependent' keeps the alpha_s of the
+        # param_card instead of setting it to the one of the run_card's PDF
+        self.alphas_from_pdf = opt.get('alphas_from_pdf', True)
 
         cmd.OneLinePathCompletion.__init__(self, question, *args, **opt)
 
@@ -7784,12 +7797,16 @@ class AskforEditCard(cmd.OneLinePathCompletion):
                       "You can NOT run with FxFx matching/merging. Please check if merging outside MadGraph7 are suitable or refrain to use merging with this model")
             
             # FxFx requires shower matching, so it cannot be used at fixed order.
-            if 'shower_cards' not in self.cards and self.opt['switch']['fixed_order'] == 'ON':
+            # A card question without run switches (the FKS standalone check
+            # of 'output standalone_fortran --fks --limits', which asks for the
+            # run_card) has no run mode to check.
+            switch = self.opt.get('switch') or {}
+            if 'shower_cards' not in self.cards and switch.get('fixed_order') == 'ON':
                 if self.run_card['ickkw'] == 3:
                     raise Exception("You are running in fixed order mode but ICKKW is set to 3 (FxFx). This does not make sense. Please fix and retry")
 
 
-            if 'fix_scale' in proc_charac['limitations']:
+            if proc_charac and 'fix_scale' in proc_charac['limitations']:
                 raise Exception( "Your model is identified as not fully supported within MadGraph7.\n" +\
                                  "Your model does not have a SM like running of the strong coupling.")
                         
@@ -8014,8 +8031,11 @@ class AskforEditCard(cmd.OneLinePathCompletion):
                 self.param_card = param_card_mod.ParamCard(self.paths['param'])
                 
             # calling the routine doing the work    
+            run_card = self.run_card
+            if not getattr(self, 'alphas_from_pdf', True):
+                run_card = None # the run_card only sets alpha_s from the PDF
             self.update_dependent(self.mother_interface, self.me_dir, self.param_card,
-                                   self.paths['param'], timer, run_card=self.run_card,
+                                   self.paths['param'], timer, run_card=run_card,
                                    lhapdfconfig=self.lhapdf)
             self.update_dependent_done = True
             

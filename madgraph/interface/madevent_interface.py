@@ -1879,8 +1879,7 @@ class CompleteForCmd(CheckValidForCmd):
         """ Complete the survey command """
         
         if line.endswith('nb_core=') and not text:
-            import multiprocessing
-            max = multiprocessing.cpu_count()
+            max = misc.available_cores()
             return [str(i) for i in range(2,max+1)]
             
         return  self.list_completion(text, self._run_options, line)
@@ -1895,8 +1894,7 @@ class CompleteForCmd(CheckValidForCmd):
         """ Complete the generate events"""
         
         if line.endswith('nb_core=') and not text:
-            import multiprocessing
-            max = multiprocessing.cpu_count()
+            max = misc.available_cores()
             return [str(i) for i in range(2,max+1)]
         if line.endswith('laststep=') and not text:
             return ['parton','pythia','pgs','delphes']
@@ -1931,8 +1929,7 @@ class CompleteForCmd(CheckValidForCmd):
         """ Complete the calculate_decay_widths command"""
         
         if line.endswith('nb_core=') and not text:
-            import multiprocessing
-            max = multiprocessing.cpu_count()
+            max = misc.available_cores()
             return [str(i) for i in range(2,max+1)]
         
         opts = self._run_options + self._calculate_decay_options
@@ -1966,8 +1963,7 @@ class CompleteForCmd(CheckValidForCmd):
         
         
         if line.endswith('nb_core=') and not text:
-            import multiprocessing
-            max = multiprocessing.cpu_count()
+            max = misc.available_cores()
             return [str(i) for i in range(2,max+1)]
         opts = self._run_options + self._generate_options
         return  self.list_completion(text, opts, line)
@@ -8631,6 +8627,9 @@ if '__main__' == __name__:
                     cmd_line.error_handling(error, line)
                     sys.exit(1)
                 cmd_line.run_cmd('quit')
+                # a failed command gives a non-zero exit code, so that the parent process sees it
+                if getattr(cmd_line, 'last_error', None) is not None and getattr(cmd_line, 'options', {}).get('crash_on_error') != 'never':
+                    sys.exit(1)
 
     except KeyboardInterrupt:
         print('quit on KeyboardInterrupt')

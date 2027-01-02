@@ -3186,7 +3186,7 @@ c
          if(shower_leg.le.2)upscale2=2*e0sq
          if(shower_leg.gt.2)then
             upscale2=2*e0sq+xmm2
-            if(ipartner.gt.2)then
+            if(ipartner.gt.nincoming)then
                lambda=sqrt((Q2+xmm2-xmp2)**2-4*Q2*xmm2)
                upscale2=(Q2+xmm2-xmp2+lambda)/2
             endif
@@ -3194,15 +3194,21 @@ c
          if(xi.lt.upscale2)lzone=.true.
 c
       elseif(shower_name(1:8).eq.'PYTHIA6Q')then
-         theta2p=get_angle(ppartner,pfather)**2
+c The colour partner can be the decaying particle, at rest in a 1->n decay:
+c the angle is then undefined, take pi (no angular-ordering restriction).
+         if(ppartner(1)**2+ppartner(2)**2+ppartner(3)**2.eq.0d0)then
+            theta2p=acos(-1d0)**2
+         else
+            theta2p=get_angle(ppartner,pfather)**2
+         endif
          if(shower_leg.le.2)then
-            if(mstp67.eq.2.and.ipartner.gt.2.and.
+            if(mstp67.eq.2.and.ipartner.gt.nincoming.and.
      &         4*xi/shat_n1/(1-z).ge.theta2p)lzone=.false.
          else
             beta=sqrt(1-4*shat_n1*(xmm2+ww)/(shat_n1-xmr2+xmm2+ww)**2)
             zp1=(1+(xmm2+beta*ww)/(xmm2+ww))/2
             zm1=(1+(xmm2-beta*ww)/(xmm2+ww))/2
-            if(mstj50.eq.2.and.ipartner.le.2.and.
+            if(mstj50.eq.2.and.ipartner.le.nincoming.and.
 c around line 71636 of pythia6428: V(IEP(1),5)=virtuality, P(IM,4)=sqrt(s)
      &           max(z/(1-z),(1-z)/z)*4*(xi+xmm2)/shat_n1.ge.theta2p)
      &           lzone=.false.
@@ -3606,7 +3612,9 @@ c ileg = 3 ==> emission from massive  outgoing parton
 c ileg = 4 ==> emission from massless outgoing parton
 c Instead of jmass, one should use pmass(fksfather), but the
 c kernels where pmass(fksfather) != jmass are non-singular
-        if(fksfather.le.2 .and. fksfather.gt.0)then
+c For a 1->n decay only leg 1 is incoming: a father with index 2 is a
+c final-state parton.
+        if(fksfather.le.nincoming .and. fksfather.gt.0)then
            ileg=fksfather
         elseif(jmass.ne.0d0)then
            ileg=3
@@ -3636,10 +3644,18 @@ c xk1 = outgoing parton       (emitter (recoiler) if ileg = 3 (4))
 c xk2 = outgoing parton       (emitter (recoiler) if ileg = 4 (3))
 c xk3 = extra parton          (FKS parton)
 c (xk1 and xk2 are never used for ISR)
-        xp1(0:3)=pp(0:3,1)
-        xp2(0:3)=pp(0:3,2)
+        if(nincoming.eq.2)then
+           xp1(0:3)=pp(0:3,1)
+           xp2(0:3)=pp(0:3,2)
+        else
+c 1->n decay: split the single incoming momentum P evenly between the two
+c pseudo-beams, so that xp1+xp2=P and 2*xp1.P=2*xp2.P=s, as for a collision.
+c The FSR invariants are linear in xp1 and xp2: w1 and w2 are the right ones.
+           xp1(0:3)=pp(0:3,1)/2d0
+           xp2(0:3)=pp(0:3,1)/2d0
+        endif
         xk3(0:3)=pp(0:3,i_fks)
-        if(ileg.gt.2)pp_rec(0:3)=pp(0:3,1)+pp(0:3,2)-pp(0:3,i_fks)-pp(0:3,j_fks)
+        if(ileg.gt.2)pp_rec(0:3)=xp1(0:3)+xp2(0:3)-pp(0:3,i_fks)-pp(0:3,j_fks)
         if(ileg.eq.3)then
            xk1(0:3)=pp(0:3,j_fks)
            xk2(0:3)=pp_rec(0:3)

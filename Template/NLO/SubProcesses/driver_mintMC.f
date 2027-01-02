@@ -45,6 +45,8 @@ C
 
       integer lunlhe
       parameter (lunlhe=98)
+      integer lunwgt
+      double precision overweight
 c
 c     Global
 c
@@ -109,9 +111,9 @@ c Write the process PID in the log.txt files (i.e., to the screen)
       call cpu_time(job_started)
       fixed_order=.false.
       nlo_ps=.true.
-      if (nincoming.ne.2) then
-         write (*,*) 'Decay processes not supported for'/
-     &        /' event generation'
+      if (nincoming.ne.1 .and. nincoming.ne.2) then
+         write (*,*) 'Only 1->n decays and 2->n scattering are'/
+     &        /' supported for event generation'
          stop 1
       endif
 
@@ -182,6 +184,7 @@ c Only do the reweighting when actually generating the events
       if (abs(lpp(1)) .ge. 1) ndim=ndim+1
       if (abs(lpp(2)) .ge. 1) ndim=ndim+1
       nndim=ndim
+      max_overweight=max_overweight_truncation
       call born_spread_configure(born_spreading.and..not.only_virt
      $     .and.(abrv.eq.'all'.or.abrv.eq.'novi'),nexternal,
      $     nincoming,fks_configs,ndim)
@@ -215,6 +218,12 @@ c     Prepare the MINT folding
       ifold(ifold_energy)=ixi_i
       ifold(ifold_phi)=iphi_i
       ifold(ifold_yij)=iy_ij
+
+      if (nincoming.eq.1 .and. (ickkw.eq.3 .or. mcatnlo_delta)) then
+         write (*,*) 'FxFx merging and MC@NLO-Delta are not supported'/
+     &        /' for decay processes'
+         stop 1
+      endif
 
       ! initialise the global, but process dependent, information in the process module.
       call init_process_module_global(shower_mc,abrv,nexternal,nincoming
@@ -312,6 +321,11 @@ c determine how many events for the virtual and how many for the no-virt
      $        ,ncall_novi
 
          open(unit=lunlhe,file='events.lhe',status='unknown')
+c The events get equal weights here. This file keeps the part above the
+c upper bound, which madgraph/various/mcatnlo_weights.py includes once
+c all the channels are done: one line per event with the stream (vn),
+c |f|/bound (at least 1) and the absolute weight in events.lhe
+         open(newunit=lunwgt,file='event_weights.dat',status='replace')
 
 c fill the information for the write_header_init common block
          ifile=lunlhe
@@ -353,11 +367,14 @@ c Randomly pick the contribution that will be written in the event file
                call decision_context(current_draw,0,stage_output)
                call select_native_event(event_weight,x,weight)
                call finalize_event(x,weight,lunlhe,putonshell,p_label)
+               overweight=accepted_overweight
                call trace_mc_draw('WRITE')
             else
                call write_requested_event(abrv,vn,native_mc_capacity,
-     $              event_weight,putonshell,p_label,lunlhe)
+     $              event_weight,putonshell,p_label,lunlhe,weight
+     $              ,overweight)
             endif
+            write(lunwgt,'(i1,2(1x,es22.15))') vn,overweight,abs(weight)
          enddo
          if (native_mc_capacity.gt.1) call finish_native_generation()
          call deallocate_weight_lines
@@ -365,6 +382,7 @@ c Randomly pick the contribution that will be written in the event file
          call gen(sigintF,3,vn,x) ! print counters generation efficiencies
          write (lunlhe,'(a)') "</LesHouchesEvents>"
          close(lunlhe)
+         close(lunwgt)
       endif
 
       if(rejected_born_flow_points.gt.0)write(*,*)
@@ -757,7 +775,7 @@ c     Older native event jobs continue directly with the integer pair.
       use mc_point_state, only: real_waiting,complete_native_real
       use mc_native_context, only: mc_prepare_provider_request,
      $     mc_consume_provider_result
-      use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+      use mc_finite, only: is_finite
       use fks_phase_space_data, only: p_born,p1_cnt
       use fks_phase_space, only: fks_phase_space_point,
      $     generate_born_contribution,generate_real_phase_space
@@ -1279,7 +1297,7 @@ c check if event or counter-event passes cuts
  12      continue
 ! Also catch overflow in history/flow rescaling after add_wgt returned.
          if (icontr.gt.0) then
-            if (.not.all(ieee_is_finite(wgt(:,1:icontr))))
+            if (.not.all(is_finite(wgt(:,1:icontr))))
      $           nonfinite_contribution=.true.
          endif
          if(nonfinite_contribution)goto 900
@@ -1307,8 +1325,8 @@ c Include the weight from the bias_function
 ! PDF, coupling and bias factors are applied after all folds. Check the
 ! central and flavour weights before combining events or fitting grids.
          do i=1,icontr
-            if (.not.ieee_is_finite(wgts(1,i)).or.
-     $          .not.all(ieee_is_finite(parton_iproc(1:niproc(i),i))))
+            if (.not.is_finite(wgts(1,i)).or.
+     $          .not.all(is_finite(parton_iproc(1:niproc(i),i))))
      $           nonfinite_contribution=.true.
          enddo
          if(nonfinite_contribution)goto 900
@@ -1376,7 +1394,7 @@ c and virtual-only runs never reach the real-emission sector loop.
       subroutine advance_native_histories(h,flow,emission,first_native,p,p_lab,p_cms,
      $     jacPS,vegas_wgt,sampling_wgt,born_flow_factor,outer_point,
      $     weights_valid)
-      use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+      use mc_finite, only: is_finite
       use mc_native_points, only: native_history_cursor,native_flow_cursor
       use mc_point_state, only: native_real_emission,real_waiting
       use fks_phase_space_data,only: p_born,xi_i_fks_ev,y_ij_fks_ev,xinorm_ev,p1_cnt,ybst_til_tolab
@@ -1568,7 +1586,7 @@ c and virtual-only runs never reach the real-emission sector loop.
             endif
             native_measure=xinorm_ev*xi_i_fks_ev*h%jac_native*
      $           fkssymmetryfactor
-            if (.not.ieee_is_finite(native_measure).or.
+            if (.not.is_finite(native_measure).or.
      $           native_measure.le.0d0) then
                rejection_reason='invalid native MC H measure'
                goto 890

@@ -2534,6 +2534,9 @@ class HelasMatrixElementTest(unittest.TestCase):
         self.assertEqual(wfn2.get_conjugate_index(), (2,))
         wfxm.set('fermionflow', 1)
 
+        # x1- is an antiparticle, so its state is incoming
+        wfxm.set('state', 'incoming')
+
         # Test amplitudes with mothers
         mothers = helas_objects.HelasWavefunctionList([wfn1, wfn2, wfxm, wfxp])
         amp.set('mothers', mothers)
@@ -2558,6 +2561,90 @@ class HelasMatrixElementTest(unittest.TestCase):
         # neg. fermion flow
         self.assertEqual(amp.get_conjugate_index(), (1,2))
         wfxm.set('fermionflow', 1)
+
+    def test_get_conjugate_index_fermion_number_violation(self):
+        """Test the get_conjugate_index for vertices with two Dirac fermions
+        with the same state, like the leptoquark vertices u l v~ and u~ l~ v.
+
+        One of the two fermions gets negative fermion flow. The vertex needs
+        the conjugate only if this leaves its fermions in O, I order. If they
+        are in the I, O order of the Lorentz structure, conjugating exchanges
+        the left- and right-handed couplings, and makes a vertex with merged
+        particles read the flavor of the wrong leg."""
+
+        def particle(name, antiname, spin, color, mass, pdg_code):
+            part = base_objects.Particle({'name': name,
+                      'antiname': antiname,
+                      'spin': spin,
+                      'color': color,
+                      'mass': mass,
+                      'width': 'zero',
+                      'pdg_code': pdg_code,
+                      'propagating': True,
+                      'is_part': True,
+                      'self_antipart': name == antiname})
+            antipart = copy.copy(part)
+            antipart.set('is_part', part.get('self_antipart'))
+            return part, antipart
+
+        # Some models have fermions with a negative pdg code (e.g. charginos)
+        for l_id in (11, -1000024):
+            u, antiu = particle('u', 'u~', 2, 3, 'zero', 2)
+            l, antil = particle('l', 'l~', 2, 1, 'zero', l_id)
+            v, antiv = particle('v', 'v~', 3, 3, 'MV', 9000002)
+            g = particle('g', 'g', 3, 8, 'zero', 21)[0]
+
+            mymodel = base_objects.Model()
+            mymodel.set('particles', base_objects.ParticleList([u, l, v, g]))
+            mymodel.set('interactions', base_objects.InteractionList([
+                base_objects.Interaction({
+                      'id': i + 1,
+                      'particles': base_objects.ParticleList(particles),
+                      'color': [],
+                      'lorentz': [lorentz],
+                      'couplings': {(0, 0): coupling},
+                      'orders': {'QED': 1}})
+                for i, (particles, lorentz, coupling) in enumerate([
+                      ([u, l, antiv], 'FFV2', 'GC_1'),
+                      ([antiu, antil, v], 'FFV3', 'GC_2'),
+                      ([antiu, u, g], 'FFV1', 'GG')])]))
+            helas_writer = helas_call_writers.FortranUFOHelasCallWriter(mymodel)
+
+            for initial, final, wf_index, amp_index, calls in (
+                # u l > v > u l: I, I flipped to O, I, then O, O to I, O
+                ((2, l_id), (2, l_id), (1,), (),
+                 ['CALL FFV3C1_3(W(2),W(1),GC_2,MV,zero,W(5))',
+                  'CALL FFV2_0(W(3),W(4),W(5),GC_1,AMP(1))']),
+                # u~ l~ > v~ > u~ l~: O, O flipped to I, O, then I, I to O, I
+                ((-2, -l_id), (-2, -l_id), (), (1,),
+                 ['CALL FFV2_3(W(1),W(2),GC_1,MV,zero,W(5))',
+                  'CALL FFV3C1_0(W(4),W(3),W(5),GC_2,AMP(1))']),
+                # l~ v > u* > u g: the second fermion (l~) is flipped, O, I
+                ((-l_id, 9000002), (2, 21), (1,), (),
+                 ['CALL FFV2C1_2(W(1),W(2),GC_1,zero,zero,W(5))',
+                  'CALL FFV1_0(W(5),W(3),W(4),GG,AMP(1))']),
+                # l v~ > u~* > u~ g: the second fermion (l) is flipped, I, O
+                ((l_id, -9000002), (-2, 21), (), (),
+                 ['CALL FFV3_1(W(1),W(2),GC_2,zero,zero,W(5))',
+                  'CALL FFV1_0(W(3),W(5),W(4),GG,AMP(1))'])):
+
+                myleglist = base_objects.LegList(
+                    [base_objects.Leg({'id': i, 'state': False}) for i in initial] + \
+                    [base_objects.Leg({'id': i, 'state': True}) for i in final])
+                myproc = base_objects.Process({'legs': myleglist,
+                                               'model': mymodel})
+                me = helas_objects.HelasMatrixElement(
+                    diagram_generation.Amplitude({'process': myproc}),
+                    gen_color=False)
+
+                self.assertEqual([wf.get_conjugate_index() for wf in \
+                                  me.get_all_wavefunctions() if wf.get('mothers')],
+                                 [wf_index])
+                self.assertEqual([amp.get_conjugate_index() for amp in \
+                                  me.get_all_amplitudes()], [amp_index])
+                self.assertEqual([call for call in \
+                                  helas_writer.get_matrix_element_calls(me) \
+                                  if 'FFV' in call], calls)
 
 #===============================================================================
 # HelasDecayChainProcessTest
@@ -5910,6 +5997,222 @@ class TestFlavorStore(unittest.TestCase):
 
 
 #===============================================================================
+# TestFlavorClassAllCouplings
+#===============================================================================
+class TestFlavorClassAllCouplings(unittest.TestCase):
+    """The flavor classes (get_external_flavors_with_iden) and the flavors of
+    a diagram use all the (color, lorentz) couplings of a merged vertex.
+
+    Only the first one was read: u and d with the same first coupling and a
+    different second one shared the matrix element of one of them (a silent
+    wrong rate), and a flavor that only the second structure has was lost.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.base = import_ufo.import_model(
+            'sm', options={'apply_flavor_grouping': False})
+
+    def merged_model(self, z_couplings):
+        """The sm with d, u, s, c merged and the given Z couplings:
+        {pdg: {lorentz name: coupling name}}."""
+
+        model = copy.deepcopy(self.base)
+        for inter, original in zip(model.get('interactions'),
+                                   self.base.get('interactions')):
+            inter.set('color', original.get('color'))
+            pdgs = [p.get_pdg_code() for p in inter.get('particles')]
+            if len(pdgs) == 3 and pdgs[2] == 23 and pdgs[1] in z_couplings:
+                couplings = z_couplings[pdgs[1]]
+                inter.set('lorentz', list(couplings))
+                inter.set('couplings', dict(((0, i), name) for i, name
+                                            in enumerate(couplings.values())))
+        model.merge_flavor([1, 2, 3, 4])
+        model.reset_dictionaries()
+        return model
+
+    def z_vertex(self, model):
+        (vertex,) = [i for i in model.get('interactions') if
+                     [p.get_pdg_code() for p in i.get('particles')] ==
+                     [-81, 81, 23]]
+        return vertex
+
+    def matrix_element(self, model, initial, final, orders, forbidden=()):
+        legs = [base_objects.MultiLeg({'ids': [i], 'state': False})
+                for i in initial] + \
+               [base_objects.MultiLeg({'ids': [i], 'state': True})
+                for i in final]
+        proc_def = base_objects.ProcessDefinition({
+            'legs': base_objects.MultiLegList(legs), 'model': model,
+            'orders': orders, 'forbidden_particles': list(forbidden)})
+        multiprocess = diagram_generation.MultiProcess(
+            {'process_definitions':
+             base_objects.ProcessDefinitionList([proc_def])})
+        (me,) = helas_objects.HelasMultiProcess(multiprocess).get(
+                                                            'matrix_elements')
+        return me
+
+    def quark_classes(self, me, leg=0):
+        """The classes, as the sets of flavor indices of one leg."""
+        return sorted(sorted(flavor[leg] for flavor in group)
+                      for group in me.get_external_flavors_with_iden())
+
+    def check_z_classes(self, model, expected):
+        """The classes for Z exchange, and with quark propagators."""
+        # the photon alone would separate u and d
+        me = self.matrix_element(model, [81, -81], [11, -11],
+                                 {'QCD': 0, 'QED': 2}, forbidden=[22])
+        self.assertEqual(self.quark_classes(me), expected)
+        me = self.matrix_element(model, [81, 21], [81, 23],
+                                 {'QCD': 1, 'QED': 1})
+        self.assertEqual(self.quark_classes(me), expected)
+        for diag in me.get('diagrams'):
+            self.assertEqual(diag.valid_flavors,
+                             set((i, 1, i, 1) for i in (1, 2, 3, 4)))
+
+    def test_second_coupling_separates_the_classes(self):
+        down, up = {'FFV2': 'GC_A', 'FFV3': 'GC_B'}, {'FFV2': 'GC_A', 'FFV3': 'GC_C'}
+        model = self.merged_model({1: down, 3: down, 2: up, 4: up})
+        self.check_z_classes(model, [[1, 3], [2, 4]])
+        vertex = self.z_vertex(model)
+        self.assertEqual(vertex.get_couplings_for_flavor((1, 1, 0)), ('GC_A', 'GC_B'))
+        self.assertEqual(vertex.get_couplings_for_flavor((2, 2, 0)), ('GC_A', 'GC_C'))
+        self.assertEqual(vertex.get_couplings_for_flavor((1, 2, 0)), (None, None))
+
+    def test_same_couplings_stay_in_one_class(self):
+        same = {'FFV2': 'GC_A', 'FFV3': 'GC_B'}
+        model = self.merged_model(dict((i, same) for i in (1, 2, 3, 4)))
+        self.assertTrue(self.z_vertex(model).is_flavor_universal())
+        self.check_z_classes(model, [[1, 2, 3, 4]])
+
+    def test_flavor_of_the_second_structure_only(self):
+        """u only in the second structure: no row nor diagram is lost."""
+        down, up = {'FFV2': 'GC_A'}, {'FFV3': 'GC_C'}
+        model = self.merged_model({1: down, 3: down, 2: up, 4: up})
+        self.check_z_classes(model, [[1, 3], [2, 4]])
+        vertex = self.z_vertex(model)
+        self.assertEqual(vertex.get_couplings_for_flavor((1, 1, 0)), ('GC_A', None))
+        self.assertEqual(vertex.get_couplings_for_flavor((2, 2, 0)), (None, 'GC_C'))
+
+    def test_universal_and_partial_structures(self):
+        """One structure for all the flavors, one for d and s only: the vertex
+        does not mix a plain and a flavored coupling, which one HELAS call
+        cannot take."""
+        down, up = {'FFV2': 'GC_A', 'FFV3': 'GC_B'}, {'FFV2': 'GC_A'}
+        model = self.merged_model({1: down, 3: down, 2: up, 4: up})
+        for coup in self.z_vertex(model).get('couplings').values():
+            self.assertIsInstance(coup, base_objects.FLV_Coupling)
+        self.check_z_classes(model, [[1, 3], [2, 4]])
+
+    def test_off_diagonal_coupling_is_not_universal(self):
+        """Four flavor-changing pairs with one coupling: a plain coupling
+        would be read as the four diagonal ones."""
+        model = copy.deepcopy(self.base)
+        vertices = [i for i in model.get('interactions')
+                    if [p.get_pdg_code() for p in i.get('particles')][1:] == [21]
+                    or (len(i.get('particles')) == 3 and
+                        i.get('particles')[2].get_pdg_code() == 23 and
+                        i.get('particles')[1].get_pdg_code() in (1, 2, 3, 4))]
+        partner = {1: 3, 3: 1, 2: 4, 4: 2}
+        for inter in vertices:
+            quark = inter.get('particles')[1].get_pdg_code()
+            particles = base_objects.ParticleList(inter.get('particles'))
+            particles[0] = model.get_particle(-partner[quark])
+            inter.set('particles', particles)
+            inter.set('lorentz', ['FFV2'])
+            inter.set('couplings', {(0, 0): 'GC_A'})
+        model.merge_flavor([1, 2, 3, 4])
+        found = {}
+        for inter in model.get('interactions'):
+            if [p.get_pdg_code() for p in inter.get('particles')] == [-81, 81, 23]:
+                self.assertFalse(inter.is_flavor_universal())
+                for key in inter.get_flavor_keys():
+                    found[key] = inter.get_couplings_for_flavor(key)
+        self.assertEqual(found, dict(((i, j, 0), ('GC_A',))
+                                     for i, j in partner.items()))
+
+    def test_ambiguous_flavor_over_the_structures(self):
+        """A heavy quark coupled to d in one structure and to s in another:
+        the flavor of the light quark is as ambiguous as with one structure."""
+        FLV = base_objects.FLV_Coupling
+        model = self.merged_model({})
+        top, z = model.get_particle(6), model.get_particle(23)
+        vertex = base_objects.Interaction({
+            'id': 9999, 'lorentz': ['FFV2', 'FFV3'],
+            'particles': base_objects.ParticleList(
+                                        [model.get_particle(-81), top, z])})
+        vertex['couplings'] = {(0, 0): FLV(flavors={(1, 0, 0): 'GC_A'}),
+                               (0, 1): FLV(flavors={(3, 0, 0): 'GC_B'})}
+        model.get('interaction_dict')[9999] = vertex
+        mothers = helas_objects.HelasWavefunctionList()
+        for particle in (top, z):
+            mothers.append(helas_objects.HelasWavefunction())
+            mothers[-1].set('particle', particle)
+        wf = helas_objects.HelasWavefunction()
+        wf.set('particle', model.get_particle(81))
+        wf.set('interaction_id', 9999)
+        wf.set('mothers', mothers)
+        error = wf.ambiguous_flavor_error(model)
+        self.assertIsInstance(error, wf.AmbiguousFlavorError)
+        self.assertIn('(GC_A)', str(error))
+        self.assertIn('(GC_B)', str(error))
+        # the same flavor in both structures is not ambiguous
+        vertex.get('couplings')[(0, 1)] = FLV(flavors={(1, 0, 0): 'GC_B'})
+        self.assertIsNone(wf.ambiguous_flavor_error(model))
+
+
+class TestCombinedAlohaFlavor(unittest.TestCase):
+    """The routines that combine several Lorentz structures take the flavor
+    from any of their couplings. The first one defined it, so a flavor that
+    only another structure has was lost, and the Fortran one read the value of
+    the first coupling without checking its table (a null pointer there)."""
+
+    @staticmethod
+    def routine(outgoing, language):
+        """The text of FFV2_3M_<outgoing>, after its single structures"""
+        import aloha.create_aloha as create_aloha
+        with misc.TMP_directory() as path:
+            routines = create_aloha.AbstractALOHAModel('sm', write_dir=path)
+            routines.compute_subset([(('FFV2', 'FFV3'), ('M',), outgoing)])
+            return ''.join(routines[(name, outgoing)].write(path, language)
+                           for name in ('FFV3M', 'FFV2M'))
+
+    def test_fortran_checks_every_table(self):
+        for outgoing in (0, 1, 2, 3):
+            text = self.routine(outgoing, 'Fortran')
+            text = text[text.index('FFV2_3M_%d' % outgoing):]
+            for coup in ('1', '2'):
+                reads = [line for line in text.split('\n')
+                         if 'MCOUP%s %% VAL(flv_index1)' % coup in line]
+                self.assertEqual(len(reads), 1, text)
+                self.assertRegex(reads[0], r'^\s*if\(MCOUP%s %% PARTNER2?\('
+                                           % coup)
+            if outgoing in (1, 2):
+                self.assertIn('if(flv_index%d.eq.0) flv_index%d = MCOUP2 %%'
+                              % (outgoing, outgoing), text)
+
+    def test_python_takes_the_flavor_of_the_second_structure(self):
+        import aloha.template_files.wavefunctions as wavefunctions
+        namespace = {}
+        exec(self.routine(1, 'Python').replace('import wavefunctions',
+            'import aloha.template_files.wavefunctions as wavefunctions'),
+             namespace)
+        quark = wavefunctions.WaveFunction(size=6)
+        boson = wavefunctions.WaveFunction(size=6)
+        quark[:] = [-100., -100.j, 1., 2., 3., 4.]
+        boson[:] = [-100., 50., 1., 2., 3., 4.]
+        quark.flavor = 2
+        first = wavefunctions.FLV_Coupling_py({(1, 1, 0): 1.})
+        second = wavefunctions.FLV_Coupling_py({(2, 2, 0): 1.})
+        both = namespace['FFV2_3M_1'](quark, boson, first, second, 173., 0.)
+        self.assertEqual(both.flavor, 2)
+        self.assertTrue(any(both.W))
+        quark.flavor = 3
+        self.assertEqual(namespace['FFV2_3M_1'](
+            quark, boson, first, second, 173., 0.).flavor, 0)
+
+
+#===============================================================================
 # TestFlavorStoreNoMerged  (single-flavor fast-path guard)
 #===============================================================================
 class TestFlavorStoreNoMerged(unittest.TestCase):
@@ -6023,6 +6326,75 @@ class TestFlavorStoreDecayChain(unittest.TestCase):
                     diag.check_flavor(flv, self.model),
                     "has_flavor/check_flavor disagree for %r on a decay "
                     "diagram" % (flv,))
+
+
+#===============================================================================
+# TestIdenticalFlavorFactor
+#===============================================================================
+class TestIdenticalFlavorFactor(unittest.TestCase):
+    """The flavors of get_external_flavors_with_iden have one |M|^2, with its
+    symmetry factor: the mg7 output evaluates the first one of each group for
+    all of them. p p > z z, z > l+ l- was 25% too low, with half of the value
+    for e+ e- mu+ mu-."""
+
+    @classmethod
+    def setUpClass(cls):
+        import madgraph.interface.master_interface as Cmd
+        cls.cmd = Cmd.MasterCmd()
+        cls.cmd.exec_cmd('import model sm-no_b_mass')
+
+    def groups(self, process):
+        """[(final flavors, factor of each)] of the groups of the flavors, for
+        the first flavor of the beams"""
+        self.cmd.exec_cmd('generate %s --no_crossing' % process)
+        me = helas_objects.HelasMultiProcess(
+            self.cmd._curr_amps).get('matrix_elements')[0]
+        beams = me.get_external_flavors()[0][:2]
+        res = []
+        for group in me.get_external_flavors_with_iden():
+            group = [flavor for flavor in group if flavor[:2] == beams]
+            if group:
+                res.append((sorted(flavor[2:] for flavor in group),
+                            set(me.get_identical_flavor_factor(flavor)
+                                for flavor in group)))
+        return sorted(res)
+
+    def test_two_leptonic_decays(self):
+        """e+ e- e+ e- and mu+ mu- mu+ mu- have a factor 1/2 for the two z"""
+        groups = self.groups('u u~ > z z, z > l+ l-')
+        self.assertEqual([factor for _, factor in groups], [{2}, {1}])
+        for (flavors, _), number in zip(groups, (2, 1)):
+            self.assertEqual(len(flavors), number)
+            for lp1, lm1, lp2, lm2 in flavors:
+                self.assertEqual((lp1, lp2), (lm1, lm2))
+                self.assertEqual(lp1 == lp2, number == 2)
+
+    def test_only_identical_decays(self):
+        """no group is split without identical particles"""
+        groups = self.groups('u u~ > w+ w-, w+ > l+ vl, w- > l- vl~')
+        self.assertEqual([(len(flavors), factor) for flavors, factor in groups],
+                         [(4, {1})])
+        groups = self.groups('e+ e- > z z z, z > l+ l-, z > l+ l-, z > u u~')
+        self.assertEqual([(len(flavors), factor) for flavors, factor in groups],
+                         [(2, {2}), (1, {1})])
+
+    def test_same_as_broken_symmetry(self):
+        """The outputs correct the common factor of the matrix element with
+        BROKEN_SYM: the same factor for each flavor"""
+        import madgraph.iolibs.export_v4 as export_v4
+        import tests.unit_tests.iolibs.test_export_v4 as test_export_v4
+        for process in ('u u~ > z z, z > l+ l-', 'u u~ > z u u~, z > l+ l-',
+                        'e+ e- > z z z, z > l+ l-'):
+            self.cmd.exec_cmd('generate %s --no_crossing' % process)
+            me, = helas_objects.HelasMultiProcess(
+                self.cmd._curr_amps).get('matrix_elements')
+            data = export_v4.ProcessExporterFortran.\
+                _get_broken_symmetry_data(me.get('processes')[0], 2)
+            for flavor in me.get_external_flavors():
+                broken = test_export_v4.BrokenSymmetryDecayChainTest.\
+                    _evaluate_broken_symmetry(data, flavor)
+                self.assertEqual(me.get('identical_particle_factor'),
+                    broken * me.get_identical_flavor_factor(flavor))
 
 
 #===============================================================================
@@ -6375,3 +6747,95 @@ class TestAsymmetricFlavorRestriction(unittest.TestCase):
         amps, mes = self.generate('define qa = u c~', 'define qb = d~ s',
                                   'generate w+ > qa qb')
         self.assertEqual(self.all_rows(mes), {((24,), (-1, 2))})
+
+
+#===============================================================================
+# TestLeptoquarkFlavorClasses
+#===============================================================================
+class TestLeptoquarkFlavorClasses(unittest.TestCase):
+    """Two flavors share a matrix element only if all their couplings are the
+    same. In a quark-lepton-leptoquark vertex the two flavors are independent,
+    and the position of a merged particle among the mothers is not its slot in
+    the interaction (the leptoquark comes first in the vertices below)."""
+
+    LQ = 9000100
+
+    def get_groups(self, coupling, initial, final):
+        """The flavor classes, as sets of external PDG codes, of the
+        leptoquark exchange in initial > final. coupling(q, l) is the name of
+        the coupling of the quark q to the lepton l."""
+
+        model = import_ufo.import_model(
+            'sm', options={'apply_flavor_grouping': False})
+        lepto = copy.deepcopy(model.get_particle(24))
+        for key, value in {'name': 'lq', 'antiname': 'lq~', 'color': 3,
+                           'pdg_code': self.LQ, 'charge': 5. / 3.,
+                           'mass': 'MT', 'width': 'WT'}.items():
+            lepto.set(key, value)
+        model.get('particles').append(lepto)
+        model.reset_dictionaries()
+        model.get('order_hierarchy')['NP'] = 1
+        # massless, to be merged with the electron and the muon
+        model.get_particle(15).set('mass', 'ZERO')
+        model.get_particle(15).set('width', 'ZERO')
+
+        for quark in (2, 4):
+            for lepton in (11, 13, 15):
+                for pdgs in ([self.LQ, -quark, lepton],
+                             [-self.LQ, -lepton, quark]):
+                    model.get('interactions').append(base_objects.Interaction({
+                        'id': 1 + max(i.get('id')
+                                      for i in model.get('interactions')),
+                        'particles': base_objects.ParticleList(
+                            [model.get_particle(pdg) for pdg in pdgs]),
+                        'color': [color.ColorString([
+                            color.T(0, 1) if pdgs[0] > 0 else color.T(2, 0)])],
+                        'lorentz': ['VFF1'],
+                        'couplings': {(0, 0): coupling(quark, lepton)},
+                        'orders': {'NP': 1}}))
+        model.merge_flavor([1, 2, 3, 4])
+        model.merge_flavor([11, 13, 15])
+
+        merged = {sign * pdg: sign * new for new, ids in
+                  model.get('merged_particles').items()
+                  for pdg in ids for sign in (1, -1)}
+        legs = [base_objects.Leg({'id': merged[pdg], 'state': state})
+                for state, pdgs in ((False, initial), (True, final))
+                for pdg in pdgs]
+        amplitude = diagram_generation.Amplitude(base_objects.Process({
+            'legs': base_objects.LegList(legs), 'model': model,
+            'orders': {'QCD': 0, 'QED': 0}}))
+        matrix_element = helas_objects.HelasMatrixElement(amplitude,
+                                                          gen_color=False)
+        groups = matrix_element.get_external_flavors_with_iden(
+                                                       return_pdgs=True)[1]
+        groups = [frozenset(tuple(pdgs) for pdgs in group) for group in groups]
+        self.assertEqual(sum(len(group) for group in groups), 36)
+        return groups
+
+    @staticmethod
+    def one_per_flavor(quark, lepton):
+        """A different coupling for each pair of flavors"""
+        return 'GC_LQ_%d_%d' % (quark, lepton)
+
+    def test_t_channel(self):
+        """u u~ > e- e+: a coupling for each of the two quark-lepton pairs, so
+        no two of the 36 flavors have the same matrix element."""
+
+        groups = self.get_groups(self.one_per_flavor, (2, -2), (11, -11))
+        self.assertEqual(len(groups), 36)
+
+    def test_s_channel(self):
+        """u e+ > u e+: the same through an s-channel leptoquark."""
+
+        groups = self.get_groups(self.one_per_flavor, (2, -11), (2, -11))
+        self.assertEqual(len(groups), 36)
+
+    def test_equal_couplings_are_grouped(self):
+        """One coupling for all the pairs. The six pairs are spread over three
+        interactions of two pairs each, so there are nine diagrams, each with
+        four flavors that share their matrix element."""
+
+        groups = self.get_groups(lambda quark, lepton: 'GC_LQ',
+                                 (2, -2), (11, -11))
+        self.assertEqual([len(group) for group in groups], [4] * 9)

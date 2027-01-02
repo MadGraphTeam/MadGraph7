@@ -38,8 +38,9 @@ c      integer mapconfig(0:lmaxconfigs)
       logical notpass
       integer counter,mode,nbpoints, counter2, counter3
       integer flavor_index_prod, flavor_index_full
-      integer GET_FLAVOR_INDEX, GET_FLAVOR_INDEX_PROD
-      integer FLAVOR(NEXTERNAL)
+      integer GET_FLAVOR_INDEX_PROD
+c     the leg in each slot of the full matrix element (FULL_FLAVOR_ORDER)
+      integer legof_full(NEXTERNAL), helset_me(NEXTERNAL)
       integer FLAVOR_PROD(NEXTERNAL_PROD)
       double precision mean, variance, maxweight,weight,std
       double precision temp
@@ -55,7 +56,8 @@ c     MAX_COMPAT_FLAVS must match the Python-side guard in get_max_weight_from_f
       integer nflavs_compat
       integer compat_flav_idx(MAX_COMPAT_FLAVS)
       double precision rel_brs_compat(MAX_COMPAT_FLAVS)
-      integer FLAVOR_TMP(NEXTERNAL)
+      integer me_flav_idx(MAX_COMPAT_FLAVS)
+      integer me_legof(NEXTERNAL,MAX_COMPAT_FLAVS)
       double precision M_full_tmp, weight_tmp
 
       ! variables to keep track of the vegas numbers for the production part
@@ -137,7 +139,6 @@ c      enddo
      &          beampol(1), beampol(2),
      &          flavor_index_prod, flavor_index_full
 
-      call GET_FLAVOR_MS_FULL(flavor_index_full, FLAVOR)
       call GET_FLAVOR_MS_PROD(flavor_index_prod, FLAVOR_PROD)
 c     Bridge MadSpin's flavor index (its own enumeration) to the matrix
 c     element's flavor index.  The full/production MEs enumerate flavors
@@ -145,8 +146,11 @@ c     differently (and more finely) than MadSpin, so passing MadSpin's index
 c     straight to SMATRIX/SMATRIX_PROD selects the wrong ME flavor -- often
 c     giving |M|=0, so the unweighting loop never accepts and spins forever.
 c     Resolve via the ME's own forward lookup on the FLAVOR array instead.
+c     The full ME can have these flavors in another order of the legs:
+c     legof_full, to use with flavor_index_full in SMATRIX_FULL.
       if (mode.ge.1 .and. mode.le.3) then
-        flavor_index_full = GET_FLAVOR_INDEX(FLAVOR)
+        i = flavor_index_full
+        call FULL_FLAVOR_ORDER(i, flavor_index_full, legof_full)
         flavor_index_prod = GET_FLAVOR_INDEX_PROD(FLAVOR_PROD)
       endif
 
@@ -252,6 +256,8 @@ c       Python sends: nflavs_compat lines of (flavor_index, br_factor).
         read(*,*) nflavs_compat
         do k=1, nflavs_compat
            read(*,*) compat_flav_idx(k), rel_brs_compat(k)
+           call FULL_FLAVOR_ORDER(compat_flav_idx(k), me_flav_idx(k),
+     &                            me_legof(1,k))
         enddo
 
         counter2=0
@@ -310,8 +316,8 @@ c          The global maximum G is returned; Python then recovers the
 c          per-flavor maxweight as G * br_factor(j).
            call  boost_to_frame(pfull, frame_id, P2)
            do k=1, nflavs_compat
-              call GET_FLAVOR_MS_FULL(compat_flav_idx(k), FLAVOR_TMP)
-              call SMATRIX(P2,GET_FLAVOR_INDEX(FLAVOR_TMP),M_full_tmp)
+              call SMATRIX_FULL(P2,me_flav_idx(k),me_legof(1,k),
+     &                          M_full_tmp)
               weight_tmp=M_full_tmp*jac/M_prod/rel_brs_compat(k)
               if (weight_tmp.gt.maxweight) then
                 maxweight=weight_tmp
@@ -380,7 +386,7 @@ c        initialize the helicity amps
            endif
 
            call  boost_to_frame(pfull, frame_id, P2)
-           call SMATRIX(P2,flavor_index_full,M_full)
+           call SMATRIX_FULL(P2,flavor_index_full,legof_full,M_full)
 
 
            call  boost_to_frame_prod(pprod, frame_id,nexternal_prod, P2)
@@ -394,7 +400,11 @@ c        initialize the helicity amps
 
 c       
         call get_helicity_ID(iconfig)
-        call get_helicities(iconfig,helset) 
+        call get_helicities(iconfig,helset_me)
+c       back to the order of the momenta written below
+        do i=1,nexternal
+          helset(legof_full(i))=helset_me(i)
+        enddo
 
         if (nb_mc_masses.gt.0) then 
 
@@ -449,7 +459,7 @@ ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
            call generate_momenta_conf(jac,x,itree,qmass,qwidth,pfull,pprod,map_external2res) 
            if (jac.lt.0d0) cycle
            notpass=.false.
-           call SMATRIX(pfull,flavor_index_full,M_full)
+           call SMATRIX_FULL(pfull,flavor_index_full,legof_full,M_full)
 
            write(*,*) M_full
         enddo
@@ -461,6 +471,7 @@ ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
       end
 
       include 'flavor_ms.inc'
+      include 'flavor_order.inc'
 
       subroutine get_helicity_ID(iconfig)
       implicit none
