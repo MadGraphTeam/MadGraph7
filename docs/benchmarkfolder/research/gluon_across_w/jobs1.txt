@@ -1,0 +1,15 @@
+3s11_prod def keep keepF
+3s11_csg def keepfix keepF
+3s18_prod def keep
+3p11_prod def keep keepF
+1s08_prod def keep
+1s01_prod def keep
+3s11_noglu def keep
+1s08_csg def keepfix keepF
+3s11_tch def keep
+3s18_tch def keep
+3s18_gam def keep
+3s11_dec def keep
+1s08_dec def keep
+3p11_csg def keepfix keepF
+3p21_prod def keep

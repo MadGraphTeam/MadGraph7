@@ -1,0 +1,252 @@
+
+1s01_prod: u d~ > Bc+(1|1S01) g / t t~ [virt=QCD]
+   def      4 Born, 26 loops, 16 R2, 68 UV
+   keep     4 Born, 54 loops, 16 R2, 68 UV
+   def      20 GeV 0   born 1.382e-42 fin      0.000000  c1-pred +1.411e+01  c2-pred +5.7e+00  DP-QP +0.0e+00 codes 323 120
+   def      20 GeV 1   born 3.314e-44 fin      0.000000  c1-pred +2.484e+01  c2-pred +4.6e+00  DP-QP +0.0e+00 codes 323 120
+   def      150 GeV 0  born 6.406e-41 fin      0.008283  c1-pred +1.348e+01  c2-pred +5.7e+00  DP-QP +0.0e+00 codes 323 120
+   def      150 GeV 1  born 4.176e-40 fin      0.002700  c1-pred +2.548e+01  c2-pred +5.7e+00  DP-QP +0.0e+00 codes 323 120
+   keep     20 GeV 0   born 1.382e-42 fin 1143941591668441.500000  c1-pred +1.411e+01  c2-pred +5.7e+00  DP-QP +0.0e+00 codes 323 120  | fin-def +1143941591668441.500000 c1-def +0.000e+00 (2mu: +1143941591668441.500000)
+   keep     20 GeV 1   born 3.314e-44 fin 33578256358116700.000000  c1-pred +2.477e+01  c2-pred +4.5e+00  DP-QP +0.0e+00 codes 323 120  | fin-def +33578256358116700.000000 c1-def -6.254e-02 (2mu: +33578256358116704.000000)
+   keep     150 GeV 0  born 6.406e-41 fin 4981148475152.916992  c1-pred +1.348e+01  c2-pred +5.7e+00  DP-QP +0.0e+00 codes 323 120  | fin-def +4981148475152.909180 c1-def +0.000e+00 (2mu: +4981148475152.910156)
+   keep     150 GeV 1  born 4.176e-40 fin -305278502929.635132  c1-pred +2.548e+01  c2-pred +5.7e+00  DP-QP +0.0e+00 codes 323 120  | fin-def -305278502929.637817 c1-def +0.000e+00 (2mu: -305278502929.636597)
+
+1s08_csg: Bc+(1|1S08) > c s~ g / t t~ [virt=QCD]
+   def      4 Born, 26 loops, 16 R2, 78 UV
+   keepfix  4 Born, 54 loops, 16 R2, 78 UV
+   keepF    8 Born, 108 loops, 32 R2, 172 UV
+   def      rest 0     born 9.767e-13 fin     -0.326190  c1-pred -3.197e-14  c2-pred -9.8e-15  DP-QP +4.6e-14 codes 213 120
+   def      rest 1     born 5.569e-13 fin      5.371801  c1-pred -2.665e-14  c2-pred -8.9e-15  DP-QP -8.9e-15 codes 213 120
+   keepfix  rest 0     born 9.767e-13 fin     -3.322781  c1-pred -2.487e-14  c2-pred -9.8e-15  DP-QP +9.6e-11 codes 213 120  | fin-def -2.996591 c1-def +7.105e-15 (2mu: -2.996591)
+   keepfix  rest 1     born 5.569e-13 fin      3.001198  c1-pred -2.665e-14  c2-pred -8.9e-15  DP-QP -1.0e-13 codes 213 120  | fin-def -2.370602 c1-def +0.000e+00 (2mu: -2.370602)
+   keepF    rest 0     born 9.767e-13 fin     -3.322781  c1-pred -2.842e-14  c2-pred -9.8e-15  DP-QP +7.6e-08 codes 213 120  | fin-def -2.996591 c1-def +3.553e-15 (2mu: -2.996591)
+   keepF    rest 1     born 5.569e-13 fin      3.001198  c1-pred -1.599e-14  c2-pred -7.1e-15  DP-QP +4.2e-07 codes 213 120  | fin-def -2.370602 c1-def +5.329e-15 (2mu: -2.370602)
+   Feynman - unitary (keepF, keepfix), largest: 3.1e-15
+
+1s08_dec: Bc+(1|1S08) > u d~ g / t t~ [virt=QCD]
+   def      4 Born, 26 loops, 16 R2, 68 UV
+   keep     4 Born, 54 loops, 16 R2, 68 UV
+   def      rest 0     born 9.220e-13 fin    -11.179692  c1-pred -3.197e-14  c2-pred -9.8e-15  DP-QP +1.4e-13 codes 213 120
+   def      rest 1     born 1.658e-13 fin    -13.421938  c1-pred -7.105e-15  c2-pred -1.8e-15  DP-QP -3.6e-15 codes 213 120
+   keep     rest 0     born 9.220e-13 fin    -11.689021  c1-pred -3.197e-14  c2-pred -9.8e-15  DP-QP -4.2e-13 codes 213 120  | fin-def -0.509330 c1-def +0.000e+00 (2mu: -0.509330)
+   keep     rest 1     born 1.658e-13 fin    -12.479709  c1-pred -1.421e-14  c2-pred -1.8e-15  DP-QP -3.6e-15 codes 213 120  | fin-def +0.942229 c1-def -7.105e-15 (2mu: +0.942229)
+
+1s08_prod: u d~ > Bc+(1|1S08) g / t t~ [virt=QCD]
+   def      4 Born, 26 loops, 16 R2, 68 UV
+   keep     4 Born, 54 loops, 16 R2, 68 UV
+   def      20 GeV 0   born 1.113e-12 fin     60.491096  c1-pred +5.329e-15  c2-pred +6.2e-15  DP-QP -1.1e-13 codes 213 120
+   def      20 GeV 1   born 2.151e-13 fin     54.412473  c1-pred -1.776e-15  c2-pred -2.7e-15  DP-QP -1.3e-13 codes 213 120
+   def      150 GeV 0  born 8.968e-12 fin    139.972476  c1-pred +2.132e-14  c2-pred -1.3e-14  DP-QP -4.0e-13 codes 213 120
+   def      150 GeV 1  born 1.733e-12 fin    132.377519  c1-pred +6.217e-15  c2-pred -6.2e-15  DP-QP -8.0e-13 codes 213 120
+   keep     20 GeV 0   born 1.113e-12 fin     61.508006  c1-pred +5.329e-15  c2-pred +6.2e-15  DP-QP -1.6e-09 codes 213 120  | fin-def +1.016910 c1-def +0.000e+00 (2mu: +1.016910)
+   keep     20 GeV 1   born 2.151e-13 fin     57.901850  c1-pred -1.776e-15  c2-pred -2.7e-15  DP-QP +1.0e-10 codes 213 120  | fin-def +3.489377 c1-def +0.000e+00 (2mu: +3.489377)
+   keep     150 GeV 0  born 8.968e-12 fin    138.376050  c1-pred +2.132e-14  c2-pred -1.3e-14  DP-QP +4.5e-13 codes 213 120  | fin-def -1.596426 c1-def +0.000e+00 (2mu: -1.596426)
+   keep     150 GeV 1  born 1.733e-12 fin    117.708433  c1-pred +6.217e-15  c2-pred -6.2e-15  DP-QP +9.3e-10 codes 213 120  | fin-def -14.669086 c1-def +0.000e+00 (2mu: -14.669086)
+
+3p11_csg: Bc1H+(1|3P11) > c s~ g / t t~ [virt=QCD]
+   def      4 Born, 26 loops, 16 R2, 78 UV
+   keepfix  4 Born, 54 loops, 16 R2, 78 UV
+   keepF    8 Born, 108 loops, 32 R2, 172 UV
+   def      rest 0     born 4.935e-10 fin     -4.883034  c1-pred +9.096e-02  c2-pred +3.6e-15  DP-QP -1.1e-12 codes 213 120
+   def      rest 1     born 1.253e-11 fin     22.435230  c1-pred +2.657e-04  c2-pred +0.0e+00  DP-QP -1.6e-13 codes 213 120
+   keepfix  rest 0     born 4.935e-10 fin     -1.603076  c1-pred +1.421e-14  c2-pred +3.6e-15  DP-QP -5.1e-13 codes 213 120  | fin-def +3.279958 c1-def -9.096e-02 (2mu: +3.153866)
+   keepfix  rest 1     born 1.253e-11 fin     24.649285  c1-pred +1.776e-15  c2-pred +0.0e+00  DP-QP -4.4e-13 codes 213 120  | fin-def +2.214055 c1-def -2.657e-04 (2mu: +2.213686)
+   keepF    rest 0     born 4.935e-10 fin     -1.603076  c1-pred +2.132e-14  c2-pred +3.6e-15  DP-QP +2.1e-05 codes 213 120  | fin-def +3.279958 c1-def -9.096e-02 (2mu: +3.153866)
+   keepF    rest 1     born 1.253e-11 fin     24.649285  c1-pred +3.553e-15  c2-pred +8.9e-16  DP-QP +2.1e-06 codes 213 120  | fin-def +2.214055 c1-def -2.657e-04 (2mu: +2.213686)
+   Feynman - unitary (keepF, keepfix), largest: 3.6e-15
+
+3p11_prod: u d~ > Bc1H+(1|3P11) g / t t~ [virt=QCD]
+   def      4 Born, 26 loops, 16 R2, 68 UV
+   keep     4 Born, 54 loops, 16 R2, 68 UV
+   keepF    4 Born, 54 loops, 16 R2, 68 UV
+   def      20 GeV 0   born 1.725e-12 fin     -5.721111  c1-pred -9.872e-01  c2-pred +0.0e+00  DP-QP +1.1e-13 codes 213 120
+   def      20 GeV 1   born 1.356e-10 fin    -28.463407  c1-pred -1.690e-02  c2-pred -2.9e-14  DP-QP -3.2e-12 codes 213 120
+   def      150 GeV 0  born 1.250e-12 fin     -5.856631  c1-pred +4.975e-01  c2-pred +2.1e-13  DP-QP +2.3e-10 codes 213 120
+   def      150 GeV 1  born 1.096e-10 fin    -26.531462  c1-pred +1.190e-01  c2-pred +4.9e-14  DP-QP -5.7e-11 codes 213 120
+   keep     20 GeV 0   born 1.725e-12 fin      0.946264  c1-pred +0.000e+00  c2-pred +0.0e+00  DP-QP +1.4e-10 codes 213 120  | fin-def +6.667376 c1-def +9.872e-01 (2mu: +8.035929)
+   keep     20 GeV 1   born 1.356e-10 fin    -28.326847  c1-pred -2.203e-13  c2-pred -2.9e-14  DP-QP -3.2e-12 codes 213 120  | fin-def +0.136560 c1-def +1.690e-02 (2mu: +0.159994)
+   keep     150 GeV 0  born 1.250e-12 fin     -6.776298  c1-pred +5.063e-13  c2-pred +2.1e-13  DP-QP +2.3e-10 codes 213 120  | fin-def -0.919668 c1-def -4.975e-01 (2mu: -1.609359)
+   keep     150 GeV 1  born 1.096e-10 fin    -24.184868  c1-pred +2.629e-13  c2-pred +4.9e-14  DP-QP -5.7e-11 codes 213 120  | fin-def +2.346593 c1-def -1.190e-01 (2mu: +2.181601)
+   keepF    20 GeV 0   born 1.725e-12 fin      0.946264  c1-pred +1.776e-15  c2-pred +0.0e+00  DP-QP -1.3e-08 codes 213 120  | fin-def +6.667376 c1-def +9.872e-01 (2mu: +8.035929)
+   keepF    20 GeV 1   born 1.356e-10 fin    -28.326847  c1-pred -2.167e-13  c2-pred -2.7e-14  DP-QP -1.2e-09 codes 213 120  | fin-def +0.136560 c1-def +1.690e-02 (2mu: +0.159994)
+   keepF    150 GeV 0  born 1.250e-12 fin     -6.776298  c1-pred +5.116e-13  c2-pred +2.1e-13  DP-QP -3.0e-11 codes 213 120  | fin-def -0.919668 c1-def -4.975e-01 (2mu: -1.609359)
+   keepF    150 GeV 1  born 1.096e-10 fin    -24.184868  c1-pred +2.771e-13  c2-pred +5.2e-14  DP-QP +5.5e-11 codes 213 120  | fin-def +2.346593 c1-def -1.190e-01 (2mu: +2.181601)
+   Feynman - unitary (keepF, keep), largest: 1.4e-14
+
+3p21_prod: u d~ > B*c2+(1|3P21) g / t t~ [virt=QCD]
+   def      4 Born, 26 loops, 16 R2, 68 UV
+   def      20 GeV 0   born 2.568e-43 fin     -0.100183  c1-pred +1.286e+15  c2-pred +5.6e+00  DP-QP +0.0e+00 codes 323 120
+   def      20 GeV 1   born 8.457e-43 fin     -1.020781  c1-pred -3.443e+14  c2-pred +5.5e+00  DP-QP +0.0e+00 codes 323 120
+   def      150 GeV 0  born 3.799e-40 fin     -0.000068  c1-pred +2.885e+13  c2-pred +5.7e+00  DP-QP -8.0e-18 codes 323 120
+   def      150 GeV 1  born 4.303e-39 fin     -0.000086  c1-pred +1.799e+13  c2-pred +5.7e+00  DP-QP +1.1e-17 codes 323 120
+
+3s11_csg: B*c+(1|3S11) > c s~ g / t t~ [virt=QCD]
+   def      4 Born, 26 loops, 16 R2, 78 UV
+   keepfix  4 Born, 54 loops, 16 R2, 78 UV
+   keepF    8 Born, 108 loops, 32 R2, 172 UV
+   all      4 Born, 63 loops, 16 R2, 78 UV
+   def      rest 0     born 3.651e-09 fin    -10.216368  c1-pred +0.000e+00  c2-pred -1.8e-15  DP-QP -1.2e-12 codes 213 120
+   def      rest 1     born 9.265e-11 fin     17.101897  c1-pred -1.776e-15  c2-pred -8.9e-16  DP-QP -1.6e-13 codes 213 120
+   keepfix  rest 0     born 3.651e-09 fin    -10.701676  c1-pred +3.553e-15  c2-pred -1.8e-15  DP-QP -1.2e-12 codes 213 120  | fin-def -0.485308 c1-def +3.553e-15 (2mu: -0.485308)
+   keepfix  rest 1     born 9.265e-11 fin     10.117808  c1-pred -5.329e-15  c2-pred -8.9e-16  DP-QP -1.2e-13 codes 213 120  | fin-def -6.984089 c1-def -3.553e-15 (2mu: -6.984089)
+   keepF    rest 0     born 3.651e-09 fin    -10.701676  c1-pred -3.553e-15  c2-pred -1.8e-15  DP-QP +7.3e-09 codes 213 120  | fin-def -0.485308 c1-def -3.553e-15 (2mu: -0.485308)
+   keepF    rest 1     born 9.265e-11 fin     10.117808  c1-pred -7.105e-15  c2-pred -8.9e-16  DP-QP -1.4e-07 codes 213 120  | fin-def -6.984089 c1-def -3.553e-15 (2mu: -6.984089)
+   all      rest 0     born 3.651e-09 fin    -46.683292  c1-pred +2.512e-01  c2-pred -1.8e-15  DP-QP -9.3e-13 codes 213 120  | fin-def -36.466924 c1-def +2.512e-01 (2mu: -36.118621)
+   all      rest 1     born 9.265e-11 fin     17.956837  c1-pred +2.427e+00  c2-pred -8.9e-16  DP-QP -1.4e-09 codes 213 120  | fin-def +0.854940 c1-def +2.427e+00 (2mu: +4.219835)
+   Feynman - unitary (keepF, keepfix), largest: 0.0e+00
+
+3s11_dec: B*c+(1|3S11) > u d~ g / t t~ [virt=QCD]
+   def      4 Born, 26 loops, 16 R2, 68 UV
+   keep     4 Born, 54 loops, 16 R2, 68 UV
+   def      rest 0     born 3.572e-09 fin    -20.055539  c1-pred -2.842e-14  c2-pred -6.2e-15  DP-QP -2.8e-14 codes 213 120
+   def      rest 1     born 9.978e-11 fin      7.687672  c1-pred -7.105e-15  c2-pred -2.7e-15  DP-QP +2.1e-14 codes 213 120
+   keep     rest 0     born 3.572e-09 fin    -20.513135  c1-pred -1.776e-14  c2-pred -6.2e-15  DP-QP -2.8e-14 codes 213 120  | fin-def -0.457595 c1-def +1.066e-14 (2mu: -0.457595)
+   keep     rest 1     born 9.978e-11 fin      2.481506  c1-pred -7.105e-15  c2-pred -4.4e-15  DP-QP +2.5e-14 codes 213 120  | fin-def -5.206166 c1-def +0.000e+00 (2mu: -5.206166)
+
+3s11_noglu: u d~ > B*c+(1|3S11) / t t~ [virt=QCD]
+   def      1 Born, 2 loops, 2 R2, 4 UV
+   keep     1 Born, 6 loops, 2 R2, 4 UV
+   def      6.25 GeV 0 born 2.808e-11 fin     -5.937497  c1-pred -5.329e-15  c2-pred -4.0e-15  DP-QP +1.2e-14 codes 213 120
+   def      6.25 GeV 1 born 2.808e-11 fin     -5.937497  c1-pred -5.329e-15  c2-pred -4.0e-15  DP-QP +2.7e-15 codes 213 120
+   keep     6.25 GeV 0 born 2.808e-11 fin     -5.937497  c1-pred -5.329e-15  c2-pred -4.0e-15  DP-QP +1.2e-14 codes 213 120  | fin-def +0.000000 c1-def +0.000e+00 (2mu: +0.000000)
+   keep     6.25 GeV 1 born 2.808e-11 fin     -5.937497  c1-pred -5.329e-15  c2-pred -4.0e-15  DP-QP +2.7e-15 codes 213 120  | fin-def +0.000000 c1-def +0.000e+00 (2mu: +0.000000)
+
+3s11_prod: u d~ > B*c+(1|3S11) g / t t~ [virt=QCD]
+   def      4 Born, 26 loops, 16 R2, 68 UV
+   keep     4 Born, 54 loops, 16 R2, 68 UV
+   keepF    4 Born, 54 loops, 16 R2, 68 UV
+   def      20 GeV 0   born 1.276e-11 fin    -11.054444  c1-pred +5.329e-15  c2-pred +5.3e-15  DP-QP +3.7e-14 codes 213 120
+   def      20 GeV 1   born 1.003e-09 fin    -33.796740  c1-pred -2.416e-13  c2-pred -3.3e-14  DP-QP -2.9e-12 codes 213 120
+   def      150 GeV 0  born 9.244e-12 fin    -11.189964  c1-pred +3.553e-15  c2-pred -8.9e-16  DP-QP +1.4e-12 codes 213 120
+   def      150 GeV 1  born 8.105e-10 fin    -31.864795  c1-pred +1.066e-14  c2-pred -6.2e-15  DP-QP -4.4e-13 codes 213 120
+   keep     20 GeV 0   born 1.276e-11 fin     -4.360961  c1-pred +3.553e-15  c2-pred +5.3e-15  DP-QP +1.6e-11 codes 213 120  | fin-def +6.693483 c1-def -1.776e-15 (2mu: +6.693483)
+   keep     20 GeV 1   born 1.003e-09 fin    -33.727218  c1-pred -2.487e-13  c2-pred -3.3e-14  DP-QP -2.8e-12 codes 213 120  | fin-def +0.069523 c1-def -7.105e-15 (2mu: +0.069523)
+   keep     150 GeV 0  born 9.244e-12 fin    -20.049397  c1-pred +5.329e-15  c2-pred -8.9e-16  DP-QP +2.5e-12 codes 213 120  | fin-def -8.859433 c1-def +1.776e-15 (2mu: -8.859433)
+   keep     150 GeV 1  born 8.105e-10 fin    -29.683150  c1-pred +1.066e-14  c2-pred -6.2e-15  DP-QP -4.3e-13 codes 213 120  | fin-def +2.181645 c1-def +0.000e+00 (2mu: +2.181645)
+   keepF    20 GeV 0   born 1.276e-11 fin     -4.360961  c1-pred +3.553e-15  c2-pred +3.6e-15  DP-QP +1.8e-10 codes 213 120  | fin-def +6.693483 c1-def -1.776e-15 (2mu: +6.693483)
+   keepF    20 GeV 1   born 1.003e-09 fin    -33.727218  c1-pred -2.416e-13  c2-pred -3.3e-14  DP-QP -1.2e-09 codes 213 120  | fin-def +0.069523 c1-def +0.000e+00 (2mu: +0.069523)
+   keepF    150 GeV 0  born 9.244e-12 fin    -20.049397  c1-pred -1.776e-15  c2-pred -8.9e-16  DP-QP -3.9e-12 codes 213 120  | fin-def -8.859433 c1-def -1.776e-15 (2mu: -8.859433)
+   keepF    150 GeV 1  born 8.105e-10 fin    -29.683150  c1-pred +1.066e-14  c2-pred -6.2e-15  DP-QP +4.2e-12 codes 213 120  | fin-def +2.181645 c1-def +0.000e+00 (2mu: +2.181645)
+   Feynman - unitary (keepF, keep), largest: 4.4e-15
+
+3s11_tch: u g > B*c+(1|3S11) d / t t~ [virt=QCD]
+   def      4 Born, 26 loops, 16 R2, 68 UV
+   keep     4 Born, 54 loops, 16 R2, 68 UV
+   def      20 GeV 0   born 2.232e-12 fin     -4.297694  c1-pred +0.000e+00  c2-pred +8.9e-16  DP-QP -8.9e-16 codes 213 120
+   def      20 GeV 1   born 2.777e-10 fin    -33.697172  c1-pred -2.238e-13  c2-pred -2.8e-14  DP-QP -1.5e-11 codes 213 120
+   def      150 GeV 0  born 2.226e-12 fin     -3.988247  c1-pred -1.954e-14  c2-pred -8.9e-15  DP-QP +5.2e-14 codes 213 120
+   def      150 GeV 1  born 3.034e-10 fin    -31.757457  c1-pred +0.000e+00  c2-pred -5.3e-15  DP-QP +5.0e-12 codes 213 120
+   keep     20 GeV 0   born 2.232e-12 fin     -6.569706  c1-pred +0.000e+00  c2-pred +0.0e+00  DP-QP +4.9e-09 codes 213 120  | fin-def -2.272012 c1-def +0.000e+00 (2mu: -2.272012)
+   keep     20 GeV 1   born 2.777e-10 fin    -33.698579  c1-pred -2.167e-13  c2-pred -2.8e-14  DP-QP -1.5e-11 codes 213 120  | fin-def -0.001408 c1-def +7.105e-15 (2mu: -0.001408)
+   keep     150 GeV 0  born 2.226e-12 fin     -3.380710  c1-pred -1.776e-14  c2-pred -8.9e-15  DP-QP -1.5e-12 codes 213 120  | fin-def +0.607536 c1-def +1.776e-15 (2mu: +0.607536)
+   keep     150 GeV 1  born 3.034e-10 fin    -31.397553  c1-pred +0.000e+00  c2-pred -7.1e-15  DP-QP +5.0e-12 codes 213 120  | fin-def +0.359905 c1-def +0.000e+00 (2mu: +0.359905)
+
+3s18_prod: u d~ > B*c+(1|3S18) g / t t~ [virt=QCD]
+   def      4 Born, 26 loops, 16 R2, 68 UV
+   keep     4 Born, 54 loops, 16 R2, 68 UV
+   def      20 GeV 0   born 1.196e-12 fin     60.475948  c1-pred -8.882e-16  c2-pred +8.9e-16  DP-QP -2.0e-13 codes 213 120
+   def      20 GeV 1   born 2.167e-13 fin     55.129940  c1-pred -1.776e-15  c2-pred +1.8e-15  DP-QP -6.4e-14 codes 213 120
+   def      150 GeV 0  born 8.980e-12 fin    140.266632  c1-pred +1.243e-13  c2-pred -9.2e-14  DP-QP -2.3e-12 codes 213 120
+   def      150 GeV 1  born 1.733e-12 fin    132.958320  c1-pred +8.527e-14  c2-pred -6.4e-14  DP-QP -2.3e-13 codes 213 120
+   keep     20 GeV 0   born 1.196e-12 fin     62.017184  c1-pred -8.882e-16  c2-pred +8.9e-16  DP-QP -1.8e-09 codes 213 120  | fin-def +1.541237 c1-def +0.000e+00 (2mu: +1.541237)
+   keep     20 GeV 1   born 2.167e-13 fin     60.354138  c1-pred -1.776e-15  c2-pred +1.8e-15  DP-QP +1.0e-10 codes 213 120  | fin-def +5.224198 c1-def +0.000e+00 (2mu: +5.224198)
+   keep     150 GeV 0  born 8.980e-12 fin    138.650390  c1-pred +1.243e-13  c2-pred -9.2e-14  DP-QP -1.5e-12 codes 213 120  | fin-def -1.616242 c1-def +0.000e+00 (2mu: -1.616242)
+   keep     150 GeV 1  born 1.733e-12 fin    117.941890  c1-pred +8.527e-14  c2-pred -6.4e-14  DP-QP +8.9e-10 codes 213 120  | fin-def -15.016430 c1-def +0.000e+00 (2mu: -15.016430)
+
+3s18_tch: u g > B*c+(1|3S18) d / t t~ [virt=QCD]
+   def      4 Born, 26 loops, 16 R2, 68 UV
+   keep     4 Born, 54 loops, 16 R2, 68 UV
+   def      20 GeV 0   born 1.614e-12 fin     -6.698227  c1-pred -7.105e-15  c2-pred -2.7e-15  DP-QP +0.0e+00 codes 213 120
+   def      20 GeV 1   born 5.848e-14 fin     11.927977  c1-pred +4.441e-15  c2-pred +3.6e-15  DP-QP -1.9e-13 codes 213 120
+   def      150 GeV 0  born 2.655e-11 fin     70.059126  c1-pred -5.951e-14  c2-pred -8.0e-14  DP-QP +1.5e-11 codes 213 120
+   def      150 GeV 1  born 2.025e-13 fin     90.087292  c1-pred +8.260e-14  c2-pred -6.0e-14  DP-QP -1.0e-11 codes 213 120
+   keep     20 GeV 0   born 1.614e-12 fin     -6.608275  c1-pred -7.105e-15  c2-pred -2.7e-15  DP-QP -4.8e-11 codes 213 120  | fin-def +0.089953 c1-def +0.000e+00 (2mu: +0.089953)
+   keep     20 GeV 1   born 5.848e-14 fin     13.168653  c1-pred +4.441e-15  c2-pred +3.6e-15  DP-QP +5.1e-12 codes 213 120  | fin-def +1.240676 c1-def +0.000e+00 (2mu: +1.240676)
+   keep     150 GeV 0  born 2.655e-11 fin     70.212297  c1-pred -5.951e-14  c2-pred -8.0e-14  DP-QP +1.6e-11 codes 213 120  | fin-def +0.153171 c1-def +0.000e+00 (2mu: +0.153171)
+   keep     150 GeV 1  born 2.025e-13 fin    125.719415  c1-pred +8.082e-14  c2-pred -6.0e-14  DP-QP -1.2e-09 codes 213 120  | fin-def +35.632123 c1-def -1.776e-15 (2mu: +35.632123)
+
+gg_chic0: g g > chic0(1|3P01) / t t~ [virt=QCD]
+   def      3 Born, 36(+6) loops, 19 R2, 88 UV
+   defC     3 Born, 36(+6) loops, 19 R2, 88 UV
+   def      3.1 GeV 0  born 1.321e-03 fin     17.161921  c1-pred +1.776e-15  c2-pred -8.9e-16  DP-QP +1.4e-14 codes 213 120
+   def      3.1 GeV 1  born 1.321e-03 fin     17.161921  c1-pred +5.329e-15  c2-pred +8.9e-16  DP-QP +4.6e-14 codes 213 120
+   defC     3.1 GeV 0  born 1.321e-03 fin     18.967092  c1-pred +9.339e-01  c2-pred -1.1e+00  DP-QP +3.6e-15 codes 213 120  | fin-def +1.805171 c1-def +9.339e-01 (2mu: +2.083167)
+   defC     3.1 GeV 1  born 1.321e-03 fin     18.652473  c1-pred +8.057e-01  c2-pred +1.1e+00  DP-QP +5.0e-14 codes 213 120  | fin-def +1.490552 c1-def +8.057e-01 (2mu: +3.636084)
+
+psi8_ug: u u~ > Jpsi(1|3S18) g / t t~ QED=2 QCD=1 [virt=QCD]
+   def      8 Born, 72(+4) loops, 44 R2, 136 UV
+   keep     8 Born, 128(+4) loops, 44 R2, 136 UV
+   all      8 Born, 191(+4) loops, 44 R2, 136 UV
+   def      20 GeV 0   born 2.138e-11 fin     73.735692  c1-pred -3.997e-15  c2-pred +2.3e-14  DP-QP +5.7e-14 codes 213 120
+   def      20 GeV 1   born 3.338e-11 fin     73.927566  c1-pred +3.941e-15  c2-pred +1.6e-14  DP-QP -1.2e-12 codes 213 120
+   def      150 GeV 0  born 3.639e-10 fin    169.326757  c1-pred -1.776e-13  c2-pred +8.5e-14  DP-QP +2.3e-13 codes 213 120
+   def      150 GeV 1  born 5.845e-10 fin    169.333622  c1-pred +2.514e-12  c2-pred -1.2e-12  DP-QP -3.8e-11 codes 213 120
+   keep     20 GeV 0   born 2.138e-11 fin     75.871055  c1-pred +2.720e-15  c2-pred +1.4e-14  DP-QP +1.2e-12 codes 213 120  | fin-def +2.135362 c1-def +6.717e-15 (2mu: +2.135362)
+   keep     20 GeV 1   born 3.338e-11 fin     79.189744  c1-pred -5.612e-14  c2-pred +4.4e-15  DP-QP -8.7e-12 codes 213 120  | fin-def +5.262178 c1-def -6.006e-14 (2mu: +5.262178)
+   keep     150 GeV 0  born 3.639e-10 fin    167.231655  c1-pred -1.830e-13  c2-pred +8.0e-14  DP-QP +1.3e-11 codes 213 120  | fin-def -2.095102 c1-def -5.329e-15 (2mu: -2.095102)
+   keep     150 GeV 1  born 5.845e-10 fin    159.593324  c1-pred +2.355e-12  c2-pred -1.2e-12  DP-QP -1.7e-10 codes 213 420  | fin-def -9.740298 c1-def -1.581e-13 (2mu: -9.740298)
+   all      20 GeV 0   born 2.138e-11 fin    166.194902  c1-pred +9.096e+00  c2-pred -1.1e+01  DP-QP -3.8e-09 codes 213 120  | fin-def +92.459209 c1-def +9.096e+00 (2mu: +94.050225)
+   all      20 GeV 1   born 3.338e-11 fin    882.930591  c1-pred +1.345e+01  c2-pred -7.3e+00  DP-QP -5.1e-09 codes 213 120  | fin-def +809.003025 c1-def +1.345e+01 (2mu: +820.594160)
+   all      150 GeV 0  born 3.639e-10 fin   -775.051411  c1-pred -3.875e+02  c2-pred +3.6e-01  DP-QP -4.6e-10 codes 213 120  | fin-def -944.378167 c1-def -3.875e+02 (2mu: -1481.176895)
+   all      150 GeV 1  born 5.845e-10 fin  -2586.375765  c1-pred -1.010e+03  c2-pred +2.2e-01  DP-QP +2.6e-08 codes 213 420  | fin-def -2755.709387 c1-def -1.010e+03 (2mu: -4155.353229)
+
+psi_ug: u u~ > Jpsi(1|3S11) g / t t~ QED=2 QCD=1 [virt=QCD]
+   def      8 Born, 72(+4) loops, 44 R2, 136 UV
+   keep     8 Born, 128(+4) loops, 44 R2, 136 UV
+   all      8 Born, 191(+4) loops, 44 R2, 136 UV
+   def      20 GeV 0   born 2.126e-04 fin    -13.435597  c1-pred +1.776e-14  c2-pred +7.1e-15  DP-QP -1.3e-13 codes 213 120
+   def      20 GeV 1   born 1.815e-02 fin    -31.423601  c1-pred +1.243e-13  c2-pred +1.2e-14  DP-QP +7.9e-12 codes 213 120
+   def      150 GeV 0  born 1.968e-04 fin    -13.425673  c1-pred +1.547e-12  c2-pred +6.5e-13  DP-QP +7.5e-12 codes 213 120
+   def      150 GeV 1  born 1.728e-02 fin    -34.698006  c1-pred -3.119e-12  c2-pred -6.8e-13  DP-QP +6.6e-12 codes 213 120
+   keep     20 GeV 0   born 2.126e-04 fin    -13.219934  c1-pred +1.776e-14  c2-pred +7.1e-15  DP-QP -1.1e-13 codes 213 120  | fin-def +0.215663 c1-def +0.000e+00 (2mu: +0.215663)
+   keep     20 GeV 1   born 1.815e-02 fin    -31.422376  c1-pred +1.243e-13  c2-pred +1.2e-14  DP-QP +8.0e-12 codes 213 120  | fin-def +0.001225 c1-def +0.000e+00 (2mu: +0.001225)
+   keep     150 GeV 0  born 1.968e-04 fin    -13.396383  c1-pred +1.545e-12  c2-pred +6.5e-13  DP-QP +7.5e-12 codes 213 120  | fin-def +0.029290 c1-def -1.776e-15 (2mu: +0.029290)
+   keep     150 GeV 1  born 1.728e-02 fin    -34.695007  c1-pred -3.126e-12  c2-pred -6.8e-13  DP-QP +6.6e-12 codes 213 420  | fin-def +0.002998 c1-def -7.105e-15 (2mu: +0.002998)
+   all      20 GeV 0   born 2.126e-04 fin    -13.219936  c1-pred +4.443e-08  c2-pred +7.1e-15  DP-QP -1.0e-13 codes 213 120  | fin-def +0.215662 c1-def +4.443e-08 (2mu: +0.215662)
+   all      20 GeV 1   born 1.815e-02 fin    -31.422376  c1-pred +5.206e-10  c2-pred +1.2e-14  DP-QP +8.0e-12 codes 213 120  | fin-def +0.001225 c1-def +5.205e-10 (2mu: +0.001225)
+   all      150 GeV 0  born 1.968e-04 fin    -13.396383  c1-pred +4.474e-08  c2-pred +6.5e-13  DP-QP +7.5e-12 codes 213 120  | fin-def +0.029290 c1-def +4.473e-08 (2mu: +0.029290)
+   all      150 GeV 1  born 1.728e-02 fin    -34.695007  c1-pred +5.063e-10  c2-pred -6.8e-13  DP-QP +6.6e-12 codes 213 420  | fin-def +0.002998 c1-def +5.094e-10 (2mu: +0.002998)
+
+tch_bc: u s > Bc+(1|1S01) d b / t t~ [virt=QCD]
+   def      4 Born, 66(+8) loops, 44 R2, 90 UV
+   keep     4 Born, 102(+8) loops, 44 R2, 90 UV
+   def      20 GeV 0   born 1.362e-11 fin      3.458429  c1-pred -3.544e-01  c2-pred -7.1e-15  DP-QP -1.6e-11 codes 213 120
+   def      20 GeV 1   born 1.225e-10 fin    -59.808484  c1-pred -5.822e-02  c2-pred +4.0e-15  DP-QP -1.0e-10 codes 213 120
+   def      150 GeV 0  born 8.916e-12 fin     57.085479  c1-pred +4.957e-01  c2-pred -6.2e-15  DP-QP -2.2e-10 codes 213 120
+   def      150 GeV 1  born 1.028e-08 fin    -14.548492  c1-pred +1.334e-04  c2-pred -2.6e-14  DP-QP +2.9e-12 codes 213 120
+   keep     20 GeV 0   born 1.362e-11 fin     21.925449  c1-pred -1.776e-14  c2-pred -7.1e-15  DP-QP +7.3e-08 codes 213 120  | fin-def +18.467021 c1-def +3.544e-01 (2mu: +18.958330)
+   keep     20 GeV 1   born 1.225e-10 fin    -50.019296  c1-pred +3.197e-14  c2-pred +3.6e-15  DP-QP -1.0e-10 codes 213 120  | fin-def +9.789188 c1-def +5.822e-02 (2mu: +9.869897)
+   keep     150 GeV 0  born 8.916e-12 fin     58.173553  c1-pred -1.066e-14  c2-pred -6.2e-15  DP-QP -2.3e-10 codes 213 120  | fin-def +1.088073 c1-def -4.957e-01 (2mu: +0.400931)
+   keep     150 GeV 1  born 1.028e-08 fin    -14.737450  c1-pred -1.990e-13  c2-pred -2.6e-14  DP-QP +2.8e-12 codes 213 120  | fin-def -0.188958 c1-def -1.334e-04 (2mu: -0.189143)
+
+ups_ccg: Upsilon(1|3S11) > c c~ g / t t~ QED=2 QCD=1 [virt=QCD]
+   def      12 Born, 102(+4) loops, 62 R2, 280 UV
+   keepfix  12 Born, 186(+4) loops, 62 R2, 280 UV
+   keepF    16 Born, 248(+4) loops, 78 R2, 384 UV
+   def      rest 0     born 5.645e-03 fin      6.736007  c1-pred +0.000e+00  c2-pred +4.4e-16  DP-QP -1.2e-12 codes 213 120
+   def      rest 1     born 1.467e-04 fin     34.479405  c1-pred +0.000e+00  c2-pred -1.3e-15  DP-QP -6.4e-14 codes 213 120
+   keepfix  rest 0     born 5.645e-03 fin      8.018035  c1-pred -1.776e-15  c2-pred +4.4e-16  DP-QP -1.1e-12 codes 213 120  | fin-def +1.282028 c1-def -1.776e-15 (2mu: +1.282028)
+   keepfix  rest 1     born 1.467e-04 fin     38.168676  c1-pred -8.882e-16  c2-pred -1.3e-15  DP-QP -3.6e-14 codes 213 120  | fin-def +3.689271 c1-def -8.882e-16 (2mu: +3.689271)
+   keepF    rest 0     born 5.645e-03 fin      8.018035  c1-pred -5.329e-15  c2-pred +4.4e-16  DP-QP -7.3e-12 codes 213 120  | fin-def +1.282028 c1-def -5.329e-15 (2mu: +1.282028)
+   keepF    rest 1     born 1.467e-04 fin     38.168676  c1-pred -1.332e-15  c2-pred -1.3e-15  DP-QP -2.6e-12 codes 213 120  | fin-def +3.689271 c1-def -1.332e-15 (2mu: +3.689271)
+   Feynman - unitary (keepF, keepfix), largest: 3.6e-15
+
+wpsi_cs: u d~ > Jpsi(1|3S11) c s~ / t t~ [virt=QCD]
+   def      8 Born, 132(+16) loops, 88 R2, 180 UV
+   keep     8 Born, 204(+16) loops, 88 R2, 180 UV
+   def      20 GeV 0   born 8.190e-09 fin     55.131267  c1-pred +2.967e-01  c2-pred -3.1e-15  DP-QP -1.9e-10 codes 213 120
+   def      20 GeV 1   born 1.766e-10 fin     40.536396  c1-pred +2.890e+00  c2-pred +3.1e-15  DP-QP -2.3e-10 codes 213 120
+   def      150 GeV 0  born 9.979e-09 fin    164.133493  c1-pred +8.822e+00  c2-pred +1.5e-13  DP-QP +1.5e-10 codes 213 420
+   def      150 GeV 1  born 7.185e-11 fin    142.714408  c1-pred +4.435e+00  c2-pred +1.5e-13  DP-QP -1.0e-07 codes 213 420
+   keep     20 GeV 0   born 8.190e-09 fin     51.212098  c1-pred -4.441e-15  c2-pred -4.0e-15  DP-QP -9.3e-11 codes 213 120  | fin-def -3.919169 c1-def -2.967e-01 (2mu: -4.330483)
+   keep     20 GeV 1   born 1.766e-10 fin      5.019265  c1-pred +7.105e-15  c2-pred +1.8e-15  DP-QP +3.9e-08 codes 213 120  | fin-def -35.517131 c1-def -2.890e+00 (2mu: -39.523913)
+   keep     150 GeV 0  born 9.979e-09 fin     85.246908  c1-pred -6.661e-15  c2-pred +1.5e-13  DP-QP +1.1e-10 codes 213 420  | fin-def -78.886585 c1-def -8.822e+00 (2mu: -91.116245)
+   keep     150 GeV 1  born 7.185e-11 fin     67.132061  c1-pred -7.359e-12  c2-pred +2.4e-13  DP-QP -1.1e-07 codes 213 420  | fin-def -75.582348 c1-def -4.435e+00 (2mu: -81.730131)
+
+z_bcbc: z > Bc+(1|1S01) Bc-(1|1S01) / a h t t~ QED=3 QCD=0 [virt=QCD]
+   def      4 Born, 20 loops, 16 R2, 40 UV
+   keep     4 Born, 44 loops, 16 R2, 40 UV
+   def      rest 0     born 9.898e-11 fin    153.205820  c1-pred +2.321e+01  c2-pred +0.0e+00  DP-QP +3.9e-12 codes 213 120
+   def      rest 1     born 9.898e-11 fin    153.205820  c1-pred +2.321e+01  c2-pred +0.0e+00  DP-QP +1.4e-12 codes 213 120
+   keep     rest 0     born 9.898e-11 fin    -23.733049  c1-pred -1.883e-15  c2-pred +0.0e+00  DP-QP +1.5e-09 codes 213 120  | fin-def -176.938869 c1-def -2.321e+01 (2mu: -209.111709)
+   keep     rest 1     born 9.898e-11 fin    -23.733049  c1-pred -1.304e-15  c2-pred +0.0e+00  DP-QP -8.4e-09 codes 213 120  | fin-def -176.938869 c1-def -2.321e+01 (2mu: -209.111709)

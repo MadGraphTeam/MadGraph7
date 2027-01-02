@@ -1,0 +1,68 @@
+{
+ "3s18_ind def": "RuntimeError('MadGraph failed, see SCRATCH/gluon_across_w/out/3s18_ind_def.log')",
+ "3s18_ind keep mode -1": {
+  "loops": "0 Born, 6 loops, 2 R2, 0 UV",
+  "born": 0.0,
+  "finite": 7.498773043671153e-15,
+  "single": -6.584797278303167e-30,
+  "double": -6.573840876841765e-31,
+  "ret_code": 213
+ },
+ "3s18_ind keep mode 4": {
+  "loops": "0 Born, 6 loops, 2 R2, 0 UV",
+  "born": 0.0,
+  "finite": 7.498773043667931e-15,
+  "single": -8.765121169122353e-32,
+  "double": -1.0956401461402942e-31,
+  "ret_code": 120
+ },
+ "3s18_ind keepF mode -1": {
+  "loops": "0 Born, 6 loops, 2 R2, 0 UV",
+  "born": 0.0,
+  "finite": 7.498773043616293e-15,
+  "single": -3.221182029652464e-30,
+  "double": -3.177356423806853e-31,
+  "ret_code": 213
+ },
+ "3s18_ind keepF mode 4": {
+  "loops": "0 Born, 6 loops, 2 R2, 0 UV",
+  "born": 0.0,
+  "finite": 7.498773043667931e-15,
+  "single": -2.1912802922805884e-31,
+  "double": -1.0956401461402942e-31,
+  "ret_code": 120
+ },
+ "3s18_ind_dec def": "RuntimeError('MadGraph failed, see SCRATCH/gluon_across_w/out/3s18_ind_dec_def.log')",
+ "3s18_ind_dec keep mode -1": {
+  "loops": "0 Born, 6 loops, 2 R2, 0 UV",
+  "born": 0.0,
+  "finite": 8.998527652404859e-14,
+  "single": 9.20337722757847e-30,
+  "double": 2.2351058981262e-30,
+  "ret_code": 213
+ },
+ "3s18_ind_dec keep mode 4": {
+  "loops": "0 Born, 6 loops, 2 R2, 0 UV",
+  "born": 0.0,
+  "finite": 8.998527652401516e-14,
+  "single": -7.888609052210118e-31,
+  "double": 2.629536350736706e-31,
+  "ret_code": 120
+ },
+ "3s18_ind_dec keepF mode -1": {
+  "loops": "0 Born, 6 loops, 2 R2, 0 UV",
+  "born": 0.0,
+  "finite": 8.998527652338978e-14,
+  "single": -2.208810534618833e-29,
+  "double": 2.7610131682735413e-30,
+  "ret_code": 213
+ },
+ "3s18_ind_dec keepF mode 4": {
+  "loops": "0 Born, 6 loops, 2 R2, 0 UV",
+  "born": 0.0,
+  "finite": 8.998527652401519e-14,
+  "single": -2.629536350736706e-30,
+  "double": -5.259072701473412e-31,
+  "ret_code": 120
+ }
+}

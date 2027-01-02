@@ -16,6 +16,7 @@
 import ast
 import filecmp
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -395,8 +396,9 @@ class TestLoopOniaGeneration(unittest.TestCase):
         return context()
 
     @staticmethod
-    def width_warnings(action, key='nonzero width'):
-        """The warnings containing key ('nonzero width') logged by action()."""
+    def width_warnings(action, key='nonzero width', logger='cmdprint'):
+        """The warnings containing key ('nonzero width') logged by action() in
+        the given logger."""
         import logging
 
         class Capture(logging.Handler):
@@ -410,7 +412,7 @@ class TestLoopOniaGeneration(unittest.TestCase):
         # earlier tests of a full run may leave the logger muted (its level,
         # disabled, or logging.disable): undo for the call
         handler = Capture()
-        log = logging.getLogger('cmdprint')
+        log = logging.getLogger(logger)
         saved = (log.level, log.disabled, logging.root.manager.disable)
         log.addHandler(handler)
         log.setLevel(logging.WARNING)
@@ -451,6 +453,38 @@ class TestLoopOniaGeneration(unittest.TestCase):
         for amp in self.cmd._curr_amps:
             self.assertEqual(amp.get('process').get('NLO_mode'), 'virt')
             self.assertTrue(amp.get('process').get('perturbation_couplings'))
+
+    def test_gluon_across_boson_warning(self):
+        """MadLoop discards the loops with a gluon across an electroweak boson
+        exchanged between two quark lines. A process with bound states gets,
+        after the generic warning, one that names it and the boson
+        (loop_onia.gluon_across_boson_warning). No warning when nothing is
+        discarded (external W, pure QCD), and only the generic one, as
+        always, for a process without bound states."""
+        generic = ("Some loop diagrams contributing to this process are "
+                   "discarded because they are not pure (QCD)-perturbation.\n"
+                   "Make sure you did not want to include them.")
+
+        def warnings(process):
+            return self.width_warnings(
+                lambda: self.generate(process + ' / t t~ [virt=QCD]'), key='',
+                logger='madgraph.loop_diagram_generation')
+        for process, nloops, bosons in [('u s > Bc+(1|1S01) d b', 36, 'w+'),
+                                        ('u u~ > Jpsi(1|3S11) QED=2 QCD=0', 8, 'a, z')]:
+            found = warnings(process)
+            self.assertEqual(len(found), 2, found)
+            self.assertEqual(found[0], generic)
+            self.assertIn(process.split(' QED')[0], found[1])
+            self.assertIn('%d of the discarded loops' % nloops, found[1])
+            self.assertIn('(%s)' % bosons, found[1])
+            self.assertIn('docs/onia_loop.md', found[1])
+        # no warning for discarded loops without a gluon
+        onia = self.cmd._curr_amps[0].get('process')
+        self.assertIsNone(loop_onia.gluon_across_boson_warning(
+            onia, [set([2, 22]), set([2, 23])]))
+        for process in ('u d~ > Jpsi(1|3S18) w+', 'u u~ > Jpsi(1|3S18)'):
+            self.assertEqual(warnings(process), [])
+        self.assertEqual(warnings('u u~ > c c~ QED=2 QCD=0'), [generic])
 
     def test_multiparticle_keeps_bound_states(self):
         """A multiparticle label with bound states in a loop mode: the
@@ -1255,6 +1289,38 @@ class TestPwaveCoefficientCalls(unittest.TestCase):
             finally:
                 shutil.rmtree(tmp)
 
+    def test_masses_stay_plain_in_dual_routines(self):
+        """The loop routines of a P-wave output take plain masses: real
+        outside the complex-mass scheme, complex in it. Declared dual there,
+        they read their derivative from the memory after the argument: wrong
+        poles with a stable return code."""
+        import aloha
+        import aloha.create_aloha as create_aloha
+        import madgraph.various.misc as misc
+
+        def routines(cms):
+            @misc.set_global(loop=True, unitary=False, mp=True, cms=cms, dual=1, npwave=(1,))
+            def write(path):
+                model = create_aloha.AbstractALOHAModel('sm')
+                model.compute_subset([(('FFV1',), ('L1',), 2)])
+                model.write(path, 'Fortran')
+            tmp, old_mp_dual = tempfile.mkdtemp(), aloha.mp_dual
+            aloha.mp_dual = True
+            try:
+                write(tmp)
+                for name in ('FFV1L1_2.f', 'MP_FFV1L1_2.f'):
+                    with open(os.path.join(tmp, name)) as stream:
+                        yield re.sub(' +', ' ', stream.read().upper())
+            finally:
+                aloha.mp_dual = old_mp_dual
+                shutil.rmtree(tmp)
+        for cms, (real, real16) in ((False, ('REAL*8', 'REAL*16')), (True, ('COMPLEX*16', 'COMPLEX*32'))):
+            dp, mp = routines(cms)
+            self.assertIn(' %s M2\n' % real, dp)
+            self.assertIn(' %s M2\n' % real16, mp)
+            self.assertIn(' TYPE(DUAL) P2(0:3)\n', dp)
+            self.assertIn(' TYPE(MP_DUAL) P2(0:3)\n', mp)
+
     def test_unknown_updater_is_refused(self):
         self.assertRaises(loop_onia.OniaLoopError, loop_onia.pwave_coef_construction_calls,
                           ['CALL ML5_0_DP_TERMINAL_WL_1_1(WL(1,0,1,1),4,COEFS,4,4,'
@@ -1268,6 +1334,23 @@ class TestPwaveCoefficientCalls(unittest.TestCase):
             ['CALL FFV1_0(PWW(4),PWW(3),PWW(5),GC_5,PWAMP(1))',
              'PWAMPL(2,86)=PWAMPL(2,86)*(6.0D0*UVWFCT_G_0_1EPS)',
              'CALL ML5_0_UPDATE_WL_1_1(WL(1,0,1,2),4,COEFS0,4,4,DWL(1,0,1,3))'])
+
+
+    def test_offshell_leg_mass(self):
+        """The mass of an off-shell leg (z*) next to a P-wave bound state is a
+        real number, the value of its dual momentum: SQRT of a dual number did
+        not compile."""
+        call = ('CALL VXXXXX(P(0,5),SQRT(P(0,5)**2-P(1,5)**2-P(2,5)**2-P(3,5)**2),'
+                'NHEL(5),+1,W(5))')
+        value = 'SQRT(%s)' % '-'.join('DBLE(P(%d,5)%%COMP(0))**2' % mu for mu in range(4))
+        self.assertEqual(loop_onia.pwave_dual_names([call]),
+                         ['CALL VXXXXX(P(0,5),%s,NHEL(5),+1,PWW(5))' % value])
+        value = 'SQRT(%s)' % '-'.join('REAL(P(%d,5)%%COMP(0),KIND=16)**2' % mu for mu in range(4))
+        self.assertEqual(loop_onia.pwave_dual_names([call], mp=True),
+                         ['CALL VXXXXX(P(0,5),%s,NHEL(5),+1,MPPWW(5))' % value])
+        on_shell = 'CALL VXXXXX(P(0,5),MDL_MZ,NHEL(5),+1,W(5))'
+        self.assertEqual(loop_onia.pwave_dual_names([on_shell]),
+                         [on_shell.replace('W(5)', 'PWW(5)')])
 
 
 class TestBornBornColourFactors(unittest.TestCase):

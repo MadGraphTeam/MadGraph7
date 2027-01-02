@@ -1,0 +1,77 @@
+{
+ "u d~ > B*c+(1|3S18) / t t~ [sqrvirt=QCD]": {
+  "command": "u d~ > B*c+(1|3S18) / t t~ [sqrvirt=QCD]",
+  "amplitudes": [
+   {
+    "process": "u d~ > B*c+(1|3S18) [ sqrvirt = QCD ] WEIGHTED^2=12 / t t",
+    "before": 6,
+    "default": 2,
+    "dropped": {
+     "cross w": 4
+    },
+    "one_coloured_leg": 0,
+    "kept_back": {},
+    "born": 0,
+    "dropped_total": 4
+   }
+  ],
+  "seconds": 0.9,
+  "warnings": [
+   "Some loop diagrams contributing to this process are discarded because they are not pure (QCD)-perturbation.\nMake sure you did not want to include them."
+  ],
+  "contributing": [
+   "Contributing diagrams generated: 0 Born, 2 loops, 2 R2, 0 UV"
+  ],
+  "warned": true
+ },
+ "u d~ > B*c+(1|3S18) a / t t~ [sqrvirt=QCD]": {
+  "command": "u d~ > B*c+(1|3S18) a / t t~ [sqrvirt=QCD]",
+  "amplitudes": [
+   {
+    "process": "u d~ > B*c+(1|3S18) a [ sqrvirt = QCD ] WEIGHTED^2=16 / t t",
+    "before": 50,
+    "default": 22,
+    "dropped": {
+     "cross w": 28
+    },
+    "one_coloured_leg": 0,
+    "kept_back": {},
+    "born": 0,
+    "dropped_total": 28
+   }
+  ],
+  "seconds": 4.8,
+  "warnings": [
+   "Some loop diagrams contributing to this process are discarded because they are not pure (QCD)-perturbation.\nMake sure you did not want to include them."
+  ],
+  "contributing": [
+   "Contributing diagrams generated: 0 Born, 22 loops, 18 R2, 4 UV"
+  ],
+  "warned": true
+ },
+ "B*c+(1|3S18) > u d~ / t t~ [sqrvirt=QCD]": {
+  "command": "B*c+(1|3S18) > u d~ / t t~ [sqrvirt=QCD]",
+  "amplitudes": [
+   {
+    "process": "B*c+(1|3S18) > u d~ [ sqrvirt = QCD ] WEIGHTED^2=12 / t t",
+    "before": 6,
+    "default": 2,
+    "dropped": {
+     "cross w": 4
+    },
+    "one_coloured_leg": 0,
+    "kept_back": {},
+    "born": 0,
+    "dropped_total": 4
+   }
+  ],
+  "seconds": 1.1,
+  "warnings": [
+   "Some loop diagrams contributing to this process are discarded because they are not pure (QCD)-perturbation.\nMake sure you did not want to include them."
+  ],
+  "contributing": [
+   "Contributing diagrams generated: 0 Born, 2 loops, 2 R2, 0 UV"
+  ],
+  "warned": true
+ }
+}

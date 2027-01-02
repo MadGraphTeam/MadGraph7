@@ -1103,6 +1103,40 @@ $mu = M = 9.4$ GeV, two points at rest and boosted).
   quadruple precision to #sci(r.qp_finite)]]).join("; "), within MadLoop's
   accuracy estimates (up to #sci(calc.max(..dk.ppwave.map(r => r.accuracy)))).
 
+== A decaying P-wave octet of unequal masses <bcoct>
+
+For a decaying P wave, `ONIA_PW_SOFT_POLE` uses the soft current of the production with
+momentum $-P$ and the two constituent masses exchanged, $R = m_Q\/m_overline(Q) -> 1\/R$.
+The exchange matters only for an octet of unequal masses, a $B_c$-like state. It was
+tested on 2027-01-01 (`research/bc_octet_decay`, $mu_R = M$, pin `e4f03f1`).
+#let bco = json("research/bc_octet_decay/data/summary.json")
+#let bcrows = (
+  ("1p18_wg_dec", $attach(, tl: 1) P_1^((8)) -> W^+ g$), ("3p08_wg_dec", $attach(, tl: 3) P_0^((8)) -> W^+ g$),
+  ("3p18_wg_dec", $attach(, tl: 3) P_1^((8)) -> W^+ g$), ("3p28_wg_dec", $attach(, tl: 3) P_2^((8)) -> W^+ g$),
+  ("1p18_evg_dec", $attach(, tl: 1) P_1^((8)) -> e^+ nu_e thin g$), ("1p18_wuu_dec", $attach(, tl: 1) P_1^((8)) -> W^+ u overline(u)$),
+  ("1p18_udg_dec", $attach(, tl: 1) P_1^((8)) -> u overline(d) thin g$),
+)
+
+#figure(caption: [Decays of $c overline(b)$ P-wave octets: the computed $1\/epsilon$ per Born $alpha_s\/2pi$ (quadruple precision, first point at rest), the part that depends on the exchange $R -> 1\/R$, and the largest relative deviation of the computed $1\/epsilon$ from `ONIA_IR_POLES` at four points (two at rest, the same two boosted). Without the exchange the prediction would be off by twice the third column. Decays with an on-shell $W$: $m_c = 30$, $m_b = 90$ GeV; the others: 1.55 and 4.7 GeV.])[
+  #tstyle(table(columns: 5,
+    stroke: tstroke, fill: thead-fill, align: (left, right, right, right, right),
+    [Decay], [$1\/epsilon$], [exchange part], [DP vs prediction], [QP vs prediction],
+    ..bcrows.map(((k, l)) => { let r = bco.poles.at(k)
+      (l, dec(r.computed.at(0), 10), dec(r.t_term.at(0), 4), sci(r.max_rel_dp), sci(r.max_rel_qp)) }).flatten()))
+] <tab:bcoct>
+
+- *The exchange is right* in all seven decays (@tab:bcoct).
+- *Time reversal.* The four $W^+ g$ decays equal the productions $W^+ g -> c overline(b)$ at the same
+  momenta, for four mass ratios: the finite parts to
+  #sci(calc.max(..bco.reverse.values().map(r => r.max_rel_finite))), the $1\/epsilon$ to
+  #sci(calc.max(..bco.reverse.values().map(r => r.max_rel_single))). The production does not use the exchange.
+- *Not tested:* the same exchange for two P-wave states with one of them decaying, a
+  massive coloured final state, and $attach(, tl: 3) P_0^((8)) -> u overline(d) thin g$.
+- *Incomplete virtuals.* For $attach(, tl: 3) P_1^((8))$, $attach(, tl: 3) P_2^((8))$ and
+  $attach(, tl: 3) P_1^((1)) -> u overline(d) thin g$ the computed $1\/epsilon$ misses the prediction by 0.1 to 1.0. The
+  prediction is right. MadLoop drops the loops in which a gluon crosses the $W$ between the
+  two quark lines (@gxw).
+
 = Loop-induced processes <li>
 
 A process whose lowest order is one loop, generated with `[sqrvirt=QCD]`,
@@ -1234,6 +1268,47 @@ and two doubled lines.
     $h_b -> c overline(c) thin [""^3 P_0^((8))] thin g$ and the virtual
     $e^+ e^- -> chi_(c 0) thin h_c$.
 ]
+
+= Loops that MadLoop drops: a gluon across an electroweak boson <gxw>
+
+For `[virt=QCD]` MadLoop keeps only loops of particles that couple to QCD. If two quark
+lines exchange a $W$, $Z$, photon or Higgs boson in the Born, it therefore also drops the
+loops in which a gluon connects the two lines, although they have the coupling orders of
+the loops it keeps. With bound states the virtual is then incomplete
+(`research/gluon_across_w`, 2027-01-01, pin `e4f03f1`).
+
+#let gx = json("research/gluon_across_w/summary.json").classes
+#let gxrows = (
+  ("wpsi_cs", $u overline(d) -> J\/psi thin c overline(s)$, [stock]), ("tch_bc", $u s -> B_c^+ thin d b$, [stock]),
+  ("psi8_ug", $u overline(u) -> c overline(c)[""^3 S_1^((8))] thin g$, [stock, $gamma$, $Z$ exchange]),
+  ("3s11_prod", $u overline(d) -> B_c^(*+) thin g$, [$V_(c b)$]),
+  ("3s18_prod", $u overline(d) -> c overline(b)[""^3 S_1^((8))] thin g$, [$V_(c b)$]),
+  ("3p11_prod", $u overline(d) -> c overline(b)[""^3 P_1^((1))] thin g$, [$V_(c b)$]),
+)
+#let gmax(r, k) = calc.max(..r.runs.at(k).single_minus_predicted.map(calc.abs))
+#figure(caption: [The virtual as MadLoop generates it and with the loops kept in which a gluon crosses the boson: the finite part per Born $alpha_s\/2pi$ at a point of 20 GeV and one of 150 GeV, and the largest $|$computed minus predicted$|$ of $1\/epsilon$ at four points (two of 20, two of 150 GeV). Quadruple precision (for $J\/psi thin c overline(s)$ at 150 GeV it is flagged unstable, and double precision gives the same numbers with code 213), boson widths 0, no top in the loops. "$V_(c b)$": the model with a nonzero $V_(c b)$.])[
+  #tstyle(table(columns: 8,
+    stroke: tstroke, fill: thead-fill, align: (left, left, right, right, right, right, right, right),
+    [Process], [Model], [20 GeV], [kept], [150 GeV], [kept], [$1\/epsilon$ off], [kept],
+    ..gxrows.map(((k, l, m)) => { let r = gx.at(k); let d = r.runs.at("def").finite; let q = r.runs.at("keep").finite
+      (l, m, dec(d.at(0), 3), dec(q.at(0), 3), dec(d.at(2), 3), dec(q.at(2), 3), sci(gmax(r, "def")), sci(gmax(r, "keep"))) }).flatten()))
+] <tab:gxw>
+
+- *Which processes.* Those whose Born has an electroweak boson between two quark lines. A boson
+  that is external or couples to leptons is harmless. With the default coupling orders only
+  $W$ exchange is concerned. In the stock model that is a bound state together with
+  quarks of changed flavour, such as $u overline(d) -> J\/psi thin c overline(s)$. Of the processes of the
+  other chapters only the $u overline(d) thin g$ decays of @bcoct are hit (81 were generated to check
+  this; two more were judged by their couplings).
+- *The pole check does not always see it.* For an S wave with one gluon the poles are right and
+  only the finite part is wrong (@tab:gxw). For most P waves, and for S waves whose Born has an internal
+  gluon, $1\/epsilon$ is wrong too (an exception is $attach(, tl: 1) P_1^((8)) -> u overline(d) thin g$).
+- *With these loops kept* the poles are right in every process compared, and the
+  logarithm of a large $M_W$ has the known coefficient. By power counting no $R_2$ or UV counterterm is
+  missing. The boson width must be zero, or the complex-mass scheme used. The finite parts have no
+  independent calculation to compare with.
+- *Status.* MadLoop still drops the loops. `generate` now gives a second warning for processes with bound
+  states, which names the process and the boson. Processes without bound states are unchanged.
 
 = Reduction libraries at threshold <reducers>
 
@@ -1497,8 +1572,10 @@ differ only in the documentation (`data/raw/pin_e4f`).
     $B_c$ P waves within $1.7 dot 10^(-11)$;
   - with $b$, $t$ at $10^4$ GeV all 161 points are stable, as on da7902b.
 - *Two P waves.* $g g -> chi_(c 1) thin chi_(b 0)$ at 20 GeV reproduces its da7902b
-  record (@tab:v16) to $3 dot 10^(-14)$ at both points. None of the 3470
-  integral calls of a loop direction is refused.
+  record (@tab:v16) to $3 dot 10^(-14)$ at both points, and
+  $g g -> c overline(c)[""^3 P_2^((8))] thin c overline(c)[""^3 P_1^((8))] thin g$ (2027-01-02)
+  to $2 dot 10^(-10)$ in each loop direction, with the 1/ε as predicted to $4 dot 10^(-11)$. None
+  of the 3470 and 73074 integral calls of a loop direction is refused.
 - *Weak point 1: quadruple precision.* When it is forced (`CTModeRun` 4), TIRust
   refuses some integrals, and MadLoop always reports the point unstable (code 420,
   accuracy 1). Its values must not be used then: some are right, but the finite
@@ -1527,11 +1604,26 @@ differ only in the documentation (`data/raw/pin_e4f`).
     `onia_fks` (2026-12-09), 0.6–1% of the $g g -> B_c^+ B_c^-$ points were unstable
     and not rescued. One of them, at 700 GeV, was traced here: TIRust refuses
     integrals in both precisions, and MadLoop flags the point (code 420).
-- *Weak point 2: $chi_(c 0)$ with a jet at high energy.* At 1 TeV (setup A of
-  @stability) TIRust refuses 1154 of 2000 $u overline(u) -> chi_(c 0) thin g$ points
-  and 1212 of 2000 $g g -> chi_(c 0) thin g$ points in double precision, with
-  `6ba4b53` none.
-  - The quadruple-precision rescue rarely helps. Of 24 points at 1 TeV
+  - *Toponium with a jet at low $p_T$*, $g g -> t overline(t)[""^3 S_1^((8))] thin g$ at 2.2–3.4 TeV with
+    $p_T$ of 0.5–10 GeV, reported by `onia_fks`. Most points fail MadLoop's double-precision test
+    and need the rescue. Of 48 points here (2027-01-02, with the model of `onia_fks`), 18 end unstable
+    (code 420), 23 are rescued and 7 are stable in double precision. `onia_fks` finds 111 of 303 unstable,
+    and none with `6ba4b53`. In six points traced, TIRust refuses 12 of 2940 quadruple-precision
+    integrals and none in double precision: boxes of two gluons and two top quarks, whose
+    identity holds to $1.1 dot 10^(-33)$–$1.4 dot 10^(-33)$ (`data/raw/pin_e4f/toponium_jet`).
+- *Weak point 2: charmonium with a jet at high energy*, S waves included. At 1 TeV
+  (setup A of @stability) TIRust refuses in double precision 5732 of 10000 points of
+  $g g -> eta_c thin g$ and of $g g -> J\/psi thin g$, 1154 of 2000 of
+  $u overline(u) -> chi_(c 0) thin g$ and 1212 of 2000 of $g g -> chi_(c 0) thin g$. With
+  `6ba4b53` it refused none of them.
+  - *S waves, by energy* (`data/raw/pin_e4f/swave_jet_energy`; 48 points each, $p_T >= 50$ GeV).
+    None is refused at 200, 300 and 500 GeV. At 1, 2 and 5 TeV double precision is refused at
+    29, 33 and 47 points for $g g -> eta_c thin g$ and $g g -> J\/psi thin g$, and at
+    4, 18 and 47 for $g u -> eta_c thin u$ and $u overline(u) -> eta_c thin g$.
+  - *S waves, default mode.* The quadruple-precision rescue serves none of the points refused at
+    1 TeV, and 8 of 47 at 5 TeV. The others are reported unstable (code 420). There is no
+    switch for them: they need the TIRust fix.
+  - *$chi_(c 0)$.* The quadruple-precision rescue rarely helps. Of 24 points at 1 TeV
     (2026-12-08), 13 ($u overline(u)$) and 15 ($g g$) end unstable in the default
     mode. Forced quadruple precision is refused at 21 of the 24 ($u overline(u)$).
   - With `#PWaveExtendedPrecision` on (@ep) none of the 2000 $u overline(u)$ points
@@ -1540,12 +1632,12 @@ differ only in the documentation (`data/raw/pin_e4f`).
   - Use the switch for a charmonium P wave with a jet at high energy. It costs 5 to
     6 times the time. FKS outputs do not have it, so their virtuals at high energy
     need the TIRust fix.
-- *Next.* TIRust's developers are preparing a fix for both. Some $B_c$ integrals
-  are expected to stay refused, and whether the fix serves
-  $e^+ e^- -> chi_(c 0) thin h_c$ is not known.
-- *Not rerun yet:* the stability profiles and
-  $g g -> c overline(c)[""^3 P_2^((8))] thin c overline(c)[""^3 P_1^((8))] thin g$
-  (both running); $g g -> chi_(c 0) thin chi_(c 0)$ and
+- *Next.* TIRust's developers are preparing a fix for both weak points; no verified version is
+  out. According to their own tests (2027-01-02) a first version serves the traced S-wave and toponium integrals, except
+  those in double precision at 5 TeV. For toponium at low $p_T$ it still refuses integrals at 8 of 200
+  points at 2.2–3.4 TeV and at about half of them from 5 TeV on; they are extending it. Some $B_c$ integrals are expected to stay refused,
+  and for $e^+ e^- -> chi_(c 0) thin h_c$ it is not known.
+- *Not rerun yet:* the stability profiles (running); $g g -> chi_(c 0) thin chi_(c 0)$ and
   $u overline(u) -> chi_(c 0) thin c overline(c)[""^3 P_0^((8))]$; the finite differences of
   @tab:fd2; the paired timing (@perf);
   and the sections on decays and loop-induced processes, which keep their
@@ -2022,7 +2114,7 @@ with a PASSED/FAILED verdict at `#OniaIRPoleCheckThreshold` (plan item F).
   `tools/onia_loop_validate.py --work DIR --cases swave --libs 9 --npoints 100 --jobs 11 --json validate.json`, and `--cases pwave` for the $2 -> 1$ P waves; `collect.py` with `--git $(git rev-parse --short=10 HEAD) --date YYYY-MM-DD` stamps the revision
   (cases and references in the tool, `research/literature.md` and `research/ee_refs`; `--momenta validate.json` evaluates the saved points again; MadGraph scripts of each process in `commands/`).
 - Reducers (`data/raw/reducers.json`): the same with `--libs 9 3 8 6 7 1 --npoints 10 --timeout 240`, at the saved points (`--momenta reducers.json`).
-- The pin `e4f03f1` (@pine4f; `data/raw/pin_e4f/`): `campaign/` is the campaign of @v16all with its launcher, and `compare.txt` its comparison with the `6ba4b53` and da7902b records (`compare_v16.py`); `val/compare_val.txt` compares the validation and the reducers with the `6ba4b53` records they replaced (`compare_val.py` reads them from git at `e88930756f`); `two_pwave/` has $g g -> chi_(c 1) thin chi_(b 0)$; `stability/` has the finished profiles quoted in @pine4f (`stability.py` cases with the suffix `e4f`, and `e4fep` with the 80-bit switch on; `A`: 1 TeV, `B`: 20 GeV). The traces of the refusals and the 24 points of 2026-12-08 (at `231725ba8a`) are outside the repository, in the workspace of this branch: `references/tirust_traces/swave_qp_e4f03f1`, `pwave_jet_pin_e4f03f1` and `bcbc_unequal/qp_identity_e4f03f1`.
+- The pin `e4f03f1` (@pine4f; `data/raw/pin_e4f/`): `campaign/` is the campaign of @v16all with its launcher, and `compare.txt` its comparison with the `6ba4b53` and da7902b records (`compare_v16.py`); `val/compare_val.txt` compares the validation and the reducers with the `6ba4b53` records they replaced (`compare_val.py` reads them from git at `e88930756f`); `two_pwave/` has $g g -> chi_(c 1) thin chi_(b 0)$ and the process with two octets and a gluon; `toponium_jet/` the 48 toponium points; `stability/` has the finished profiles quoted in @pine4f (`stability.py` cases with the suffix `e4f`, and `e4fep` with the 80-bit switch on; `A`: 1 TeV, `B`: 20 GeV). The traces of the refusals and the 24 points of 2026-12-08 (at `231725ba8a`) are outside the repository, in the workspace of this branch: `references/tirust_traces/swave_qp_e4f03f1`, `pwave_jet_pin_e4f03f1`, `toponium_jet_qp_e4f03f1` and `bcbc_unequal/qp_identity_e4f03f1`.
 - Frames and Ward identity of the $2 -> 2$ S waves (`research/swave22`, 2026-12-09, at `16d04046cc`): `frames.py CASE`, `ward.py CASE` and `summarize.py` (options in the README there).
 - $gamma gamma -> B_c^+ B_c^(*-)$ (`research/aa_bcbc`, 2027-01-01, at `cb219ada02`): `aa_bcbc.py`; the values of the paper are from the `onia_fks` session.
 - Before 2026-12-03 (records kept): validation and reducers in one campaign at 10 points (`--libs 9 3 8 6 7 1 --npoints 10`).

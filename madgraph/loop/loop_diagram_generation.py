@@ -22,6 +22,7 @@ import itertools
 import logging
 
 import madgraph.loop.loop_base_objects as loop_base_objects
+import madgraph.loop.loop_onia as loop_onia
 import madgraph.core.base_objects as base_objects
 import madgraph.core.diagram_generation as diagram_generation
 import madgraph.various.misc as misc
@@ -523,6 +524,8 @@ class LoopAmplitude(diagram_generation.Amplitude):
           " are discarded because they are not pure (%s)-perturbation.\nMake sure"+\
           " you did not want to include them.")%\
                            ('+'.join(self['process']['perturbation_couplings']))
+        # The particles in each discarded loop that colour does not remove
+        discarded_line_types=[]
         for i,diag in enumerate(self['loop_diagrams']):
             # Now collect what are the coupling orders building the loop which
             # are also perturbed order.        
@@ -545,10 +548,17 @@ class LoopAmplitude(diagram_generation.Amplitude):
                                      for pdg in diag.get_pdgs_attached_to_loop(\
                                   self['structure_repository'])] if col!=1])==1:
                 valid_diag=False
+            elif not valid_diag:
+                discarded_line_types.append(diag.get_loop_line_types())
             
             if valid_diag:
                 newloopselection.append(diag)
         self['loop_diagrams']=newloopselection
+        # With bound states, say what may be missing (None for other processes)
+        onia_msg = loop_onia.gluon_across_boson_warning(self['process'],
+                                                        discarded_line_types)
+        if onia_msg:
+            logger.warning(onia_msg)
         # To monitor what are the diagrams filtered, simply comment the line
         # directly above and uncomment the two directly below.
 #        self['loop_diagrams'] = base_objects.DiagramList(

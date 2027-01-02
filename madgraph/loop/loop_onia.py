@@ -235,6 +235,39 @@ def onia_loop_info(matrix_element):
                 ipwaves=ipwaves, npwave=len(ipwaves))
 
 
+def gluon_across_boson_warning(process, discarded_line_types):
+    """The warning of a process with bound states for which MadLoop discards
+    loops with a gluon across an electroweak boson, or None.
+    discarded_line_types: the PDG codes of the particles in each loop that
+    LoopAmplitude.filter_loop_for_perturbative_orders discards
+    (LoopDiagram.get_loop_line_types).
+
+    That filter keeps only the loops of particles that couple to QCD. So it
+    also discards the loops in which a gluon connects the two quark lines
+    that exchange a W, Z, photon or Higgs boson, although they have the
+    coupling orders of the loops it keeps, e.g. in u d~ > Jpsi(1|3S11) c s~.
+    The discarded loops without a gluon have the boson on one quark line only;
+    they need electroweak counterterms that the model does not have, and give
+    no warning here.
+    See docs/onia_loop.md."""
+    if not any(leg.get('onium') for leg in process.get('legs')):
+        return None
+    model = process.get('model')
+    across = [pdgs for pdgs in discarded_line_types if 21 in pdgs]
+    bosons = sorted(set(model.get_particle(pdg).get('name') for pdgs in across
+                        for pdg in pdgs if model.get_particle(pdg).get('color') == 1))
+    if not bosons:
+        return None
+    return ("The one-loop result of %s may be incomplete: %d of the discarded "
+            "loops have a gluon across an electroweak boson (%s), between the two "
+            "quark lines that exchange it.\nWithout them the finite part can be "
+            "wrong, and for P waves and some S-wave processes also the single pole. "
+            "Correct poles do not exclude a wrong finite part.\nSee 'Loops with a "
+            "gluon across an electroweak boson' in docs/onia_loop.md."
+            % (process.nice_string(print_weighted=False, prefix=False).strip(),
+               len(across), ', '.join(bosons)))
+
+
 def tree_colour_survives(process):
     """Whether the tree-level diagrams of the legs and coupling orders of a
     (loop) process keep a colour structure after the colour projection of
@@ -1390,15 +1423,27 @@ def _pwave_coef_statements(statements, npwave=1, loop_induced=False):
 _PW_DUAL_NAMES = [(re.compile(r'\bW\('), 'PWW('), (re.compile(r'\bAMP\('), 'PWAMP('),
                   (re.compile(r'\bAMPL\('), 'PWAMPL('), (re.compile(r'\bPL\('), 'PWPL(')]
 
+# The mass of an off-shell external leg (z*), as written by
+# helas_call_writers.generate_external_wavefunction
+_OFFSHELL_MASS = re.compile(r'SQRT\(P\(0,(\d+)\)\*\*2-P\(1,\1\)\*\*2-P\(2,\1\)\*\*2-P\(3,\1\)\*\*2\)')
+
 
 def pwave_dual_names(calls, mp=False):
     """The HELAS calls of a P-wave output with the names of the dual
     wavefunctions (W), amplitudes (AMP, AMPL) and loop momenta (PL) of the
     module PW_DUAL: PWW, ... in double precision, MPPWW, ... for the
-    quadruple-precision calls (mp)."""
+    quadruple-precision calls (mp). The mass of an off-shell external leg
+    ("z*") is a real argument, computed from the values of its dual momentum
+    (which has no derivative: the leg is not a constituent)."""
     prefix = 'MP' if mp else ''
+    value = 'REAL(P(%d,%s)%%COMP(0),KIND=16)' if mp else 'DBLE(P(%d,%s)%%COMP(0))'
+
+    def offshell_mass(match):
+        return 'SQRT(%s)' % '-'.join(value % (mu, match.group(1)) + '**2' for mu in range(4))
+
     result = []
     for call in calls:
+        call = _OFFSHELL_MASS.sub(offshell_mass, call)
         for pattern, name in _PW_DUAL_NAMES:
             call = pattern.sub(prefix + name, call)
         result.append(call)

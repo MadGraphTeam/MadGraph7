@@ -70,6 +70,33 @@ state with an equal-mass one: `c b~ > Bc+(1|1S01) Jpsi(1|3S11)` and
 and 500 GeV, return code 213, no refused TIRust call. The reproducer of the
 old refusals is `docs/benchmarkfolder/research/tirust_qp_repro`.
 
+**Loops with a gluon across an electroweak boson.** MadLoop keeps only the loops
+of particles that couple to QCD. If two quark lines exchange a W, Z, photon or
+Higgs boson in the Born, it discards the loops in which a gluon connects the two
+lines, although they have the coupling orders of the loops it keeps. It does so in
+every process, with the warning "Some loop diagrams ... are discarded because they
+are not pure (QCD)-perturbation". With bound states `generate` gives a second
+warning, which names the process and the boson, since the virtual may then be
+incomplete:
+- The finite part can be wrong although the poles are right, so the IR pole
+  check of `check_sa` passes. This was found for S waves with one gluon:
+  `u u~ > Jpsi(1|3S18) g QED=2 QCD=1`, and `u d~ > B*c+(1|3S11) g` in a model
+  with V_cb.
+- The single pole can be wrong too: for P waves with a gluon
+  (`u d~ > Bc1H+(1|3P11) g`, with V_cb), and for some S-wave processes, such as
+  `u d~ > Jpsi(1|3S11) c s~`, `u s > Bc+(1|1S01) d b` and, with V_cb,
+  `Bc+(1|1S01) > etac(1|1S01) u d~`.
+- If the Born has no gluon at all, external or internal, the discarded loops can
+  vanish by colour (`u u~ > Jpsi(1|3S11) QED=2 QCD=0`). The warning does not know
+  this.
+
+Processes in which the electroweak boson is external or couples to leptons are
+not affected. With the default orders only W exchange is: where a pure QCD Born
+exists, MadGraph takes it and not the photon, Z or Higgs exchange. The
+discarded loops without a gluon have the boson on one quark line only, e.g. the
+penguin loops of `B*c+(1|3S11) > c s~ g`. They need electroweak counterterms
+that the model does not have, and they alone give no second warning.
+
 The public MadLoop routines (`SLOOPMATRIX`, `SLOOPMATRIX_THRES`) take the
 momenta of the physical process, with one momentum per bound state. The mass
 of a bound state is `m1 + m2`, the sum of its constituent masses, as in
@@ -876,7 +903,16 @@ Status:
   enables for raised powers, brought every point below the threshold on
   da7902b with the bridge patch v16 (stability profiles in
   `docs/benchmarkfolder/benchmark.pdf`).
-- **Known issue of the pin e4f03f1.** With `#PWaveExtendedPrecision .FALSE.`
+- **Known issue of the pin e4f03f1: S wave with a jet at high energy.** At
+  1 TeV (pT > 50 GeV) TIRust refuses 5732 of 10000 points of `g g > etac g` and
+  of `g g > Jpsi g` in double precision. The quadruple-precision rescue is
+  refused too, so MadLoop reports these points unstable (code 420). No point
+  is refused at 200 to 500 GeV; at 5 TeV nearly all are (`g u > etac u` and
+  `u u~ > etac g` too). 6ba4b53 refused none at 1 TeV. There is no switch for S
+  waves; the fix has to come from TIRust. Numbers:
+  `docs/benchmarkfolder/data/raw/pin_e4f/swave_jet_energy/`.
+- **Known issue of the pin e4f03f1: one P wave with a jet at high energy.** With
+  `#PWaveExtendedPrecision .FALSE.`
   (the default), TIRust e4f03f1 refuses most of these points at 1 TeV, in
   double and in quadruple precision. These are dotted pentagons in DP, and
   unit-power triangles to pentagons in QP whose lines carry P/2 ("the

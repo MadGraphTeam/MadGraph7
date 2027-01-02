@@ -1,0 +1,128 @@
+{
+ "Upsilon(1|3S11) > etac(1|1S01) a QED=1 / t t~ [sqrvirt=QCD]": {
+  "command": "Upsilon(1|3S11) > etac(1|1S01) a QED=1 / t t~ [sqrvirt=QCD]",
+  "amplitudes": [
+   {
+    "process": "Upsilon(1|3S11) > etac(1|1S01) a QED<=1 [ sqrvirt = QCD ] / t t",
+    "before": 80,
+    "default": 80,
+    "dropped": {},
+    "one_coloured_leg": 0,
+    "kept_back": {},
+    "born": 0,
+    "dropped_total": 0
+   }
+  ],
+  "seconds": 2.5,
+  "warnings": [],
+  "contributing": [
+   "Contributing diagrams generated: 0 Born, 62(+8) loops, 40 R2, 72 UV"
+  ],
+  "warned": false
+ },
+ "chib0(1|3P01) > Jpsi(1|3S11) a QED=1 / t t~ [sqrvirt=QCD]": {
+  "command": "chib0(1|3P01) > Jpsi(1|3S11) a QED=1 / t t~ [sqrvirt=QCD]",
+  "amplitudes": [
+   {
+    "process": "chib0(1|3P01) > Jpsi(1|3S11) a QED<=1 [ sqrvirt = QCD ] / t t",
+    "before": 80,
+    "default": 80,
+    "dropped": {},
+    "one_coloured_leg": 0,
+    "kept_back": {},
+    "born": 0,
+    "dropped_total": 0
+   }
+  ],
+  "seconds": 5.6,
+  "warnings": [],
+  "contributing": [
+   "Contributing diagrams generated: 0 Born, 62(+8) loops, 40 R2, 72 UV"
+  ],
+  "warned": false
+ },
+ "chib0(1|3P01) > hc(1|1P11) a QED=1 / t t~ [sqrvirt=QCD]": {
+  "command": "chib0(1|3P01) > hc(1|1P11) a QED=1 / t t~ [sqrvirt=QCD]",
+  "amplitudes": [
+   {
+    "process": "chib0(1|3P01) > hc(1|1P11) a QED<=1 [ sqrvirt = QCD ] / t t",
+    "before": 80,
+    "default": 80,
+    "dropped": {},
+    "one_coloured_leg": 0,
+    "kept_back": {},
+    "born": 0,
+    "dropped_total": 0
+   }
+  ],
+  "seconds": 6.0,
+  "warnings": [],
+  "contributing": [
+   "Contributing diagrams generated: 0 Born, 62(+8) loops, 40 R2, 72 UV"
+  ],
+  "warned": false
+ },
+ "chib0(1|3P01) > etac(1|1P18) g QED=0 / t t~ [sqrvirt=QCD]": {
+  "command": "chib0(1|3P01) > etac(1|1P18) g QED=0 / t t~ [sqrvirt=QCD]",
+  "amplitudes": [
+   {
+    "process": "chib0(1|3P01) > etac(1|1P18) g QED=0 [ sqrvirt = QCD ] / t t",
+    "before": 120,
+    "default": 120,
+    "dropped": {},
+    "one_coloured_leg": 0,
+    "kept_back": {},
+    "born": 0,
+    "dropped_total": 0
+   }
+  ],
+  "seconds": 6.0,
+  "warnings": [],
+  "contributing": [
+   "Contributing diagrams generated: 0 Born, 104(+16) loops, 60 R2, 128 UV"
+  ],
+  "warned": false
+ },
+ "hb(1|1P11) > Jpsi(1|3P08) g QED=0 / t t~ [sqrvirt=QCD]": {
+  "command": "hb(1|1P11) > Jpsi(1|3P08) g QED=0 / t t~ [sqrvirt=QCD]",
+  "amplitudes": [
+   {
+    "process": "hb(1|1P11) > Jpsi(1|3P08) g QED=0 [ sqrvirt = QCD ] / t t",
+    "before": 120,
+    "default": 120,
+    "dropped": {},
+    "one_coloured_leg": 0,
+    "kept_back": {},
+    "born": 0,
+    "dropped_total": 0
+   }
+  ],
+  "seconds": 5.3,
+  "warnings": [],
+  "contributing": [
+   "Contributing diagrams generated: 0 Born, 104(+16) loops, 60 R2, 128 UV"
+  ],
+  "warned": false
+ },
+ "a g > hc(1|1P11) etab(1|1P18) QED=1 / t t~ [sqrvirt=QCD]": {
+  "command": "a g > hc(1|1P11) etab(1|1P18) QED=1 / t t~ [sqrvirt=QCD]",
+  "amplitudes": [
+   {
+    "process": "a g > hc(1|1P11) etab(1|1P18) QED<=1 [ sqrvirt = QCD ] / t t",
+    "before": 836,
+    "default": 836,
+    "dropped": {},
+    "one_coloured_leg": 0,
+    "kept_back": {},
+    "born": 0,
+    "dropped_total": 0
+   }
+  ],
+  "seconds": 51.3,
+  "warnings": [],
+  "contributing": [
+   "Contributing diagrams generated: 0 Born, 648(+78) loops, 333 R2, 664 UV"
+  ],
+  "warned": false
+ }
+}

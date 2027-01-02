@@ -18,6 +18,8 @@ states and the loop-induced processes with bound states.
 | `research/mg255_swave/` | the S-wave onium + jet comparison with MG5 2.5.5 (`data/cmp_*.json`) |
 | `research/swave22/` | the 2 -> 2 S-wave processes in six frames and their Ward identity, in double and quadruple precision (README there) |
 | `research/aa_bcbc/` | a a > Bc+ B*c- at six points against the analytic amplitudes of arXiv:2005.07317 (README there; `data/aa_bcbc.json` is read by `benchmark.typ`) |
+| `research/bc_octet_decay/` | the 1/eps pole of decaying P-wave octets with unequal constituent masses: the R -> 1/R branch of `ONIA_PW_SOFT_POLE` (README there; `data/summary.json` is read by `benchmark.typ`) |
+| `research/gluon_across_w/` | the loops with a gluon across a W, Z, photon or Higgs boson that MadLoop drops for `[virt=QCD]`: which processes, how much, and whether the virtual with them is complete (README there; `summary.json` is read by `benchmark.typ`) |
 | `research/pwave_fd/` | the P-wave checks: finite differences, literature values, poles |
 | `research/onium_decay/` | the one-loop decays of bound states: He and Huang's H > l+ l- a, colour octets against their productions, P waves into P waves (`data/`, read by `collect.py --decays`) |
 | `research/loop_induced/` | the loop-induced processes: frames, precision, HELAC-Onia, finite differences, the pole of two P waves (`data/`, read by `collect.py --loop-induced`) |
