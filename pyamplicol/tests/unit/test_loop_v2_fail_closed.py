@@ -154,7 +154,12 @@ def test_refusals_are_listed_typed_and_name_their_rule():
         "cms-internal-mass",
         "cms-yukawa-input",
         "cms-external-width",
+        # The removed-coupling record (``test_loop_cms_revived_couplings.py``).
+        "cms-revived-coupling",
         "complex-fixed-parameter",
+        # The complex-mass model domain (``test_loop_cms_model_domain.py``).
+        "cms-five-flavour-massive-b",
+        "cms-model-helper",
         "lorentz-slot-arity",
         "majorana-fermion",
         "multi-fermion-contact",
@@ -176,6 +181,12 @@ def test_refusals_are_listed_typed_and_name_their_rule():
         "feynman-gauge",
         "antiparticle-metadata",
         "anomalous-veto",
+        # The lowered counterterms' parameter assumptions
+        # (``test_loop_v2_counterterm_assumptions.py``).
+        "counterterm-parameter-branch",
+        # Directed histories on an inclusively pruned slice
+        # (``test_loop_v2_observables.py``).
+        "directed-histories-on-pruned-slice",
     ]
     with pytest.raises(ValueError, match="unknown loop admission refusal"):
         LoopRequestUnsupported("lc-downgrade", "a projection")
@@ -445,6 +456,15 @@ def test_exports_refuse_projections_over_blocks_not_exact_in_nc(
 # u u~ > d d~ g lc and u u~ > u u~ g full, 167 members); ``parameters.bin``
 # (scalar predicates), the plans, SymJIT applications and every other member
 # keep their bytes.
+# Re-pinned for the complete three-gluon vertex: the native digests only, at
+# every control (each holds a three-gluon vertex). Exactly the kernel of that
+# vertex (``kernel-*.bin`` / ``kernel-*.symjit``, and its
+# ``scaleless-kernel-*`` where there is a companion) and the native record
+# (``native-process.json``: ``kernel_variant`` "full" and ``gauge_legs``, which
+# a slice on the full tree kernels stores) change; the plan and companion
+# digests, the decoded tree programs and every other member are unchanged
+# (per-member comparison on all six controls, 232 to 634 members).
+# ``FOURIER_FREE`` likewise.
 CONTROLS = {
     "uux_ddxg_lc": ("u u~ > d d~ g", {"QCD": 3, "QED": 0}, "lc"),
     "uux_ddxg_nlc": ("u u~ > d d~ g", {"QCD": 3, "QED": 0}, "nlc"),
@@ -457,39 +477,39 @@ CONTROL_BYTES = {
     "uux_ddxg_lc": (
         "f8595356dbb40148749b9828679d4a368518cb0922e3f680fe8313af978ace95",
         "8c32bb3bc825e3c3fed06ca962091ad64fe3b87ffc636747a0d0482b9ac83fb2",
-        "4c24acfb639cd1cb365fbc34d95e9bf1f3ef73bf829e1d4fb25f917ee634c4b6",
+        "21da6f0eb541547738cdeecec6423a00802cb75fd5eb220076031cd414111afb",
     ),
     "uux_ddxg_nlc": (
         "4cd00549a72bfa194778472289d5af0c31c7dfc471c27d54bd116152eb62e2ad",
         "f27586cffefed6fd94ceaef0155a11590ccba22e423f7014efe0f49457ddb249",
-        "b5e7c248b920541fc3c0f107182c807ccad8f05750b50972f8a2c578328ca5fd",
+        "4e0cb08ddc57b67df809304107cd5400e1ec54c178c49303b4267233f284c10a",
     ),
     "uux_ddxssx_lc": (
         "eadb28c424c1d45046399f8b6dd8832d805c0eb1ffb59906b86ead2927c3d09d",
         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "a8ccdba072a1440ab57da1d8650a2a4e0ba234a4f58fecf7b11f347c3838499e",
+        "fb4f5277912dcdd000186916471cd6f0d7609b5de17dc3e467d1296deb4d02a7",
     ),
     "uux_ddxssx_nlc": (
         "698711e3b9670e135f20719c82041c020bbd846f404ee963eb74b92e186432ab",
         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "8a5c00e04119227acb601d1b34e52accad99740a815e8d14dc03328486c89886",
+        "ba7d42a8bdb9c905897858b70de513a2c510feffbc4d315231160a62017a5c91",
     ),
     "uux_uuxg_full": (
         "a80ff312a2155ddbbc9f02f352b90335427eb9e19b560702e21b5431450cf28e",
         "f3f96c6e2a657899cef204358546e9e6e2d865093ab7a2cda27706af315c6ad5",
-        "0e663637ecf746f8d965a80adfcd7f1f74fc71926168f51df225e04b5b13711f",
+        "393bc6871744c23167493879ca6639c2bc5ec99fada3933b2f3e35f948b46eb9",
     ),
     "gg_uuxuux_full": (
         "52aebd812ec8a579a8268de84370f850b69b3a05f83a8cb54fb109eb74620769",
         "50b2f50da81a8619ebb3b2b5dd5b078c6c7aa1fe79727531eaebe2a703793d23",
-        "cfcbe0fee44679281eb488f187be0d8a72551c8ef5456935d2e604d260df5b6f",
+        "d714d06c51fc585510888921d4c8ecb4a97e706ac8873775dd95c237882667f5",
     ),
 }
 # The native digests of the controls without their seed Fourier record (the
 # pins before mq-fft; re-pinned by lp-colour for PR #34 as above).
 FOURIER_FREE = {
     "gg_uuxuux_full": (
-        "87e7d8914e140fd0aeee47ec2c531c839af0f36e0c3b49bda43a8c2ab25c8932"
+        "c6cfda547d69a2ac5bc6cd01f4d370caa74ef84554baee20d1559ad585230122"
     ),
 }
 
@@ -508,8 +528,11 @@ def _identity(generated, *, fourier: bool = True) -> tuple[str, str, str]:
     native = generated.native
     # Catani's stored QCD record (``dipoles.catani_record``, M-FINAL
     # MF-8G-3) postdates the pins.
-    if "catani" in native.record:
-        record = {key: value for key, value in native.record.items() if key != "catani"}
+    later = ("catani",)
+    if any(key in native.record for key in later):
+        record = {
+            key: value for key, value in native.record.items() if key not in later
+        }
         native = dataclasses.replace(native, record=record)
     if not fourier:
         record = {
@@ -530,8 +553,17 @@ def _identity(generated, *, fourier: bool = True) -> tuple[str, str, str]:
         ("", native.trees),
         ("scaleless-", None if companion is None else companion.trees),
     ):
-        if trees is not None and members.pop(f"{prefix}tree-program.bin", None):
-            members[f"{prefix}tree-program.json"] = trees.json().encode()
+        if trees is None:
+            continue
+        # So do the branch guards of the lowered counterterms the parameter
+        # program carries (``native_trees._counterterm_guards``).
+        guarded = "counterterm_guards" in trees.program["parameters"]
+        if members.pop(f"{prefix}tree-program.bin", None) or guarded:
+            program = json.loads(trees.json())
+            program["parameters"].pop("counterterm_guards", None)
+            members[f"{prefix}tree-program.json"] = json.dumps(
+                program, separators=(",", ":")
+            ).encode()
     # The stored dipole orbits (C4, MF-8G-1) postdate the pins.
     members.pop("dipoles.json", None)
     # A binary companion plan (MF-8G-1 item 5) enters as its decoded JSON.

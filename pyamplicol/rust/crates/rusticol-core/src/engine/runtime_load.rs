@@ -3265,7 +3265,7 @@ impl ExecutionRuntime {
             .unwrap_or_default();
         let mut model_parameters = manifest.runtime_schema.model_parameters.clone();
         model_parameters.sort_by_key(|parameter| parameter.parameter_index);
-        let model_parameter_values_f64 = model_parameters
+        let mut model_parameter_values_f64 = model_parameters
             .iter()
             .map(|parameter| parameter.default)
             .collect::<Vec<_>>();
@@ -3309,6 +3309,15 @@ impl ExecutionRuntime {
                 )
             })
             .unwrap_or((1.0, 1.0, 1.0, 1.0, 0, 0));
+        let qed_order_weights = QedOrderWeights::for_policy(
+            manifest
+                .runtime_schema
+                .normalization
+                .as_ref()
+                .and_then(|normalization| normalization.coupling_policy.as_deref()),
+            &model_parameters,
+            &mut model_parameter_values_f64,
+        )?;
         Ok(Self {
             process: manifest.process,
             key: manifest.key,
@@ -3341,6 +3350,15 @@ impl ExecutionRuntime {
             stage_count: manifest.runtime_schema.stages.len(),
             amplitude_output_count: manifest.runtime_schema.amplitude_stage.output_count,
             lc_topology_replay_enabled: !topology_replay_mappings.is_empty(),
+            zero_color_flows_declared: manifest
+                .required_runtime_capabilities
+                .iter()
+                .any(|capability| capability == COMPILED_ZERO_COLOR_FLOWS_CAPABILITY),
+            line_trace_sectors_declared: manifest
+                .required_runtime_capabilities
+                .iter()
+                .any(|capability| capability == LINE_TRACE_COLOR_SECTORS_CAPABILITY),
+            zero_color_indices: BTreeSet::new(),
             lc_topology_replay_mappings: Arc::new(topology_replay_mappings),
             lc_topology_replay_public_mappings: topology_replay_public_mappings,
             lc_topology_replay_routes: topology_replay_data.routes,
@@ -3379,6 +3397,7 @@ impl ExecutionRuntime {
             normalization_identical_factor,
             normalization_qcd_coupling_power,
             normalization_electroweak_coupling_power,
+            qed_order_weights,
             model_parameters,
             model_parameter_name_to_index,
             model_parameter_runtime_slots,
@@ -4236,6 +4255,51 @@ fn ensure_execution_capabilities_supported(manifest: &ExecutionManifest) -> Rust
     if manifest.color_contraction_payload.is_some() {
         execution_capabilities.insert(SYMMETRIC_GROUP_FFT_COLOR_RUNTIME_CAPABILITY.to_string());
     }
+    // The zero colour flows are physics, checked when it is attached
+    // (`ExecutionRuntime::attach_physics`): only an LC primary execution may
+    // declare them.
+    if manifest
+        .required_runtime_capabilities
+        .iter()
+        .any(|capability| capability == COMPILED_ZERO_COLOR_FLOWS_CAPABILITY)
+    {
+        if manifest.color_accuracy != "lc" {
+            return Err(RusticolError::integrity(
+                "only an LC execution can declare zero colour flows",
+            ));
+        }
+        execution_capabilities.insert(COMPILED_ZERO_COLOR_FLOWS_CAPABILITY.to_string());
+    }
+    // A lines-and-traces colour basis is physics, checked when it is attached
+    // (`ExecutionRuntime::attach_physics`).
+    if manifest
+        .required_runtime_capabilities
+        .iter()
+        .any(|capability| capability == LINE_TRACE_COLOR_SECTORS_CAPABILITY)
+    {
+        execution_capabilities.insert(LINE_TRACE_COLOR_SECTORS_CAPABILITY.to_string());
+    }
+    // A QED-order-weighted primary execution declares the capability; its
+    // nested selector executions inherit it from the primary.
+    if manifest
+        .required_runtime_capabilities
+        .iter()
+        .any(|capability| capability == QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY)
+    {
+        if !manifest
+            .runtime_schema
+            .normalization
+            .as_ref()
+            .is_some_and(|normalization| {
+                is_qed_order_weighted_policy(normalization.coupling_policy.as_deref())
+            })
+        {
+            return Err(RusticolError::integrity(
+                "an execution declaring QED-order weights has no QED-order-weighted normalization",
+            ));
+        }
+        execution_capabilities.insert(QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY.to_string());
+    }
     validate_declared_execution_capabilities(
         &manifest.required_runtime_capabilities,
         &execution_capabilities,
@@ -4666,6 +4730,31 @@ mod walsh_color_contraction_capability_tests {
             supported_runtime_capabilities()
                 .contains(&COMPILED_COLOR_CONTRACTION_WALSH_C2K_CAPABILITY)
         );
+    }
+
+    #[test]
+    fn zero_color_flows_are_declared_by_an_lc_execution_only() {
+        assert!(supported_runtime_capabilities().contains(&COMPILED_ZERO_COLOR_FLOWS_CAPABILITY));
+        for (accuracy, accepted) in [("lc", true), ("full", false)] {
+            let mut value = crate::artifact::tests::minimal_execution_manifest(
+                "p0",
+                "a b > c",
+                DIRECT,
+                crate::artifact::tests::direct_evaluator_manifest("evaluators/direct.symjit"),
+            );
+            value["color_accuracy"] = json!(accuracy);
+            value["required_runtime_capabilities"] =
+                json!([COMPILED_ZERO_COLOR_FLOWS_CAPABILITY, DIRECT]);
+            let manifest: ExecutionManifest =
+                serde_json::from_value(value).expect("deserialize zero-flow fixture");
+            let result = ensure_execution_capabilities_supported(&manifest);
+            if accepted {
+                result.expect("an LC execution declares its zero colour flows");
+            } else {
+                let error = result.expect_err("only LC has colour flows");
+                assert_eq!(error.kind(), crate::RusticolErrorKind::Integrity, "{error}");
+            }
+        }
     }
 
     #[test]

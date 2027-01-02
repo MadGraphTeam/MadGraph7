@@ -191,25 +191,44 @@ void EventGenerator::run_generate(GenerateMode mode) {
             }
         }
 
-        std::size_t job_id_before = _job_id;
-        std::size_t unweight_dispatched = start_jobs();
-        std::size_t round_in_flight = (_job_id - job_id_before) + unweight_dispatched;
+        // A thread count change pauses the dispatch until the jobs in flight are
+        // done, then the round resumes from its queue: the events do not change.
+        auto dispatch = [&](bool pipeline = true) -> std::size_t {
+            if (_pending_thread_count) {
+                return 0;
+            }
+            std::size_t job_id_before = _job_id;
+            std::size_t unweight_dispatched = start_jobs();
+            return (_job_id - job_id_before) + unweight_dispatched +
+                (pipeline ? start_pipeline_jobs() : 0);
+        };
+        apply_thread_count();
+        std::size_t round_in_flight = dispatch(false);
+        auto resume = [&] {
+            if (!_pending_thread_count) {
+                return false;
+            }
+            apply_thread_count();
+            round_in_flight = dispatch();
+            return round_in_flight > 0;
+        };
 
         // Wait for the round to commit before updating the channel fractions.
-        while (round_in_flight > 0) {
+        while (round_in_flight > 0 || resume()) {
             std::size_t job_id = wait_for_result(round_in_flight);
             if (stopping()) {
                 // no new batches; the ones in flight still commit and unweight
                 _ready_jobs.clear();
+            } else if (mode == GenerateMode::events && _pending_target_count &&
+                       *_pending_target_count != _config.target_count) {
+                // end the round early, the new target applies after it
+                drop_ready_jobs();
             }
             if (WeightingPipeline::owns_job(job_id)) {
                 _pipeline->commit_job(job_id);
                 update_counts();
                 print_gen_update(false);
-                std::size_t job_id_refill = _job_id;
-                std::size_t refill_unweight_dispatched = start_jobs();
-                round_in_flight += (_job_id - job_id_refill) +
-                    refill_unweight_dispatched + start_pipeline_jobs();
+                round_in_flight += dispatch();
                 continue;
             }
             auto& job = _running_jobs.at(job_id);
@@ -237,10 +256,7 @@ void EventGenerator::run_generate(GenerateMode mode) {
                     _running_jobs.erase(commit_id);
                 }
             }
-            std::size_t job_id_refill = _job_id;
-            std::size_t refill_unweight_dispatched = start_jobs();
-            round_in_flight += (_job_id - job_id_refill) + refill_unweight_dispatched +
-                start_pipeline_jobs();
+            round_in_flight += dispatch();
         }
         drain_pipeline();
 
@@ -493,6 +509,25 @@ std::size_t EventGenerator::wait_for_result(std::size_t& in_flight) {
     std::rethrow_exception(aborted ? aborted : exception);
 }
 
+void EventGenerator::drop_ready_jobs() {
+    for (auto& ready_job : _ready_jobs) {
+        std::size_t channel_index = ready_job.channel_index;
+        if (ready_job.is_vegas_batch) {
+            // dispatched atomically, so none of it is running
+            _channel_optimizing.at(channel_index) = false;
+        } else {
+            // finish_channel_job() clears the pending flag once the running part
+            // commits
+            _channel_batch_dispatch_done.at(channel_index) = true;
+            if (_channel_job_counts.at(channel_index) == 0) {
+                _channel_batch_pending.at(channel_index) = false;
+            }
+        }
+    }
+    _ready_jobs.clear();
+    _ready_job_rr_cursor = 0;
+}
+
 void EventGenerator::reset_jobs() {
     _running_jobs.clear();
     if (_pipeline) {
@@ -664,24 +699,35 @@ void EventGenerator::update_integral_status() {
     sum_channel_status(_channels, _status);
 }
 
-void EventGenerator::apply_pending_changes() {
+void EventGenerator::apply_thread_count() {
     if (_pending_thread_count) {
         for (auto& context : _contexts) {
             if (context->device()->device_type() == DeviceType::cpu) {
                 context->thread_pool().set_thread_count(*_pending_thread_count);
             }
         }
-        Logger::info(std::format("CPU thread count set to {}", *_pending_thread_count));
+        // a log line would break the pretty boxes
+        if (_config.verbosity == Verbosity::log) {
+            Logger::info(
+                std::format("CPU thread count set to {}", *_pending_thread_count)
+            );
+        }
         _pending_thread_count.reset();
     }
+}
+
+void EventGenerator::apply_pending_changes() {
+    apply_thread_count();
     if (_pending_target_count && _generate_mode == GenerateMode::events) {
-        Logger::info(
-            std::format(
-                "requested events changed from {} to {}",
-                _config.target_count,
-                *_pending_target_count
-            )
-        );
+        if (_config.verbosity == Verbosity::log) {
+            Logger::info(
+                std::format(
+                    "requested events changed from {} to {}",
+                    _config.target_count,
+                    *_pending_target_count
+                )
+            );
+        }
         _config.target_count = *_pending_target_count;
         _status.count_target = *_pending_target_count;
         _pending_target_count.reset();
@@ -903,6 +949,7 @@ void EventGenerator::combine_to_compact_npy(
     EventBuffer buffer_out(0, particle_count, out_layout);
     EventFile event_file(file_name, out_layout, particle_count, EventFile::create);
     std::vector<double> syst_weights;
+    EventHistograms::BatchSums histogram_sums;
     std::size_t event_count = 0;
     std::size_t last_update_count = 0;
     print_combine_init();
@@ -913,7 +960,10 @@ void EventGenerator::combine_to_compact_npy(
             break;
         }
         event_count += buffer.event_count();
-        process_combined_batch(buffer, syst_weights);
+        process_combined_batch(buffer, syst_weights, histogram_sums);
+        if (_event_histograms) {
+            _event_histograms->add(histogram_sums);
+        }
         buffer_out.resize(buffer.event_count());
         for (std::size_t i = 0; i < buffer.event_count(); ++i) {
             copy_event_fields(buffer, i, buffer_out, i, syst_weights);
@@ -943,14 +993,19 @@ void EventGenerator::combine_to_lhe_npy(
     MixMaxRandom rand_gen(DerivedSeed(seed, DerivedSeed::lhe_complete));
     auto [channel_data, particle_count, norm_factors] = init_combine();
     DataLayout in_layout = combined_layout();
-    DataLayout out_layout =
-        output_layout(EventRecord::f_lhe_event, ParticleRecord::f_lhe_particle);
+    // the <scales> attributes too: SCALUP is only the larger mu_F, and a
+    // reader that rebuilds the LHE events (MadSpin, npy_to_lhe) needs mu_R
+    DataLayout out_layout = output_layout(
+        EventRecord::f_lhe_event | EventRecord::f_lhe_scales,
+        ParticleRecord::f_lhe_particle
+    );
     EventBuffer buffer(0, particle_count, in_layout);
     EventBuffer buffer_out(0, lhe_completer.max_particle_count(), out_layout);
     EventFile event_file(
         file_name, out_layout, lhe_completer.max_particle_count(), EventFile::create
     );
     std::vector<double> syst_weights;
+    EventHistograms::BatchSums histogram_sums;
     std::size_t event_count = 0;
     std::size_t last_update_count = 0;
     LHEEvent lhe_event;
@@ -962,7 +1017,10 @@ void EventGenerator::combine_to_lhe_npy(
             break;
         }
         event_count += buffer.event_count();
-        process_combined_batch(buffer, syst_weights);
+        process_combined_batch(buffer, syst_weights, histogram_sums);
+        if (_event_histograms) {
+            _event_histograms->add(histogram_sums);
+        }
         buffer_out.resize(buffer.event_count());
         for (std::size_t i = 0; i < buffer.event_count(); ++i) {
             fill_lhe_event(
@@ -976,6 +1034,7 @@ void EventGenerator::combine_to_lhe_npy(
                 _config
             );
             buffer_out.event(i).from_lhe_event(lhe_event);
+            buffer_out.event(i).from_lhe_scales(lhe_event);
             copy_event_fields(buffer, i, buffer_out, i, syst_weights);
             write_lhe_particles(lhe_event, buffer_out, i);
         }
@@ -1005,17 +1064,21 @@ void EventGenerator::combine_to_lhe(
     std::uint64_t seed = _seed;
     MixMaxRandom select_rng(DerivedSeed(seed, DerivedSeed::combine_select));
     ThreadPool pool(_config.combine_thread_count);
+    if (_systematics) {
+        _systematics->reserve_threads(pool.thread_count());
+    }
     auto [channel_data, particle_count, norm_factors] = init_combine();
     struct CombineBuffers {
         EventBuffer in_buffer;
         std::string out_buffer;
         std::vector<double> syst_weights;
+        EventHistograms::BatchSums histogram_sums;
     };
     std::vector<CombineBuffers> buffers;
     std::vector<std::size_t> idle_buffers;
     DataLayout layout = combined_layout();
     for (std::size_t i = 0; i < 2 * pool.thread_count(); ++i) {
-        buffers.push_back({{0, particle_count, layout}, {}, {}});
+        buffers.push_back({{0, particle_count, layout}, {}, {}, {}});
         idle_buffers.push_back(i);
     }
     std::vector<int> syst_ids;
@@ -1047,7 +1110,8 @@ void EventGenerator::combine_to_lhe(
         _abort_check_function();
         while (idle_buffers.size() > 0 && !done) {
             std::size_t slot = idle_buffers.back();
-            auto& [in_buffer, out_buffer, syst_weights] = buffers.at(slot);
+            auto& [in_buffer, out_buffer, syst_weights, histogram_sums] =
+                buffers.at(slot);
             read_and_combine(channel_data, in_buffer, norm_factors, select_rng);
             if (in_buffer.event_count() == 0) {
                 done = true;
@@ -1064,6 +1128,7 @@ void EventGenerator::combine_to_lhe(
                  &in_buffer,
                  &out_buffer,
                  &syst_weights,
+                 &histogram_sums,
                  &lhe_completer,
                  &syst_ids] {
                     MixMaxRandom rand_gen(
@@ -1071,7 +1136,7 @@ void EventGenerator::combine_to_lhe(
                     );
                     LHEEvent lhe_event;
                     out_buffer.clear();
-                    process_combined_batch(in_buffer, syst_weights);
+                    process_combined_batch(in_buffer, syst_weights, histogram_sums);
                     for (std::size_t i = 0; i < in_buffer.event_count(); ++i) {
                         fill_lhe_event(
                             lhe_completer,
@@ -1100,8 +1165,13 @@ void EventGenerator::combine_to_lhe(
         for (auto it = ready_slots.find(write_cursor); it != ready_slots.end();
              it = ready_slots.find(write_cursor)) {
             std::size_t slot = it->second;
-            auto& [in_buffer, out_buffer, syst_weights] = buffers.at(slot);
+            auto& [in_buffer, out_buffer, syst_weights, histogram_sums] =
+                buffers.at(slot);
             event_file.write_string(out_buffer);
+            // Merged in write order: histograms independent of thread timing.
+            if (_event_histograms) {
+                _event_histograms->add(histogram_sums);
+            }
             event_count += in_buffer.event_count();
             idle_buffers.push_back(slot);
             ready_slots.erase(it);
@@ -1249,7 +1319,9 @@ void EventGenerator::fill_systematics(
 }
 
 void EventGenerator::process_combined_batch(
-    EventBuffer& buffer, std::vector<double>& syst_weights
+    EventBuffer& buffer,
+    std::vector<double>& syst_weights,
+    EventHistograms::BatchSums& histogram_sums
 ) {
     std::size_t weight_count = 0;
     if (_systematics) {
@@ -1260,7 +1332,7 @@ void EventGenerator::process_combined_batch(
         syst_weights.clear();
     }
     if (_event_histograms) {
-        _event_histograms->fill(buffer, syst_weights, weight_count);
+        _event_histograms->fill(buffer, syst_weights, weight_count, histogram_sums);
     }
 }
 

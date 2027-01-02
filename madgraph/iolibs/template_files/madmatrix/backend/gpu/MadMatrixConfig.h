@@ -84,7 +84,9 @@
 /* clang-format off */
 // Complex type in CUDA: thrust or cucomplex or cxsmpl (CHOOSE ONLY ONE)
 // (NB THIS IS MADMATRIX_*CU*CXTYPE_xxx)
-#ifdef __CUDACC__ // this must be __CUDACC__
+#ifdef MADMATRIX_DOUBLEDOUBLE
+#include "Arithmetics/CompleXDW/XDW.h" // FPTYPE=dd: DW<double> reals, cxdd complexes (Arithmetics/MadMatrixDouble.h)
+#elif defined __CUDACC__ // this must be __CUDACC__
 #define MADMATRIX_CUCXTYPE_THRUST 1 // default (~1.15E9/double, ~3.2E9/float)
 //#define MADMATRIX_CUCXTYPE_CUCOMPLEX 1 // ~10 percent slower (1.03E9/double, ~2.8E9/float)
 //#define MADMATRIX_CUCXTYPE_CXSMPL 1 // ~10 percent slower (1.00E9/double, ~2.9E9/float)
@@ -133,14 +135,18 @@ namespace madmatrix
   // --- Type definitions
 
   // Floating point type (for everything but color algebra #537): fptype
-#if defined MADMATRIX_FPTYPE_DOUBLE
+#if defined MADMATRIX_DOUBLEDOUBLE
+  typedef DW<double> fptype; // double-double (16 bytes)
+#elif defined MADMATRIX_FPTYPE_DOUBLE
   typedef double fptype; // double precision (8 bytes, fp64)
 #elif defined MADMATRIX_FPTYPE_FLOAT
   typedef float fptype;  // single precision (4 bytes, fp32)
 #endif
 
   // Floating point type (for color algebra alone #537): fptype2
-#if defined MADMATRIX_FPTYPE2_DOUBLE
+#if defined MADMATRIX_DOUBLEDOUBLE
+  typedef DW<double> fptype2; // double-double (16 bytes)
+#elif defined MADMATRIX_FPTYPE2_DOUBLE
   typedef double fptype2; // double precision (8 bytes, fp64)
 #elif defined MADMATRIX_FPTYPE2_FLOAT
   typedef float fptype2; // single precision (4 bytes, fp32)

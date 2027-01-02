@@ -16,6 +16,8 @@ from fractions import Fraction
 
 import pytest
 
+from pyamplicol._internal.physics.reservation import load_state
+
 pytestmark = pytest.mark.loop_fast
 
 
@@ -616,30 +618,24 @@ def test_loop_sm_catalogue_structure(compiled, catalogue):
     } == {1, 4}
 
 
-def test_tree_kernel_variants_differ_exactly_by_self_contractions(compiled, full_model):
-    """Transverse and full agree on conserved inputs, else differ by p_i.J_i."""
+def test_the_three_gluon_kernel_is_the_complete_yang_mills_vertex(compiled):
+    """The compiled three-gluon kernels are a coupling times the complete
+    Yang-Mills current, parent self-contractions included (the transverse
+    form, exact only for conserved inputs, is never lowered)."""
 
     from symbolica import E
 
     from pyamplicol._internal.physics.symbols import symbols
 
-    transverse = {kernel.kind: kernel for kernel in compiled.ir.oriented_kernels}
-    full = {kernel.kind: kernel for kernel in full_model.compiled.ir.oriented_kernels}
-    assert transverse.keys() == full.keys()
-    changed = [
-        kind
-        for kind in transverse
-        if transverse[kind].component_expressions != full[kind].component_expressions
+    kernels = [
+        kernel
+        for kernel in compiled.ir.oriented_kernels
+        if kernel.particles == ("G", "G", "G")
     ]
-    assert [transverse[kind].particles for kind in changed] == [("G", "G", "G")]
-    assert all(
-        (transverse[kind].particles, transverse[kind].term_ids)
-        == (full[kind].particles, full[kind].term_ids)
-        for kind in transverse
-    )
-
+    assert kernels
     model_symbols = symbols.model(compiled.name)
-    for kind in changed:
+    for kernel in kernels:
+        kind = kernel.kind
         left = [model_symbols.kernel_component(kind, "left", i) for i in range(4)]
         right = [model_symbols.kernel_component(kind, "right", i) for i in range(4)]
         pl = [model_symbols.kernel_momentum(kind, "left", i) for i in range(4)]
@@ -648,116 +644,53 @@ def test_tree_kernel_variants_differ_exactly_by_self_contractions(compiled, full
         def dot(a, b):
             return a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3]
 
-        difference = [
-            (E(f) - E(t)).expand()
-            for f, t in zip(
-                full[kind].component_expressions,
-                transverse[kind].component_expressions,
-                strict=True,
-            )
+        complete = [
+            dot(left, right) * (pl[mu] - pr[mu])
+            + 2 * (dot(left, pr) * right[mu] - dot(right, pl) * left[mu])
+            + dot(pl, left) * right[mu]
+            - dot(pr, right) * left[mu]
+            for mu in range(4)
         ]
-        assert not all(_zero(value) for value in difference)
-        # The difference is a combination of (p_L.L) R and (p_R.R) L whose
-        # coefficients (couplings) are free of currents and momenta.
-        left_scale = difference[0].coefficient(pl[0] * left[0] * right[0])
-        right_scale = difference[0].coefficient(pr[0] * right[0] * left[0])
+        components = [E(value).expand() for value in kernel.component_expressions]
+        # The coupling: the coefficient of the (l.r) p_l^0 term, -l1 r1 p_l0.
+        scale = -components[0].coefficient(pl[0] * left[1] * right[1])
+        assert not _zero(scale)
         kinematic = {
             symbol.to_canonical_string() for symbol in (*left, *right, *pl, *pr)
         }
-        for scale in (left_scale, right_scale):
-            assert not _zero(scale)
-            assert not kinematic & {
-                symbol.to_canonical_string() for symbol in scale.get_all_symbols(False)
-            }
-        for component, value in enumerate(difference):
-            expected = (
-                left_scale * dot(pl, left) * right[component]
-                + right_scale * dot(pr, right) * left[component]
-            )
-            assert _zero(value - expected)
-
-        # Conserved inputs: project random currents onto p.J = 0.
-        point = ExactPoint(compiled, seed=17)
-        momenta = [point.vector(4, real=True) for _ in range(2)]
-        currents = []
-        for momentum in momenta:
-            current = list(point.vector(4))
-            scale = dot(momentum, current) / dot(momentum, momentum)
-            currents.append(
-                [c - scale * p for c, p in zip(current, momentum, strict=True)]
-            )
-        values = [
-            (symbol.to_canonical_string(), value)
-            for symbols_, data in (
-                (left, currents[0]),
-                (right, currents[1]),
-                (pl, momenta[0]),
-                (pr, momenta[1]),
-            )
-            for symbol, value in zip(symbols_, data, strict=True)
-        ]
-        for f, t in zip(
-            full[kind].component_expressions,
-            transverse[kind].component_expressions,
-            strict=True,
-        ):
-            assert _zero(_substitute(f, values) - _substitute(t, values))
+        assert not kinematic & {
+            symbol.to_canonical_string() for symbol in scale.get_all_symbols(False)
+        }
+        for value, expected in zip(components, complete, strict=True):
+            assert _zero((value - scale * expected).expand())
 
 
-def test_prepared_tree_catalog_carries_its_variant(compiled, full_model):
+def test_the_tree_kernels_have_one_variant(compiled):
     from pyamplicol.loops.v2.catalogue import (
         compile_tree_kernel_variant,
         prepared_tree_kernel_catalog,
     )
-    from pyamplicol.models.contracts import CompiledModelIR
-    from pyamplicol.models.prepared_catalog import build_prepared_kernel_catalog
+    from pyamplicol.models.contracts import TREE_KERNEL_VARIANTS, CompiledModelIR
 
-    assert compile_tree_kernel_variant(compiled, "transverse") is compiled
-    full_ir = full_model.compiled.ir
-    assert (compiled.ir.tree_kernel_variant, full_ir.tree_kernel_variant) == (
-        "transverse",
-        "full",
-    )
-    # The variant is part of the IR's serialized identity; the transverse form
-    # is unchanged from before the flag existed.
+    assert TREE_KERNEL_VARIANTS == ("full",)
+    assert compiled.ir.tree_kernel_variant == "full"
+    assert compile_tree_kernel_variant(compiled, "full") is compiled
     assert "tree_kernel_variant" not in compiled.ir.to_dict()
-    assert CompiledModelIR.from_dict(full_ir.to_dict()) == full_ir
-    assert compile_tree_kernel_variant(full_model.compiled, "full") is (
-        full_model.compiled
-    )
-    assert compile_tree_kernel_variant(full_model.compiled, "transverse").ir == (
-        compiled.ir
-    )
-
-    transverse = prepared_tree_kernel_catalog(compiled, "transverse")
-    full = prepared_tree_kernel_catalog(compiled, "full")
-    assert (transverse.tree_kernel_variant, full.tree_kernel_variant) == (
-        "transverse",
-        "full",
-    )
-    # Derived from the IR, not stamped by the loop helper.
-    assert build_prepared_kernel_catalog(full_model).tree_kernel_variant == "full"
-    assert "tree_kernel_variant" not in transverse.resolver_manifest()
-    assert full.resolver_manifest()["tree_kernel_variant"] == "full"
-    assert [binding.key for binding in transverse.vertex_bindings] == [
-        binding.key for binding in full.vertex_bindings
-    ]
-    changed = {
-        binding.key.particles
-        for left, binding in zip(
-            transverse.vertex_bindings, full.vertex_bindings, strict=True
+    assert CompiledModelIR.from_dict(compiled.ir.to_dict()) == compiled.ir
+    catalog = prepared_tree_kernel_catalog(compiled, "full")
+    assert catalog.tree_kernel_variant == "full"
+    assert "tree_kernel_variant" not in catalog.resolver_manifest()
+    with pytest.raises(ValueError, match="unsupported tree kernel variant"):
+        CompiledModelIR.from_dict(
+            {**compiled.ir.to_dict(), "tree_kernel_variant": "transverse"}
         )
-        if transverse.kernels[left.kernel_id].exact_expressions
-        != full.kernels[binding.kernel_id].exact_expressions
-    }
-    assert changed == {(21, 21, 21)}
 
 
 def test_symjit_and_exact_evaluators(compiled, catalogue):
     """Binary64 SymJIT, arbitrary precision and the exact saved state."""
 
     import numpy as np
-    from symbolica import E, Evaluator, Expression
+    from symbolica import E, Expression
 
     from pyamplicol.loops.v2.catalogue import compile_loop_kernel
 
@@ -782,7 +715,7 @@ def test_symjit_and_exact_evaluators(compiled, catalogue):
     }
     for label, kernel in selected.items():
         evaluator = compile_loop_kernel(kernel)
-        restored = Evaluator.load(evaluator.exact_state())
+        restored = load_state(evaluator.exact_state())
         pairs = [
             [
                 (
@@ -835,20 +768,13 @@ def test_symjit_and_exact_evaluators(compiled, catalogue):
                     assert abs(Decimal(actual_im) - Decimal(im)) <= Decimal("1e-50")
 
 
-def test_built_in_models_refuse_the_full_variant():
-    """Built-in kernels are transverse only; ``full`` must not return them."""
-
-    from pyamplicol.loops.v2.catalogue import (
-        LoopKernelCatalogueError,
-        compile_tree_kernel_variant,
-    )
+def test_built_in_models_lower_the_full_variant():
+    from pyamplicol.loops.v2.catalogue import compile_tree_kernel_variant
     from pyamplicol.models.loading import compile_model_source
 
     builtin = compile_model_source("built-in-sm", use_cache=False)
-    assert builtin.ir.tree_kernel_variant == "transverse"
-    assert compile_tree_kernel_variant(builtin, "transverse") is builtin
-    with pytest.raises(LoopKernelCatalogueError, match="built-in"):
-        compile_tree_kernel_variant(builtin, "full")
+    assert builtin.ir.tree_kernel_variant == "full"
+    assert compile_tree_kernel_variant(builtin, "full") is builtin
 
 
 # ------------------------------------------- native polynomial stage (MS-GEN)

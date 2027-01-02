@@ -78,6 +78,27 @@ class TestRunningHelasParameters(unittest.TestCase):
         self.assertEqual(MadMatrixALOHAWriter.dependent_params, ())
         self.assertEqual(MadMatrixALOHAWriter.propagator_parameters, {})
 
+    def test_squared_pole_custom_denominator(self):
+        """A width-corrected propagator (SMEFTsim T1, W1, Z1) has the squared
+        pole (P^2 - M^2 + i M W)^2, an FCT, as denominator. It is expanded at
+        denominator precision and cast down: coupling and division at vertex
+        precision, as in madmatrix::denom."""
+        from aloha.create_aloha import AbstractALOHAModel
+        from madmatrix.model_handling import MadMatrixALOHAWriter
+        aloha_model = AbstractALOHAModel.from_model(self.model, explicit_combine=True)
+        aloha_model.compute_subset([(('FFV2',), ['PZsq'], 3)])
+        text = '\n'.join(routine.write(output_dir=None, mode='no_include',
+                        language=MadMatrixALOHAWriter)[1]
+                         for routine in aloha_model.values())
+        found = re.search(
+            r'const cxtype_amp_sv denom = static_cast<fptype_amp>\( Ccoeff \) \* COUP'
+            r' / static_cast<cxtype_amp_sv>\( (.*) \);', text)
+        self.assertTrue(found)
+        denominator = found.group(1)
+        for piece in ('cxpow(', 'dP3[0] * dP3[0]', 'dM3', 'dW3'):
+            self.assertIn(piece, denominator)
+        self.assertIsNone(re.search(r'\b(?:FCT\d+|TMP\d+|cI|M3|W3)\b', denominator))
+
     def test_fixed_vertex_coupling_with_running_propagator(self):
         import copy
         from madgraph.core import base_objects, diagram_generation, helas_objects
@@ -135,17 +156,233 @@ class TestRunningHelasParameters(unittest.TestCase):
                               if name in ('HP_aS', 'HP_G')}
         converter.generate_parameters_class_files()
         definitions = converter.default_replace_dict['dcoupsetdpar']
-        self.assertIn('const fptype_sv aS = G * G / 4. / M_PI;', definitions)
+        self.assertIn('const fptype_coup aS = G * G / 4. / M_PI;', definitions)
 
     def test_complex_parameter_names_are_matched_as_identifiers(self):
         converter = self.converter(['PZrun'])
         converter.generate_parameters_class_files()
         definitions = converter.default_replace_dict
-        for key in ('dcoupsetdpar', 'dcoupsetdpar2'):
-            self.assertIn('(cxtype)mdl_running ', definitions[key])
-        self.assertIn('out.HP_mdl_running_complex = mdl_running_complex;',
+        self.assertIn('(cxtype_coup)mdl_running ', definitions['dcoupsetdpar'])
+        self.assertIn('const cxtype_coup HP_mdl_running_complex = mdl_running_complex;',
                       definitions['dcoupsetdcoup'])
-        self.assertNotIn('HP_(cxtype)', definitions['dcoupsetdcoup'])
+        self.assertNotIn('HP_(cxtype', definitions['dcoupsetdcoup'])
+
+
+class TestDependentCouplingArithmetic(unittest.TestCase):
+    """An alpha_s-dependent coupling can mix G, double constants and parameters,
+    integers and complex numbers in any way: Parameters.h compiles for every
+    FPTYPE and gives the value of the expression. complex/(2.*parameter) did
+    not compile with FPTYPE=v, the default. Compiled with the optimisation flags
+    of madmatrix.mk: with gcc -O3 -ffast-math the square root of an expression of
+    G did not return for some values of G."""
+
+    # as written by the UFO converter; the names are also the Python ones below
+    expressions = [
+        'mdl_complexi*G',
+        '-G',
+        '(mdl_MT*mdl_complexi*G)/(1.*mdl_MT)',
+        '-(mdl_cw*mdl_ee*mdl_complexi*G)/(2.*mdl_sw)',
+        'mdl_complexi/G',
+        'G/(2.*mdl_complexi)',
+        '2.*mdl_complexi*G + 3.',
+        '3. - mdl_complexi*G/2.',
+        '1. + mdl_complexi*G - mdl_MT/mdl_MZ',
+        '(G + mdl_complexi)/(G - mdl_complexi*mdl_sw)',
+        'G/1000 + mdl_complexi*2',
+        'std::complex<double>(1.,2.)*G/(3.*mdl_MZ)',
+        'G/(std::complex<double>(3.,1.)*mdl_MT) + mdl_complexi',
+        'mdl_complexi*((G)*(G))/sqrt((G)*(G) + 1.)',
+        'mdl_complexi*G/pow((G)*(G) + 1.,0.5)',
+        'mdl_complexi*aS*mdl_MT/(mdl_MZ + 4.)',
+    ]
+
+    probe = '''#include "Parameters.h"
+#include <cstdio>
+using namespace madmatrix;
+int main()
+{
+  const double params[] = { %(params)s, 0. };
+#ifdef MADMATRIX_SIMD
+  constexpr int nlane = neppV;
+  fptype_v g;
+  for( int i = 0; i < nlane; i++ ) g[i] = %(g)r * ( 1 + i );
+  const auto lane = []( const fptype_v& x, int i ) { return (double)x[i]; };
+#else
+  constexpr int nlane = 1;
+  const fptype g = %(g)r;
+  const auto lane = []( const fptype& x, int ) { return (double)x; };
+#endif
+  // many values of G first: whether an iteration converges depends on the value
+  volatile double sink = 0;
+  for( int k = 0; k < 400; k++ )
+  {
+    const auto scan = Parameters_dependentCouplings::computeDependentCouplings_fromG( g * (fptype)( 0.5 + k * 0.0031 ), params );
+%(sinks)s
+  }
+  const auto out = Parameters_dependentCouplings::computeDependentCouplings_fromG( g, params );
+  for( int i = 0; i < nlane; i++ )
+  {
+%(prints)s
+  }
+}
+'''
+
+    def setUp(self):
+        if not shutil.which('g++'):
+            self.skipTest('requires a C++ compiler')
+
+    def variants(self):
+        """(name, backend, flags) that this machine can compile and run"""
+        import platform
+        found = [('scalar', 'cpu', [])]
+        machine = platform.machine().lower()
+        if machine in ('arm64', 'aarch64'):
+            found.append(('neon', 'simd', []))
+        elif machine in ('x86_64', 'amd64') and os.path.exists('/proc/cpuinfo'):
+            with open('/proc/cpuinfo') as stream:
+                features = stream.read()
+            if 'sse4_2' in features:
+                found.append(('sse4', 'simd', ['-march=nehalem']))
+            if 'avx2' in features:
+                found.append(('avx2', 'simd', ['-march=haswell']))
+        return found
+
+    def test_mixed_expressions(self):
+        import cmath
+        import math
+        import subprocess
+        import madgraph.models.import_ufo as import_ufo
+        from concurrent.futures import ThreadPoolExecutor
+        from madgraph import MG5DIR
+        from madgraph.core import base_objects
+        from madmatrix.model_handling import MadMatrixUFOModelConverter
+        directory = tempfile.mkdtemp(prefix='coupling_arithmetic_')
+        self.addCleanup(shutil.rmtree, directory)
+        # no wanted_couplings: keep every parameter of the model, since the
+        # expressions put below use some that GC_11 alone does not need
+        converter = MadMatrixUFOModelConverter(import_ufo.import_model('sm'),
+                        directory, wanted_lorentz=[], wanted_couplings=[])
+        names = ['GC_T%d' % i for i in range(len(self.expressions))]
+        converter.coups_dep = dict(
+            (name, base_objects.ModelVariable(name, '%s = %s;' % (name, expr), 'complex', ('aS',)))
+            for name, expr in zip(names, self.expressions))
+        header = converter.generate_parameters_class_files()[0]
+        with open(os.path.join(directory, 'Parameters.h'), 'w') as stream:
+            stream.write(header)
+
+        values = {'mdl_MT': 173., 'mdl_MZ': 91.188, 'mdl_ee': 0.3079, 'mdl_cw': 0.8815, 'mdl_sw': 0.4722}
+        slots = dict((int(i), name) for name, i in
+                     re.findall(r'(\w+) = bsmIndepParamPtr\[(\d+)\];', header))
+        self.assertEqual(set(slots.values()), set(values))
+        strong = 1.2177
+        prints = ['    printf( "%%.17g %%.17g\\n", lane( cxreal( out.%s ), i ), lane( cximag( out.%s ), i ) );'
+                  % (name, name) for name in names]
+        source = os.path.join(directory, 'probe.cc')
+        with open(source, 'w') as stream:
+            stream.write(self.probe % {'g': strong, 'prints': '\n'.join(prints),
+                'sinks': '\n'.join('    sink = sink + lane( cxreal( scan.%s ), 0 ) + lane( cximag( scan.%s ), 0 );'
+                                   % (name, name) for name in names),
+                'params': ', '.join(repr(values[slots[i]]) for i in range(len(slots)))})
+
+        def expected(lane):
+            g = strong * (1 + lane)
+            scope = dict(values, G=g, aS=g * g / 4. / math.pi,
+                         mdl_complexi=1j, sqrt=cmath.sqrt, pow=pow, complex=complex)
+            return [complex(eval(expr.replace('std::complex<double>', 'complex'), scope))
+                    for expr in self.expressions]
+
+        templates = os.path.join(MG5DIR, 'madgraph', 'iolibs', 'template_files', 'madmatrix')
+        precisions = {'d': ['-DMADMATRIX_FPTYPE_DOUBLE', '-DMADMATRIX_FPTYPE2_DOUBLE'],
+                      'm': ['-DMADMATRIX_FPTYPE_DOUBLE', '-DMADMATRIX_FPTYPE2_FLOAT'],
+                      'f': ['-DMADMATRIX_FPTYPE_FLOAT', '-DMADMATRIX_FPTYPE2_FLOAT'],
+                      'v': ['-DMADMATRIX_FPTYPE_FLOAT', '-DMADMATRIX_FPTYPE2_FLOAT',
+                            '-DMADMATRIX_FPTYPE_MOMENTA_DOUBLE']}
+
+        def run(case):
+            (name, backend, flags), fptype = case
+            executable = os.path.join(directory, '%s_%s' % (name, fptype))
+            built = subprocess.run(['g++', '-std=c++20', '-O3', '-ffast-math'] + flags + precisions[fptype] +
+                ['-I' + path for path in (directory, os.path.join(templates, 'backend', backend),
+                                          os.path.join(templates, 'backend', 'common'), templates)] +
+                [source, '-o', executable], capture_output=True, text=True)
+            if built.returncode:
+                return built.stderr, None
+            try:
+                return '', subprocess.run([executable], capture_output=True, text=True, timeout=20).stdout
+            except subprocess.TimeoutExpired:
+                return 'the couplings are not computed within 20 s', None
+
+        cases = [(variant, fptype) for variant in self.variants() for fptype in precisions]
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(run, cases))
+        for ((name, _, _), fptype), (errors, output) in zip(cases, results):
+            with self.subTest(backend=name, fptype=fptype):
+                self.assertEqual(errors, '')
+                lines = output.splitlines()
+                self.assertTrue(lines)
+                self.assertEqual(len(lines) % len(names), 0)
+                tolerance = 1e-6 if fptype in 'fv' else 1e-13
+                for i, line in enumerate(lines):
+                    lane, index = divmod(i, len(names))
+                    target = expected(lane)[index]
+                    self.assertLess(abs(complex(*map(float, line.split())) - target),
+                                    tolerance * abs(target), self.expressions[index])
+
+
+class TestIndependentParameters(unittest.TestCase):
+    """Only the aS-independent parameters that a process can need are written.
+    A model with EW loops has hundreds of counterterm parameters among them;
+    some models compute them with UFO functions that the generated C++ does
+    not define."""
+
+    @classmethod
+    def setUpClass(cls):
+        import madgraph.models.import_ufo as import_ufo
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__)))))
+        cls.model = import_ufo.import_model(
+            os.path.join(root, 'tests', 'input_files', 'LoopSMEWTest'),
+            options={'apply_flavor_grouping': False})
+        cls.directory = tempfile.mkdtemp(prefix='independent_parameters_')
+        cls.couplings = sorted({
+            coupling for interaction in cls.model['interactions']
+            if interaction.get('type') == 'base'
+            for coupling in interaction.get('couplings').values()})
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.directory)
+
+    def converter(self, couplings):
+        from madmatrix.model_handling import MadMatrixUFOModelConverter
+        return MadMatrixUFOModelConverter(self.model, self.directory,
+                                          wanted_couplings=couplings)
+
+    def test_counterterm_parameters_are_dropped(self):
+        everything = {p.name: p for p in self.converter([]).params_indep}
+        converter = self.converter(self.couplings)
+        kept = {p.name for p in converter.params_indep}
+        loop_only = {name for name in everything if '_UV_' in name}
+        self.assertGreater(len(loop_only), 100)
+        self.assertFalse(loop_only & kept)
+        text = ''.join(converter.generate_parameters_class_files())
+        for name in loop_only:
+            self.assertNotRegex(text, r'\b%s\b' % re.escape(name))
+
+    def test_needed_parameters_are_kept(self):
+        converter = self.converter(self.couplings)
+        kept = {p.name: p for p in converter.params_indep}
+        # what is set and read by name
+        self.assertLessEqual(set(converter.params_ext_names), set(kept))
+        names = {p.name for p in self.converter([]).params_indep}
+        # masses and widths, of every particle
+        for particle in self.model['particles']:
+            for name in (particle.get('mass'), particle.get('width')):
+                self.assertTrue(name in kept or name not in names, name)
+        # everything that a kept parameter or coupling is computed from
+        for value in list(kept.values()) + converter.coups_indep:
+            for name in re.findall(r'[A-Za-z_]\w*', value.expr):
+                self.assertTrue(name in kept or name not in names, name)
 
 
 class TestMadMatrixProcessData(unittest.TestCase):
@@ -339,7 +576,8 @@ class TestMomentaInDenomPrecision(unittest.TestCase):
         self.assertEqual(select('(TMP9 * TMP10)', tag=['L']), set())
 
     def test_custom_denominator(self):
-        """The axial gauge denominator (P.PBar) P^2 uses the double TMPs; a
+        """A custom denominator made of momenta only TMPs (the q^2 of the axial
+        gauge propagator, or a product of such TMPs) uses the double TMPs; a
         denominator with anything else keeps the amplitude precision ones."""
         writer = self.writer
         writer.pure_momentum_tmps = set(['TMP9', 'TMP10'])
@@ -481,7 +719,7 @@ class TestPropagatorDenominators(unittest.TestCase):
         for name in ('FFV2_3', 'FFV1P0_3'):
             body = routines[name]
             self.assertIn('const cxtype_amp_sv denom = '
-                          'madmatrix::denom( Ccoeff, COUP, dP3, M3, W3 );', body, name)
+                          'madmatrix::denom( Ccoeff, COUP, dP3, dM3, dW3 );', body, name)
             self.assertIn('wV3[0] = denom * ', body, name)
             for old in ('cxtype_denom_sv denom', 'cId',
                         'static_cast<cxtype_amp_sv>(denom)'):
@@ -494,9 +732,9 @@ class TestPropagatorDenominators(unittest.TestCase):
         routines = self.routines([(('FFV2',), [], 3), (('FFV2', 'FFV4'), [], 3)],
                                  t_channel_width=False)
         self.assertIn('const cxtype_amp_sv denom = madmatrix::denom_timelike'
-                      '( Ccoeff, COUP, dP3, M3, W3 );', routines['FFV2_3'])
+                      '( Ccoeff, COUP, dP3, dM3, dW3 );', routines['FFV2_3'])
         self.assertIn('const cxtype_amp_sv denom = madmatrix::denom_timelike'
-                      '( dP3, M3, W3 );', routines['FFV2_4_3'])
+                      '( dP3, dM3, dW3 );', routines['FFV2_4_3'])
         for body in routines.values():
             self.assertNotIn('madmatrix::denom(', body)
 
@@ -507,13 +745,13 @@ class TestPropagatorDenominators(unittest.TestCase):
         routines = self.routines([(('FFV2', 'FFV4'), [], 3),
                                   (('FFV2', 'FFV4'), [], 1)])
         body = routines['FFV2_4_3']
-        self.assertIn('const cxtype_amp_sv denom = madmatrix::denom( dP3, M3, W3 );', body)
+        self.assertIn('const cxtype_amp_sv denom = madmatrix::denom( dP3, dM3, dW3 );', body)
         self.assertIn('Ccoeff1 * static_cast<cxtype_amp_sv>( COUP1 )', body)
         self.assertIn('Ccoeff2 * static_cast<cxtype_amp_sv>( COUP2 )', body)
-        self.assertIn('const cxtype_amp_sv denom = madmatrix::denom( dP1, M1, W1 );',
+        self.assertIn('const cxtype_amp_sv denom = madmatrix::denom( dP1, dM1, dW1 );',
                       routines['FFV2_4_1'])
         # the two structures alone keep their coupling in the propagator
-        self.assertIn('madmatrix::denom( Ccoeff, COUP, dP3, M3, W3 )', routines['FFV2_3'])
+        self.assertIn('madmatrix::denom( Ccoeff, COUP, dP3, dM3, dW3 )', routines['FFV2_3'])
 
     def test_complex_mass_scheme(self):
         """The mass is a cxtype that carries the width: madmatrix::denom gets it
@@ -536,22 +774,29 @@ class TestPropagatorDenominators(unittest.TestCase):
         self.assertNotIn('fptype_amp OM3', body)
 
     def test_axial_gauge_custom_denominator(self):
-        """In axial gauge a massless vector has the custom denominator
-        (P.PBar) P^2: it does not go through madmatrix::denom, and it is
-        divided in denominator precision, on TMPs built from the double
-        momenta."""
+        """In axial gauge a massless vector has the custom propagator
+        [-g + q n' + n' q] / q^2, n' = n/(n.q) (1PS): its denominator q^2 does
+        not go through madmatrix::denom. It is a TMP built from the double
+        momenta, cast down: coupling and division at vertex precision. n' is built lane by
+        lane from the momentum, before any use."""
         routines = self.routines([(('VVV1',), ['P0'], 1), (('FFV1',), ['P0'], 3)],
                                  gauge=2)
-        for name in ('VVV1P0_1', 'FFV1P0_3'):
+        for name, leg in (('VVV1P0_1', 1), ('FFV1P0_3', 3)):
             body = routines[name]
             self.assertNotIn('madmatrix::denom', body, name)
             found = re.search(
-                r'const cxtype_amp_sv denom = static_cast<cxtype_amp_sv>\( '
-                r'static_cast<fptype_denom>\(Ccoeff\) \* static_cast<cxtype_denom_sv>\(COUP\)'
-                r' / \( (dTMP\d+) \* (dTMP\d+) \) \);', body)
+                r'const cxtype_amp_sv denom = static_cast<fptype_amp>\( Ccoeff \) \* COUP'
+                r' / fpamp_of_mom\( (dTMP\d+) \);', body)
             self.assertTrue(found, name)
             for tmp in found.groups():
                 self.assertIn('const fptype_denom_sv %s = ' % tmp, body, name)
+            # the reference vector: declared, built with fpternary (no branch
+            # on a SIMD vector), then used
+            declared = body.index('fptype_amp_sv PSN%d[4];' % leg)
+            self.assertIn('PSN%d[3] = fpternary( psnQ > 0.f, -P%d[3] / psnQsafe, -PSN%d[0] );'
+                          % (leg, leg, leg), body, name)
+            self.assertLess(declared, body.index('* PSN%d[' % leg), name)
+            self.assertNotIn('PBar', body, name)
 
     def test_polarised_propagator_denominator(self):
         """The polarised propagators of a massive vector ('w+{0}', 'w+{T}',
@@ -559,8 +804,9 @@ class TestPropagatorDenominators(unittest.TestCase):
         carry a custom denominator with the pole q^2 - M^2 + i M Gamma. It is
         written by write_obj like every other expression (cI, one), not by
         str(), which printed the Python literal '(-0+1j)' and did not
-        compile; with the mass and the width in it, it is not moved to
-        denominator precision."""
+        compile. Like the standard pole, it is evaluated in denominator
+        precision, from the momenta, dM and dW, and cast down before the
+        division."""
         routines = self.routines([(('FFV2',), ['P1L'], 3),
                                   (('FFV2',), ['P1T'], 3),
                                   (('FFV2',), ['P1A'], 3)])
@@ -569,14 +815,21 @@ class TestPropagatorDenominators(unittest.TestCase):
             self.assertNotIn('1j', body, name)
             self.assertNotIn('madmatrix::denom', body, name)
             found = re.search(
-                r'const cxtype_amp_sv denom = static_cast<cxtype_amp_sv>\( '
-                r'static_cast<fptype_denom>\(Ccoeff\) \* static_cast<cxtype_denom_sv>\(COUP\)'
-                r' / \( (.*) \) \);', body)
+                r'const cxtype_amp_sv denom = static_cast<fptype_amp>\( Ccoeff \) \* COUP'
+                r' / static_cast<cxtype_amp_sv>\( (.*) \);', body)
             self.assertTrue(found, name)
             denominator = found.group(1)
-            for piece in ('cI', 'M3', 'W3'):
+            for piece in ('cxsmpl<fptype_denom>(0., 1.)', 'dP3[0]', 'dM3', 'dW3'):
                 self.assertIn(piece, denominator, name)
-            self.assertNotIn('dTMP', denominator, name)
+            self.assertIsNone(re.search(r'\b(?:TMP\d+|M3|W3)\b', denominator), name)
+
+    def test_unitary_polarised_momentum_tmps(self):
+        """Unitary gauge: the momenta-only temporaries of a polarised
+        propagator ({A} reads q^2-M^2) come from the FP64 momenta."""
+        body = self.routines([(('FFV2',), ['P1A'], 3)])['FFV2P1A_3']
+        found = re.search(r'const fptype_denom_sv (dTMP\d+) = \( dP3\[0\] \* dP3\[0\]', body)
+        self.assertTrue(found)
+        self.assertIn('= fpamp_of_mom( %s );' % found.group(1), body)
 
     def test_fd_polarised_propagator(self):
         """FD gauge: a polarised propagator ('w+{0}' decayed further) is the
@@ -618,6 +871,10 @@ class TestPropagatorDenominators(unittest.TestCase):
         # only the temporaries a piece reads are written
         for name in ('FFV2P1T_3', 'FFV2P1TR_3', 'FFV2P1TL_3'):
             self.assertNotIn('FDNW', routines[name], name)
+        # M^2-q^2 from the FP64 momenta and mass: FP32 cancels near the pole
+        for name in ('FFV2P1A_3', 'FFV2P1S_3', 'FFV2P1LS_3'):
+            self.assertIn('FDM2Q2 = fpamp_of_mom( dM3 * dM3 - ( dP3[0] * dP3[0]', routines[name], name)
+            self.assertNotIn('FDQ2', routines[name], name)
         for name in ('FFV2P1T_3', 'FFV2P1A_3', 'FFV2P1S_3'):
             self.assertNotIn('FDI', routines[name], name)
         # the unpolarised routine keeps its axis as it is
@@ -632,6 +889,35 @@ class TestPropagatorDenominators(unittest.TestCase):
         for tag in ('P1G', 'P1H', 'P1Q', 'P1W'):
             self.assertRaises(aloha.ALOHAERROR,
                               lambda: self.routines([(('FFV2',), [tag], 3)], gauge=3))
+
+class TestConjugateOfExternalParameter(unittest.TestCase):
+    """External parameters are declared as real numbers, also those of
+    type='complex' in the UFO model, and the conj of cxsmpl takes no real."""
+
+    def test_conj_only_of_complex_parameters(self):
+        from madgraph.core import base_objects
+        from madmatrix.model_handling import MadMatrixUFOModelConverter
+        variable = base_objects.ModelVariable
+        external = base_objects.ParamCardVariable('mdl_y', 0.1, 'YUK', [1, 1])
+        external.type = 'complex'
+        model = base_objects.Model()
+        model.set('name', 'conj_external')
+        model.set('parameters', {
+            ('external',): [external],
+            (): [variable('mdl_conjg__y', ' complexconjugate(mdl_y) ', 'complex'),
+                 variable('mdl_z', 'complex(1,2)*mdl_y', 'complex'),
+                 variable('mdl_conjg__z', ' complexconjugate(mdl_z) ', 'complex')]})
+        model.set('couplings', {
+            (): [variable('GC_1', 'complexconjugate(mdl_y)*complexconjugate(mdl_z)',
+                          'complex')]})
+        converter = MadMatrixUFOModelConverter(model, '.')
+        self.assertIn('double mdl_y;', converter.write_parameters(converter.params_indep))
+        lines = converter.write_set_parameters(converter.params_indep)
+        self.assertIn('mdl_conjg__y = mdl_y;', lines)
+        self.assertIn('mdl_conjg__z = conj( mdl_z );', lines)
+        self.assertIn('GC_1 = mdl_y * conj( mdl_z );',
+                      converter.write_set_parameters(converter.coups_indep))
+
 
 class TestCustomPropagatorParameters(unittest.TestCase):
     """A custom propagator reads its extra model parameters as routine

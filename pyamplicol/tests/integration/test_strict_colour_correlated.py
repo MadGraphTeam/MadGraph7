@@ -3,7 +3,8 @@
 
 With every U(1)-subtraction piece graded, each correlation <T_i . T_j> is a
 Laurent polynomial in N_c, so the colour identities hold for every power of
-N_c separately (all-outgoing charges, ``docs/correlator-conventions.md``):
+N_c separately (all-outgoing charges,
+``docs/reference/correlation-conventions.md``):
 
 * colour conservation: sum_j <T_i . T_j>^(d) = 0 for every leg i and degree d;
 * Casimirs: <T_i . T_i> = C_i B with C_A = N_c and C_F = N_c/2 - 1/(2 N_c),

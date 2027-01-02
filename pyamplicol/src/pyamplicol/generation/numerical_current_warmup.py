@@ -12,6 +12,8 @@ from itertools import pairwise
 from math import isfinite
 from typing import Any, Literal
 
+from pyamplicol.config.errors import SymbolTableError
+
 from ..evaluators.symbolica_compile import _compile_symbolica_outputs
 from ..evaluators.symbolica_settings import SymbolicaEvaluatorSettings
 from ..models.base import Model
@@ -1310,6 +1312,8 @@ def _evaluate_interpreted_stage(
         )
     try:
         raw = evaluate(values, precision)
+    except SymbolTableError:
+        raise
     except Exception as error:
         raise ValueError(
             f"numerical current high-precision stage replay failed: {error}"

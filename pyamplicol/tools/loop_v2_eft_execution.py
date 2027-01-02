@@ -122,9 +122,13 @@ def _card() -> dict:
     return json.loads(CARD.read_text())
 
 
-def loop_card(model: Path, expression: str, output: Path) -> str:
+def loop_card(model: Path, expression: str, output: Path, qnp: int) -> str:
     """The generation card of a row (``test_loop_v2_hc._loop_card``'s, heft
-    restriction, top vetoed)."""
+    restriction, top vetoed). The row's QNP order is named: the minimal
+    coupling-order policy works within each order's UFO expansion order, as
+    MadGraph does, and HC_NLO_X0 gives QNP expansion order 1, so an open QNP
+    would leave g g > x0 x0 (QNP = 2) without a Born; an explicit
+    ``max_coupling_orders`` entry overrides the cap."""
 
     card = _card()
     loop = card["loop_model"]
@@ -142,6 +146,7 @@ restriction = "heft"
 entries = [{{expression = {json.dumps(expression)}, name = "p"}}]
 loop_coupling_orders = {json.dumps(loop["loop_coupling_orders"])}
 coupling_order_policy = "minimal"
+max_coupling_orders = {{QNP = {qnp}}}
 [color]
 accuracy = "full"
 [loop]
@@ -172,7 +177,7 @@ def generate(work: Path, key: str, model: Path) -> Path:
     if not (output / "artifact.json").is_file():
         output.parent.mkdir(parents=True, exist_ok=True)
         path = work / key / "card.toml"
-        path.write_text(loop_card(model, ROWS[key][0], output))
+        path.write_text(loop_card(model, ROWS[key][0], output, ROWS[key][1]))
         Generator(resolve_config(path)).generate(
             ProcessSet((ProcessRequest.parse(ROWS[key][0], name="p"),)), output
         )

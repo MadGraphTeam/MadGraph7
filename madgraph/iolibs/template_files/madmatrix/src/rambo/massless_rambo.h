@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <type_traits>
 
 // Simplified rambo version for 2 to N (with N>=2) processes with massless particles
 namespace madmatrix
@@ -113,26 +114,29 @@ namespace massless_rambo {
       return;
     }
 
+    // Double-double momenta (FPTYPE=dd): sample in double.
+    using fptype_rambo = std::conditional_t<std::is_floating_point_v<fptype_momenta>, fptype_momenta, double>;
+
     // initialization step: factorials for the phase space weight
-    const fptype_momenta twopi = 8. * atan( 1. );
-    const fptype_momenta po2log = log( twopi / 4. );
-    fptype_momenta z[nparf];
+    const fptype_rambo twopi = 8. * atan( 1. );
+    const fptype_rambo po2log = log( twopi / 4. );
+    fptype_rambo z[nparf];
     if constexpr( nparf > 1 ) // avoid build warning on clang (related to #358)
       z[1] = po2log;
-    for( int kpar = 2; kpar < nparf; kpar++ ) z[kpar] = z[kpar - 1] + po2log - 2. * log( fptype_momenta( kpar - 1 ) );
-    for( int kpar = 2; kpar < nparf; kpar++ ) z[kpar] = ( z[kpar] - log( fptype_momenta( kpar ) ) );
+    for( int kpar = 2; kpar < nparf; kpar++ ) z[kpar] = z[kpar - 1] + po2log - 2. * log( fptype_rambo( kpar - 1 ) );
+    for( int kpar = 2; kpar < nparf; kpar++ ) z[kpar] = ( z[kpar] - log( fptype_rambo( kpar ) ) );
 
     // generate n massless momenta in infinite phase space
-    fptype_momenta q[nparf][np4];
+    fptype_rambo q[nparf][np4];
     for( int iparf = 0; iparf < nparf; iparf++ )
     {
-      const fptype_momenta r1 = R_ACCESS::kernelAccessIp4IparfConst( rndmom, 0, iparf );
-      const fptype_momenta r2 = R_ACCESS::kernelAccessIp4IparfConst( rndmom, 1, iparf );
-      const fptype_momenta r3 = R_ACCESS::kernelAccessIp4IparfConst( rndmom, 2, iparf );
-      const fptype_momenta r4 = R_ACCESS::kernelAccessIp4IparfConst( rndmom, 3, iparf );
-      const fptype_momenta c = 2. * r1 - 1.;
-      const fptype_momenta s = sqrt( 1. - c * c );
-      const fptype_momenta f = twopi * r2;
+      const fptype_rambo r1 = static_cast<fptype_rambo>( R_ACCESS::kernelAccessIp4IparfConst( rndmom, 0, iparf ) );
+      const fptype_rambo r2 = static_cast<fptype_rambo>( R_ACCESS::kernelAccessIp4IparfConst( rndmom, 1, iparf ) );
+      const fptype_rambo r3 = static_cast<fptype_rambo>( R_ACCESS::kernelAccessIp4IparfConst( rndmom, 2, iparf ) );
+      const fptype_rambo r4 = static_cast<fptype_rambo>( R_ACCESS::kernelAccessIp4IparfConst( rndmom, 3, iparf ) );
+      const fptype_rambo c = 2. * r1 - 1.;
+      const fptype_rambo s = sqrt( 1. - c * c );
+      const fptype_rambo f = twopi * r2;
       q[iparf][0] = -log( r3 * r4 );
       q[iparf][3] = q[iparf][0] * c;
       q[iparf][2] = q[iparf][0] * s * cos( f );
@@ -140,23 +144,23 @@ namespace massless_rambo {
     }
 
     // calculate the parameters of the conformal transformation
-    fptype_momenta r[np4];
-    fptype_momenta b[np4 - 1];
+    fptype_rambo r[np4];
+    fptype_rambo b[np4 - 1];
     for( int i4 = 0; i4 < np4; i4++ ) r[i4] = 0.;
     for( int iparf = 0; iparf < nparf; iparf++ )
     {
       for( int i4 = 0; i4 < np4; i4++ ) r[i4] = r[i4] + q[iparf][i4];
     }
-    const fptype_momenta rmas = sqrt( pow( r[0], 2 ) - pow( r[3], 2 ) - pow( r[2], 2 ) - pow( r[1], 2 ) );
+    const fptype_rambo rmas = sqrt( pow( r[0], 2 ) - pow( r[3], 2 ) - pow( r[2], 2 ) - pow( r[1], 2 ) );
     for( int i4 = 1; i4 < np4; i4++ ) b[i4 - 1] = -r[i4] / rmas;
-    const fptype_momenta g = r[0] / rmas;
-    const fptype_momenta a = 1. / ( 1. + g );
-    const fptype_momenta x0 = (fptype_momenta)energy / rmas;
+    const fptype_rambo g = r[0] / rmas;
+    const fptype_rambo a = 1. / ( 1. + g );
+    const fptype_rambo x0 = (fptype_rambo)energy / rmas;
 
     // transform the q's conformally into the p's (i.e. the 'momenta')
     for( int iparf = 0; iparf < nparf; iparf++ )
     {
-      fptype_momenta bq = b[0] * q[iparf][1] + b[1] * q[iparf][2] + b[2] * q[iparf][3];
+      fptype_rambo bq = b[0] * q[iparf][1] + b[1] * q[iparf][2] + b[2] * q[iparf][3];
       for( int i4 = 1; i4 < np4; i4++ )
       {
         M_ACCESS::kernelAccessIp4Ipar( momenta, i4, iparf + npari ) = x0 * ( q[iparf][i4] + b[i4 - 1] * ( q[iparf][0] + a * bq ) );
@@ -166,7 +170,7 @@ namespace massless_rambo {
 
     // calculate weight (NB return log of weight)
     wt = po2log;
-    if( nparf != 2 ) wt = ( 2. * nparf - 4. ) * log( energy ) + z[nparf - 1];
+    if( nparf != 2 ) wt = ( 2. * nparf - 4. ) * log( static_cast<fptype_rambo>( energy ) ) + z[nparf - 1];
 
 #ifndef MADMATRIX_GPUIMPL
     // issue warnings if weight is too small or too large

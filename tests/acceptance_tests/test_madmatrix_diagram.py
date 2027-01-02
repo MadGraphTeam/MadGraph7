@@ -142,6 +142,8 @@ def check_library(library, card, color_data, flavor_count, backend, tolerance):
         assert zero[0] == [0.] * len(flavors) and zero[2] == [-1] * len(flavors), (zero[0], zero[2])
         print('%s: 19 strided events, %s flavors; diagrams, colors and unchanged |M|^2/amp2 passed'
               % (backend, flavor_count))
+        # for the comparison with the double precision build (check_builds)
+        print('REFERENCE ' + json.dumps(reference[0] + sum(reference[1], [])))
     finally:
         assert lib.umami_free(handle) == 0
 
@@ -151,9 +153,13 @@ class MadMatrixDiagramTest(unittest.TestCase):
         self.path = tempfile.mkdtemp(prefix='madmatrix_diagram_')
         self.addCleanup(shutil.rmtree, self.path)
 
+    # A build is compared with itself (the |M|^2 and amp2 do not change when a
+    # diagram is selected) and with the first build of the list, in double
+    # precision. FPTYPE=v (the default) and f differ from FPTYPE=d by up to
+    # 1.1e-6 and 1.2e-6 on 4096 RAMBO points of these processes at 1 TeV.
     def test_madmatrix_diagram(self):
         self.check_processes([('scalar', 'd', 1e-12), ('simd_128', 'd', 1e-12),
-                             ('simd_128', 'm', 1e-6), ('scalar', 'f', 1e-5),
+                             ('simd_128', 'v', 1e-5), ('scalar', 'f', 1e-5),
                              ('simd_128', 'f', 1e-5)])
 
     def test_madmatrix_diagram_gpu(self):
@@ -165,7 +171,7 @@ class MadMatrixDiagramTest(unittest.TestCase):
         builds = [(backend, fptype, tolerance)
                   for backend, compiler in [('cuda', 'nvcc'), ('hip', 'hipcc')]
                   if (selected is None or selected == backend) and misc.which(compiler)
-                  for fptype, tolerance in [('d', 1e-12), ('m', 1e-6), ('f', 1e-5)]]
+                  for fptype, tolerance in [('d', 1e-12), ('v', 1e-5), ('f', 1e-5)]]
         if not builds:
             self.skipTest('neither nvcc nor hipcc available')
         self.check_processes(builds)
@@ -186,6 +192,8 @@ class MadMatrixDiagramTest(unittest.TestCase):
         proc = os.path.join(self.path, 'SubProcesses', sub['path'])
         if process.startswith('q q'):
             self.assertGreater(len(sub['flavors']), 1)
+        self.assertEqual(builds[0][1], 'd', 'the first build is the double precision reference')
+        reference = None
         for backend, fptype, tolerance in builds:
             subprocess.check_call(['make', 'cleanall'], cwd=proc,
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -201,4 +209,20 @@ class MadMatrixDiagramTest(unittest.TestCase):
                 os.path.join(proc, 'ColorData.h'), str(len(sub['flavors'])), backend, str(tolerance)],
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             self.assertEqual(helper.returncode, 0, helper.stdout.decode(errors='replace'))
-            print(helper.stdout.decode().strip())
+            lines = helper.stdout.decode().strip().splitlines()
+            print('\n'.join(line for line in lines if not line.startswith('REFERENCE ')))
+            values, = [json.loads(line[len('REFERENCE '):]) for line in lines
+                       if line.startswith('REFERENCE ')]
+            if reference is None:
+                reference = values
+                continue
+            self.assertEqual(len(values), len(reference))
+            worst = 0.
+            for value, ref in zip(values, reference):
+                self.assertTrue(math.isclose(value, ref, rel_tol=tolerance, abs_tol=1e-25),
+                                '%s FPTYPE=%s: |M|^2 or amp2 %r vs %r of BACKEND=%s FPTYPE=%s'
+                                % (backend, fptype, value, ref, builds[0][0], builds[0][1]))
+                if max(abs(value), abs(ref)) > 1e-25:
+                    worst = max(worst, abs(value - ref) / max(abs(value), abs(ref)))
+            print('%s FPTYPE=%s vs %s FPTYPE=%s: largest relative difference %.2e (tolerance %.0e)'
+                  % (backend, fptype, builds[0][0], builds[0][1], worst, tolerance))

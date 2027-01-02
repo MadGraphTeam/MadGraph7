@@ -27,7 +27,6 @@ seed, independent of the thread count and of how it is split into batches.
 
 import collections
 import dataclasses
-import json
 import sys
 from typing import Any, Iterator, Optional
 
@@ -37,7 +36,6 @@ from gridpack_setup import (
     SOURCE_HASH_MESSAGE,
     build_lhe_meta,
     configure_mlm_shower_start,
-    gridpack_path,
     load_channels,
     load_context_data,
     load_lhe_completer,
@@ -45,6 +43,7 @@ from gridpack_setup import (
     load_run_card,
     load_weighting_groups,
     make_context,
+    read_channels,
     resolve_seed,
     source_hash_matches,
 )
@@ -172,7 +171,8 @@ class EventStream:
         # events fetched for the iterator but not returned yet
         self._pending = collections.deque()
         run_card = load_run_card()
-        run_args = run_card["run"]
+        # the output settings (run_name, output_format, gzip) are in [output]
+        run_args = {**run_card["run"], **run_card.get("output", {})}
         gen_args = run_card["generation"]
         madspace_data = load_madspace_data()
         if not source_hash_matches(madspace_data):
@@ -182,8 +182,7 @@ class EventStream:
                 )
             print(f"WARNING: {SOURCE_HASH_MESSAGE}", file=sys.stderr)
 
-        with open(gridpack_path("data", "channels.json")) as f:
-            channels = json.load(f)
+        channels = read_channels()
         if not any("max_weight" in channel for channel in channels.values()):
             raise RuntimeError(
                 "EventStream needs a gridpack made with [gridpack] run_mode = "

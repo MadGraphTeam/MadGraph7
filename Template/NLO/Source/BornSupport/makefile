@@ -14,8 +14,8 @@ else
   SUPPORT_SHARED_FLAGS = -shared -Wl,-z,defs -Wl,--version-script=exports.map -Wl,-soname,libmc_born_support.so
 endif
 TARGET = ../../lib/libmc_born_support.$(SUPPORT_EXT)
-MODULE_TARGETS = ../../lib/mc_born_types.mod ../../lib/mc_born_support.mod
-OBJECTS = mc_born_types.o $(DEPENDENCY_OBJECTS) $(PROVIDER_OBJECTS) mc_born_support.o
+MODULE_TARGETS = ../../lib/mc_finite.mod ../../lib/mc_born_types.mod ../../lib/mc_born_support.mod
+OBJECTS = mc_finite.o mc_born_types.o $(DEPENDENCY_OBJECTS) $(PROVIDER_OBJECTS) mc_born_support.o
 
 .PHONY: all clean
 all: $(TARGET) $(MODULE_TARGETS)
@@ -32,7 +32,8 @@ $(MODULE_TARGETS): $(TARGET)
 %.o: %.f90 ../make_opts
 	$(FC) $(SUPPORT_FFLAGS) -I. -c $< -o $@
 
-$(PROVIDER_OBJECTS) mc_born_support.o: mc_born_types.o
+mc_born_types.o: mc_finite.o
+$(PROVIDER_OBJECTS) mc_born_support.o: mc_born_types.o mc_finite.o
 
 clean:
-	rm -f *.o *.mod p*/*.o c*/*.o deps/*.o $(TARGET) ../../lib/mc_born_types.mod ../../lib/mc_born_support.mod
+	rm -f *.o *.mod p*/*.o c*/*.o deps/*.o $(TARGET) ../../lib/mc_finite.mod ../../lib/mc_born_types.mod ../../lib/mc_born_support.mod

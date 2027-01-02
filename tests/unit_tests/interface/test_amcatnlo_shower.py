@@ -272,6 +272,41 @@ elif mode in ('HWU', 'FXFX'):
         self.assertTrue((self.events / 'mcatnlo_run_HERWIG6_1.log').is_file())
 
 
+class TestEventCompression(unittest.TestCase):
+    """The threads that compress the events of MC@NLO"""
+
+    def pigz_threads(self, nb_core, option):
+        cmd = object.__new__(interface.aMCatNLOCmd)
+        cmd.stop_for_runweb = True # nothing to do in __del__
+        cmd.nb_core = nb_core
+        cmd.options = {'nb_core': option}
+        cmd.run_name, cmd.run_tag = 'run_01', 'tag_1'
+        cmd.run_card = {'reweight_scale': [False], 'reweight_PDF': [False],
+                        'dynamical_scale_choice': [-1], 'lhaid': [1],
+                        'store_rwgt_info': False}
+        cmd.proc_characteristics = {}
+        cmd.results = mock.Mock()
+        cmd.update_status = mock.Mock()
+        cmd.get_randinit_seed = mock.Mock(return_value=1)
+        with tempfile.TemporaryDirectory() as root, \
+             mock.patch.object(mcatnlo_shower, 'contract_from_generation'), \
+             mock.patch.object(mcatnlo_shower, 'add_contract_to_banner_file'), \
+             mock.patch.object(interface.misc, 'available_cores', return_value=5), \
+             mock.patch.object(interface.collect_events, 'collect_events') as collect:
+            cmd.me_dir = root
+            os.mkdir(os.path.join(root, 'SubProcesses'))
+            Path(root, 'SubProcesses', 'nevents_unweighted').write_text('P0/events.lhe 10 1 1\n')
+            cmd.reweight_and_collect_events({'reweightonly': True}, 'aMC@NLO', 10, 'average')
+        return collect.call_args.kwargs['pigz_threads']
+
+    def test_threads(self):
+        # multicore: the cores of the run
+        self.assertEqual(self.pigz_threads(3, 8), 3)
+        # single core and cluster mode, where nb_core is 0
+        self.assertEqual(self.pigz_threads(0, 8), 8)
+        self.assertEqual(self.pigz_threads(0, None), 5)
+
+
 class TestPythia8OutputSetup(unittest.TestCase):
     def setUp(self):
         self.cmd = object.__new__(interface.aMCatNLOCmd)

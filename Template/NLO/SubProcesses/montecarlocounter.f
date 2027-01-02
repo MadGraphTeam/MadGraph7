@@ -27,6 +27,40 @@ c COMMON blocks retained in the procedures are shared with the surrounding
 c FKS/native-Born machinery or the external Sudakov tables.
       logical :: isspecial(max_bcol)=.false.
 
+      public :: native_kernel_state,park_mc_kernel,activate_mc_kernel
+      type native_kernel_state
+         integer :: ileg
+         integer :: fksfather
+         double precision :: xm12
+         double precision :: xm22
+         double precision :: xtk
+         double precision :: xuk
+         double precision :: xq1q
+         double precision :: xq2q
+         double precision :: w1
+         double precision :: w2
+         double precision :: yij
+         double precision :: x
+         double precision :: xij
+         double precision :: betad
+         double precision :: betas
+         double precision :: kn
+         double precision :: knbar
+         double precision :: kn0
+         double precision :: shat_n1
+         double precision :: gfactsf
+         double precision :: gfactcl
+         double precision :: gfactazi
+         double precision :: xp1(0:3)
+         double precision :: xp2(0:3)
+         double precision :: xk1(0:3)
+         double precision :: xk2(0:3)
+         double precision :: xk3(0:3)
+         double precision :: pp_rec(0:3)
+         double precision :: jmass
+         logical :: isspecial(max_bcol)
+      end type
+
       type mc_kernel_limits
          logical :: collinear=.false.
          logical :: nonsoft=.false.
@@ -39,6 +73,74 @@ c     Complete live colour-connection data for one Born leg in Delta.
       end type delta_connections
 
       contains
+
+      subroutine park_mc_kernel(state)
+      type(native_kernel_state),intent(out)::state
+      state%ileg=ileg
+      state%fksfather=fksfather
+      state%xm12=xm12
+      state%xm22=xm22
+      state%xtk=xtk
+      state%xuk=xuk
+      state%xq1q=xq1q
+      state%xq2q=xq2q
+      state%w1=w1
+      state%w2=w2
+      state%yij=yij
+      state%x=x
+      state%xij=xij
+      state%betad=betad
+      state%betas=betas
+      state%kn=kn
+      state%knbar=knbar
+      state%kn0=kn0
+      state%shat_n1=shat_n1
+      state%gfactsf=gfactsf
+      state%gfactcl=gfactcl
+      state%gfactazi=gfactazi
+      state%xp1=xp1
+      state%xp2=xp2
+      state%xk1=xk1
+      state%xk2=xk2
+      state%xk3=xk3
+      state%pp_rec=pp_rec
+      state%jmass=jmass
+      state%isspecial=isspecial
+      end subroutine
+
+      subroutine activate_mc_kernel(state)
+      type(native_kernel_state),intent(in)::state
+      ileg=state%ileg
+      fksfather=state%fksfather
+      xm12=state%xm12
+      xm22=state%xm22
+      xtk=state%xtk
+      xuk=state%xuk
+      xq1q=state%xq1q
+      xq2q=state%xq2q
+      w1=state%w1
+      w2=state%w2
+      yij=state%yij
+      x=state%x
+      xij=state%xij
+      betad=state%betad
+      betas=state%betas
+      kn=state%kn
+      knbar=state%knbar
+      kn0=state%kn0
+      shat_n1=state%shat_n1
+      gfactsf=state%gfactsf
+      gfactcl=state%gfactcl
+      gfactazi=state%gfactazi
+      xp1=state%xp1
+      xp2=state%xp2
+      xk1=state%xk1
+      xk2=state%xk2
+      xk3=state%xk3
+      pp_rec=state%pp_rec
+      jmass=state%jmass
+      isspecial=state%isspecial
+      end subroutine
 
 c MC counterterms and matching support.
 c   Flow setup: set_QCD_flows and find_color_connectors.
@@ -3084,7 +3186,7 @@ c
          if(shower_leg.le.2)upscale2=2*e0sq
          if(shower_leg.gt.2)then
             upscale2=2*e0sq+xmm2
-            if(ipartner.gt.2)then
+            if(ipartner.gt.nincoming)then
                lambda=sqrt((Q2+xmm2-xmp2)**2-4*Q2*xmm2)
                upscale2=(Q2+xmm2-xmp2+lambda)/2
             endif
@@ -3092,15 +3194,21 @@ c
          if(xi.lt.upscale2)lzone=.true.
 c
       elseif(shower_name(1:8).eq.'PYTHIA6Q')then
-         theta2p=get_angle(ppartner,pfather)**2
+c The colour partner can be the decaying particle, at rest in a 1->n decay:
+c the angle is then undefined, take pi (no angular-ordering restriction).
+         if(ppartner(1)**2+ppartner(2)**2+ppartner(3)**2.eq.0d0)then
+            theta2p=acos(-1d0)**2
+         else
+            theta2p=get_angle(ppartner,pfather)**2
+         endif
          if(shower_leg.le.2)then
-            if(mstp67.eq.2.and.ipartner.gt.2.and.
+            if(mstp67.eq.2.and.ipartner.gt.nincoming.and.
      &         4*xi/shat_n1/(1-z).ge.theta2p)lzone=.false.
          else
             beta=sqrt(1-4*shat_n1*(xmm2+ww)/(shat_n1-xmr2+xmm2+ww)**2)
             zp1=(1+(xmm2+beta*ww)/(xmm2+ww))/2
             zm1=(1+(xmm2-beta*ww)/(xmm2+ww))/2
-            if(mstj50.eq.2.and.ipartner.le.2.and.
+            if(mstj50.eq.2.and.ipartner.le.nincoming.and.
 c around line 71636 of pythia6428: V(IEP(1),5)=virtuality, P(IM,4)=sqrt(s)
      &           max(z/(1-z),(1-z)/z)*4*(xi+xmm2)/shat_n1.ge.theta2p)
      &           lzone=.false.
@@ -3504,7 +3612,9 @@ c ileg = 3 ==> emission from massive  outgoing parton
 c ileg = 4 ==> emission from massless outgoing parton
 c Instead of jmass, one should use pmass(fksfather), but the
 c kernels where pmass(fksfather) != jmass are non-singular
-        if(fksfather.le.2 .and. fksfather.gt.0)then
+c For a 1->n decay only leg 1 is incoming: a father with index 2 is a
+c final-state parton.
+        if(fksfather.le.nincoming .and. fksfather.gt.0)then
            ileg=fksfather
         elseif(jmass.ne.0d0)then
            ileg=3
@@ -3534,10 +3644,18 @@ c xk1 = outgoing parton       (emitter (recoiler) if ileg = 3 (4))
 c xk2 = outgoing parton       (emitter (recoiler) if ileg = 4 (3))
 c xk3 = extra parton          (FKS parton)
 c (xk1 and xk2 are never used for ISR)
-        xp1(0:3)=pp(0:3,1)
-        xp2(0:3)=pp(0:3,2)
+        if(nincoming.eq.2)then
+           xp1(0:3)=pp(0:3,1)
+           xp2(0:3)=pp(0:3,2)
+        else
+c 1->n decay: split the single incoming momentum P evenly between the two
+c pseudo-beams, so that xp1+xp2=P and 2*xp1.P=2*xp2.P=s, as for a collision.
+c The FSR invariants are linear in xp1 and xp2: w1 and w2 are the right ones.
+           xp1(0:3)=pp(0:3,1)/2d0
+           xp2(0:3)=pp(0:3,1)/2d0
+        endif
         xk3(0:3)=pp(0:3,i_fks)
-        if(ileg.gt.2)pp_rec(0:3)=pp(0:3,1)+pp(0:3,2)-pp(0:3,i_fks)-pp(0:3,j_fks)
+        if(ileg.gt.2)pp_rec(0:3)=xp1(0:3)+xp2(0:3)-pp(0:3,i_fks)-pp(0:3,j_fks)
         if(ileg.eq.3)then
            xk1(0:3)=pp(0:3,j_fks)
            xk2(0:3)=pp_rec(0:3)

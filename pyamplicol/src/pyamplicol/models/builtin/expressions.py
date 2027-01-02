@@ -75,6 +75,18 @@ def _builtin_vertex_result_chiralities(
     result_pdg = vertex.particles[2]
     if model.is_chiral_eligible(result_pdg):
         input_chirality = _model_fermion_input_chirality(model, left_index, right_index)
+        if input_chirality == 0 and getattr(model, "_project_full_inputs", True):
+            # A full (Dirac) input: a vertex that feeds one result chirality
+            # only (a single chiral projector, the W) makes the massless result
+            # that Weyl state, the only nonzero half of its Dirac kernel
+            # (``_project_dirac_current_to_weyl``); with both chiralities
+            # (vector-like couplings) the result stays the full state.
+            projected = tuple(
+                chirality
+                for chirality in (-1, 1)
+                if _model_weyl_vertex_allowed(vertex, result_pdg, chirality)
+            )
+            return projected if len(projected) == 1 else (0,)
         if input_chirality == 0:
             return (0,)
         if not _model_weyl_vertex_allowed(vertex, result_pdg, input_chirality):
@@ -126,7 +138,7 @@ def _model_weyl_vertex_allowed(
     result_pdg: int,
     chirality: int,
 ) -> bool:
-    if vertex.kind == 16:
+    if vertex.kind in {16, 26}:
         return False
     if vertex.kind in {10, 11, 23, 24}:
         index = _model_fermion_coupling_index(result_pdg, chirality)
@@ -168,9 +180,27 @@ def _expr_three_vector_current(
     right: tuple[Any, ...],
     right_momentum: tuple[Any, ...],
 ) -> tuple[Any, ...]:
+    """The complete Yang-Mills three-gluon current, in three dot products
+
+        (J_l . J_r)(p_l - p_r) + (J_l . (p_l + 2 p_r)) J_r
+        - (J_r . (2 p_l + p_r)) J_l,
+
+    the expression the UFO compiler's kernel and the recurrence's native
+    intrinsic compute. It differs from the transverse (Berends-Giele) form by
+    (J_l . p_l) J_r - (J_r . p_r) J_l, which vanishes for conserved parent
+    currents (p . J = 0) only; a parent holding a coloured propagator with a
+    width, or an external gluon with a non-transverse source, is not.
+    """
+
     dot = _expr_minkowski_dot(left, right)
-    left_dot_right_momentum = _expr_minkowski_dot(left, right_momentum)
-    right_dot_left_momentum = _expr_minkowski_dot(right, left_momentum)
+    left_weight = tuple(
+        left_momentum[index] + 2 * right_momentum[index] for index in range(4)
+    )
+    right_weight = tuple(
+        2 * left_momentum[index] + right_momentum[index] for index in range(4)
+    )
+    left_dot_weight = _expr_minkowski_dot(left, left_weight)
+    right_dot_weight = _expr_minkowski_dot(right, right_weight)
     prefactor = _imaginary_inverse_sqrt_two(
         *left, *left_momentum, *right, *right_momentum
     )
@@ -178,11 +208,8 @@ def _expr_three_vector_current(
         prefactor
         * (
             dot * (left_momentum[index] - right_momentum[index])
-            + 2.0
-            * (
-                left_dot_right_momentum * right[index]
-                - right_dot_left_momentum * left[index]
-            )
+            + left_dot_weight * right[index]
+            - right_dot_weight * left[index]
         )
         for index in range(4)
     )
@@ -325,6 +352,24 @@ def _embed_weyl_current_in_dirac(
     raise ValueError("Weyl-to-Dirac embedding needs nonzero chirality")
 
 
+def _project_dirac_current_to_weyl(
+    current: tuple[Any, ...],
+    chirality: int,
+) -> tuple[Any, ...]:
+    """The half of a Dirac vertex current that a Weyl result of ``chirality``
+    holds (the inverse of ``_embed_weyl_current_in_dirac``). Exact only where
+    the other half vanishes identically: a vertex with a single chiral
+    coupling (``_builtin_vertex_result_chiralities``)."""
+
+    if len(current) != 4:
+        raise ValueError("Dirac-to-Weyl projection expects four components")
+    if chirality == -1:
+        return current[0:2]
+    if chirality == 1:
+        return current[2:4]
+    raise ValueError("Dirac-to-Weyl projection needs nonzero chirality")
+
+
 def _expr_fermion_vector_dirac(
     fermion: tuple[Any, ...],
     vector: tuple[Any, ...],
@@ -441,6 +486,26 @@ def _expr_fermion_scalar_to_fermion(
     return tuple(
         prefactor * coupling[0] * scalar[0] * component for component in fermion
     )
+
+
+def _expr_fermion_antifermion_to_scalar(
+    *,
+    fermion: tuple[Any, ...],
+    antifermion: tuple[Any, ...],
+    coupling: tuple[Any, Any],
+) -> tuple[Any, ...]:
+    """The scalar current of a Dirac fermion and antifermion through the
+    Yukawa vertex of ``_expr_fermion_scalar_to_fermion`` (the same factor,
+    the identity in Dirac space)."""
+
+    if len(fermion) != 4 or len(antifermion) != 4:
+        raise ValueError(
+            "Dirac fermion-antifermion scalar current expects dimensions 4 and 4"
+        )
+    prefactor = -_imaginary_inverse_sqrt_two(*fermion, *antifermion, *coupling)
+    f1, f2, f3, f4 = fermion
+    a1, a2, a3, a4 = antifermion
+    return (prefactor * coupling[0] * (f1 * a1 + f2 * a2 + f3 * a3 + f4 * a4),)
 
 
 def _two_gluon_to_tensor_data() -> list[complex]:

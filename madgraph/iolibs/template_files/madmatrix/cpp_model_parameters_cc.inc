@@ -21,6 +21,14 @@
 
 using namespace madmatrix;
 
+namespace
+{
+  // UFO expressions also take re() and im() of real parameters
+  // (those of complex parameters come with cxsmpl)
+  [[maybe_unused]] inline double real( const double& x ) { return x; }
+  [[maybe_unused]] inline double imag( const double& ) { return double( 0. ); }
+}
+
 void
 Parameters::setIndependentParameters( SLHAReader& slha )
 {
@@ -102,8 +110,8 @@ Parameters::getParameterByName( std::string name, double* real, double* imag )
   std::map<std::string, cxtype*>::iterator complex_it = m_complex_params.find( name );
   if( complex_it != m_complex_params.end() )
   {
-    *real = complex_it->second->real();
-    if( imag ) *imag = complex_it->second->imag();
+    *real = static_cast<double>( complex_it->second->real() );
+    if( imag ) *imag = static_cast<double>( complex_it->second->imag() );
     return true;
   }
   // Independent model parameters (as opposed to derived couplings just

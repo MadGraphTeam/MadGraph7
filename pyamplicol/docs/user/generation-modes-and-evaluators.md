@@ -1,493 +1,443 @@
 ---
-title: "Generation Modes and Evaluators"
-nav_order: 4
-parent: "Configuration"
+title: Execution modes and backends
+parent: Guides
+nav_order: 5
+description: "Choose how an artifact is built and run: the execution modes recurrence, compiled, on-the-fly and eager, the evaluator backends JIT, C++ and assembly, on-the-fly warm-up and saved caches, generation validation."
+redirect_from:
+  - /user/lc-workloads-and-execution-modes/
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
+# Execution modes and backends
 
-# Generation Modes and Evaluators
-
-For ordinary generation, pyAmpliCol makes two independent choices when it
-builds a process artifact:
-
-1. the **execution mode** describes how process-wide work is organized;
-2. the **evaluator backend** describes how local symbolic expressions become
-   executable numerical kernels.
-
-Keeping these axes separate makes it possible to compare algorithms without
-changing the model, process, color approximation, or public runtime API.
+When `pyamplicol generate` builds an artifact (the generated process
+directory), it makes two independent choices. The *execution mode* decides
+how the work of a process is organized and when it is prepared: at
+generation, or at the first evaluation. The *evaluator backend* decides how
+the expressions become machine code. Neither changes the physics: every mode
+and backend returns the same values, up to rounding. The defaults, `auto` and
+JIT, suit most work; this page tells you when to choose otherwise.
 
 ## Choose an execution mode
 
-Set the mode in TOML:
+| Mode | What generation stores | Choose it for |
+|---|---|---|
+| `recurrence` | an ordered recipe for building and combining the currents of the recursion | general use: what `auto` takes for a tree-level request |
+| `compiled` | machine code for the whole process | a model without a prepared model; strict and graded color; backend experiments |
+| `on-the-fly` (OTF) | a compact recipe; the evaluation for a selection is built at its first use | high-multiplicity LC work where one selection is evaluated many times |
+| `eager` | a list of calls to prepared model kernels | existing eager workflows only |
+
+The default, `auto`, takes `recurrence` for a tree-level request (on a JSON or
+UFO model without a [prepared model](#prepared-models) that request is
+refused: pass `--execution-mode compiled` or prepare the model), `compiled`
+for strict or graded color ([Color](color.md#strict-expansion)), and the
+one-loop engine (recorded as `loop_recurrence`) for a one-loop request, which
+takes no other mode. Set the mode and the backend in the `[evaluator]` table
+of the run card:
 
 ```toml
 [evaluator]
-execution_mode = "recurrence"
-backend = "jit"
+execution_mode = "compiled"  # auto (default), recurrence, compiled, on-the-fly
+                              # or eager
+backend = "jit"             # jit (default), cpp, asm
 ```
 
 or on the command line:
 
-```console
-pyamplicol generate "u u~ > Z g g" artifacts/uubar_zgg \
-  --model built-in-sm \
-  --execution-mode recurrence \
-  --backend jit
+```sh
+pyamplicol generate "u u~ > g g" artifacts/uu_gg_compiled --model built-in-sm \
+  --execution-mode compiled --backend jit
 ```
 
-Ordinary recurrence, compiled, and eager can deliberately specialize generation
-to one or more flow IDs, helicity IDs, or both with
-`process.selected_color_sector_ids` and
-`process.selected_source_helicities`. This reduces the reusable coverage of
-the resulting artifact and is useful when the same narrow workload will be
-run repeatedly. Omit those fields when runtime selection is wanted.
-On-the-fly does not use generation-time specialization: `warm_up(...)` builds
-the runtime-selected family and retains only the most recently selected one.
+The modes give the same values:
 
-| Mode | What generation writes | Best starting point | Model requirement |
-| --- | --- | --- | --- |
-| `recurrence` | Compact current-recursion schedules over prepared local kernels | Default; scalable general-purpose generation and runtime | A compatible prepared model bundle |
-| `compiled` | Process-local stage DAG evaluators | Self-contained compiled processes and direct backend experiments | Portable model IR is sufficient |
-| `eager` | Compact process DAG invocation tables over prepared local kernels | Compare process DAG scheduling while reusing model kernels | A compatible prepared model bundle |
-| `on-the-fly` | A compact process seed; the requested query family is built on first use | High-multiplicity LC single-flow/helicity-sum work with an explicit cold warm-up | A compatible prepared model bundle |
+```python
+from pyamplicol import ModelSource, RunConfig, Runtime, generate
+from pyamplicol.config import EvaluatorConfig
+
+point = [[500, 0, 0, 500], [500, 0, 0, -500],
+         [500, 300, 0, 400], [500, -300, 0, -400]]
+for mode in ("recurrence", "compiled", "on-the-fly"):
+    config = RunConfig(action="generate",
+                       evaluator=EvaluatorConfig(execution_mode=mode))
+    generate("u u~ > g g", f"artifacts/uu_gg_{mode}",
+             model=ModelSource.built_in_sm(), config=config, mode="replace")
+    runtime = Runtime.load(f"artifacts/uu_gg_{mode}")
+    print(runtime.execution_mode, runtime.evaluate([point])[0].real)
+# recurrence 12.320553002419807
+# compiled 12.320553002419812
+# on-the-fly 12.320553002419809
+```
+
+Use a different output directory for each mode you compare: an artifact is
+one finished process, not a folder to mix plans in.
 
 ### Recurrence
 
-Recurrence is the global default. Generation writes compact current schedules
-and references only the prepared model kernels needed by the process. It is the
-recommended first choice for the wheel-owned built-in Standard Model:
+Recurrence stores the recursion of currents as a compact recipe and runs it
+through the prepared kernels of the model. It serves LC, NLC and full color,
+every selection at evaluation, the FFT color contraction and the
+coupling-order split. It needs a [prepared model](#prepared-models),
+which the built-in models ship.
 
-```console
-pyamplicol generate "u u~ > Z g g g" artifacts/uubar_z3g_recurrence \
-  --model built-in-sm
-```
-
-The installed wheel supplies portable JIT-O2 prepared bundles for both
-`built-in-sm` and `built-in-sm-heft`, so no explicit pack path is needed for
-either model. A raw external JSON or UFO model does not have prepared kernels;
-compile a `.pyamplicol-model` bundle first.
-
-Recurrence has two runtime tiling controls:
+Large batches of points are cut into tiles to bound the temporary memory:
 
 ```toml
 [evaluator.recurrence]
-point_tile_size = 1024
-workspace_mib = 256
+point_tile_size = 1024          # most points per tile (default)
+workspace_mib = 256             # target workspace per tile, in MiB (default)
 ```
 
-`workspace_mib` is a soft batching target, not a memory limit. The runtime may
-reduce the effective point tile to approach this target, but always allocates
-the workspace needed to evaluate at least one point, even when that exceeds
-the target. It does not increase the requested tile. Use an external memory
-watchdog when a strict limit on total process memory is required.
-
-For topology replay, generation groups current-building operations with similar
-helicity coverage while keeping shared-input groups together. The row order is
-stored in the process output; selecting one helicity does not rebuild or
-optimise the currents. Momentum sums follow their stored term order across a
-batch of points. These arrangements retain the full generated helicity
-coverage and do not introduce an OTF-style first-call preparation step.
-For a selected helicity, a current buffer is not cleared separately when its
-first retained contribution already initializes it. Other selected schedules
-keep the required clears.
-
-Recurrence outputs generated with `color.contraction = "symmetric-group-fft"`
-also retain exact colour coefficients. Double-double and arbitrary-precision
-evaluation use a direct contraction of those coefficients, streamed from the
-compact FFT representation without constructing a dense matrix. This is an
-exact-precision fallback, not a higher-precision FFT, and can be substantially
-slower than the native binary64 path at high multiplicity.
+`workspace_mib` is a target, not a limit: the runtime makes tiles smaller to
+approach it, but always allocates what one point needs. Use an external
+watchdog if you need a hard memory limit.
 
 ### Compiled
 
-Compiled mode lowers a process-wide DAG into evaluator stages while generating
-the artifact. It can start from portable compiled model IR and is therefore the
-primary shipped JSON-model example:
-
-```console
-pyamplicol generate_pp_zjj_from_ufo_sm.toml
-```
-
-That card compiles seven tree-level representatives for `p p > Z j j` using
-process-local JIT O2. The resulting all-JIT-O2 process artifact is portable
-across the supported 64-bit little-endian release platforms.
-
-Select compiled mode explicitly when overriding another card:
-
-```console
-pyamplicol generate --card qq_z6g_recurrence_jit_o2.toml \
-  --execution-mode compiled \
-  --set generation.output=artifacts/qq_z6g_compiled_override
-```
-
-Always use a different output when comparing modes; a process artifact is an
-immutable executable input, not a directory into which unrelated plans should
-be mixed.
-
-Generation also records which momentum sums the final compiled kernels use.
-Evaluation fills only those sums, directly across the point batch, without
-searching the expressions on the first call. The list covers every helicity
-retained by that compiled output, not just the first runtime selection.
-Source-wavefunction information is resolved once per source and point tile,
-using the current model parameters, and reused across the points in that tile.
-Changing masses or runtime source states therefore remains effective on the
-next evaluation without regenerating the process output.
-
-### Correlated Born generation
-
-Declaring [Born Correlations](../correlators.md) is an explicit exception to
-the independent mode/accuracy choices: the current path selects generic
-`compiled` amplitudes, a complete full-colour basis, and `direct` contraction.
-Requested LC/NLC/full accuracy selects the inserted colour matrices; requested
-settings are preserved alongside the effective generation adjustments.
-Recurrence, eager, OTF and FFT correlation executors are not implemented.
-
-Correlated generation retains complete source dependence without
-physical-helicity zero/parity reductions, replay, or numerical current reuse.
-Partial generation coverage and append mode are rejected. Correlated
-evaluation uses either the Python Symbolica-backed exact executor (including
-at `precision=16`) or the independent RustiCol binary64 executor exposed by
-the C/C++/Fortran/Rust SDKs. The ordinary native evaluation path remains
-available and unchanged. See the linked guide for declarations and runtime
-spin vectors.
+Compiled mode turns the whole process into machine code at generation. It
+costs more generation time and lets the compiler optimize across the whole
+process. It starts from any model, a raw JSON or UFO model included, without
+a prepared model, and it is the mode of strict and graded color and of
+correlations. The shipped card `generate_pp_zjj_from_ufo_sm.toml` uses it.
 
 ### Eager
 
-Eager mode writes compact DAG invocation tables and applies prepared local
-kernels directly at runtime:
+The eager mode is deprecated: it receives no new capability, and what it does
+not serve is refused with a typed error. Use recurrence, compiled or
+on-the-fly for new work.
+{: .warning }
 
-```console
-pyamplicol generate "u u~ > Z g g g" artifacts/uubar_z3g_eager \
-  --model built-in-sm \
-  --execution-mode eager
-```
+Eager mode stores a table of calls to the prepared kernels and needs a
+prepared model; an eager artifact carries the kernels it uses. It refuses,
+with an error that names the modes that serve them:
 
-Its workspace controls mirror recurrence:
-
-```toml
-[evaluator.eager]
-point_tile_size = 1024
-workspace_mib = 256
-```
-
-An eager process artifact is standalone: it carries the referenced prepared
-kernels and compact invocation data. The model bundle used during generation
-is not needed to evaluate that artifact later.
+- a selection of color sectors other than the leading sectors $$0, \dots, k-1$$,
+  and sector subsets with folded or closed gluon traces;
+- processes whose trees close external gluons into a color singlet beside
+  two or more open color lines, close a trace of three or more gluons, close
+  two or more traces beside an open line or three or more in all, or exchange
+  a color singlet between two quark lines through a vertex of gluons alone;
+- the FFT contraction, strict and graded color, and one-loop requests;
+- the split by squared coupling order (`evaluate_orders`, `--orders`).
 
 ### On-the-fly
 
-On-the-fly (OTF) stores a compact process seed and the referenced prepared
-kernels instead of materializing a reusable process schedule during
-generation. The first explicit `warm_up(...)` or evaluation constructs the
-requested query family; later evaluations on the same loaded handle reuse it.
-Selecting a different family replaces the previous one.
-After construction completes, `runtime.save(path)` and
-`runtime.load_cache(path)` can carry that warm state between loaded runtimes
-without reconstructing its currents; see
-[Saving an OTF warm cache](runtime-and-selectors.md#saving-an-otf-warm-cache).
+An on-the-fly (OTF) artifact stores a compact recipe of the process. At the
+first evaluation, the runtime builds the evaluation for the selection asked
+for (a *family*: for example one LC color flow summed over all helicities)
+and keeps it for the next calls. This moves the cost of building from
+generation to the first use, and keeps the artifact small at high
+multiplicity.
 
-This trade is designed around LC with one selected flow summed over all
-helicities. The same artifact can also build the all-flow sum for one selected
-helicity, so OTF does not use the materialized
-`topology-replay`/`all-flow-union` layout setting. Contracted NLC and full
-colour are available as low-multiplicity correctness capabilities, but their
-cold family can grow too quickly for practical high-multiplicity work.
+- OTF is built for LC with one selected flow summed over helicities, and
+  serves all flows at one selected helicity as well. NLC and full color work
+  at low multiplicity; their first build grows fast with the number of
+  partons.
+- OTF evaluates in binary64 only (`precision=16`) and needs a prepared
+  model.
+- It has no stored LC flow layout and refuses a selection at generation:
+  the selection at evaluation defines what is built.
+- `evaluator.optimization.cores` (`--cores`) sets how many workers build a
+  family; it does not set the threads of later evaluations.
 
-OTF evaluation is native binary64 only (`precision=16`) and requires a
-prepared model bundle; `built-in-sm` selects the wheel-owned JIT-O2 bundle.
-Plan its cold stage explicitly with exactly one phase-space point:
+[On-the-fly warm-up and caches](#on-the-fly-warm-up-and-caches) explains how
+to control the first build and keep it.
 
-```python
-result = runtime.warm_up(
-    (point,),
-    precision=16,
-    color_flows=(runtime.physics.color_flows[0],),
-    n_cores=4,
-    progress=progress,
-)
-```
+### Correlated generation
 
-`n_cores` is an optional positive integer limiting parallel query construction
-for this call. Omit it to use `evaluator.optimization.cores` from generation.
-Cache merging and finalization remain serial; the override changes neither
-future evaluation threading nor cache identity. See the
-[warm-up contract](runtime-and-selectors.md#explicit-otf-warm-up) for details.
+Declaring [spin and color correlations](correlations.md) at generation
+overrides part of these choices: a tree-level correlated artifact uses the
+compiled mode, the complete color basis and the direct contraction, with
+numerical current reuse off, whatever the run card asks. The requested color
+accuracy still decides the color matrices. A selection at generation and the
+`append` output mode are refused.
 
-The optional progress observer reports process preparation, query-family
-construction, family finalization, first evaluation, elapsed time, workers,
-and resident memory where available. `runtime.clear()` returns a Python OTF
-handle to cold state while retaining the loaded artifact and current model
-parameters. Native callers close and reload the handle. See
-[LC workloads and execution modes](lc-workloads-and-execution-modes.md#the-otf-warm-state-lifecycle)
-for the cache lifecycle and all five API spellings.
+## Prepared models
+
+Recurrence, on-the-fly and eager run the kernels of a *prepared model*,
+a file ending in `.pyamplicol-model` that holds the compiled model and one
+compiled set of local kernels. The built-in models `built-in-sm`
+and `built-in-sm-heft` ship one, which these modes use without any setting.
+For any other model, prepare one once with `pyamplicol model compile`
+([Models](models.md)) and pass it as the model, or use the compiled mode.
+
+A missing or incompatible prepared model stops generation with an error: a
+mode never falls back to another. A prepared model whose format numbers
+differ from those of the installed pyAmpliCol is refused in every mode:
+compile it again
+([Process artifacts and portability](artifacts-and-portability.md#artifacts-and-prepared-models-of-earlier-builds)).
 
 ## Choose an evaluator backend
 
-| Backend | Output | Portability and runtime |
-| --- | --- | --- |
-| `jit` | Direct SymJIT application | Compiled O1/O2 state can be portable; prepared packs use exact O2; f64 execution is Symbolica-independent |
-| `cpp` | Generated and compiled C++ evaluator library | Target-specific executable payload; f64 runtime is Symbolica-independent |
-| `asm` | Symbolica assembly evaluator library | Target-specific executable payload; f64 runtime is Symbolica-independent |
+| Backend | What it produces | Target |
+|---|---|---|
+| `jit` (default) | machine code compiled directly by Symbolica's JIT | portable at optimization levels 1 and 2 |
+| `cpp` | a generated C++ library, compiled with your C++ compiler | the machine's target |
+| `asm` | a Symbolica assembly library | the machine's target |
+
+Prepared JIT kernels always use optimization level 2; C++ and assembly are
+mainly backends of the compiled mode. Generation with any backend
+needs Symbolica; binary64 evaluation of the finished artifact does not
+([Symbolica and licensing](symbolica-and-licensing.md)).
 
 ### JIT
 
-The public JIT defaults are optimization level 2 with mode-aware compression:
-
 ```toml
 [evaluator.jit]
-optimization_level = 2
-compress = "auto"
+optimization_level = 2          # 0 to 3 (default 2)
+compress = "auto"               # true, false, or auto (default)
 ```
 
-Prepared JIT kernel bundles used by recurrence, eager, and on-the-fly always
-use O2 because that is their cross-architecture storage contract. Process-local
-compiled JIT O1 and O2 artifacts are marked `portable-64le` only when every
-execution leaf is authenticated as compatible O1/O2 JIT state and no
-target-specific capability is present.
-
-Explicit JIT O0 or O3 remains available for host-specific experiments:
-
-```console
-pyamplicol generate --card qq_z6g_compiled_jit_o3.toml
-```
-
-Those artifacts are target-native. Copying one to another architecture is
-expected to fail compatibility checks rather than silently relower it.
-
-With `compress = "auto"`, compiled JIT O2 uses compression; recurrence, eager,
-on-the-fly, and other optimization levels leave it disabled. Explicit `true`
-and `false` settings override this default.
-
-Compression shares repeated arithmetic sequences, trading extra calls for
-smaller generated code. Either setting can be faster: larger evaluators can
-benefit from the smaller instruction footprint, while smaller ones can spend
-more time on those calls. Compare both settings with `profile` for an important
-workload. Enable or disable compression explicitly with `--jit-compress` or
-`--no-jit-compress`:
-
-```console
-pyamplicol generate ... --jit-compress
-```
+Levels 0 and 3 give target-native artifacts for experiments on one machine.
+Compression shares repeated arithmetic: it gives smaller code at the cost of
+extra calls. `auto` turns it on for the compiled mode at level 2 and off
+elsewhere. Either choice can be faster, so time both with
+[`profile`](profiling-and-benchmarking.md) for an important workload; force
+one with `--jit-compress` or `--no-jit-compress`.
 
 ### C++
 
-C++ is a process-local compiled backend:
-
 ```toml
-[evaluator]
-execution_mode = "compiled"
-backend = "cpp"
-
 [evaluator.cpp]
-optimization = "O3"
-native_arch = false
+optimization = "O3"             # compiler optimization (default)
+native_arch = false             # true: use and record the host's CPU features
 ```
 
-Portable C++ code generation is the default. `native_arch = true` opts into
-host-native instructions and records the required CPU features in the
-artifact. Loaders reject an incompatible target before reading executable
-state. Extra compiler flags use a restricted allowlist so an unrecorded ISA
-requirement cannot be introduced accidentally.
+The default generates portable C++ code. With `native_arch = true` the
+artifact uses the instructions of the host and records them; a machine that
+lacks them refuses to load it. `compiler` names the compiler executable, and
+`extra_flags` accepts only flags that cannot add instruction-set
+requirements.
 
 ### Assembly
 
-The assembly backend is also target-native and uses the same public Rusticol
-runtime surface. Like C++, it is primarily a compiled-mode backend. Generation
-requires Symbolica; f64 evaluation of the completed compatible artifact does
-not.
+The assembly backend writes Symbolica's assembly evaluator. Like C++, it is
+mainly a backend of the compiled mode and is tied to the machine's target.
 
-## Prepared model bundles
+Where an artifact can go after generation is shown by `inspect` as its
+`target`: `portable-64le` (any 64-bit little-endian host, x86-64 or AArch64)
+for a compiled artifact with JIT at level 1 or 2,
+and for recurrence and on-the-fly artifacts built on a prepared model with JIT kernels;
+the machine's target for JIT levels 0 and 3, C++ and assembly.
+[Process artifacts and portability](artifacts-and-portability.md) explains
+moving artifacts between machines.
 
-A JSON file such as `models/json/sm/sm.json` is portable model IR. It contains
-model structure and expressions but no ready local-kernel backend.
+## On-the-fly warm-up and caches
 
-A file ending in `.pyamplicol-model` is a prepared bundle: model IR, exact
-expressions, and one compiled local-kernel backend. Recurrence, eager, and
-on-the-fly require this prepared boundary.
+An OTF runtime starts *cold*. The first evaluation of a selection builds its
+family, which can take much longer than an evaluation at high multiplicity,
+and later calls with the same selection reuse it. Plan the first build as a
+step of its own: call `warm_up`, keep the runtime loaded, and save the result
+to disk if another program will need it.
 
-Prepare an external JIT-O2 bundle:
+### Explicit OTF warm-up
 
-```console
-pyamplicol model compile \
-  models/json/sm/sm.json models/ufo-sm-jit-o2.pyamplicol-model \
-  --backend jit \
-  --jit-optimization-level 2
+`warm_up` builds the family of a selection and evaluates exactly one point,
+in binary64. It takes the selectors of `evaluate`. The examples of this
+section use a small OTF artifact:
+
+```sh
+pyamplicol generate "g g > g g" artifacts/otf_gg_gg --model built-in-sm \
+  --execution-mode on-the-fly
 ```
 
-Use it in recurrence or eager generation:
+```python
+from pyamplicol import Runtime
 
-```console
-pyamplicol generate "d d~ > z g g g" artifacts/ddbar_z3g_ufo \
-  --model models/ufo-sm-jit-o2.pyamplicol-model \
-  --execution-mode recurrence
+point = [[500, 0, 0, 500], [500, 0, 0, -500],
+         [500, 300, 0, 400], [500, -300, 0, -400]]
+runtime = Runtime.load("artifacts/otf_gg_gg")
+flow = runtime.physics.color_flow_ids[0]
+result = runtime.warm_up([point], color_flows=[flow], n_cores=2)
+print(result.already_warm, result.warmed_query_count)
+# False 16
 ```
 
-A missing or incompatible pack fails explicitly; configuration never falls
-back from recurrence/eager/on-the-fly to compiled mode.
+The 16 queries built are the 16 helicities of the flow.
 
-## Color accuracy and LC flow layout
+- The batch holds exactly one point, and `precision` is 16; anything else is
+  refused.
+- Without `helicities=`, the helicities are summed; without `color_flows=`,
+  the flows are. At NLC and full color only helicities can be selected.
+- `n_cores` limits the workers of this build only (default: the artifact's
+  `evaluator.optimization.cores`). It is not saved and does not change later
+  evaluations.
+- `progress` is optional; it reports four stages (preparing the process,
+  building the family, finalizing it, evaluating the point) with the memory
+  in use where the platform reports it.
+- The returned `WarmUpResult` gives `already_warm`, the number of queries of
+  the family and how many were built now, the elapsed time and the memory.
 
-For ordinary Born evaluation, execution mode is independent of color accuracy:
+Repeating the warm-up of a warm selection builds nothing and evaluates the
+point again. An ordinary `evaluate` builds the same family when it is
+needed, so the warm-up is optional; it makes the cost visible. The shipped
+script `python/otf_pp_zjj_warm_up.py` of the example workspace shows a
+warm-up with a progress display, after `pyamplicol generate --card otf_pp_zjj.toml`.
 
-| Accuracy | Runtime color axis |
-| --- | --- |
-| `lc` | One physical leading-color flow per resolved color entry |
-| `nlc` | One contracted color entry per helicity |
-| `full` | One contracted color entry per helicity |
+### Cold, warm, replaced, and cleared
 
-LC also has two complete-coverage layouts:
+A loaded OTF runtime keeps one family, the last one built:
 
-| Layout | Optimized workload |
-| --- | --- |
-| `topology-replay` | Default: one runtime-selected flow, summed helicities |
-| `all-flow-union` | All flows, one runtime-selected helicity |
+| Action | Afterwards |
+|---|---|
+| load the artifact | cold: no family |
+| `warm_up` or `evaluate` with selection A | A is kept |
+| evaluate selection A again | A is reused |
+| warm up or evaluate selection B | B replaces A |
+| change model parameters | the family is kept; the next call uses the new values |
+| `runtime.save(path)` | the family is written to a file; the runtime is unchanged |
+| `runtime.load_cache(path)` on a freshly loaded runtime | the saved family is restored without building it |
+| `runtime.clear()` | cold again; the artifact and the model parameters stay loaded |
 
-Choose union flow explicitly:
+The family lives in one runtime object. Each `pyamplicol` command loads its
+own runtime, so a second command starts cold: keep one Python or native
+runtime alive across the calls that should share the family, or save it.
+There is no setting to keep several families.
 
-```console
-pyamplicol generate \
-  --card benchmark_z6g_single_flow_helicity_sum.toml \
-  --lc-flow-layout all-flow-union \
-  --set generation.output=artifacts/uubar_z6g_all_flow_union
+### Saving an OTF warm cache
+
+`save(path)` writes the family the runtime holds; `load_cache(path)`
+restores it into a runtime loaded from the same artifact, in the same or a
+later program (here the artifact `artifacts/otf_gg_gg` of the warm-up above):
+
+```python
+from pyamplicol import Runtime
+
+point = [[500, 0, 0, 500], [500, 0, 0, -500],
+         [500, 300, 0, 400], [500, -300, 0, -400]]
+runtime = Runtime.load("artifacts/otf_gg_gg")
+selection = {"color_flows": [runtime.physics.color_flow_ids[0]]}
+runtime.warm_up([point], **selection)
+runtime.save("gg.otf-cache")
+
+restored = Runtime.load("artifacts/otf_gg_gg")
+restored.load_cache("gg.otf-cache")
+report = restored.warm_up([point], **selection)
+print(report.already_warm, report.warmed_query_count)
+# True 0
+print(restored.evaluate([point, point], **selection)[0].real)
+# 1.4225140273605525
 ```
 
-Both layouts retain all physical LC flows and helicities and support runtime
-selectors. `all-flow-union` is LC-only and is incompatible with a
-generation-specialized flow/helicity request or truncated color coverage.
-OTF retains the same physical LC selector choices but constructs the requested
-family at runtime and therefore ignores this materialized-layout setting.
+- Restore the cache before the first evaluation, and evaluate with the same
+  selection as when it was saved: the cache holds work done, not defaults
+  for later calls.
+- The cache needs the artifact it came from; it is not a standalone export.
+  A cache of another artifact or format is refused, and the runtime keeps
+  what it held.
+- New momenta and batch sizes are fine; the restoring runtime keeps its own
+  model parameters.
+- The path names a file in an existing directory. Saving again replaces it;
+  a failed save leaves the previous file intact.
+- A cache holds the last family only, not earlier ones, and never an
+  unfinished build.
 
-## Validation and current reuse
+The C, C++, Fortran and Rust interfaces have the same warm-up, save and
+restore ([On-the-fly warm-up and caches](native-apis.md#on-the-fly-warm-up-and-caches)).
 
-Generation has four distinct checks; they should not be confused:
+## Specialize generation to a selection
 
-1. **Artifact writing** always validates the schema, confined references,
-   declared payload sizes, and digests.
-2. **Current relation discovery** uses deterministic high-precision probes and
-   independent verification to apply certified current reuse when structural
-   proof is unavailable, subject to the execution layout's
-   [application restrictions](configuration.md#numerical-current-reuse).
-3. **Post-build validation** optionally reopens the completed artifact and
-   compares native f64 optimized and resolved evaluation.
-4. **Loop-induced probes** optionally check every loop-induced process at
-   one point. They test that its poles vanish, that it satisfies the Ward
-   identity of each external gluon and photon, and, in a 't Hooft-Feynman
-   gauge request, the Goldstone-equivalence identity. They run in binary64,
-   with double-double only for a probe that fails or is refused in binary64.
-   A failure refuses the process
-   ([details](configuration.md)).
+A complete artifact answers every selection at evaluation. If a production
+run uses one known color flow or helicity only, generation can leave out
+the rest; the artifact is then smaller and faster, and cannot answer another
+selection. Two `[process]` fields do this, in the recurrence, compiled and
+eager modes:
 
-Post-build validation and the loop-induced probes are off by default for the
-same reason: neither changes the written artifact (the loop-induced plan and
-its values are bitwise the same with and without the probes). Post-build
-validation can also be disproportionately expensive for large resolved axes,
-and the probes cost up to a few generations of the process. Enable post-build
-validation when an immediate runtime smoke is useful:
-
-```console
-pyamplicol generate ... --post-build-validation
+```toml
+[process]
+entries = [{ expression = "u u~ > g g g" }]
+selected_color_sector_ids = [0]           # keep one color sector
+# selected_source_helicities = { "1" = -1, "2" = 1, "3" = -1, "4" = 1, "5" = -1 }
 ```
 
-Enable the loop-induced probes when you generate from a new or edited loop UFO:
-they catch a missing or wrong R2 vertex (which changes only the finite part),
-a missing loop family, and wrong Goldstone-side vertices or counterterms:
+`selected_color_sector_ids` are zero-based sectors of the generation's
+leading-color plan, ordered by `reference_color_order`; they are not the
+one-based flow numbers of `--color-flow`. `selected_source_helicities` maps
+leg labels, counted from 1 (`"1"`, `"2"`, ...), to helicities. `inspect` then reports the coverage as `selected`
+and the runtime selectors as `generation-specialized`. Take the shipped
+cards `benchmark_z6g_generation_specialized_*.toml` as worked examples
+rather than guessing sector numbers.
 
-```console
-pyamplicol generate ... --loop-induced-probes
+On-the-fly artifacts refuse these fields. The `all-flow-union` layout refuses
+them in the compiled and eager modes, and refuses `process.max_color_sectors`
+in every mode. Keep generation complete until a measured workload justifies
+a specialized artifact.
+
+## Generation validation
+
+Generation checks what it built before it writes the artifact. Structural
+checks of the artifact (schema, references, sizes, digests) always run.
+The numerical checks are set in `[generation.validation]`:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `enabled` | `true` | compare the generated evaluators with the symbolic construction |
+| `samples` | `2` | number of sample points |
+| `seed` | `12345` | seed of the sample points |
+| `relative_tolerance`, `absolute_tolerance` | `1e-12`, `1e-300` | agreement required |
+| `post_build_validation` | `false` | reopen the written artifact and evaluate it again |
+| `max_resolved_components` | `1000000` | in the post-build validation of the compiled mode, the most components checked one by one; above it one slice is checked; `null`: all |
+
+Post-build validation (`--post-build-validation`) is off because it can cost
+more than the generation of a large process. For a one-loop request it also
+keeps every generated subprocess in memory until the end, so a multiprocess
+generation needs more memory with it. Turn it on when you want an immediate
+check of the written artifact. The generation-time probes of loop-induced
+processes (`--loop-induced-probes`) are described on
+[One-loop matrix elements](one-loop.md).
+
+## Numerical current reuse
+
+Generation can search for currents that are equal, opposite or zero and
+compute them once. The search uses high-precision probes, which cost
+generation time, so it is off by default. Turn it on with
+`--numerical-current-reuse`, or in the run card:
+
+```toml
+[generation.relation_discovery]
+mode = "certified-reuse"        # off (default), diagnostic, certified-reuse
 ```
 
-Ordinary generation validation defaults to two deterministic samples. Current
-relation discovery is off by default because its high-precision probes are
-costly at generation time. Enable it to search for additional certified
-equal, opposite, or zero-current reuse in the generated schedule:
-
-```console
-pyamplicol generate ... --numerical-current-reuse
-```
-
-This changes optimization, not the expected physics result; the search may
-find nothing for a given process, in which case the schedule is unchanged.
-OTF uses its compact source projection and does not run the configurable
-relation-discovery pass. Correlated generation also disables this pass,
-regardless of the requested ordinary reuse setting.
-
-## Three matched examples
-
-The copied example workspace contains three cards for the same
-`u u~ > Z + 6g` LC topology-replay workload:
-
-```console
-pyamplicol generate --card qq_z6g_recurrence_jit_o2.toml
-pyamplicol profile  --card qq_z6g_recurrence_jit_o2.toml
-
-pyamplicol generate --card qq_z6g_compiled_jit_o3.toml
-pyamplicol profile  --card qq_z6g_compiled_jit_o3.toml
-
-pyamplicol generate --card qq_z6g_eager_jit_o2.toml
-pyamplicol profile  --card qq_z6g_eager_jit_o2.toml
-```
-
-These are intentionally explicit comparison cards: recurrence JIT O2, compiled
-JIT O3, and eager JIT O2. Generation and profiling can be substantial for six
-final-state gluons; use the primary Z+jet example for a quick functional
-check.
-
-The packaged OTF walkthrough uses `p p > Z j j`, an explicit one-point
-warm-up, and the same public profiler:
-
-```console
-pyamplicol generate --card otf_pp_zjj.toml
-python python/otf_pp_zjj_warm_up.py
-pyamplicol profile --card otf_pp_zjj.toml
-```
-
-## One-loop generation: the model preparation
-
-Before it builds any tree or loop, a one-loop generation prepares the model of
-each request: the restriction card, the exact Laurent program of every
-parameter, counterterm parameter and coupling (about 2,100 declarations on the
-full QCD+QED UFO `loop_qcd_qed_sm_Gmu`), the covariant structure and the
-counterterm model its coupling orders admit. A generation forms the program
-once per model and the rest once per distinct set of order bounds and fixed
-parameters, shared by the loop-order inference of a loop-induced process,
-every process, the dry run and the optional generation-time probes. The
-program is also kept in a persistent per-user cache
-(`[model] loop_preparation_cache`, on by default;
-[details](configuration.md#model-caches-and-the-one-loop-preparation-cache)):
-the first generation of a model fills it, later ones read it. A dry run fills it
-too, but only when the compiled model is already cached (a dry run never
-compiles a UFO or JSON model; a first generation compiles it). On
-`e+ e- > g g g` with `loop_qcd_qed_sm_Gmu` the whole public generation takes
-about 50 s with the cache empty or off and about 45 s with it filled, against
-about 94 s before the preparation was shared; its model preparation (two
-preparations: the loop-order inference and the process) takes about 15 s,
-13 s filled, against 59 s before (medians of three runs on one core of a
-loaded host, the compiled model cached in every case). Most of what remains
-is the process's own generation (trees, loop families, the kernel catalogue,
-the export), which no model-level cache can prepare. The cache changes no
-artifact byte.
+`certified-reuse` applies a relation only after an independent check
+confirms it, and warns once when it applies a relation that has numerical
+evidence but no structural proof. `diagnostic` records the relations without
+using them. The values do not change, and the search may find nothing. It
+runs in the recurrence, compiled and eager modes; OTF and correlated
+artifacts do not use it. The probe settings are listed in the
+[Run card](configuration.md).
 
 ## Decision guide
 
-| Goal | Suggested choice |
-| --- | --- |
-| First built-in-SM artifact | Recurrence + JIT O2 (defaults) |
-| Raw JSON/UFO model without a prepared pack | Compiled mode, or prepare a pack first |
-| Spin-/colour-correlated Born quantities | Declare correlations; LC/NLC/full, complete direct compiled generation, grouped Python exact or native binary64 evaluation |
-| Reuse prepared kernels with process tables | Eager + the pack's backend |
-| Keep a high-multiplicity LC artifact compact and repeatedly run one selected flow | On-the-fly + an explicit one-point warm-up |
-| Cross-architecture release-host movement | Compiled all-JIT O1/O2 artifact, or eager/recurrence with a prepared JIT O2 pack |
-| One-flow/helicity-sum LC runtime | `topology-replay` |
-| All-flow/single-helicity LC runtime | `all-flow-union` |
-| Host-specific performance experiment | Explicit compiled JIT O3, C++, ASM, or C++ `native_arch` |
-| Fast confidence after generation | Normal generation validation; enable post-build validation only when wanted |
+| Goal | Choice |
+|---|---|
+| A first artifact with a built-in model | the defaults: `auto` and JIT |
+| A JSON or UFO model without a prepared model | compiled, or prepare the model first |
+| Strict or graded color | compiled (chosen by `auto`) |
+| Spin and color correlations | declare them; generation picks compiled |
+| A compact high-multiplicity LC artifact, one selection evaluated many times | on-the-fly with an explicit warm-up |
+| An artifact to move to other machines | JIT at level 1 or 2 (compiled), or recurrence or on-the-fly on a prepared model with JIT kernels |
+| Experiments on one machine | compiled with JIT level 3, C++ (also with `native_arch`) or assembly, timed against the default |
+| A quick check of the written artifact | `--post-build-validation` |
+
+The example workspace (`pyamplicol examples copy DIR`) holds matched cards
+for the same LC workload, `u u~ > Z` with six gluons, in three modes:
+`qq_z6g_recurrence_jit_o2.toml`, `qq_z6g_compiled_jit_o3.toml` and
+`qq_z6g_eager_jit_o2.toml`. Generate and `profile` each to compare; at six
+gluons each generation takes a while.
+
+## Limits
+
+- On-the-fly evaluates in binary64 only, keeps one family per runtime, and
+  refuses a selection at generation.
+- Recurrence, on-the-fly and eager need a prepared model and never fall back
+  to the compiled mode.
+- The eager mode refuses the requests listed under [Eager](#eager).
+- Target-native artifacts (JIT levels 0 and 3, C++, assembly) load only on a
+  compatible machine.
 
 ## See also
 
-- [Configuration](configuration.md)
-- [Models and Processes](models-and-processes.md)
-- [Artifacts and Portability](artifacts-and-portability.md)
-- [Profiling and Benchmarking](profiling-and-benchmarking.md)
-- [LC workloads and execution modes](lc-workloads-and-execution-modes.md)
-- [Symbolica and Licensing](symbolica-and-licensing.md)
+- [Color](color.md): the color accuracies, the FFT contraction and the LC flow layouts.
+- [Evaluating matrix elements](runtime-and-selectors.md): selections at evaluation.
+- [Profiling](profiling-and-benchmarking.md): time an artifact.
+- [Process artifacts and portability](artifacts-and-portability.md): what an artifact holds and where it runs.
+- [Run card](configuration.md#execution-mode-and-evaluator-backend): every `[evaluator]` and `[generation]` field.

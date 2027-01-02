@@ -227,8 +227,8 @@ private:
         _offsets.resize(chunk_count + 1);
         _statuses.resize(chunk_count);
         check_gpucomp(
-            gpucompBatchedGzipCompressGetTempSizeAsync(
-                chunk_count, chunk_bytes, _options, &_temp_bytes, _capacity
+            gpucompBatchedGzipCompressGetTempSize(
+                chunk_count, chunk_bytes, _options, &_temp_bytes, _capacity, _stream
             ),
             "temporary size query"
         );

@@ -1344,7 +1344,7 @@ c run_card). This fix is needed for set_cms_stuff to work properly.
 ! three radiation coordinates. The Born sampling measure is common to
 ! the real and counterevents and cancels in repartition_MC_H. Generate
 ! their radiation/flux measures with a unit Born measure instead.
-      use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+      use mc_finite, only: is_finite
       use mc_native_context, only: native_mapping
       implicit none
       include 'timing_variables.inc'
@@ -1393,7 +1393,7 @@ c run_card). This fix is needed for set_cms_stuff to work properly.
          stop 1
       endif
       use_evpr=.true.
-      if (.not.all(ieee_is_finite(p_input)).or.
+      if (.not.all(is_finite(p_input)).or.
      $     any(p_input(0,1:2).le.0d0))goto 900
       stot=4d0*ebeam(1)*ebeam(2)
       do i=1,nexternal-1
@@ -1415,11 +1415,11 @@ c run_card). This fix is needed for set_cms_stuff to work properly.
       xpswgt0=1d0
       call invert_fks_radiation(x(1:3),xjac0,xpswgt0,stot,
      $     tau_born,ycm_born,xbjrk_born,p_input,pb)
-      if (.not.ieee_is_finite(xjac0).or.xjac0.le.0d0.or.
-     $     .not.all(ieee_is_finite(x(1:3))))goto 900
-      if (.not.all(ieee_is_finite(pb(:,1:nexternal-1))).or.
+      if (.not.is_finite(xjac0).or.xjac0.le.0d0.or.
+     $     .not.all(is_finite(x(1:3))))goto 900
+      if (.not.all(is_finite(pb(:,1:nexternal-1))).or.
      $     any(pb(0,1:2).le.0d0).or.
-     $     .not.ieee_is_finite(tau_born).or.tau_born.le.0d0)
+     $     .not.is_finite(tau_born).or.tau_born.le.0d0)
      $     goto 900
       born%valid=.true.
       born%native=.true.
@@ -1449,13 +1449,13 @@ c run_card). This fix is needed for set_cms_stuff to work properly.
       jac=1d0
       call generate_fks_radiation_momenta(born,x,.false.,jac,
      $     p,p_lab,p_cms,pass)
-      pass=ieee_is_finite(jac).and.jac.gt.0d0.and.p(0,1).gt.0d0
+      pass=is_finite(jac).and.jac.gt.0d0.and.p(0,1).gt.0d0
       if(.not.pass)goto 900
 ! Near radiation boundaries, the maps amplify input roundoff.
 ! Compare against the overall event momentum scale.
       reconstruction_scale=max(1d0,maxval(abs(p_input)))
       reconstruction_delta=maxval(abs(p_lab-p_input))
-      pass=all(ieee_is_finite(p_lab)).and.
+      pass=all(is_finite(p_lab)).and.
      $     reconstruction_delta.le.reconstruction_rtol*
      $     reconstruction_scale
       if(.not.pass)then

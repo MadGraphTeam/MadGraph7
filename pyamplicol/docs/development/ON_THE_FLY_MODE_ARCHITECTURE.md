@@ -1,19 +1,13 @@
 ---
 title: "On-the-fly mode architecture"
 nav_order: 8
-parent: "Development Documentation"
+parent: Development
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 
-# On-the-fly Mode Architecture and Implementation Record
+# On-the-fly Mode Architecture
 
-## Status and scope
-
-This document records the architecture selected from the on-the-fly research
-prototypes based on source revision
-`a08feed4aacf39c00dfedaeedd3a82a9666f1565` and the production implementation
-that followed. The prototype commits are historical evidence, not code that
-was merged wholesale.
+## Scope
 
 On-the-fly execution is a distinct artifact and native runtime lane. Python
 produces a compact process source projection; Rust authenticates it against the
@@ -39,32 +33,7 @@ It is native-f64-only. Contracted NLC/full correctness is covered through the
 complete n<=4 acceptance catalog; their rapidly growing cold selector product
 is not claimed to be practical at high multiplicity.
 
-Numerical comparisons now include independent full-colour MadGraph targets at
-precision 200 and strict scale-only relative tolerance 1e-10. OTF full colour
-is replayed at native f64 against those frozen targets; OTF NLC is replayed
-against recurrence-p200 targets captured only after the full-colour lane was
-MadGraph-gated. Legacy-only evidence is not treated as independent authority.
-
-## Prototype evidence and dispositions
-
-| Research commit | Evidence | Production disposition |
-|---|---|---|
-| `ce8037749c97ae04bae6cec42161991754ee2078` | Algorithmic helicity and LC-flow codecs addressed one selector without cardinality-sized tables. | Retain the algorithms and fixtures. Production ordinals and Cartesian products are bounded by native `usize`. |
-| `4c9a1d6cedb082140c5b492171bd2fe7873b0f98` | A synthetic plain 8-byte VM was bitwise equal to its interpreter and used zero warm allocations; generic superinstructions were slower. | Historical only. Production executes grouped family rows and has no 8-byte VM. |
-| `84f2246f0de8f5d9e598eb76f2ff8e85bd0dbd36` | Ordered prefixes carry distinct color-ordered amplitudes. LC contraction was a diagonal second moment in the checked domains; coherent summation was wrong. | Reject shared-amplitude DP. Retain exact LC selector construction and diagonal reduction. |
-| `2312b1137c7e2f3d6bdf9064a902592c16bac58c` | Candidate A built a selected GenericDAG query without global color/projection/axis materialization. Retained n=5 cases agreed with a separate p32 recurrence path. | Port the selector-local construction to Rust. Treat p32 as historical regression evidence, not independent physics authority. |
-| `caa500dd7fa67a7e496238e63c6b823aab4b8dd6` | A demand-first memo used synthetic kernels and the wrong ownership boundary. | Reject the evaluator; retain only useful reverse-index ideas. |
-| `6b4f011d90d5262807d8316d73f28b106ea31fb9` | Candidate C explored a VM, byte-budgeted LRU, and ephemeral oversize plans. | Historical only. Production uses transactional `last-family-only` retention. |
-| `dc171ac357c2817465f20baf3ff0efa91086b53a` | Query-sized structural construction reached n=10 under the 30 GiB watchdog without building the full selector product. | Retain as historical scaling evidence, not a numerical or completion gate. |
-| `cf8de3820152be262bafc6f93e5af9a6f423b271` | Compact seeds retained crossed sources, pairing classes, coupling policy, source slots, and parity. | Adopt the seed concept; authenticate and build the production seed in Rust. |
-| `e71161cb656ed5eeaa69d18221735b242c60554d` | A prepared pool served compact plans, but the prototype used incomplete traces and hard-coded executor IDs. | Adopt the plan-independent pool seam; use authenticated semantic lookup and a process/lane-owned source binding. |
-
-The production implementation resolves the prototype-era gaps in complete LC
-family construction, semantic executor lookup, source-domain ownership, and
-the binary seed/load boundary. The VM/LRU proposal and its byte-accounting
-gates were not adopted.
-
-## Current production contract
+## Production contract
 
 ### Binary seed and execution manifest
 
@@ -192,8 +161,8 @@ The Python facade and C/C++/Fortran/Rust SDKs expose the same operations and
 format. This is independent of explicit warm-up: an ordinary successful
 evaluation also leaves saveable state.
 Small usage examples are maintained in
-[Runtime and Selectors](../user/runtime-and-selectors.md#saving-an-otf-warm-cache)
-and [Native APIs](../user/native-apis.md#saving-and-restoring-an-otf-cache).
+[Execution modes and backends](../user/generation-modes-and-evaluators.md#saving-an-otf-warm-cache)
+and [Native APIs](../user/native-apis.md#on-the-fly-warm-up-and-caches).
 
 The snapshot retains process preparation, grouped current rows, exact factors,
 momentum forms, semantic executor references, and the public-selection and
@@ -249,86 +218,17 @@ query-family executor. External UFO-SM evidence includes the complete bounded
 n<=4 acceptance catalog; this remains a bounded claim, not universal UFO
 correctness.
 
-## Original staged plan and dispositions (historical)
-
-The original plan separated a structural interpreter, an optional 8-byte VM,
-a bounded LRU, selector streaming, a compact artifact, and final public/UFO
-integration into successive gates. Its useful dispositions are:
-
-- the compact seed, transient structural trace, semantic lookup, distinct
-  artifact/lane, and LC diagonal reduction were adopted;
-- the 8-byte VM, general LRU, ephemeral oversize-plan policy, and exact cache
-  byte-accounting gates were not adopted;
-- the production family API permits any requested helicity×flow Cartesian
-  product and may collect its requests during cold preparation, so strict
-  one-selector-at-a-time streaming is not a current gate;
-- the old requirement for both compiled and recurrence authorities was
-  superseded by one designated legacy authority per cell; and
-- broad UFO, p32, and exact n=10 gates were superseded by the bounded current
-  evidence and completion scope below.
-
-The deleted prototype-era file map and detailed stage gates described planned
-filenames and sequencing, not the implemented contract. The source tree and
-the sections above are authoritative.
-
-## Validation evidence and completion scope
+## Validation
 
 Focused tests cover seed/manifest validation, selector order and checked
 products, source and semantic binding, transient trace construction, grouped
 family rows, structural zeros, transactional failure/promotion, parameter
 updates, `Runtime.clear()`, aliases/permutations, identical-fermion signs,
 multi-line pairing, LC diagonal reduction, compact inspection, CLI/profile
-workflows, and the generated C API. Built-in SM and the external JSON
-scalar/contact lifecycle have both been exercised.
+workflows, and the generated C API.
 
-The live fail-fast n<=4 process-table campaign completed from native candidate
-`238a4ad`: all 66 OTF cells passed their matching recurrence authority, and all
-66 legacy AmpliCol timing baselines were available. The campaign produced 132
-fresh successful OTF/recurrence results, reused 66 independently rehashed
-AmpliCol results, and observed a maximum conditioned OTF/recurrence residual of
-`3.93e-15`. This establishes legacy LC parity, not independent physics
-correctness.
-
-The later contracted-colour acceptance suite covers the complete bounded
-n<=4 catalog. OTF full colour is replayed against frozen independent MadGraph
-targets produced at precision 200; OTF NLC is replayed against recurrence-p200
-targets admitted only after the matching full-colour lane passed its MadGraph
-gate. This is the current bounded NLC/full correctness claim.
-
-Retained selected-flow/helicity-sum high-multiplicity comparisons have passed:
-
-- n=5: process IDs 7, 8, 11, 13, and 15 against legacy AmpliCol;
-- n=6: process IDs 7, 8, 11, 13, and 15 against legacy AmpliCol, plus
-  four-quark-line process ID 14 against recurrence; and
-- n=7: process IDs 7, 11, 13, and 15 against legacy AmpliCol, plus
-  four-quark-line process ID 14 against recurrence.
-
-The process-ID-8 pure-gluon n=7 probe reached its one-hour timeout without a
-completed report. It is a bounded engineering probe, not a parity failure or
-completion gate.
-
-After required parity, scaling exploration and performance investigation each
-have a separate one-hour wall-clock cap. Scaling may attempt OTF-only n=8/n=9
-selected-flow/helicity-sum and bounded arbitrary-family feasibility under the
-30 GiB watchdog; those probes require no numerical authority. Performance uses
-batch size 128 and implements only obvious, generic, low-risk improvements
-found within the hour. The former 2x AmpliCol aspiration remains context, not a
-completion gate.
-
-## Original LC milestone definition of complete
-
-The LC OTF milestone is complete when:
-
-- the final live n<=4 campaign and designated bounded parity cells pass;
-- the relevant source-tree and installed-package tests, API/CLI/profile/native
-  lifecycle checks, and generated C API test pass;
-- the separate one-hour scaling and performance investigations conclude,
-  whether or not they find an improvement; and
-- the intentional dirty worktree is preserved and the implementation is
-  committed and pushed.
-
-That original LC-only milestone did not require a p32 comparison, n=10
-reproduction, 2x runtime ratio, NLC/full-color OTF, or repair of shared legacy
-physics bugs. The production scope has since added the bounded n<=4 contracted
-NLC/full capability and independent full-colour MadGraph gate described above;
-it still makes no high-multiplicity practicality claim for those families.
+For LC the matching recurrence artifact is the reference. Contracted NLC/full
+colour is covered for the bounded catalogue through final-state multiplicity 4:
+full colour against independent MadGraph targets at precision 200, NLC against
+recurrence targets at precision 200. No practicality at higher multiplicity is
+claimed for NLC/full.

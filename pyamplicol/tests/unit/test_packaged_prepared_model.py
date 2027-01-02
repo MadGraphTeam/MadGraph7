@@ -58,13 +58,13 @@ def test_packaged_builtin_sm_jit_o2_is_discoverable_and_validated(
         assert compiled.prepared_backend == "jit"
     with prepared_models.open_packaged_prepared_model() as bundle:
         assert bundle.backend == "jit"
-        assert len(bundle.kernel_pack.kernels) == metadata["kernel_count"] == 49
+        assert len(bundle.kernel_pack.kernels) == metadata["kernel_count"] == 51
         eligible_ids = {
             kernel.kernel_id
             for kernel in bundle.kernel_pack.kernels
             if PREPARED_INDEPENDENT_BLOCK_PROOF in kernel.proof_classes
         }
-        assert len(eligible_ids) == 31
+        assert len(eligible_ids) == 33
         assert {
             variant.base_kernel_id for variant in bundle.kernel_pack.kernel_variants
         } == eligible_ids
@@ -189,8 +189,8 @@ def test_packaged_prepared_model_accepts_older_package_producer(
     assert isinstance(producer, dict)
     recorded = str(producer["package_version"])
     release = recorded.split(".dev", maxsplit=1)[0].split("+", maxsplit=1)[0]
-    major, minor, patch = (int(component) for component in release.split("."))
-    active = f"{major}.{minor}.{patch + 1}"
+    *head, last = release.split(".")
+    active = ".".join([*head, str(int(last) + 1)])
     monkeypatch.setattr(versions, "package_version", lambda: active)
 
     with prepared_models.packaged_prepared_model_path(

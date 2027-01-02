@@ -209,12 +209,9 @@ c**************************************************************************
       include 'message.inc'
       integer ignum, ipnum, ipids(nexternal,4,2:nexternal)
 C $B$ IFOREST $B$ !this is a tag for MadWeight
-      integer i, iforest(2,-max_branch:-1,lmaxconfigs)
-      integer tstrategy(lmaxconfigs)
-      common/to_forest/iforest, tstrategy
-      integer sprop(maxsproc,-max_branch:-1,lmaxconfigs)
-      integer tprid(-max_branch:-1,lmaxconfigs)
-      common/to_sprop/sprop,tprid
+      integer i
+      include 'to_forest.inc'
+      include 'to_sprop.inc'
 C $E$ IFOREST $E$ !this is a tag for MadWeight
       INTEGER    n_max_cl_cg
       PARAMETER (n_max_cl_cg=n_max_cl*n_max_cg)
@@ -386,27 +383,29 @@ c         write (*,*) ' at graph ',i
 
       subroutine checkbw(nbw,ibwlist,isbw,p)
 c**************************************************************************
-c      Checks if any resonances are on the BW for this configuration
+c      Checks if any resonances are on the BW for this configuration.
+c      Forgets the ones of the previous call, whose event can be from
+c      another configuration.
 c**************************************************************************
       implicit none
       include 'genps.inc'
       include 'maxconfigs.inc'
       include 'nexternal.inc'
+      include 'ncombs.inc'
       real*8 p(0:3,nexternal)
 C $B$ NGRAPHS $E$ !this is a tag for MadWeight
 
 c     ibwlist has ijid, propid
       integer nbw,ibwlist(2,nexternal)
-      logical isbw(*)
+      logical isbw(n_max_cl)
 
       logical             OnBW(-nexternal:0)     !Set if event is on B.W.
       common/to_BWEvents/ OnBW
       integer            mapconfig(0:lmaxconfigs), this_config
       common/to_mconfigs/mapconfig, this_config
 C $B$ IFOREST $B$ !this is a tag for MadWeight
-      integer i, iforest(2,-max_branch:-1,lmaxconfigs)
-      integer tstrategy(lmaxconfigs)
-      common/to_forest/iforest,	tstrategy
+      integer i
+      include 'to_forest.inc'
 C $E$ IFOREST $E$ !this is a tag for MadWeight
 C $B$ DECAYBW $E$ !this is a tag for MadWeight
 
@@ -416,10 +415,12 @@ C $B$ DECAYBW $E$ !this is a tag for MadWeight
       do i=1,nexternal
         icl(i)=ishft(1,i-1)
       enddo
+      do i=1,n_max_cl
+        isbw(i)=.false.
+      enddo
       do i=-1,-(nexternal-3),-1
         icl(i)=icl(iforest(1,i,this_config))+
      $     icl(iforest(2,i,this_config))
-        isbw(icl(i))=.false.
 C $B$ ONBW $B$ !this is a tag for MadWeight
         call cut_bw(p)
         if(OnBW(i))then
