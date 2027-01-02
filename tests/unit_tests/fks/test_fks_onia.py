@@ -1461,16 +1461,21 @@ class TestFKSOniaElectroweakBorn(unittest.TestCase):
         g u > etac(1|1S08) u: g a > etac(1|1S08) is not a Born of [QCD]. The
         integral diverged without a warning. Also with a jet in the Born, which
         a gluon can replace, for a > u u~ with an incoming photon, and for a
-        virtual photon that gives a quark pair in the final state. Silent
-        where g a > onium vanishes (colour, C parity, Landau-Yang) and without
-        a photon."""
+        virtual photon that gives a quark pair in the final state ("$$ a"
+        removes this one only). Silent where g a > onium or its decay into g a
+        vanishes (colour, C parity, Landau-Yang) and without a photon."""
         self.cmd.exec_cmd('import model sm_onia-c_mass')
         for process, number in [('u u~ > etac(1|1S08) QED=2 QCD=0', 2),
                                 ('u u~ > Jpsi(1|3P08) QED=2 QCD=0', 2),
                                 ('u u~ > Jpsi(1|3P28) / h QED=2 QCD=0', 2),
                                 ('u g > Jpsi(1|3S11) u QED=2 QCD=1', 2),
                                 ('u u~ > Jpsi(1|3S18) g QED=2 QCD=1', 5),
+                                ('u u~ > Jpsi(1|3S18) g $$ a QED=2 QCD=1', 4),
                                 ('u u~ > Jpsi(1|3S18) g / a QED=2 QCD=1', 0),
+                                ('etac(1|1S08) > d d~ QED=2 QCD=0', 1),
+                                ('etac(1|1S08) > d d~ $$ a QED=2 QCD=0', 0),
+                                ('Jpsi(1|3P08) > d d~ QED=2 QCD=0', 1),
+                                ('Jpsi(1|3P18) > d d~ QED=2 QCD=0', 0),
                                 ('a u > Jpsi(1|3S18) u QED=1 QCD=2', 3),
                                 ('a g > Jpsi(1|3S11) g QED=1 QCD=2', 0),
                                 ('a g > etac(1|1S08) QED=1 QCD=1', 0),
@@ -1489,12 +1494,13 @@ class TestFKSOniaElectroweakBorn(unittest.TestCase):
             elif process.startswith('u u~ > Jpsi(1|3S18) g'):
                 # one for the incoming photon and each beam, with a gluon or a
                 # quark in the final state, and one for the quark pair
-                self.assertEqual([pair for pair in found if pair[1].endswith(' a')],
+                self.assertEqual([pair for pair in found
+                                  if pair[1].split(' $$')[0].endswith(' a')],
                                  [('u u~ > Jpsi(1|3S18) d d~', 'u u~ > Jpsi(1|3S18) a')]
-                                 if number else [])
+                                 if number == 5 else [])
             else:
                 self.assertTrue(all(sorted(legs) == ['a', 'g'] or
-                                    born.endswith(' a') for legs, (real, born)
+                                    ' a ' in born + ' ' for legs, (real, born)
                                     in zip(incoming, found)), found)
 
     def test_decay_identical_quarks_regions(self):
@@ -1572,7 +1578,11 @@ class TestFKSOniaElectroweakBorn(unittest.TestCase):
                            tuple(sorted(diag.get_loop_line_types()))
                            if 'type' in diag else ()) for diag in diagrams)
 
-        self.cmd.exec_cmd('generate ' + process % (4, 'QCD'))
+        # the output refuses it: 'generate' says so
+        with self.assertLogs('madgraph.fks_base', 'WARNING') as log:
+            self.cmd.exec_cmd('generate ' + process % (4, 'QCD'))
+        self.assertEqual(len([line for line in log.output if
+            'several coupling orders (QCD=2 QED=2; QCD=4 QED=0)' in line]), 1)
         born, = self.cmd._fks_multi_proc['born_processes']
         virtual = born.virt_amp
         self.assertEqual(set(key[:2] for key in orders(virtual['born_diagrams'])),

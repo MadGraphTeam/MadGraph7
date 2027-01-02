@@ -233,10 +233,12 @@ class FKSMultiProcess(diagram_generation.MultiProcess): #test written
                 outgoing = [l for l in legs if l['state'] and not fks_onia.onium_of(l)
                             and abs(l['id']) <= 6
                             and model.get_particle(l['id'])['mass'].lower() == 'zero']
-                # the parton that replaces i and j in the underlying Born
+                # the parton that replaces i and j in the underlying Born; "$$ a"
+                # leaves no photon that splits into an outgoing pair
                 splittings = [(i, j, 22) for i in outgoing for j in legs
                               if ((not j['state'] and j['id'] == i['id']) or
-                                  (j in outgoing and j['id'] == -i['id'] and i['id'] > 0))
+                                  (j in outgoing and j['id'] == -i['id'] and i['id'] > 0
+                                   and 22 not in born_proc['forbidden_s_channels']))
                               and 22 not in born_proc['forbidden_particles']]
                 splittings += [(i, j, -i['id']) for i in outgoing for j in legs
                                if not j['state'] and j['id'] == 22]
@@ -591,6 +593,19 @@ class FKSMultiProcess(diagram_generation.MultiProcess): #test written
                                     print_perturbated= False).replace('Process', ''),
                         i + 1, len(self['born_processes'])))
             born.generate_virtual_amplitude()
+            if born.virt_amp and fks_onia.has_onia(born.virt_process['legs']):
+                # NSQSO_BORN > 1: refused by write_bornmatrix (loop_exporters)
+                orders = sorted(set(
+                    ' '.join('%s=%d' % (order, diag.get_order(order))
+                             for order in born.virt_process['split_orders'])
+                    for diag in born.virt_amp['born_diagrams']))
+                if len(orders) > 1:
+                    logger.warning('The Born diagrams of %s have several coupling orders (%s). '
+                                   'MadLoop does not support this with bound states, and '
+                                   '"output" stops. Select one of them with the coupling orders.' %
+                                   (born.virt_process.nice_string(
+                                       print_weighted=False, print_perturbated=False)
+                                    .replace('Process: ', ''), '; '.join(orders)))
 
 
     def set_virtual_processes(self):
@@ -712,11 +727,7 @@ class FKSRealProcess(object):
                                'extra_cnt_index': -1})
 
         self.process = copy.copy(born_proc)
-        # bound states: QCD splittings only (FKSProcess.find_reals). A photon
-        # pair in fks_j_from_i would have no sector, and the S functions of the
-        # others would not add up to one
-        self.process['perturbation_couplings'] = ['QCD'] if \
-                fks_onia.has_onia(leglist) else \
+        self.process['perturbation_couplings'] = \
                 copy.copy(born_proc['perturbation_couplings'])
         for o in splitting_type:
             if o not in self.process['perturbation_couplings']:
@@ -763,6 +774,16 @@ class FKSRealProcess(object):
         return self.amplitude
 
 
+    def splitting_orders(self):
+        """The orders of the splittings with a singular region: the perturbed
+        ones, and QCD only with bound states, as in FKSProcess.find_reals. A
+        photon pair in fks_j_from_i would have no sector, and the S functions
+        of the other pairs would not add up to one."""
+        if fks_onia.has_onia(self.process.get('legs')):
+            return ['QCD']
+        return self.process.get('perturbation_couplings')
+
+
     def find_fks_j_from_i(self, born_pdg_list): #test written
         """Returns a dictionary with the entries i : [j_from_i], if the born pdgs are in 
         born_pdg_list"""
@@ -781,7 +802,7 @@ class FKSRealProcess(object):
                         # the constituents are never partners of i: the bound
                         # state is, as one particle (see below)
                         continue
-                    for pert_order in self.process.get('perturbation_couplings'):
+                    for pert_order in self.splitting_orders():
                         ijlist = fks_common.combine_ij(i, j, self.process.get('model'), {},\
                                                        pert=pert_order)
                         for ij in ijlist:
@@ -830,7 +851,7 @@ class FKSRealProcess(object):
         model = self.process.get('model')
         onia = fks_onia.has_onia(legs)
         pert_dicts = dict((pert, fks_common.find_pert_particles_interactions(model, pert))
-                          for pert in self.process.get('perturbation_couplings'))
+                          for pert in self.splitting_orders())
         for i in legs:
             if not i.get('state') or not i.get('massless') or \
                     (onia and fks_onia.onium_of(i)):

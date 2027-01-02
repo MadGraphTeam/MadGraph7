@@ -1083,13 +1083,15 @@ def born_vanishes(born_me):
 
 
 def photon_born_vanishes(amplitude):
-    """True when a Born with an incoming gluon and photon vanishes: as in
-    born_vanishes, and g a > 3P1[8], by Landau-Yang as a a > 3P1[1]."""
+    """True when a Born with an incoming or outgoing photon vanishes: as in
+    born_vanishes, and g a > 3P1[8] or its decay into g a, by Landau-Yang as
+    a a > 3P1[1]."""
     import madgraph.core.helas_objects as helas_objects
     phys = physical_legs(amplitude.get('process').get('legs'))
-    onium = onium_of(phys[-1])
-    if len(phys) == 3 and onium and sorted(l.get('id') for l in phys[:2]) == [21, 22] and \
-            (onium.get('L', 0), onium.get('S'), onium.get('J')) == (1, 1, 1):
+    onia = [onium_of(l) for l in phys if onium_of(l)]
+    if len(phys) == 3 and len(onia) == 1 and \
+            sorted(l.get('id') for l in phys if not onium_of(l)) == [21, 22] and \
+            (onia[0].get('L', 0), onia[0].get('S'), onia[0].get('J')) == (1, 1, 1):
         return True
     return born_vanishes(helas_objects.HelasMatrixElement(amplitude, gen_color=True))
 
