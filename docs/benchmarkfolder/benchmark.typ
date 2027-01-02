@@ -1633,8 +1633,8 @@ differ only in the documentation (`data/raw/pin_e4f`).
   - *$chi_(c 0)$.* The quadruple-precision rescue rarely helps. Of 24 points at 1 TeV
     (2026-12-08), 13 ($u overline(u)$) and 15 ($g g$) end unstable in the default
     mode. Forced quadruple precision is refused at 21 of the 24 ($u overline(u)$).
-  - With `#PWaveExtendedPrecision` on (@ep) none of the 2000 $u overline(u)$ points
-    is refused, and none of the 24 $g g$ points. At 20 GeV no point is refused, even
+  - With `#PWaveExtendedPrecision` on (@ep) none of the 2000 $u overline(u)$ and
+    2000 $g g$ points is refused (@stability-e4f). At 20 GeV no point is refused, even
     with the switch off. Nor is any $u overline(u) -> chi_(b 0) thin g$ point at 1 TeV.
   - Use the switch for a charmonium P wave with a jet at high energy. It costs 5 to
     6 times the time. FKS outputs do not have it, so their virtuals at high energy
@@ -1644,7 +1644,7 @@ differ only in the documentation (`data/raw/pin_e4f`).
   those in double precision at 5 TeV. For toponium at low $p_T$ it still refuses integrals at 8 of 200
   points at 2.2–3.4 TeV and at about half of them from 5 TeV on; they are extending it. Some $B_c$ integrals are expected to stay refused,
   and for $e^+ e^- -> chi_(c 0) thin h_c$ it is not known.
-- *Not rerun yet:* the stability profiles (running); $g g -> chi_(c 0) thin chi_(c 0)$ and
+- *Not rerun yet:* $g g -> chi_(c 0) thin chi_(c 0)$ and
   $u overline(u) -> chi_(c 0) thin c overline(c)[""^3 P_0^((8))]$; the finite differences of
   @tab:fd2; the paired timing (@perf);
   and the sections on decays and loop-induced processes, which keep their
@@ -1693,8 +1693,8 @@ estimate over random phase-space points.
 - *Reference.* $g g -> t overline(t) thin g$, of the paper's first process
   class, with MadLoop's default chain, as a reference.
 - *The former pin.* Every S and P wave again on `6ba4b53`, the pin from
-  2026-11-27 to 2026-12-08 (@stability-pin). The profiles on `e4f03f1` are not
-  finished (@pine4f).
+  2026-11-27 to 2026-12-08 (@stability-pin).
+- *The pin.* All of them again on `e4f03f1`, in @stability-e4f.
 
 #figure(caption: [Fraction of the points whose double-precision accuracy estimate is at least $Delta$ (cumulative, logarithmic axes), charmonium top, bottomonium bottom. Colour: the process (a bottomonium process has that of its charmonium analogue). Line style: the TIRust build, solid the old pin `1c130a81` (S waves), 48958d1 or 370b632 (P waves), dotted 5025e12 (PR \#56) with the bridge's gate and relation tiers, dash-dotted the P waves with the 80-bit switch (@ep); dashed: the reference. The vertical line marks $Delta = 10^(-3)$, MadLoop's rescue threshold (`MLStabThres`).])[
   #image("figures/stability.svg", width: 100%)
@@ -1952,6 +1952,58 @@ the contraction-rounding term (@v16all). @fig:stability-pin and
     records. These runs are unpaired, three at once on a shared host under
     a load of 200 to 350 of its 384 threads, so this does not measure
     TIRust; the paired timing on this pin is in @perf.
+]
+
+== The profiles on the pin e4f03f1 <stability-e4f>
+
+Every profile was run again on 2027-01-01 and 02 on the pin (`data/raw/pin_e4f/stability`; points, seed
+and settings as before). The $chi_(c 0)$ and $chi_(b 0)$ were run with the 80-bit switch too. @fig:stability-e4f and
+@fig:stability-e4f-octets show them against the former pin, and @tab:stability-e4f compares the numbers.
+
+#figure(caption: [The profiles on the pin `e4f03f1` (solid; dash-dotted: with the 80-bit switch) against those on the former pin `6ba4b53` (dotted), charmonium top, bottomonium bottom. A curve that ends in a plateau has refused points. Dashed: the reference.])[
+  #image("figures/stability_e4f.svg", width: 100%)
+] <fig:stability-e4f>
+
+#figure(caption: [As @fig:stability-e4f, for the P-wave colour octets $e^+ e^- -> Q overline(Q) thin [n^((8))] thin g$.])[
+  #image("figures/stability_e4f_octets.svg", width: 100%)
+] <fig:stability-e4f-octets>
+
+#let se = json("data/stability_e4f.json")
+#let se-pct(x) = if x == 0 { [0] } else if x < 0.001 { [#fixed(100 * x, 2)%] } else { [#fixed(100 * x, 1)%] }
+#let se-ref(r) = if r == none { [—] } else if r.refused == 0 { [0] } else { table.cell(fill: warm)[#r.refused / #r.npoints] }
+#let se-max(r) = if r == none { [—] } else { sci(r.max_served) }
+#figure(caption: [The profiles on `6ba4b53` and on the pin `e4f03f1`: the points refused, the fraction of points with an estimate of at least $10^(-6)$ (refused points included), and the largest estimate of a served point. Last columns: with the 80-bit switch. A is 1 TeV, B is 20 GeV.])[
+  #tstyle(table(columns: (3.2cm,) + (auto,) * 9, inset: (x: 3.5pt, y: 4pt),
+    stroke: tstroke, fill: thead-fill, align: (left, center, right, right, right, right, right, right, right, right),
+    table.header([Process], [], [`6ba`: refused], [$>= 10^(-6)$], [largest], [`e4f`: refused], [$>= 10^(-6)$], [largest], [80-bit: refused], [largest]),
+    ..se.map(r => (box(text(8.4pt, font: "Libertinus Serif", eval(r.label, mode: "math"))), [#r.setup],
+      se-ref(r.at("6ba")), se-pct(r.at("6ba").frac_1e6), se-max(r.at("6ba")),
+      se-ref(r.e4f), se-pct(r.e4f.frac_1e6), se-max(r.e4f),
+      se-ref(r.e4fep), se-max(r.e4fep))).flatten()))
+] <tab:stability-e4f>
+
+#box-note[
+  - *Charmonium with a jet at 1 TeV* is refused at 57% of the S-wave points, $g g -> c overline(c)[""^1 S_0^((8))] thin g$
+    included, and at 58% and 61% of the $chi_(c 0)$ points: weak point 2 of @pine4f. Bottomonium is not
+    refused there, and at 20 GeV no S wave is.
+  - *The tail of the vector states is gone.* At 1 TeV 2 of the 4268 served $J\/psi$ points and 1 of
+    10000 $Upsilon$ points are at or above $10^(-6)$ (1.9% and 1.7% of the points on `6ba4b53`), the largest at
+    $5.5 dot 10^(-6)$. At 20 GeV no S-wave point is. The gate does this; the median estimates stay those of `6ba4b53`.
+  - *The P waves at 1 TeV gain one to two digits* from the relation tiers.
+    - $chi_(b 0)$ and the $""^3 P_0^((8))$, $""^3 P_2^((8))$, $""^1 P_1^((8))$ octets have the estimates of da7902b
+      with the bridge v16 (@stability-v16) at every point. No octet point is at or above $10^(-6)$; on `6ba4b53` 62% to 65%
+      of the charmonium ones were. The $""^3 P_1^((8))$ octet, at most $9 dot 10^(-11)$, is unchanged.
+    - The served $chi_(c 0)$ points equal those of da7902b at 78%. For $u overline(u) -> chi_(c 0) thin g$ 20 of the 846 served points are
+      at or above $10^(-3)$ (largest $4.5 dot 10^(-3)$), where da7902b had none.
+  - *$g g -> chi_(b 0) thin g$ at 20 GeV* loses 8 of 2000 points, which da7902b served. At each, TIRust refuses one
+    pentagon of rank 5 with a doubled line: most miss a denominator identity by a few units of rounding. The quadruple-precision rescue serves all 8, with
+    the poles right to $10^(-15)$. Until 7bad36d339 MadLoop still reported them as unstable (code 423); now they have the code 323.
+  - *With the 80-bit switch* the four colour-singlet P waves have no refused point at 1 TeV; the largest estimate is
+    $1.0 dot 10^(-7)$. The estimates equal those of da7902b with the switch at 95% or more of the points, and the others
+    move by at most a factor 9 either way. At 20 GeV one $g g -> chi_(b 0) thin g$ point of 2000 is refused (code 410); the
+    quadruple-precision rescue serves it (code 323). The octets were not run with the switch on this pin.
+  - *Time.* The runs shared a full host, so their times measure nothing. The paired timing (@perf) has
+    not been repeated on this pin.
 ]
 
 == The 80-bit switch <ep>
