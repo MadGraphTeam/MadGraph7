@@ -457,6 +457,19 @@ pub mod virtual_amplitudes {
                 )
             })
         }
+        /// Weight of a loop-induced estimate's first-order floor term in
+        /// later evaluations, the Python API's
+        /// `VirtualStabilityChecks(floor_weight=)` (1 the calibrated
+        /// coverage, 0 the checks alone, NaN the process's default by its
+        /// highest-point loop); kept by `set_stability_checks`. Another
+        /// value that is not finite and non-negative is an invalid-argument
+        /// error.
+        pub fn set_stability_floor_weight(&mut self, weight: f64) -> Result<()> {
+            // SAFETY: exclusive live handle.
+            check(unsafe {
+                ffi::rusticol_virtual_set_stability_floor_weight(self.handle.as_ptr(), weight)
+            })
+        }
         /// One native bulk call; binary64 inputs are read as their exact values.
         pub fn evaluate(
             &mut self,
@@ -483,6 +496,69 @@ pub mod virtual_amplitudes {
             // SAFETY: buffers and strings remain borrowed for this one bulk call.
             check(unsafe {
                 ffi::rusticol_virtual_evaluate(self.handle.as_ptr(), &request, &mut result)
+            })?;
+            let result = OwnedResult(NonNull::new(result).ok_or_else(|| {
+                Error::new(
+                    ErrorKind::InvalidResponse,
+                    "virtual evaluation returned null",
+                )
+            })?);
+            result.copy()
+        }
+        /// `rusticol_virtual_evaluate_refined`: [`Self::evaluate`] at
+        /// caller-supplied higher-accuracy kinematics: component `i` is
+        /// `momenta[i] + Σ_w corrections[w * momenta.len() + i]` exactly
+        /// (one word: a double-double point); `momenta` must hold the
+        /// binary64 roundings of the refined components (an
+        /// invalid-argument error otherwise).
+        #[allow(clippy::too_many_arguments)]
+        pub fn evaluate_refined(
+            &mut self,
+            momenta: &[f64],
+            corrections: &[f64],
+            point_count: usize,
+            point_ids: Option<&[u64]>,
+            mu_r2: &[f64],
+            resolved: bool,
+            strategy: Option<&str>,
+        ) -> Result<Evaluation> {
+            self.validate_inputs(momenta, point_count, point_ids)?;
+            let words = if momenta.is_empty() {
+                0
+            } else {
+                corrections.len() / momenta.len()
+            };
+            if words * momenta.len() != corrections.len() {
+                return Err(Error::new(
+                    ErrorKind::InvalidArgument,
+                    "corrections must hold whole words of momenta.len() values",
+                ));
+            }
+            let strategy = optional_cstring(strategy, "R2 strategy")?;
+            let request = ffi::BatchRequest {
+                momenta: momenta.as_ptr(),
+                momentum_count: momenta.len(),
+                point_count,
+                point_ids: point_ids.map_or(ptr::null(), |ids| ids.as_ptr()),
+                mu_r2: mu_r2.as_ptr(),
+                scale_count: mu_r2.len(),
+                resolved: u32::from(resolved),
+                r2_strategy: optional_pointer(&strategy),
+            };
+            let mut result = ptr::null_mut();
+            // SAFETY: buffers and strings remain borrowed for this one bulk call.
+            check(unsafe {
+                ffi::rusticol_virtual_evaluate_refined(
+                    self.handle.as_ptr(),
+                    &request,
+                    if words == 0 {
+                        ptr::null()
+                    } else {
+                        corrections.as_ptr()
+                    },
+                    words,
+                    &mut result,
+                )
             })?;
             let result = OwnedResult(NonNull::new(result).ok_or_else(|| {
                 Error::new(
@@ -1100,6 +1176,10 @@ pub mod virtual_amplitudes {
                 handle: *mut c_void,
                 target: f64,
             ) -> c_int;
+            pub(super) fn rusticol_virtual_set_stability_floor_weight(
+                handle: *mut c_void,
+                weight: f64,
+            ) -> c_int;
             pub(super) fn rusticol_virtual_set_reduction_unchecked(
                 handle: *mut c_void,
                 unchecked: c_int,
@@ -1163,6 +1243,13 @@ pub mod virtual_amplitudes {
             pub(super) fn rusticol_virtual_evaluate(
                 handle: *mut c_void,
                 request: *const BatchRequest,
+                output: *mut *mut c_void,
+            ) -> c_int;
+            pub(super) fn rusticol_virtual_evaluate_refined(
+                handle: *mut c_void,
+                request: *const BatchRequest,
+                corrections: *const f64,
+                words: usize,
                 output: *mut *mut c_void,
             ) -> c_int;
             pub(super) fn rusticol_virtual_result_free(handle: *mut c_void) -> c_int;

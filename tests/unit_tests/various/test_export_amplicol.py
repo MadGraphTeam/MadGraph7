@@ -169,6 +169,32 @@ class TestModelCache(unittest.TestCase):
         self.assertEqual(len(self.compiled), 2)
 
 
+class TestGridpackArtifacts(unittest.TestCase):
+    """Gridpacks copy amplicol_generation.ARTIFACTS: every artifact generated or
+    opened by the ratio library must be one of them."""
+
+    def test_generated_and_referenced_artifacts_are_copied(self):
+        from madgraph.iolibs import amplicol_generation
+        pyamplicol = mock.Mock()
+        reweight = mock.Mock()
+        modules = {'pyamplicol': pyamplicol,
+                   'pyamplicol.artifacts': mock.Mock(umami_reweight=reweight),
+                   'pyamplicol.artifacts.umami_reweight': reweight,
+                   'pyamplicol.licensing': mock.Mock()}
+        generated = []
+        job = {'model': {}, 'processes': [{'path': os.path.join('P', 'A1_x')}]}
+        with mock.patch.dict(sys.modules, modules), \
+                mock.patch.object(amplicol_generation, 'model_source'), \
+                mock.patch.object(amplicol_generation, 'generate_artifact',
+                                  lambda _, artifact, *a, **k: generated.append(artifact)):
+            amplicol_generation.generate(job)
+        args, kwargs = reweight.write_reweight_provider.call_args
+        opened = [args[0], args[1], kwargs['denominator_artifact']]
+        for artifact in generated + opened:
+            self.assertEqual(os.path.dirname(artifact), os.path.join('P', 'A1_x'))
+            self.assertIn(os.path.basename(artifact), amplicol_generation.ARTIFACTS)
+
+
 class TestMaxMatchedJets(unittest.TestCase):
     """The jets the shower of an MLM / CKKW-L sample matches, counted for the
     [amplicol] processes as madevent counts them."""

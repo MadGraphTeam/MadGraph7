@@ -25,7 +25,7 @@ class TestMCMomentumPermutation(unittest.TestCase):
             shutil.which('gfortran'), '-O2', '-std=legacy', '-fcheck=all',
             '-ffixed-line-length-none', '-ffunction-sections', '-fdata-sections',
             '-Wl,-dead_strip' if sys.platform == 'darwin' else '-Wl,--gc-sections',
-            '-I', str(work), str(TEMPLATE / 'genps_fks_helpers.f'),
+            '-I', str(work), str(TEMPLATE.parent / 'Source/BornSupport/mc_finite.f90'), str(TEMPLATE / 'genps_fks_helpers.f'),
             str(ROOT / 'tests/input_files/check_mc_momentum_permutation.f90'),
             '-o', str(cls.executable)], cwd=work, capture_output=True, text=True)
         if result.returncode:

@@ -54,7 +54,7 @@ namespace madmatrix
   //--------------------------------------------------------------------------
 
   void
-  CPPProcess::setIndependentParams( [[maybe_unused]] const fptype* tIPD )
+  CPPProcess::setIndependentParams( [[maybe_unused]] const fptype_denom* tIPD )
   {
     for( int i = 0; i < nIPD; i++ ) m_params.IPD[i] = tIPD[i];
   }

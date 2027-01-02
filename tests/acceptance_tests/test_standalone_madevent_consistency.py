@@ -136,16 +136,23 @@ class StandaloneMadeventMatrixElementConsistency(unittest.TestCase):
         reference = self._rows_by_pdg(ref_rows, ref_sub)
 
         # -- (1) fortran madevent, ungrouped, crossing off (the original check) -
-        # madevent enumerates flavors in the same order as the standalone check
-        # (its GET_FLAVOR returns group indices, not PDGs, so it is matched to
-        # the reference by that shared IFLAV order rather than by PDG).
+        # This output has no mirror processes: with the same multiparticle in
+        # both beams it has more flavors than the standalone check (`u d` and
+        # `d u`), so they are matched by PDG. An IFLAV stands for all the
+        # rows of leshouche.inc from its IPSEL_SHIFT to the next one.
         me_root = pjoin(self.tmpdir, 'madevent_plain')
         self.do('output madevent %s -f' % me_root)
         me_sub = self._get_single_subprocess_dir(pjoin(me_root, 'SubProcesses'))
         me_by_iflav = self._run_hacked_madevent(me_root, me_sub, seeded_phase_space)
-        self._compare_by_iflav(
-            process, 'madevent (ungrouped, crossing off)',
-            ref_rows, me_by_iflav, tolerance)
+        me_rows = self._leshouche_rows(me_sub)[1]
+        shifts = self._ipsel_shifts(pjoin(me_sub, 'auto_dsig.f'))
+        # the driver loops up to MAXFLAVPERPROC, which can be larger
+        self.assertLessEqual(set(shifts), set(me_by_iflav))
+        self._compare_to_reference(
+            process, 'madevent (ungrouped, crossing off)', reference,
+            dict((pdg, me_by_iflav[max(iflav for iflav, shift in shifts.items()
+                                       if shift < irow)])
+                 for irow, pdg in enumerate(me_rows, start=1)), tolerance)
 
         # -- (2) fortran standalone WITH crossing -------------------------------
         self.do('generate %s --use_crossing=True' % process)
@@ -726,10 +733,10 @@ class StandaloneMadeventMatrixElementConsistency(unittest.TestCase):
                     % (subproc_dir, ipart, icomp, printed_val, seeded_val))
 
     def _compare_by_iflav(self, process, label, ref_rows, by_iflav, tolerance):
-        """Assert a madevent backend reproduces the reference, matched by IFLAV.
+        """Assert a backend reproduces the reference, matched by IFLAV.
 
-        The standalone check loops flavors in the same order that the madevent
-        driver loops IFLAV, so reference row i (1-based) is madevent IFLAV i.
+        The standalone check loops flavors in the same order that the grouped
+        madevent driver loops IFLAV, so reference row i (1-based) is IFLAV i.
         A grouped/crossing madevent may expose extra flavors past the reference
         count; only the reference flavors are required to agree.
         """
@@ -806,7 +813,10 @@ class StandaloneMadeventMatrixElementConsistency(unittest.TestCase):
         (-e), so the same seeded point is used as for the fortran backends; the
         base flavors are the extended ids 0..nflav-1.
         """
-        nevt = 8
+        # whole SIMD pages on any vector width: with AVX-512 in float or
+        # mixed precision neppM is 16 (32 for a mixed pair), and check_sa.exe
+        # aborts on a partial page ("nevt should be a multiple of neppM").
+        nevt = 32
         lhe = pjoin(pdir, 'seeded.lhe')
         self._write_lhe_events(lhe, phase_space, nevt)
 

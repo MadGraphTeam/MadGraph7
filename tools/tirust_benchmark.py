@@ -1344,6 +1344,18 @@ def validate_retained_result(directory, label, case, config):
     return result, anchors
 
 
+def revision_date_epoch(revision):
+    """Commit time of revision; needs it in this checkout's history."""
+    try:
+        output = subprocess.check_output(["git", "show", "-s", "--format=%ct", revision],
+                                         cwd=ROOT, text=True, stderr=subprocess.PIPE)
+    except subprocess.CalledProcessError as error:
+        raise RuntimeError(f"Revision {revision} is not in the git history of {ROOT} "
+                           f"({' '.join(error.stderr.split())}); in a shallow clone, run "
+                           "git fetch --unshallow") from error
+    return int(output)
+
+
 def summarize(config):
     """Report observed evidence only; pending/failure never becomes zero time."""
     campaign_guard("summarize")
@@ -1476,8 +1488,7 @@ def summarize(config):
                     if case["performance"][source + "_chain"] is not None}
         reduction_chains[source] = list(next(iter(observed))) if len(observed) == 1 else None
     candidate_revision = next(iter(candidate_revisions)) if len(candidate_revisions) == 1 else None
-    source_date_epoch = int(subprocess.check_output(
-        ["git", "show", "-s", "--format=%ct", candidate_revision or BASELINE_REVISION], cwd=ROOT, text=True))
+    source_date_epoch = revision_date_epoch(candidate_revision or BASELINE_REVISION)
     qualification_path = REPORT / "qualification.json"
     qualification = json.loads(qualification_path.read_text()) if qualification_path.exists() else []
     if not isinstance(qualification, list):

@@ -39,12 +39,8 @@ c
 c     Global
 c
       include 'maxamps.inc'
-      integer iforest(2,-max_branch:-1,lmaxconfigs)
-      integer tstrategy(lmaxconfigs)
-      common/to_forest/iforest,	tstrategy
-      integer sprop(maxsproc,-max_branch:-1,lmaxconfigs)
-      integer tprid(-max_branch:-1,lmaxconfigs)
-      common/to_sprop/sprop,tprid
+      include 'to_forest.inc'
+      include 'to_sprop.inc'
       integer            mapconfig(0:lmaxconfigs), this_config
       common/to_mconfigs/mapconfig, this_config
 
@@ -257,13 +253,9 @@ c
       double precision Smin
       common/to_smin/ Smin
 
-      integer iforest(2,-max_branch:-1,lmaxconfigs)
-      integer tstrategy(lmaxconfigs)
-      common/to_forest/iforest,	tstrategy
+      include 'to_forest.inc'
 
-      integer sprop(maxsproc,-max_branch:-1,lmaxconfigs)
-      integer tprid(-max_branch:-1,lmaxconfigs)
-      common/to_sprop/sprop,tprid
+      include 'to_sprop.inc'
 
       integer            mapconfig(0:lmaxconfigs), this_config
       common/to_mconfigs/mapconfig, this_config
@@ -274,11 +266,7 @@ c
       include 'vector.inc'
       include 'run.inc'
 
-      double precision etmin(nincoming+1:nexternal),etamax(nincoming+1:nexternal)
-      double precision emin(nincoming+1:nexternal)
-      double precision                    r2min(nincoming+1:nexternal,nincoming+1:nexternal)
-      double precision s_min(nexternal,nexternal)
-      common/to_cuts/  etmin, emin, etamax, r2min, s_min
+      include 'to_cuts.inc'
 
       double precision xqcutij(nexternal,nexternal),xqcuti(nexternal)
       common/to_xqcuts/xqcutij,xqcuti
@@ -304,8 +292,7 @@ c     outside its window, where the tails would only add vetoed points
       logical tsoft(maxinvar)
       common/to_tsoft/tsoft
 
-      double precision stot,m1,m2
-      common/to_stot/stot,m1,m2
+      include 'to_stot.inc'
 c     unit of the s-hat variable, as sampled by gen_mom
       double precision shat_unit
       double precision get_shat_max, get_shat_unit
@@ -691,7 +678,8 @@ c     non-resonant diagrams still contribute: keep it flat.
 
       write(*,*),'Impossible BW configuration'
       open(unit=66,file='results.dat',status='unknown')
-      write(66,'(3e12.5,2i9,i5,i9,4e10.3)')0.,0.,0.,0,0,1,0,0.,0.,0.,0.
-      write(66,'(i4,5e15.5)') 1,0.,0.,0.,0.,0.
+      write(66,'(3e12.5,2i10,i5,i10,4e10.3)')0.,0.,0.,0,0,1,0,
+     &     0.,0.,0.,0.
+      write(66,'(i4,5e24.15)') 1,0.,0.,0.,0.,0.
       close(66)
       end

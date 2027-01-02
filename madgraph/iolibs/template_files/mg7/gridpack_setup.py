@@ -3,6 +3,7 @@ madspace, reading the cards and data files, and building the contexts, channels,
 LHE completer and systematics of the gridpack. Paths are resolved relative to
 the gridpack directory, so nothing depends on the current directory."""
 
+import collections
 import json
 import os
 import subprocess
@@ -39,13 +40,54 @@ if (_LOCAL_MADTREX_INSTALL_DIR / "madtrex").is_dir():
 
 import madspace as ms
 
-_PRECISION_2_FPTYPE = {"all64": "d", "all32": "f", "color32": "m", "denom64": "v"}
+_PRECISION_2_FPTYPE = {"all64": "d", "all32": "f", "color32": "m", "denom64": "v", "doubledouble": "dd"}
 
 
 def fptype_of(precision: str) -> str:
     """[run] precision -> FPTYPE the matrix elements were compiled with (as
     fptype_of() in madgraph/mg7/common.py, which a gridpack can't import)."""
     return _PRECISION_2_FPTYPE.get(str(precision).lower(), str(precision).lower())
+
+
+def _cgroup_cpu_limit():
+    """The CPU quota (cgroup v2 cpu.max, rounded up) of this process, the
+    smallest one of its cgroup and the parents of it; None if there is none."""
+
+    try:
+        with open('/proc/self/cgroup') as fsock:
+            paths = [line.rstrip('\n')[3:] for line in fsock
+                     if line.startswith('0::')]
+    except OSError:
+        return None # not Linux
+    if not paths:
+        return None
+    path = paths[-1]
+    limits = []
+    while True:
+        try:
+            with open('/sys/fs/cgroup%s/cpu.max' % path.rstrip('/')) as fsock:
+                quota, period = fsock.read().split()[:2]
+            if quota != 'max' and int(period) > 0:
+                limits.append(-(-int(quota) // int(period)))
+        except (OSError, ValueError):
+            pass # no such file for this cgroup (e.g. the root one)
+        if path in ('/', ''):
+            return max(1, min(limits)) if limits else None
+        path = os.path.dirname(path)
+
+
+def available_cores():
+    """The number of cores this process may use (copy of available_cores() in
+    madgraph/various/misc.py, which a gridpack can't import)."""
+
+    try:
+        count = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        count = os.cpu_count() or 1
+    limit = _cgroup_cpu_limit()
+    if limit:
+        count = min(count, limit)
+    return max(1, count)
 
 
 def gridpack_path(*parts) -> str:
@@ -160,12 +202,33 @@ def load_context_data(contexts, backends, madspace_data: dict, precision: str) -
             )
 
 
+def _refuse_repeated_keys(pairs):
+    """object_pairs_hook of json.load: the object as a dict, refusing a key
+    listed twice, of which json.load would silently keep the last value."""
+    obj = dict(pairs)
+    if len(obj) < len(pairs):
+        counts = collections.Counter(key for key, _ in pairs)
+        repeated = ", ".join(repr(key) for key, count in counts.items() if count > 1)
+        raise RuntimeError(
+            f"data/channels.json lists {repeated} more than once: a run would "
+            "keep the last entry only and miss the cross section of the others. "
+            "Make the gridpack again, with a version of MG7 that gives the "
+            "sub-channels of a multi-topology channel names of their own."
+        )
+    return obj
+
+
+def read_channels() -> dict:
+    """data/channels.json as {channel name: channel}."""
+    with open(gridpack_path("data", "channels.json")) as f:
+        return json.load(f, object_pairs_hook=_refuse_repeated_keys)
+
+
 def load_channels(contexts, config, file_dir=None):
     """The channel generators stored in data/channels.json. With `file_dir`,
     their temporary event files are written there; without, events are only
     kept in memory."""
-    with open(gridpack_path("data", "channels.json")) as f:
-        channels = json.load(f)
+    channels = read_channels()
     return [
         ms.ChannelEventGenerator.load_json(
             json.dumps(channel),
@@ -232,7 +295,7 @@ def build_lhe_meta(status, seed: int, systematics=None):
     # IDWTUP and XMAXUP of this run, as launch.lhe_weight_info: negative when
     # the sample can hold negative weights, and the unit weight sigma_abs
     negative = status.mean < 0 or status.mean_abs > abs(status.mean) * (1 + 1e-12)
-    data["weight_mode"] = -4 if negative else 3
+    data["weight_mode"] = -4 if negative else 4
     return ms.LHEMeta(
         # positional: the pybind arg name for max_weight is non-kwarg-safe
         processes=[ms.LHEProcess(status.mean, status.error, status.mean_abs, 1)],

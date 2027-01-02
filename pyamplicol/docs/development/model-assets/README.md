@@ -1,7 +1,7 @@
 ---
-title: "Packaged Model Assets"
+title: "Packaged model assets"
 nav_order: 7
-parent: "Development Documentation"
+parent: Development
 has_children: true
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
@@ -22,8 +22,10 @@ payload files. Only the 66 payload Git blobs were selected. The duplicate
 working-tree contents were not used.
 
 The packaged release set contains complete UFO directories and loader JSON
-examples for `sm`, `scalars`, and `scalar_gravity`. The historical built-in SM
-is code-backed by `pyamplicol/models/builtin.py`; its exact baseline source and
+examples for `sm`, `scalars`, and `scalar_gravity`, and the UFO directories of
+the one-loop models `loop_sm`, `loop_qcd_qed_sm`, and `loop_qcd_qed_sm_Gmu`,
+copied from MadGraph5_aMC@NLO 3.7.0 and from UFOmodeldb. The built-in SM
+is code-backed by `pyamplicol/models/builtin`; its exact baseline source and
 companion symbol-table hashes are recorded as the `built-in-sm` model entry in
 `PROVENANCE.toml`. No second serialization of that implementation was invented.
 
@@ -62,15 +64,16 @@ Every changed source and result hash is listed in
 The applicable notices are the root `LICENSE`,
 `licenses/GammaLoop-model-assets.txt`, and
 `licenses/MadGraph5_aMCatNLO.txt`. The exact loader license is preserved at
-`licenses/model-assets/ufo-model-loader-MIT.txt`. The MadGraph notice applies
-specifically to `ufo/sm/build_restrict.py`. Loader-generated JSON retains the
+`licenses/ufo-model-loader.txt`. The MadGraph notice applies to
+`ufo/sm/build_restrict.py` and to the three loop models. Loader-generated JSON retains the
 terms of its source model; the loader itself is MIT licensed.
 
-All primary source identities point to exact AmpliCol baseline Git objects.
-For additional traceability, each record compares that source blob with the
+The primary source identities of the `sm`, `scalars`, and `scalar_gravity` files
+point to exact AmpliCol baseline Git objects, those of the loop models to their
+upstream distribution files. For additional traceability, each AmpliCol record compares that source blob with the
 same path at GammaLoop revision
-`db79edc84f6a1580decbcc4ede7ea0b1c79d9a08`. Twenty-eight of 66 baseline
-payload blobs match that pinned revision exactly. The other 38 are not claimed
+`db79edc84f6a1580decbcc4ede7ea0b1c79d9a08`. Twenty-seven of 66 baseline
+payload blobs match that pinned revision exactly. The other 39 are not claimed
 as exact GammaLoop-revision content; their exact provenance stops at the
 AmpliCol baseline while GammaLoop remains the documented distribution origin.
 

@@ -16,7 +16,7 @@ class TestShowerPreflight(unittest.TestCase):
         command = object.__new__(run_interface.aMCatNLOCmd)
         command.stop_for_runweb = True
         command.run_card = {'parton_shower': shower}
-        command.proc_characteristics = {'has_fsr': fsr}
+        command.proc_characteristics = {'has_fsr': fsr, 'colored_decay': False}
         command.get_characteristics = mock.Mock()
         return command
 

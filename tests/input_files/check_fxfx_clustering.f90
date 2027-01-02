@@ -24,6 +24,14 @@ program check_fxfx_clustering
      call check_quark_core_zero()
   case ('quark_core_branch')
      call check_quark_core_branch()
+  case ('mixed_heavy')
+     call check_mixed_s_channel(6)
+  case ('mixed_history')
+     call check_mixed_history()
+  case ('mixed_light')
+     call check_mixed_s_channel(1)
+  case ('mixed_ambiguous')
+     call check_mixed_ambiguous()
   case default
      error stop 'unknown clustering test'
   end select
@@ -41,7 +49,7 @@ contains
   subroutine check_candidate(resonance_first)
     logical, intent(in) :: resonance_first
     integer :: ctype(63),particle_type(6),imap(6),bw(2,0:3),lst(6,1)
-    integer :: i,win,iwin,jwin
+    integer :: i,win,iwin,jwin,cpdg(0:2,0:6,1)
     double precision :: p(0:4,6),scale,p_inter(0:4,0:2),expected_mass
     logical :: is_bw
     integer(kind=8) :: valid_words(1),config_masks(1,63)
@@ -74,10 +82,12 @@ contains
        expected_mass=0d0
     endif
     lst(:,1)=[12,48,13,51,15,50]
+    cpdg=21
     valid_words=1_8
     call make_cluster_config_masks(6,3,1,lst,config_masks)
     is_bw=.not.resonance_first
-    call cluster_one_step(6,p,imap,3,1,valid_words,config_masks,bw,iwin,jwin,win,scale,is_bw,ctype,particle_type)
+    call cluster_one_step(6,p,imap,3,1,valid_words,config_masks,lst,cpdg,bw,iwin,jwin,win,scale,is_bw, &
+         ctype,particle_type)
     if (win.ne.12.or.iwin.ne.4.or.jwin.ne.3) error stop 'wrong winning candidate'
     if (is_bw.neqv.resonance_first) error stop 'resonance flag belongs to losing candidate'
     if (resonance_first) call close(scale,90d0,'resonance clustering scale')
@@ -308,6 +318,129 @@ contains
        call close(ren(0),sqrt(qheavy*qlight),'single-top shower reference scale')
        call close(fac,ren(0),'single-top factorisation reference scale')
     enddo
+  end subroutine
+
+  subroutine check_mixed_s_channel(iquark)
+    ! u u~ > Q Q~ through a gluon or a photon: two of the diagrams of an
+    ! output with mixed QCD and QED orders. The pair has several possible
+    ! mothers (type 17: gluon and colour singlet). All of them give the same
+    ! clustering scale: the kT-measure for a massive pair, and for a
+    ! massless pair without recoil the kT-measure is its invariant mass. The
+    ! vertex scales then follow the integration channel.
+    integer, intent(in) :: iquark
+    integer, parameter :: mother(2)=[21,22]
+    integer :: ipdg(4),cpdg(0:2,0:2,2),tree(2,-2:-1),ij(1),iord(0:1)
+    integer :: conf,lst(2,2),sp(-1:-1),tp(-1:-1),ctype(15)
+    integer :: qcd_mask(0:2,2),qcd_count(0:1),i,k,id
+    integer, external :: qcd_vertex_mask
+    integer(kind=8) :: config_masks(1,15)
+    double precision :: p(0:3,4),scales(0:1),mass(-1:-1),width(-1:-1),m
+    double precision, external :: get_mass_from_id
+    ipdg=[2,-2,iquark,-iquark]
+    m=get_mass_from_id(iquark)
+    p(:,1)=[250d0,0d0,0d0,250d0]
+    p(:,2)=[250d0,0d0,0d0,-250d0]
+    p(:,3)=[250d0,0.6d0*sqrt(250d0**2-m**2),0d0,0.8d0*sqrt(250d0**2-m**2)]
+    p(:,4)=p(:,1)+p(:,2)-p(:,3)
+    tree(:,-1)=[3,4]
+    tree(:,-2)=[1,2]
+    tp=0
+    mass=0d0
+    width=0d0
+    ctype=0
+    do k=1,2
+       sp=mother(k)
+       call iforest_to_list(4,2,1,tree,sp,tp,ipdg,lst(:,k),cpdg(:,:,k),ctype)
+       do i=1,2
+          qcd_mask(i,k)=qcd_vertex_mask(cpdg(:,i,k))
+       enddo
+    enddo
+    if (ctype(12).ne.17) error stop 'pair is not ambiguous'
+    call make_cluster_config_masks(4,1,2,lst,config_masks)
+    do k=1,2
+       id=mother(k)
+       sp=id
+       call cluster(4,p,2,1,lst,config_masks,cpdg,qcd_mask,tree,ipdg,mass,width,k,sp,conf, &
+            scales,ij,iord,ctype,qcd_count)
+       if (conf.ne.k.or.ij(1).ne.12) error stop 'mixed-order clustering'
+       if (any(cpdg(:,0,k).ne.[id,2,-2])) error stop 'mixed-order core PDGs'
+       if (k.eq.1) then
+          if (any(qcd_count.ne.3)) error stop 'gluon channel colour count'
+          call close(scales(0),sqrt(m**2+p(1,3)**2),'gluon core scale')
+          call close(scales(1),scales(0),'gluon branching scale')
+       else
+          if (any(qcd_count.ne.2)) error stop 'photon channel colour count'
+          call close(scales(0),500d0,'photon core scale')
+          call close(scales(1),sqrt(500d0**2-2d0*m**2),'photon branching scale')
+       endif
+    enddo
+  end subroutine
+
+  subroutine check_mixed_ambiguous()
+    ! A massless pair that recoils against a gluon. Its kT-measure (gluon)
+    ! and its invariant mass (photon) differ: this must stop.
+    integer :: ctype(31),particle_type(5),imap(5),bw(2,0:2),lst(4,2),cpdg(0:2,0:4,2)
+    integer :: win,iwin,jwin,i
+    double precision :: p(0:4,5),scale
+    logical :: is_bw
+    integer(kind=8) :: valid_words(1),config_masks(1,31)
+    p=0d0
+    p(:,1)=[95d0,0d0,0d0,95d0,0d0]
+    p(:,2)=[95d0,0d0,0d0,-95d0,0d0]
+    p(:,3)=[45d0,27d0,0d0,36d0,0d0]
+    p(:,4)=[45d0,27d0,36d0,0d0,0d0]
+    p(:,5)=[100d0,-54d0,-36d0,-36d0,0d0]
+    do i=1,5
+       imap(i)=ishft(1,i-1)
+    enddo
+    ctype=0
+    ctype(12)=17
+    particle_type=[2,2,2,2,1]
+    bw=0
+    lst(:,1)=[12,17,19,14]
+    lst(:,2)=lst(:,1)
+    cpdg=2
+    cpdg(0,1,1)=21
+    cpdg(0,1,2)=22
+    valid_words=3_8
+    call make_cluster_config_masks(5,2,2,lst,config_masks)
+    call cluster_one_step(5,p,imap,2,2,valid_words,config_masks,lst,cpdg,bw,iwin,jwin,win,scale,is_bw, &
+         ctype,particle_type)
+  end subroutine
+
+  subroutine check_mixed_history()
+    ! A line that is already clustered and can be a gluon or a photon. The
+    ! three-gluon vertex exists only for the gluon: the diagrams leave one
+    ! set of types, and the massless-massive scales must not be considered.
+    integer :: ctype(63),particle_type(5),imap(5),bw(2,0:3),lst(6,2),cpdg(0:2,0:6,2)
+    integer :: win,iwin,jwin,i
+    double precision :: p(0:4,5),scale,expected,dj_clus
+    logical :: is_bw
+    integer(kind=8) :: valid_words(1),config_masks(1,63)
+    external dj_clus
+    p=0d0
+    p(:,1)=[200d0,0d0,0d0,200d0,0d0]
+    p(:,2)=[200d0,0d0,0d0,-200d0,0d0]
+    p(:,3)=[45d0,27d0,0d0,36d0,0d0]     ! clustered pair, label 12
+    p(:,4)=[45d0,27d0,36d0,0d0,0d0]     ! gluon, label 16
+    p(:,5)=[310d0,-54d0,-36d0,-36d0,0d0] ! label 32
+    imap=[1,2,12,16,32]
+    ctype=0
+    ctype(12)=17
+    ctype(28)=17
+    particle_type=[2,2,17,1,1]
+    bw=0
+    lst(:,1)=[12,28,31,51,35,32]
+    lst(:,2)=[12,44,47,51,19,16]
+    cpdg=21
+    cpdg(0,1,2)=22
+    valid_words=1_8
+    call make_cluster_config_masks(6,3,2,lst,config_masks)
+    expected=sqrt(dj_clus(p(0,3),p(0,4)))
+    call cluster_one_step(5,p,imap,3,2,valid_words,config_masks,lst,cpdg,bw,iwin,jwin,win,scale,is_bw, &
+         ctype,particle_type)
+    if (win.ne.28.or.iwin.ne.4.or.jwin.ne.3) error stop 'mixed line clustering'
+    call close(scale,expected,'three-gluon clustering scale')
   end subroutine
 end program
 

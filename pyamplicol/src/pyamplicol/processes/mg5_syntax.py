@@ -584,17 +584,19 @@ def apply_to_run_config(
     ):
         # A tree configuration made one-loop by the expression takes the
         # one-loop defaults of what it resolved for a tree request: the
-        # execution mode ('auto') and the colour accuracy (full colour).
+        # execution mode ('auto') and the colour accuracy (full colour). An
+        # accuracy the caller set stays (a one-loop request at an accuracy
+        # it does not support is refused, as from a run card).
         from pyamplicol.config.models import (
-            ColorAccuracy,
             EvaluatorExecutionMode,
+            color_accuracy_defaulted,
         )
 
         if run.evaluator.execution_mode is not EvaluatorExecutionMode.LOOP_RECURRENCE:
             changed["evaluator"] = replace(
                 run.evaluator, execution_mode=EvaluatorExecutionMode.AUTO
             )
-        if run.color.accuracy is ColorAccuracy.LC:
+        if color_accuracy_defaulted(run.color):
             changed["color"] = replace(run.color, accuracy=None)
     return replace(run, **changed)
 

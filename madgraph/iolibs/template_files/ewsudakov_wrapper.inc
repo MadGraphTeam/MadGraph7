@@ -1,6 +1,17 @@
 subroutine sudakov_wrapper(p)
 implicit none
 include 'nexternal.inc'
+include 'born_nhel.inc'
+include 'genps.inc'
+double precision p(0:3,nexternal-1)
+double complex saved(ngraphs,max_bhel)
+common/to_saveamp/saved
+call sudakov_wrapper_amp(p,saved)
+end
+
+subroutine sudakov_wrapper_amp(p,ret_saveamp)
+implicit none
+include 'nexternal.inc'
 include "born_nhel.inc"
 double precision p(0:3, nexternal-1)
 
@@ -13,6 +24,7 @@ INTEGER NHEL(NEXTERNAL-1,NCOMB)
 double complex ans_summed
 
 include 'orders.inc'
+include 'genps.inc'
 DOUBLE COMPLEX AMP_SPLIT_EWSUD(AMP_SPLIT_SIZE)
 COMMON /TO_AMP_SPLIT_EWSUD/ AMP_SPLIT_EWSUD
 DOUBLE COMPLEX AMP_SPLIT_EWSUD_LO2(AMP_SPLIT_SIZE)
@@ -47,7 +59,14 @@ external get_xxc_diag, get_xxc_nondiag
 double complex GET_QCD_LO2
 external GET_QCD_LO2
 
-%(born_cache_declarations)s
+C SBORN_ONEHEL is the Born kernel of born.f, linked in this executable. It
+C reuses its saved amplitudes when CALCULATEDBORN is set, whatever the
+C couplings, and it keeps only the orders selected by FIRSTTIME_SETUP.
+LOGICAL CALCULATEDBORN
+COMMON/CCALCULATEDBORN/CALCULATEDBORN
+logical select_born_orders
+data select_born_orders /.true./
+save select_born_orders
 
 integer ewsud_helselect
 common/to_ewsud_helselect/ewsud_helselect
@@ -71,6 +90,8 @@ logical firsttime
 data firsttime /.true./
 integer hel_min, hel_max, hel_pick
 double precision volh
+double complex ret_saveamp(ngraphs,max_bhel)
+
 
 include 'ewsudakov_haslo.inc'
 
@@ -95,12 +116,16 @@ if (firsttime.or..not.sud_mc_hel) then
  volh=1d0
  firsttime=.false.
 else
- call pickhelicitymc(p,igood_hel,hel,hel_pick,volh)
+ call pickhelicitymc(p,igood_hel,hel,hel_pick,volh,ret_saveamp)
  hel_min = hel(hel_pick)
  hel_max = hel_min
 endif
 
-%(reset_born_cache)s
+C The caller may have taken its Born from elsewhere (the native provider)
+if (select_born_orders) call firsttime_setup(select_born_orders)
+C The parameter renormalisation varies the couplings at fixed momenta:
+C every Born below must be evaluated, never read back from SAVEAMP
+CALCULATEDBORN=.FALSE.
 
 C Main loop over the helicities
 DO IHEL=hel_min, hel_max
@@ -110,7 +135,7 @@ if (ewsud_helselect.ne.0.and.ewsud_helselect.ne.ihel) cycle
 if (.not.good_hel(ihel).and.sud_filter_hel) cycle
 
 C call the born amplitude and store the result
-call sborn_onehel(p,nhel(1,ihel),ihel,ans_summed)
+call sborn_onehel(p,nhel(1,ihel),ihel,ans_summed,ret_saveamp)
 amp_split_born_onehel(:) = amp_split_ewsud(:)
 
 if (firsttime_hel(ihel)) then
@@ -157,8 +182,8 @@ DO IAMP = 1, AMP_SPLIT_SIZE
 ENDDO
 
 
-
-%(reset_born_cache)s
+C SAVEAMP now holds amplitudes with varied parameters: do not reuse them
+CALCULATEDBORN=.FALSE.
 
 return
 end

@@ -47,6 +47,12 @@ def _fake_symbolica(monkeypatch: pytest.MonkeyPatch) -> None:
         "symbolica",
         SimpleNamespace(Evaluator=_EvaluatorFactory),
     )
+    # The product loads states through the reservation of its aligned
+    # symbol blocks (``reservation.load_state``), which needs the real
+    # Symbolica: the fake load stands in for it.
+    from pyamplicol._internal.physics import reservation
+
+    monkeypatch.setattr(reservation, "load_state", _EvaluatorFactory.load)
 
 
 def _payload_record(

@@ -317,7 +317,9 @@ namespace
 
   const char* fp_label()
   {
-#if defined MADMATRIX_FPTYPE_DOUBLE and defined MADMATRIX_FPTYPE2_FLOAT
+#if defined MADMATRIX_DOUBLEDOUBLE
+    return "DOUBLE-DOUBLE";
+#elif defined MADMATRIX_FPTYPE_DOUBLE and defined MADMATRIX_FPTYPE2_FLOAT
     return "MIXED";
 #elif defined MADMATRIX_FPTYPE_DOUBLE
     return "DOUBLE";

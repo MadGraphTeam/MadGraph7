@@ -53,14 +53,16 @@ font_legend = font_manager.FontProperties(size=9)
 
 E_CM = 240.0
 # Below this a beam counts as not having radiated. It is set by the *file*,
-# not by the physics: MadEvent writes the tag from Fortran as E15.7, i.e. 7
-# significant digits, so any 1-x_BS below ~5e-8 is stored as exactly 1 --
-# there is a hard edge at that value, 0 MadEvent beams against 74 mg7 ones in
-# 1e-8..5e-8. mg7 writes "%15.7e", which is 8 significant digits, and keeps
-# them. Counting at 1e-9 therefore compares mg7's resolution against
-# MadEvent's truncation and shows a spurious 8% excess; at 1e-7 the two agree
-# to 1.6 sigma. Nothing physical lives here either way: 5e-8 of a 120 GeV
-# beam is 6 micro-eV.
+# not by the physics. Files written before the tag was widened to 15
+# significant digits (Fortran 1P,E22.14 / "%22.14e") carry it from MadEvent as
+# E15.7, i.e. 7 significant digits, so any 1-x_BS below ~5e-8 is stored as
+# exactly 1 -- there is a hard edge at that value, 0 MadEvent beams against
+# 74 mg7 ones in 1e-8..5e-8 -- while mg7 wrote "%15.7e", 8 significant
+# digits. Counting at 1e-9 therefore compared mg7's resolution against
+# MadEvent's truncation and showed a spurious 8% excess; at 1e-7 the two
+# agree to 1.6 sigma, and the threshold stays there so that such older
+# files still compare. Nothing physical lives here either way: 5e-8 of a
+# 120 GeV beam is 6 micro-eV.
 RADIATES = 1e-7
 
 

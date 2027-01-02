@@ -52,13 +52,19 @@ Two things the script encodes that are easy to get wrong:
     pick the same frame, so the beam energies in the two files are not
     comparable; the invariant mass of the final state is.
 
-  - a beam counts as radiating at 1-x_BS > 1e-7, not lower. MadEvent
-    writes the tag from Fortran as E15.7 -- 7 significant digits -- so any
-    1-x_BS below ~5e-8 is stored as exactly 1, while mg7's "%15.7e" keeps
-    8 digits. The tell is a hard edge: 0 MadEvent beams against 74 mg7
-    ones in 1e-8..5e-8. Counting at 1e-9 compares mg7's resolution against
-    MadEvent's truncation and invents an 8% excess. Nothing physical is at
-    stake -- 5e-8 of a 120 GeV beam is 6 micro-eV.
+  - a beam counts as radiating at 1-x_BS > 1e-7, not lower. Files written
+    before the tag was widened carry it with 7 (MadEvent, Fortran E15.7)
+    or 8 (mg7, "%15.7e") significant digits, so any 1-x_BS below ~5e-8 is
+    stored by MadEvent as exactly 1 (a hard edge: 0 MadEvent beams
+    against 74 mg7 ones in 1e-8..5e-8), and counting at 1e-9 compares
+    mg7's resolution against MadEvent's truncation and invents an 8%
+    excess. E15.7 also rounded 1-x_BS to multiples of 1e-7, which put a
+    spurious pattern into log-binned x_BS spectra at 1e-7..1e-6. All
+    writers now use 15 significant digits (Fortran 1P,E22.14, "%22.14e",
+    "{:22.14e}"), which resolves 1-x_BS down to ~1e-14; the 1e-7
+    threshold is kept so that older files still compare. Nothing
+    physical is at stake either way -- 5e-8 of a 120 GeV beam is 6
+    micro-eV.
 
 On a checkout older than 28489295f the MadEvent reference must be
 generated with `set apply_flavor_grouping False`: before that fix

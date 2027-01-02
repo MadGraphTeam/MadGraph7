@@ -37,6 +37,20 @@ class TestRealHelicityFilter(unittest.TestCase):
     def test_diagram_weights_follow_all_retained_helicities(self):
         self.run_driver(3, 1, DIAGRAM_WEIGHTS_DRIVER, diagram_weights=True)
 
+    def test_mirror_helicities_are_reused_only_under_parity(self):
+        # Rows (-1,-1),(-1,1),(1,-1),(1,1): 1<->4 and 2<->3 are mirrors.
+        self.run_driver(4, 1, MIRROR_DRIVER, nhel=MIRROR_NHEL)
+
+    def test_mirror_diagram_weights_count_each_pair_once(self):
+        self.run_driver(4, 1, MIRROR_WEIGHTS_DRIVER, nhel=MIRROR_NHEL,
+                        diagram_weights=True)
+
+    def test_mask_is_learned_only_at_a_valid_point(self):
+        # An unset counter-event has zero momenta. Called right after a model
+        # change, it reset the mask and taught it that every helicity
+        # vanishes, so the real stayed zero until the next model change.
+        self.run_driver(4, 2, ZERO_MOMENTA_DRIVER)
+
     def test_matrix_scaling_certifies_each_squared_order(self):
         model = import_ufo.import_model('sm')
         external = dict(mothers=[], coupling=[], interaction_id=0)
@@ -98,6 +112,32 @@ class TestRealHelicityFilter(unittest.TestCase):
         self.assertEqual(signature['real'], [2])
         self.assertEqual(signature['couplings'], [('complex', 1, 1)])
 
+    def test_born_gscale_bookkeeping_is_not_an_exact_mask_key(self):
+        # SBORN reads G only to rescale its cached amplitudes by (G'/G)**n.
+        # Treating that as a direct input kept G in the exact key, so every
+        # helicity mask was relearned whenever G changed. Any other direct G
+        # read still is an exact input.
+        model = dict(parameters={('external',): [
+            ParamCardVariable('aS', .118, 'SMINPUTS', [3])]})
+        members = [('g', 'real', '1'), ('gc_10', 'complex', '1')]
+        records = [dict(directory='P0', helicity_matrices=[
+            dict(homogeneous=True, couplings={'gc_10': 1})])]
+        born = ("      subroutine born\n      include 'coupl.inc'\n"
+                "      double precision saved_g,rg\n"
+                "      rg=g/saved_g\n      saved_g=g\n"
+                "      call vertex(gc_10)\n%s      end\n")
+        for extra, real in (('', []), ('      x=g*2d0\n', [1])):
+            with self.subTest(extra=extra), \
+                    tempfile.TemporaryDirectory(prefix='mg5_helicity_gscale_') as tmp:
+                root = Path(tmp)
+                (root/'Source/DHELAS').mkdir(parents=True)
+                sub = root/'SubProcesses/P0'
+                sub.mkdir(parents=True)
+                (sub/'born.f').write_text(born % extra)
+                signature = support.helicity_state_signature(root, records, model, members)
+                self.assertIsNotNone(signature)
+                self.assertEqual(signature['real'], real)
+
     def test_sm_and_heft_coupling_degrees(self):
         # Legacy HEFT assigns QCD order zero to GH, despite GH being
         # proportional to G**2. Keep this fixture local: CI need not download
@@ -142,7 +182,7 @@ class TestRealHelicityFilter(unittest.TestCase):
                     self.assertEqual(degrees[name], degree)
 
     def run_driver(self, ncomb, nsqamps, driver, members=None, signature=None,
-                   include_real=True, diagram_weights=False):
+                   include_real=True, diagram_weights=False, nhel=None):
         template = (ROOT/'madgraph/iolibs/template_files/'
                     'realmatrix_splitorders_fks.inc').read_text()
         start = template.index('      SUBROUTINE SMATRIX%(proc_prefix)s_SPLITORDERS')
@@ -150,13 +190,26 @@ class TestRealHelicityFilter(unittest.TestCase):
         routine = template[start:end] % dict(
             proc_prefix='1', info_lines='', process_lines='', ncomb=ncomb,
             nSqAmpSplitOrders=nsqamps,
-            helicity_lines='      DATA NHEL /%s/' % ','.join(map(str, range(1, ncomb+1))),
-            den_factor_line='      PARAMETER (IDEN=2)')
-        lines = support.optimize_real_helicities(list(support.statements(routine)))
+            hel_configs=1, hel_index_setup='HEL_INDEX=1',
+            flavor_den_factor_setup='      IDEN=2',
+            helicity_lines='      DATA NHEL /%s/' % ','.join(
+                map(str, sum(nhel, []) if nhel else range(1, ncomb+1))),
+            den_factor_line='')
+        nexternal = len(nhel[0]) if nhel else 1
+        lines = support.optimize_real_helicities(support.routine(routine, 'smatrix1_splitorders'))
+        lines += ['']+support.routine(routine, 'realmirror1')
+        driver = driver.replace('call matrix_1(p,[i],term)', 'call matrix_1(p,[i],1,term)')
+        driver = driver.replace('subroutine matrix_1(p,nhel,t)\n  implicit none',
+                                'subroutine matrix_1(p,nhel,flav_idx,t)\n  implicit none\n  integer flav_idx')
         with tempfile.TemporaryDirectory(prefix='mg5_real_helicities_') as tmp:
             work = Path(tmp)
             (work/'nexternal.inc').write_text(
-                '      INTEGER NEXTERNAL\n      PARAMETER(NEXTERNAL=1)\n')
+                '      INTEGER NEXTERNAL\n      PARAMETER(NEXTERNAL=%d)\n' % nexternal)
+            (work/'nFKSconfigs.inc').write_text(
+                '      INTEGER FKS_CONFIGS\n      PARAMETER(FKS_CONFIGS=1)\n')
+            (work/'fks_info.inc').write_text(
+                '      INTEGER REAL_FLAVOR_INDEX_D(1)\n'
+                '      PARAMETER(REAL_FLAVOR_INDEX_D=[1])\n')
             (work/'real_matrix_weights.inc').write_text(
                 ('      logical get_real_diagram_weights\n'
                  '      common/c_get_real_diagram_weights/get_real_diagram_weights\n'
@@ -166,6 +219,11 @@ class TestRealHelicityFilter(unittest.TestCase):
                 ('      logical,parameter::get_real_diagram_weights=.false.\n'
                  '      real*8 real_amp2(1)\n'))
             support.write_fortran(work/'real.f', lines)
+            with (work/'real.f').open('a') as stream:
+                stream.write('\n      block data selected_sector\n'
+                             '      integer nfksprocess\n'
+                             '      common/c_nfksprocess/nfksprocess\n'
+                             '      data nfksprocess/1/\n      end\n')
             module = work/'mc_born_types.f90'
             shutil.copyfile(ROOT/'Template/NLO/Source/BornSupport/mc_born_types.f90',
                             module)
@@ -176,6 +234,7 @@ class TestRealHelicityFilter(unittest.TestCase):
             result = subprocess.run([
                 shutil.which('gfortran'), '-O2', '-fcheck=all',
                 '-ffixed-line-length-none', '-I'+str(work),
+                str(ROOT/'Template/NLO/Source/BornSupport/mc_finite.f90'),
                 str(module), *sources, str(work/'check.f90'), '-o', 'check'],
                 cwd=work, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
@@ -331,6 +390,71 @@ end subroutine
 '''
 
 
+ZERO_MOMENTA_DRIVER = '''\
+program check
+  implicit none
+  real(8) width,p(0:3,1)
+  complex(8) coupling
+  logical goodhel(4,1),helready(1)
+  integer t_ident(4,1)
+  common/test_model/coupling,width
+  common/to_helfilter1/goodhel,t_ident,helready
+  p=0d0
+  width=0d0
+  coupling=(1d0,0d0)
+  ! Momenta that are not set: every helicity vanishes. The sum is right,
+  ! but the point teaches nothing, and the vector routine keeps summing
+  ! every helicity.
+  call check_point(p,4)
+  if (helready(1)) stop 10
+  p(0,1)=2d0
+  call check_point(p,4)
+  if (.not.helready(1)) stop 11
+  call check_point(p,2)
+  ! A model change, then an unset counter-event, then the real itself.
+  coupling=(0.5d0,0.1d0)
+  p(0,1)=0d0
+  call check_point(p,4)
+  if (helready(1)) stop 12
+  p(0,1)=2d0
+  call check_point(p,4)
+  call check_point(p,2)
+  ! Invalid momenta at which a helicity does not vanish teach nothing
+  ! either: learning there would keep helicity 3 only.
+  width=1d0
+  p(0,1)=0d0
+  call check_point(p,4)
+  if (helready(1)) stop 13
+  p(0,1)=2d0
+  call check_point(p,4)
+  call check_point(p,3)
+  print *, 'PASS real helicity filtering'
+end program
+''' + DRIVER[DRIVER.index('subroutine check_point'):DRIVER.index('subroutine matrix_1')] + '''\
+subroutine matrix_1(p,nhel,t)
+  implicit none
+  real(8) p(0:3,1),t(0:2),width,norm
+  complex(8) coupling
+  integer nhel(1),calls
+  common/test_model/coupling,width
+  common/test_calls/calls
+  calls=calls+1
+  norm=real(coupling*conjg(coupling),8)
+  t=0d0
+  select case(nhel(1))
+  case(1)
+    t(1)=norm*p(0,1)*(p(0,1)+1d0)
+  case(2)
+    t(1)=norm*p(0,1)*(3d0+p(0,1))
+    t(2)=norm*p(0,1)
+  case(3)
+    t(1)=width**2
+  end select
+  t(0)=sum(t(1:2))
+end subroutine
+''' + DRIVER[DRIVER.index('subroutine mc_capture_model_state'):]
+
+
 CONFIGURATION_DRIVER = '''\
 program check
   implicit none
@@ -419,12 +543,13 @@ program check
   mass=10d0
   call check_point(p,4)
   call check_point(p,3)
-  ! A zero strong coupling needs a new mask on entry and on exit.
+  ! A zero strong coupling needs a new mask on entry and on exit. Every
+  ! helicity vanishes there, which teaches nothing: each call sums them all.
   g=0d0
   gc1=(0d0,0d0)
   gc2=(0d0,0d0)
   call check_point(p,4)
-  call check_point(p,0)
+  call check_point(p,4)
   g=2d0
   gc1=(2d0,0d0)
   gc2=(0d0,4d0)
@@ -566,6 +691,141 @@ subroutine matrix_1(p,nhel,t)
   if(nhel(1)==2)t(1)=(2d0-p(0,1))**2
   t(0)=t(1)
   diagram=p(0,1)+nhel(1)
+  if(get_real_diagram_weights)real_amp2=real_amp2+[diagram,diagram**2]
+end subroutine
+
+subroutine mc_capture_model_state(state)
+  use mc_born_types
+  implicit none
+  type(BornModelState) state
+  state%real_values=[1d0]
+  state%complex_values=[(1d0,0d0)]
+end subroutine
+'''
+
+
+MIRROR_NHEL = [[-1, -1], [-1, 1], [1, -1], [1, 1]]
+
+
+MIRROR_DRIVER = '''\
+program check
+  implicit none
+  real(8) violation,p(0:3,2)
+  common/test_model/violation
+  p=0d0
+  p(0,2)=1d0
+  violation=0d0
+  ! Parity: each mirror pair is computed once after the first point.
+  p(0,1)=1d0
+  call check_point(p,4)
+  p(0,1)=2d0
+  call check_point(p,2)
+  p(0,1)=3d0
+  call check_point(p,2)
+  ! A parity-violating amplitude keeps the full helicity sum.
+  violation=1d-3
+  call check_point(p,4)
+  p(0,1)=2d0
+  call check_point(p,4)
+  ! A violation within rounding of the largest row still pairs.
+  violation=1d-15
+  call check_point(p,4)
+  call check_point(p,2)
+  violation=0d0
+  call check_point(p,4)
+  call check_point(p,2)
+  print *, 'PASS real helicity filtering'
+end program
+
+subroutine check_point(p,expected_calls)
+  use,intrinsic::ieee_arithmetic
+  implicit none
+  real(8) p(0:3,2),ans(0:1),reference(0:1),term(0:1)
+  integer expected_calls,calls,observed_calls,i,nhel(2,4)
+  common/test_calls/calls
+  data nhel/-1,-1,-1,1,1,-1,1,1/
+  calls=0
+  call smatrix1_splitorders(p,ans)
+  observed_calls=calls
+  reference=0d0
+  do i=1,4
+    call matrix_1(p,nhel(1,i),1,term)
+    reference=reference+term/2d0
+  enddo
+  if (.not.all(ieee_is_finite(ans))) stop 1
+  if (any(abs(ans-reference)>1d-13*max(1d0,abs(reference)))) then
+    print *, 'Incorrect helicity sum',ans,reference
+    stop 2
+  endif
+  if (observed_calls/=expected_calls) then
+    print *, 'Incorrect helicity work',observed_calls,expected_calls
+    stop 3
+  endif
+end subroutine
+
+subroutine matrix_1(p,nhel,flav_idx,t)
+  implicit none
+  real(8) p(0:3,2),t(0:1),violation
+  integer nhel(2),flav_idx,calls
+  common/test_model/violation
+  common/test_calls/calls
+  calls=calls+1
+  ! even under nhel -> -nhel, plus a parity-odd part
+  if (nhel(1)==nhel(2)) then
+    t(1)=(p(0,1)+1d0)**2
+  else
+    t(1)=(5d0-p(0,1))**2+1d0
+  endif
+  t(1)=t(1)*(1d0+violation*nhel(1))
+  t(0)=t(1)
+end subroutine
+
+subroutine mc_capture_model_state(state)
+  use mc_born_types
+  implicit none
+  type(BornModelState) state
+  real(8) violation
+  common/test_model/violation
+  call born_resize_model_state(state,1,0)
+  state%real_values=[violation]
+end subroutine
+'''
+
+
+MIRROR_WEIGHTS_DRIVER = '''\
+program check
+  implicit none
+  include 'real_matrix_weights.inc'
+  real(8) p(0:3,2),ans(0:1)
+  get_real_diagram_weights=.true.
+  p=0d0
+  p(0,2)=1d0
+  p(0,1)=1d0
+  call smatrix1_splitorders(p,ans)
+  ! the first point counts the representatives (rows 1 and 2) only,
+  ! as every later point does
+  if(abs(ans(0)-7d0)>1d-13)stop 1
+  if(any(abs(real_amp2-[3d0,5d0])>1d-13))stop 2
+  p(0,1)=2d0
+  call smatrix1_splitorders(p,ans)
+  if(abs(ans(0)-13d0)>1d-13)stop 3
+  if(any(abs(real_amp2-[5d0,13d0])>1d-13))stop 4
+  print *, 'PASS real helicity filtering'
+end program
+
+subroutine matrix_1(p,nhel,flav_idx,t)
+  implicit none
+  include 'real_matrix_weights.inc'
+  real(8) p(0:3,2),t(0:1),diagram
+  integer nhel(2),flav_idx
+  if (nhel(1)==nhel(2)) then
+    t(1)=p(0,1)**2+1d0
+    diagram=p(0,1)
+  else
+    t(1)=p(0,1)**2+4d0
+    diagram=p(0,1)+1d0
+  endif
+  t(0)=t(1)
   if(get_real_diagram_weights)real_amp2=real_amp2+[diagram,diagram**2]
 end subroutine
 

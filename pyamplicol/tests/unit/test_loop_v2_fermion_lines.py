@@ -843,10 +843,15 @@ def test_graded_blocks_scale_as_their_u1_pieces(
     # The model's strong correction (``resolve_request``: SliceRequest
     # names no correction by default).
     request = resolve_request(compiled, request)
-    # Massless legs, the last one rescaled: no momentum conservation, so no
-    # block current is on shell (the leg sets of all legs but one would be).
-    *point, last = [tuple(Decimal(x) for x in momentum) for momentum in point]
-    point = [*point, tuple(Decimal(3) / 2 * x for x in last)]
+    # Massless legs, each rescaled by its own factor (3/2, 5/4, 7/6, ...): no
+    # momentum conservation and no subset of legs summing to a light-like
+    # vector, so no block current is on shell. (Rescaling one leg alone
+    # leaves the current of all the other legs equal to minus its original
+    # momentum: light-like, a propagator 1/0.)
+    point = [
+        tuple(Decimal(3 + 2 * k) / (2 + 2 * k) * Decimal(x) for x in momentum)
+        for k, momentum in enumerate(point)
+    ]
     numbers = _Numbers(Precision.double())
     process = build_model_process_ir(
         request.process, compiled.ir, color_accuracy="full"

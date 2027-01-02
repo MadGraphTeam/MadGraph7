@@ -2,6 +2,17 @@
       IMPLICIT NONE
       INCLUDE 'nexternal.inc'
       INCLUDE 'born_nhel.inc'
+      INCLUDE 'genps.inc'
+      DOUBLE PRECISION P(0:3,NEXTERNAL-1)
+      DOUBLE COMPLEX SAVED(NGRAPHS,MAX_BHEL)
+      COMMON/TO_SAVEAMP/SAVED
+      CALL SUDAKOV_WRAPPER_AMP(P,SAVED)
+      END
+
+      SUBROUTINE SUDAKOV_WRAPPER_AMP(P,RET_SAVEAMP)
+      IMPLICIT NONE
+      INCLUDE 'nexternal.inc'
+      INCLUDE 'born_nhel.inc'
       DOUBLE PRECISION P(0:3, NEXTERNAL-1)
 
       INTEGER I
@@ -28,6 +39,7 @@
       DOUBLE COMPLEX ANS_SUMMED
 
       INCLUDE 'orders.inc'
+      INCLUDE 'genps.inc'
       DOUBLE COMPLEX AMP_SPLIT_EWSUD(AMP_SPLIT_SIZE)
       COMMON /TO_AMP_SPLIT_EWSUD/ AMP_SPLIT_EWSUD
       DOUBLE COMPLEX AMP_SPLIT_EWSUD_LO2(AMP_SPLIT_SIZE)
@@ -66,8 +78,17 @@
       DOUBLE COMPLEX GET_QCD_LO2
       EXTERNAL GET_QCD_LO2
 
+C     SBORN_ONEHEL is the Born kernel of born.f, linked in this
+C      executable. It
+C     reuses its saved amplitudes when CALCULATEDBORN is set, whatever
+C      the
+C     couplings, and it keeps only the orders selected by
+C      FIRSTTIME_SETUP.
       LOGICAL CALCULATEDBORN
       COMMON/CCALCULATEDBORN/CALCULATEDBORN
+      LOGICAL SELECT_BORN_ORDERS
+      DATA SELECT_BORN_ORDERS /.TRUE./
+      SAVE SELECT_BORN_ORDERS
 
       INTEGER EWSUD_HELSELECT
       COMMON/TO_EWSUD_HELSELECT/EWSUD_HELSELECT
@@ -91,6 +112,8 @@ C     stuff for the MC over helicities
       DATA FIRSTTIME /.TRUE./
       INTEGER HEL_MIN, HEL_MAX, HEL_PICK
       DOUBLE PRECISION VOLH
+      DOUBLE COMPLEX RET_SAVEAMP(NGRAPHS,MAX_BHEL)
+
 
       INCLUDE 'ewsudakov_haslo.inc'
 
@@ -115,11 +138,17 @@ C     stuff for the MC over helicities
         VOLH=1D0
         FIRSTTIME=.FALSE.
       ELSE
-        CALL PICKHELICITYMC(P,IGOOD_HEL,HEL,HEL_PICK,VOLH)
+        CALL PICKHELICITYMC(P,IGOOD_HEL,HEL,HEL_PICK,VOLH,RET_SAVEAMP)
         HEL_MIN = HEL(HEL_PICK)
         HEL_MAX = HEL_MIN
       ENDIF
 
+C     The caller may have taken its Born from elsewhere (the native
+C      provider)
+      IF (SELECT_BORN_ORDERS) CALL FIRSTTIME_SETUP(SELECT_BORN_ORDERS)
+C     The parameter renormalisation varies the couplings at fixed
+C      momenta:
+C     every Born below must be evaluated, never read back from SAVEAMP
       CALCULATEDBORN=.FALSE.
 
 C     Main loop over the helicities
@@ -130,7 +159,7 @@ C       if an helicity is selected, then filter it
         IF (.NOT.GOOD_HEL(IHEL).AND.SUD_FILTER_HEL) CYCLE
 
 C       call the born amplitude and store the result
-        CALL SBORN_ONEHEL(P,NHEL(1,IHEL),IHEL,ANS_SUMMED)
+        CALL SBORN_ONEHEL(P,NHEL(1,IHEL),IHEL,ANS_SUMMED,RET_SAVEAMP)
         AMP_SPLIT_BORN_ONEHEL(:) = AMP_SPLIT_EWSUD(:)
 
         IF (FIRSTTIME_HEL(IHEL)) THEN
@@ -153,7 +182,7 @@ C          nhel(:,ihel), good_hel(ihel)
 
 C       call the amplitudes with the goldstones for the
 C        longitudinally-polarised legs and the born for all-transverse
-        CALL SBORN_ONEHEL(P,NHEL(1,IHEL),IHEL,ANS_SUMMED)
+        CALL SBORN_ONEHEL(P,NHEL(1,IHEL),IHEL,ANS_SUMMED,RET_SAVEAMP)
         COMP_IDFAC = 1D0
         PDGLIST = (/1,-1,6,-6/)
 C       the LSC term (diagonal)
@@ -211,7 +240,8 @@ C       the SSC terms (charged)
       ENDDO
 
 
-
+C     SAVEAMP now holds amplitudes with varied parameters: do not
+C      reuse them
       CALCULATEDBORN=.FALSE.
 
       RETURN

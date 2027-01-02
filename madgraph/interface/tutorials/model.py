@@ -274,7 +274,7 @@ Step('check', """
 
 It generates that process in both gauges and compares the matrix elements
 point by point; they have to agree to numerical precision. `check full` runs
-this and the other checks together -- the `checks` tutorial goes through them.
+this and the other checks together -- `help check` lists them.
 
 Back to the model. Give a name to a set of particles:
 %(p)s define v = w+ w- z a

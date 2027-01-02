@@ -348,6 +348,12 @@ const fn recurrence_ready_needs_evaluator_payloads(
         || has_companion
 }
 
+fn declares_line_trace_sectors(capabilities: &[String]) -> bool {
+    capabilities
+        .iter()
+        .any(|capability| capability == LINE_TRACE_COLOR_SECTORS_CAPABILITY)
+}
+
 fn validate_ready_runtime_capabilities(ready: &RecurrenceReadyExecutionV1) -> RusticolResult<()> {
     let color_capability = match ready.color_accuracy.as_str() {
         "lc" => crate::recurrence::RECURRENCE_LC_COLOR_CAPABILITY,
@@ -373,6 +379,13 @@ fn validate_ready_runtime_capabilities(ready: &RecurrenceReadyExecutionV1) -> Ru
     }
     if ready.companion.is_some() {
         expected.push(RECURRENCE_HELICITY_SELECTOR_COMPANION_RUNTIME_CAPABILITY);
+    }
+    if is_qed_order_weighted_policy(Some(ready.runtime.normalization.coupling_policy.as_str())) {
+        expected.push(QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY);
+    }
+    // Checked against the decoded plans in `load_plan_reference`.
+    if declares_line_trace_sectors(&ready.required_runtime_capabilities) {
+        expected.push(LINE_TRACE_COLOR_SECTORS_CAPABILITY);
     }
     expected.sort_unstable();
     if ready
@@ -945,6 +958,9 @@ pub(super) fn load_plan_summary(
         artifact,
         evaluator_root,
         RecurrencePlanLoadSpec {
+            line_trace_sectors_declared: declares_line_trace_sectors(
+                &manifest.required_runtime_capabilities,
+            ),
             process_key: &manifest.key,
             compiled_model_digest: &manifest.compiled_model_digest,
             recurrence_template_catalog_digest: &manifest.recurrence_template_catalog_digest,
@@ -984,6 +1000,9 @@ struct RecurrenceReadyPlanRef<'a> {
 }
 
 struct RecurrencePlanLoadSpec<'a> {
+    /// The execution declares `rusticol.color.line-trace-sectors.v1`; the
+    /// decoded plan must carry its line-trace section exactly then.
+    line_trace_sectors_declared: bool,
     process_key: &'a str,
     compiled_model_digest: &'a str,
     recurrence_template_catalog_digest: &'a str,
@@ -1219,6 +1238,9 @@ pub(super) fn load_ready_plan(
         artifact,
         evaluator_root,
         RecurrencePlanLoadSpec {
+            line_trace_sectors_declared: declares_line_trace_sectors(
+                &ready.required_runtime_capabilities,
+            ),
             process_key: &ready.key,
             compiled_model_digest: &ready.compiled_model_digest,
             recurrence_template_catalog_digest: &ready.recurrence_template_catalog_digest,
@@ -1332,6 +1354,11 @@ fn load_plan_reference(
     }
     let bytes = reader.member_bytes(RECURRENCE_DIRECT_SCHEDULE_MEMBER)?;
     let plan = decode_recurrence_direct_plan_v2(bytes)?;
+    if plan.line_trace_sectors().is_empty() == spec.line_trace_sectors_declared {
+        return Err(RusticolError::integrity(
+            "recurrence plan line-trace sectors and the declared runtime capability disagree",
+        ));
+    }
     if plan.semantic_digest().to_string()
         != spec.plan.process_binding.native_schedule_semantic_digest()
     {
@@ -4085,6 +4112,7 @@ fn build_common_runtime(
             normalization_electroweak_coupling_power: normalization
                 .electroweak_coupling_power
                 .unwrap_or(0),
+            normalization_coupling_policy: normalization.coupling_policy.clone(),
         },
     )?;
     Ok((
@@ -4167,6 +4195,7 @@ fn build_ready_common_runtime(
                 .normalization
                 .electroweak_coupling_power
                 .unwrap_or(0),
+            normalization_coupling_policy: runtime.normalization.coupling_policy.clone(),
         },
     )?;
     Ok((
@@ -4235,6 +4264,7 @@ struct RecurrenceCommonRuntimeDefinition {
     normalization_identical_factor: f64,
     normalization_qcd_coupling_power: u64,
     normalization_electroweak_coupling_power: u64,
+    normalization_coupling_policy: String,
 }
 
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = crate::rcl_load_section!()))]
@@ -4260,7 +4290,14 @@ fn assemble_common_runtime(
         normalization_identical_factor,
         normalization_qcd_coupling_power,
         normalization_electroweak_coupling_power,
+        normalization_coupling_policy,
     } = definition;
+    let mut model_parameter_values_f64 = model_parameter_values_f64;
+    let qed_order_weights = QedOrderWeights::for_policy(
+        Some(normalization_coupling_policy.as_str()),
+        &runtime_parameters,
+        &mut model_parameter_values_f64,
+    )?;
     let external_count = external_pdg_order.len();
     if plan.external_source_count() as usize != external_count
         || external_is_initial.len() != external_count
@@ -4299,6 +4336,9 @@ fn assemble_common_runtime(
         stage_count,
         amplitude_output_count,
         lc_topology_replay_enabled: false,
+        zero_color_flows_declared: false,
+        line_trace_sectors_declared: !plan.line_trace_sectors().is_empty(),
+        zero_color_indices: BTreeSet::new(),
         lc_topology_replay_mappings: Arc::new(Vec::new()),
         lc_topology_replay_public_mappings: Vec::new(),
         lc_topology_replay_routes: Vec::new(),
@@ -4342,6 +4382,7 @@ fn assemble_common_runtime(
             normalization_electroweak_coupling_power,
         )
         .map_err(|_| RusticolError::artifact("electroweak coupling power exceeds usize"))?,
+        qed_order_weights,
         model_parameters: runtime_parameters,
         model_parameter_name_to_index,
         model_parameter_runtime_slots,

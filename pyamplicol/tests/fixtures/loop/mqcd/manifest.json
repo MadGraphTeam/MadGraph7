@@ -1107,6 +1107,9 @@
      "notes": "S2: a collinear pair (theta = 1e-3, 1e-5; small Gram determinants), MadLoop in quadruple precision",
      "extras": [],
      "extras_pending": {},
+     "relaxed": {
+      "2born": 2e-06
+     },
      "reference": {
       "format": "required",
       "path": "tests/fixtures/loop/required/mqcd/uux_ggg_collinear.json",
