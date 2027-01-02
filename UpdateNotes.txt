@@ -31,6 +31,11 @@ ANNOUNCEMENT:
        wrapper, stopped the import of the module for the other processes.
    HS: Bug fix: a plain 'make' in a P* directory of a standalone loop output without --prefix
        builds check again: it stopped on rules for the python modules.
+   HS: Bug fix: 'output standalone_fortran' of several loop-induced processes ([noborn=QCD])
+       gave them all the id 0, unless set with @N: they shared the names of their routines
+       and their files in MadLoop5_resources. 'launch' then stopped in reading them, or gave
+       wrong values without a warning: g g > z h generated after g g > h h was 15 times too
+       large at one point. The [sqrvirt=QCD] outputs and the madevent ones were right.
    HS: Bug fix: a bare onium label (Bc+, Jpsi) expanded into its Fock states kept the
        restrictions of the line only in its last combination of Fock states: the others
        were re-added without '/', '$', '$$', the required s-channels and '@N', with squared

@@ -16387,6 +16387,11 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         
         # ungroup mode
         else:
+            if self._export_format.startswith('standalone') and \
+               any(isinstance(me, loop_helas_objects.LoopHelasMatrixElement)
+                   for me in matrix_elements):
+                # MadLoop standalone of loop-induced processes ([noborn=])
+                loop_helas_objects.set_unique_process_ids(matrix_elements)
             for nb,me in enumerate(matrix_elements[:]):
                 writer, scope = self.writer_in_gauge(me)
                 with scope:
