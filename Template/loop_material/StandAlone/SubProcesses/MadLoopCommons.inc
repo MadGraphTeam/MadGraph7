@@ -535,14 +535,28 @@ C     It can easily be increased if necessary.
       RETURN
       END
 
+## if(tirust_available){
       SUBROUTINE DETECT_TIRUST(NLOOPLINE,RANK,complex_mass,LPASS)
-C     The installed bridge qualifies undotted SM tensors through N=R=6.
+C     Ask the installed bridge which tensors it qualifies, with the
+C     arguments of the guard in TIRUST_interface.inc, so that a loop
+C     passed here is not refused there. A bridge that does not qualify
+C     a loop leaves it to the next library in MLReductionLib.
+      USE MTIRUST, ONLY: TIRUST_SUPPORTS
       IMPLICIT NONE
       INTEGER NLOOPLINE,RANK
       LOGICAL complex_mass,LPASS
-      LPASS=NLOOPLINE.GE.1.AND.NLOOPLINE.LE.6.AND.
-     &      RANK.GE.0.AND.RANK.LE.6
+      INCLUDE 'MadLoopParams.inc'
+      LPASS=TIRUST_SUPPORTS(NLOOPLINE,RANK,TIRustComputeFinite)
       END
+## }else{
+      SUBROUTINE DETECT_TIRUST(NLOOPLINE,RANK,complex_mass,LPASS)
+C     TIRust is not available in this output.
+      IMPLICIT NONE
+      INTEGER NLOOPLINE,RANK
+      LOGICAL complex_mass,LPASS
+      LPASS=.FALSE.
+      END
+## }
 
       SUBROUTINE DETECT_NINJARS(NLOOPLINE,RANK,complex_mass,LPASS)
 C NinjaRS tensor reduction supports rank at most n+2 in both precisions.

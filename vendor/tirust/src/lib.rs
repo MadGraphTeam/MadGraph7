@@ -11,7 +11,7 @@ use std::{
     collections::HashMap,
     panic::{AssertUnwindSafe, catch_unwind},
     slice,
-    sync::Mutex,
+    sync::{Mutex, OnceLock},
 };
 use symbolica::domains::float::{Complex, Float, FloatLike};
 
@@ -562,9 +562,94 @@ fn settings((n, rank): Key) -> ReductionSettings {
     s.scale_input = ScaleInput::MuSquared;
     s
 }
+/// The largest rank this bridge has validated for each number of propagators
+/// N (index N; 0 is unused). TIRust's own capabilities are representation
+/// bounds (64 propagators, rank 564), not validation, so the bridge serves the
+/// intersection. N = 7 at rank <= 7 reduces to hexagons through rank 6 and
+/// Gram-free pentagons through rank 5, as N <= 6 does.
+const QUALIFIED_MAX_RANK: [u16; 8] = [0, 6, 6, 6, 6, 6, 6, 7];
+/// The poles-only executor (patches/0001-direct-poles-only.patch) stops at
+/// N <= 6 and rank <= 6.
+const POLE_MAX: (usize, u16) = (6, 6);
+/// N and rank limits of the first bridge generation (see `ml_tirust_supports`).
+const LEGACY_MAX: (i32, i32) = (6, 6);
+
+/// Why the bridge does not serve (N, rank, compute_finite), or `None` if it does.
+fn refusal(n: i32, rank: i32, compute_finite: i32) -> Option<String> {
+    if !(0..=1).contains(&compute_finite) {
+        return Some("compute_finite must be 0 or 1".into());
+    }
+    let qualified = usize::try_from(n)
+        .ok()
+        .filter(|&n| n >= 1)
+        .and_then(|n| QUALIFIED_MAX_RANK.get(n))
+        .is_some_and(|&max| (0..=i32::from(max)).contains(&rank));
+    if !qualified {
+        return Some(format!(
+            "the TIRust bridge qualifies {}, not N = {n} at rank {rank}",
+            qualified_domain()
+        ));
+    }
+    let (n, rank) = (n as usize, rank as u16);
+    if !tirust_admits(n, rank) {
+        return Some(format!("TIRust does not admit N = {n} at rank {rank}"));
+    }
+    if compute_finite == 0 {
+        if !cfg!(feature = "poles-only") {
+            return Some("pole-only build support is not installed".into());
+        }
+        if n > POLE_MAX.0 || rank > POLE_MAX.1 {
+            return Some(format!(
+                "the poles-only path qualifies N <= {} and rank <= {}",
+                POLE_MAX.0, POLE_MAX.1
+            ));
+        }
+    }
+    None
+}
+/// `QUALIFIED_MAX_RANK` in words, e.g. "N <= 6 at rank <= 6 and N = 7 at rank <= 7".
+fn qualified_domain() -> String {
+    let mut runs: Vec<(usize, usize, u16)> = Vec::new();
+    for (n, &max) in QUALIFIED_MAX_RANK.iter().enumerate().skip(1) {
+        match runs.last_mut() {
+            Some(run) if run.2 == max => run.1 = n,
+            _ => runs.push((n, n, max)),
+        }
+    }
+    let parts: Vec<String> = runs
+        .iter()
+        .map(|&(lo, hi, max)| match (lo, hi) {
+            (1, hi) if hi > 1 => format!("N <= {hi} at rank <= {max}"),
+            (lo, hi) if lo == hi => format!("N = {lo} at rank <= {max}"),
+            (lo, hi) => format!("N = {lo}..{hi} at rank <= {max}"),
+        })
+        .collect();
+    match parts.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
+    }
+}
+/// TIRust's own answer for the qualified box, asked once: its direct engine
+/// reports the settings it implements without building a plan.
+fn tirust_admits(n: usize, rank: u16) -> bool {
+    static ADMITS: OnceLock<Vec<Vec<bool>>> = OnceLock::new();
+    ADMITS.get_or_init(|| {
+        QUALIFIED_MAX_RANK
+            .iter()
+            .enumerate()
+            .map(|(n, &max)| {
+                (0..=max)
+                    .map(|rank| n >= 1 && DirectReductionPlan::supports(&settings((n, rank))))
+                    .collect()
+            })
+            .collect()
+    })[n][usize::from(rank)]
+}
+/// Key and coefficient count; the domain is `refusal`'s.
 fn dimensions(n: i32, rank: i32) -> Result<(Key, usize)> {
-    if !(1..=6).contains(&n) || !(0..=6).contains(&rank) {
-        return Err("qualified TIRust bridge domain is 1 <= N <= 6 and 0 <= rank <= 6".into());
+    if n < 1 || !(0..=i32::from(u16::MAX)).contains(&rank) {
+        return Err(format!("invalid TIRust tensor shape N = {n}, rank = {rank}"));
     }
     let r = rank as usize;
     Ok((
@@ -885,22 +970,37 @@ pub unsafe extern "C" fn ml_tirust_context_destroy(handle: *mut Context) -> i32 
         Ok(SUCCESS)
     })
 }
+/// The served domain: `refusal`'s, without its reason.
+#[unsafe(no_mangle)]
+pub extern "C" fn ml_tirust_qualifies(n: i32, rank: i32, compute_finite: i32) -> i32 {
+    match catch_unwind(|| refusal(n, rank, compute_finite)) {
+        Ok(None) => SUCCESS,
+        _ => UNSUPPORTED,
+    }
+}
+/// The first bridge generation's query, kept at its N <= 6, rank <= 6 answer.
+/// That generation's Fortran module (libtirust.a, linked statically into
+/// MadLoop binaries) asks this symbol in TIRUST_SUPPORTS, which MadLoop calls
+/// from the evaluation guard in TIRUST_interface.inc and, in processes
+/// generated with seven-propagator support, from DETECT_TIRUST and the plan
+/// warm-up. Its valid_shapes refuses N or rank above 6, so a larger answer here
+/// would send such a binary loops that it then leaves out of the amplitude.
 #[unsafe(no_mangle)]
 pub extern "C" fn ml_tirust_supports(n: i32, rank: i32, compute_finite: i32) -> i32 {
-    if dimensions(n, rank).is_err()
-        || !(0..=1).contains(&compute_finite)
-        || (compute_finite == 0 && !cfg!(feature = "poles-only"))
-    {
-        UNSUPPORTED
-    } else {
-        SUCCESS
+    if n > LEGACY_MAX.0 || rank > LEGACY_MAX.1 {
+        return UNSUPPORTED;
     }
+    ml_tirust_qualifies(n, rank, compute_finite)
 }
 /// # Safety
 /// `handle` is a live context.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ml_tirust_register_plan(handle: *mut Context, n: i32, rank: i32) -> i32 {
     guard(|| {
+        if let Some(reason) = refusal(n, rank, 1) {
+            set_error(&reason);
+            return Ok(UNSUPPORTED);
+        }
         let (key, _) = dimensions(n, rank)?;
         unsafe { context(handle)? }
             .state
@@ -1094,13 +1194,13 @@ pub unsafe extern "C" fn ml_tirust_evaluate_dp(
     cache: i32,
 ) -> i32 {
     guard(|| {
-        let (key, nc) = dimensions(n, rank)?;
-        let n = key.0;
         let mode = Mode::new(poles, finite, check, cache)?;
-        if ml_tirust_supports(n as i32, rank, finite) != SUCCESS {
-            set_error("pole-only build support is not installed");
+        if let Some(reason) = refusal(n, rank, finite) {
+            set_error(&reason);
             return Ok(UNSUPPORTED);
         }
+        let (key, nc) = dimensions(n, rank)?;
+        let n = key.0;
         length("shifts", p_len, 4 * n)?;
         length("invariants", s_len, n * n)?;
         length("masses", m_len, n)?;
@@ -1157,13 +1257,13 @@ pub unsafe extern "C" fn ml_tirust_evaluate_mp(
     cache: i32,
 ) -> i32 {
     guard(|| {
-        let (key, nc) = dimensions(n, rank)?;
-        let n = key.0;
         let mode = Mode::new(poles, finite, check, cache)?;
-        if ml_tirust_supports(n as i32, rank, finite) != SUCCESS {
-            set_error("pole-only build support is not installed");
+        if let Some(reason) = refusal(n, rank, finite) {
+            set_error(&reason);
             return Ok(UNSUPPORTED);
         }
+        let (key, nc) = dimensions(n, rank)?;
+        let n = key.0;
         length("QP shifts", p_len, 4 * n * RECORD)?;
         length("QP invariants", s_len, n * n * RECORD)?;
         length("QP masses", m_len, 2 * n * RECORD)?;
@@ -1707,6 +1807,96 @@ mod tests {
         }
         assert_eq!(unsafe { ml_tirust_context_destroy(c) }, SUCCESS);
     }
+    /// Rank >= 1 triangles near a vanishing Källén function
+    /// (huashengshao/TIRust#62). The binary64 gates refuse them; the tiers
+    /// serve each from the tier its estimate admits, every slot within 1e-14
+    /// of 1024 bits.
+    #[test]
+    fn near_degenerate_triangles_take_the_precision_tiers() {
+        use symbolica::domains::float::RealLike;
+        let hex = |t: &[u64]| t.iter().map(|&x| f64::from_bits(x)).collect::<Vec<f64>>();
+        // qcd_n4_uux_zzgg call 558753 (MadLoop main, served Direct 5.1e-4 off):
+        // massless lines, s01 = 0, s12 and s02 equal to 5e-4, rank 2.
+        let forward_p = hex(&[
+            0, 0, 0, 0,
+            0xc062c491605eb7a9, 0xc02a14a7a7116eda, 0xc06153719ae7e3cd, 0xc04c1c32c04695ed,
+            0xc056d96573e66afa, 0xc023086cb106fb70, 0x406becf467ba34dd, 0xc088bb7469ed2f2b,
+        ]);
+        let forward_s = hex(&[
+            0, 0, 0xc12462d688689107, 0, 0, 0xc12463ecba23e8bb, 0xc12462d688689107, 0xc12463ecba23e8bb, 0,
+        ]);
+        // Nearly collinear timelike legs: s02 = (a + b)^2 (1 + 1e-11), rank 1
+        // (served Direct 7.6e-6 off at the default gate).
+        let (a, b, eta) = (1.3f64, 2.1f64, 1e-11f64);
+        let offset = [0.3, -0.7, 0.2, 1.1];
+        let c2 = (a + b) * (a + b) * (1.0 + eta);
+        let alpha = (c2 - b * b + a * a) / (2.0 * a);
+        let d2 = [alpha, 0.0, (alpha * alpha - c2).sqrt(), 0.0];
+        let collinear_p: Vec<f64> = [[0.0; 4], [a, 0.0, 0.0, 0.0], d2]
+            .iter()
+            .flat_map(|d| (0..4).map(move |k| offset[k] + d[k]))
+            .collect();
+        let mut collinear_s = vec![0.0; 9];
+        for i in 0..3 {
+            for j in 0..3 {
+                let d: Vec<f64> = (0..4).map(|k| collinear_p[4 * i + k] - collinear_p[4 * j + k]).collect();
+                collinear_s[i + 3 * j] = d[0] * d[0] - d[1] * d[1] - d[2] * d[2] - d[3] * d[3];
+            }
+        }
+        let cases: [(&str, i32, &[f64], &[f64], [C64; 3], f64, [u64; DP_ROUTE_FIELDS]); 2] = [
+            ("lightlike-forward", 2, &forward_p, &forward_s, [C64::default(); 3], f64::from_bits(0x412e848000000000),
+                I62_FORWARD_ROUTES),
+            ("near-collinear", 1, &collinear_p, &collinear_s,
+                [C64 { re: 3.1, im: 0.0 }, C64 { re: 5.7, im: 0.0 }, C64 { re: 2.2, im: 0.0 }], 9.0, I62_COLLINEAR_ROUTES),
+        ];
+        for (label, rank, p, s, m, mu2, expected) in cases {
+            let (key, nc) = dimensions(3, rank).unwrap();
+            let c = handle();
+            assert_eq!(unsafe { ml_tirust_register_plan(c, 3, rank) }, SUCCESS);
+            let mut out = vec![C64::default(); 4 * nc];
+            let status = unsafe {
+                ml_tirust_evaluate_dp(
+                    c, 3, rank, p.as_ptr(), p.len(), s.as_ptr(), s.len(), m.as_ptr(), m.len(), mu2,
+                    out.as_mut_ptr(), out.len(), 0, 1, 0, 1,
+                )
+            };
+            assert_eq!(status, SUCCESS, "{label}");
+            let mut routes = [0u64; DP_ROUTE_STATS_COUNT];
+            assert_eq!(unsafe { ml_tirust_dp_route_statistics(c, routes.as_mut_ptr(), DP_ROUTE_STATS_COUNT) }, SUCCESS);
+            eprintln!("{label}: routes {:?}", &routes[..DP_ROUTE_FIELDS]);
+            assert_eq!(routes[..DP_ROUTE_FIELDS], expected, "{label}");
+            let state = unsafe { context(c).unwrap() }.state.lock().unwrap();
+            let mut reference = state.plans[&key].workspace(Float::new(1024)).unwrap();
+            reference.set_input_precision(53);
+            reference.set_stability_threshold(mp_threshold(1024));
+            let lifted = dp_batch(3, p, s, &m, mu2).unwrap();
+            let batch = KinematicsBatch {
+                rows: 1,
+                components: 1,
+                values: lifted.values.iter().map(|z| Complex::new(Float::with_val(1024, z.re), Float::with_val(1024, z.im))).collect(),
+            };
+            let values = reference.reduce_batch(&batch).unwrap();
+            let exact = values.lane(0).unwrap();
+            let mut worst = 0.0f64;
+            for slot in 0..4 {
+                let at = |k: usize| (exact[k * 4 + slot].re.to_f64(), exact[k * 4 + slot].im.to_f64());
+                let scale = (0..nc).map(|k| at(k).0.hypot(at(k).1)).fold(0.0, f64::max);
+                for k in 0..nc {
+                    let (re, im) = at(k);
+                    let got = out[slot * nc + k];
+                    let error = (got.re - re).hypot(got.im - im);
+                    worst = worst.max(error / scale.max(1e-300));
+                    assert!(error <= 1e-14 * scale.max(1e-300), "{label}, slot {slot}: error {error:e}, scale {scale:e}");
+                }
+            }
+            eprintln!("{label}: worst slot-relative error {worst:e}");
+            drop(state);
+            assert_eq!(unsafe { ml_tirust_context_destroy(c) }, SUCCESS);
+        }
+    }
+    // The double-double tier refuses it on its 34-bit floor; 256 bits serves.
+    const I62_FORWARD_ROUTES: [u64; DP_ROUTE_FIELDS] = [0, 0, 0, 1, 0, 0, 0, 1, 1, 0];
+    const I62_COLLINEAR_ROUTES: [u64; DP_ROUTE_FIELDS] = [0, 0, 1, 0, 0, 0, 0, 1, 0, 0];
     #[test]
     fn qp_gram_refusal_is_evaluated_again_at_512_bits() {
         use symbolica::domains::float::RealLike;
@@ -1812,6 +2002,61 @@ mod tests {
         }, SUCCESS);
         assert_eq!(LAST_ERROR.with(|error| error.borrow().clone()), query_error);
         assert_eq!(unsafe { ml_tirust_context_destroy(c) }, SUCCESS);
+    }
+    #[test]
+    fn qualified_domain_is_the_table_within_what_tirust_admits() {
+        for n in -1..=9 {
+            for rank in -1..=9 {
+                let qualified = (1..=6).contains(&n) && (0..=6).contains(&rank)
+                    || n == 7 && (0..=7).contains(&rank);
+                assert_eq!(ml_tirust_qualifies(n, rank, 1) == SUCCESS, qualified, "N={n} rank={rank}");
+                let poles = qualified && n <= 6 && rank <= 6 && cfg!(feature = "poles-only");
+                assert_eq!(ml_tirust_qualifies(n, rank, 0) == SUCCESS, poles, "poles N={n} rank={rank}");
+                // Wrappers linked before the N = 7 lift keep their N, rank <= 6 view.
+                let legacy = qualified && n <= 6 && rank <= 6;
+                assert_eq!(ml_tirust_supports(n, rank, 1) == SUCCESS, legacy, "legacy N={n} rank={rank}");
+                assert_eq!(ml_tirust_supports(n, rank, 0) == SUCCESS, poles, "legacy poles N={n} rank={rank}");
+                if qualified {
+                    assert!(DirectReductionPlan::supports(&settings((n as usize, rank as u16))));
+                }
+            }
+        }
+        for (n, rank) in [(i32::MIN, 0), (i32::MAX, i32::MAX), (3, i32::MIN), (64, 7)] {
+            assert_eq!(ml_tirust_qualifies(n, rank, 1), UNSUPPORTED);
+            assert_eq!(ml_tirust_supports(n, rank, 1), UNSUPPORTED);
+        }
+        assert_eq!(ml_tirust_qualifies(3, 2, 2), UNSUPPORTED);
+        assert_eq!(ml_tirust_supports(3, 2, 2), UNSUPPORTED);
+    }
+    #[test]
+    fn unqualified_requests_are_unsupported_with_the_reason() {
+        let message = || {
+            let mut text = [0u8; 256];
+            let length = unsafe { ml_tirust_last_error(text.as_mut_ptr(), text.len()) };
+            String::from_utf8_lossy(&text[..length.min(text.len())]).into_owned()
+        };
+        let c = handle();
+        assert_eq!(qualified_domain(), "N <= 6 at rank <= 6 and N = 7 at rank <= 7");
+        for (n, rank) in [(7, 8), (8, 0), (6, 7)] {
+            assert_eq!(unsafe { ml_tirust_register_plan(c, n, rank) }, UNSUPPORTED);
+            assert_eq!(
+                message().trim_end_matches('\0'),
+                format!("the TIRust bridge qualifies {}, not N = {n} at rank {rank}", qualified_domain())
+            );
+        }
+        // An evaluation outside the table is refused before any input is read.
+        let mut out = [C64 { re: 999.0, im: 999.0 }; 4 * 330];
+        let status = unsafe {
+            ml_tirust_evaluate_dp(
+                c, 6, 7, [0.0; 24].as_ptr(), 24, [0.0; 36].as_ptr(), 36,
+                [C64::default(); 6].as_ptr(), 6, 4.0, out.as_mut_ptr(), out.len(), 0, 1, 0, 1,
+            )
+        };
+        assert_eq!(status, UNSUPPORTED);
+        assert!(out.iter().all(|v| *v == C64 { re: 999.0, im: 999.0 }));
+        unsafe {
+            ml_tirust_context_destroy(c);
+        }
     }
     #[test]
     fn invalid_requests_leave_output_untouched() {
