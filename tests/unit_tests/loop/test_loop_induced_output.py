@@ -55,6 +55,7 @@ recommends would be refused along with everything else.
 
 from __future__ import absolute_import
 
+import glob
 import os
 import re
 import shutil
@@ -633,6 +634,22 @@ class TestLoopInducedOutput(unittest.TestCase):
         """
 
         self.assert_output_succeeds(SQRVIRT_PROCESS)
+
+    def test_several_virt_processes_keep_the_fast_updates(self):
+        """Each P directory of a standalone output of two loop processes has the
+        updates: the coefficient tables of the other one do not refuse them."""
+
+        out_dir = pjoin(self.tmpdir, 'several')
+        interface = get_interface('g g > t t~ [virt=QCD]')
+        for line in ('add process u u~ > t t~ [virt=QCD]',
+                     'output standalone_fortran %s -f' % out_dir):
+            interface.exec_cmd(line, printcmd=False, precmd=True)
+        batches = glob.glob(pjoin(out_dir, 'SubProcesses', 'P*',
+                                  'coef_construction_1.f'))
+        self.assertEqual(len(batches), 2)
+        for batch in batches:
+            with open(batch) as stream:
+                self.assertIn('DP_TERMINAL_WL_1_1', stream.read(), batch)
 
     def test_virt_standalone_output_still_works(self):
         """Same for an ordinary [virt=] process."""

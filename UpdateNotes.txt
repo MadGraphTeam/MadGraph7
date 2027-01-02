@@ -261,12 +261,17 @@ ANNOUNCEMENT:
        parameters of the loops with the scale; the ids of the processes in all_matrix2py are
        unique, as are those of several loop-induced processes ([noborn=QCD]) in one
        standalone output (they shared their routines: wrong values without a warning);
-       loop-induced processes work with 'set group_subprocesses False', and their events
-       have the colour flows and the channel weights of the right diagrams.
-   HS: Standalone MadLoop outputs of several loop processes get the specialized double-precision
-       updates of the last loop propagator (DP_TERMINAL_WL) that an output of one process has:
-       the proof behind them refused the coefficient tables of the other P* directories. The
-       results are the same.
+       loop-induced processes work with 'set group_subprocesses False', and the events of
+       loop-induced processes, and of all processes without grouping, have the colour flows of
+       the right diagrams, as the channel weights of [LIxtree=]; 'output madevent' of
+       loop-induced processes refuses loop_optimized_output False; the madevent cross sections
+       of channels with two or more t-channel propagators were up to 3 times too small when
+       their integration was split into jobs; the tree-level matrix elements of bound states
+       with an off-shell leg (e+ e- > Jpsi(1|3S11) z*) take its mass from its own momentum.
+   HS: Standalone MadLoop outputs of several loop processes, none with a bound state, get the
+       specialized double-precision updates of the last loop propagator (DP_TERMINAL_WL) that
+       an output of one process has: the proof behind them refused the coefficient tables of
+       the other P* directories. The results are the same.
    HS: MadLoop, bound states: the loops with a gluon across a W, Z, photon or Higgs boson
        exchanged between two quark lines are kept, e.g. in u d~ > Jpsi(1|3S11) c s~ [virt=QCD].
        Without them the finite part was wrong, and in some processes the single pole too. The

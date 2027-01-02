@@ -791,11 +791,13 @@ def _table_units(expanded, directory, prefix):
     """The units that can reach the coefficient tables of this process.
 
     The tables NCOEF_R and COMB_COEF_POS are variables of the module
-    <prefix>POLYNOMIAL_CONSTANTS, which a unit reaches only by naming it.  The
-    P* directories of the other processes of a standalone export define and
-    read tables of the same names in the module of their own prefix: they are
-    left out of the checks of the tables if they do not name this module.  In
-    return no other unit may import the module of another process.
+    <prefix>POLYNOMIAL_CONSTANTS, which a unit reaches only by naming it, or a
+    module that passes it on.  The P* directories of the other processes of a
+    standalone export define and read tables of the same names in the module of
+    their own prefix: they are left out of the checks of the tables if they
+    neither name this module nor define one of another kind.  In return no
+    other unit may import the module of another process, or define a module
+    that passes the tables on.
     """
     module = prefix + 'POLYNOMIAL_CONSTANTS'
     named = re.compile(r'(?:USE(?:::)?|(?:END)?MODULE)' + re.escape(module) + r'(?![A-Z0-9_])')
@@ -803,12 +805,18 @@ def _table_units(expanded, directory, prefix):
     for unit, rows in expanded.items():
         texts = [text for text in (_compact(row.text) for row in rows)
                  if 'POLYNOMIAL_CONSTANTS' in text]
+        defined = [text[6:] for text in (_compact(row.text) for row in rows)
+                   if re.match(r'MODULE(?!PROCEDURE)', text)]
         if unit.parent != directory and unit.parent.parent == directory.parent:
             _need(not any(module in text for text in texts),
                   'Coefficient tables named by another process')
+            _need(all(name.endswith('POLYNOMIAL_CONSTANTS') for name in defined),
+                  'Module of another process')
             continue
         _need(all(named.match(text) and text.count('POLYNOMIAL_CONSTANTS') == 1
                   for text in texts), 'Coefficient tables of another process')
+        _need(not texts or all(name == module for name in defined),
+              'Module that passes the coefficient tables on')
         selected[unit] = rows
     return selected
 

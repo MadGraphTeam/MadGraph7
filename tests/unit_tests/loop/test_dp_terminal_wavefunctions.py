@@ -551,6 +551,29 @@ class DPTerminalConsumerProofTest(unittest.TestCase):
                     '      USE ML5_0_POLYNOMIAL_CONSTANTS\n      END\n')
                 self.assertFalse(self.validate(fixture))
 
+    def test_modules_cannot_pass_on_or_shadow_the_tables(self):
+        """A unit of another process does not name the module of the tables if
+        it imports them through a second module; and a module of another process
+        could hide them from the units of this one."""
+        passed_on = ('      MODULE PASSED_ON\n'
+                     '      USE ML5_1_POLYNOMIAL_CONSTANTS\n'
+                     '      END MODULE PASSED_ON\n')
+        for scope in ('P1_test', '.', '../Source/MODEL'):
+            with self.subTest(passed_on=scope):
+                other, fixture, _ = self.processes_fixture()
+                directory = fixture[0].parent / scope
+                directory.mkdir(exist_ok=True)
+                (directory / 'born_matrix.f').write_text(passed_on)
+                (other[0] / 'born_matrix.f').write_text(
+                    '      SUBROUTINE OTHER()\n      USE PASSED_ON\n'
+                    '      NCOEF_R(2)=16\n      END\n')
+                self.assertFalse(self.validate(fixture))
+        other, fixture, _ = self.processes_fixture()
+        (other[0] / 'born_matrix.f').write_text(
+            '      MODULE HIDING\n      INTEGER NCOEF_R(0:2)\n'
+            '      DATA NCOEF_R/1,5,7/\n      END MODULE HIDING\n')
+        self.assertFalse(self.validate(fixture))
+
     def test_shared_units_cannot_change_the_coefficient_tables(self):
         _, fixture, _ = self.processes_fixture()
         (fixture[0].parent / 'MadLoopCommons.f').write_text(
