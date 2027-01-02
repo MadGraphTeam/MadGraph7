@@ -8,6 +8,13 @@ C
 C     the include file with the values of the parameters and masses   
 C        
       INCLUDE 'coupl.inc'
+C     Whether UPDATE_AS_PARAM2 also updates the parameters that
+C     only the loops use (UV counterterms). They must follow the
+C     scale given to GET_ME: not the default of the NLO (FKS)
+C     outputs. SETPARA keeps the flag.
+      LOGICAL UPDATELOOP
+      COMMON/TO_UPDATELOOP/UPDATELOOP
+      UPDATELOOP=.TRUE.
       CALL SETPARA(path)
       return 
       end

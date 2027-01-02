@@ -84,6 +84,10 @@ c
       character*20 chosen_born_so_indices(NSQSO_BORN)
 	  LOGICAL CHOSEN_BORN_SO_CONFIGS(NSQSO_BORN)
       COMMON/%(proc_prefix)sCHOSEN_BORN_SQSO/CHOSEN_BORN_SO_CONFIGS
+C     Whether UPDATE_AS_PARAM also updates the parameters that
+C     only the loops use (UV counterterms)
+      LOGICAL UPDATELOOP
+      COMMON/TO_UPDATELOOP/UPDATELOOP
 
 C
 C     SAVED VARIABLES
@@ -116,6 +120,9 @@ C     used in the evaluation of the matrix element. The primary parameters of th
 C     models are read from Cards/param_card.dat. The secondary parameters are calculated
 C     in Source/MODEL/couplings.f. The values are stored in common blocks that are listed
 C     in coupl.inc .
+C The loop parameters must follow MU_R below: not the default
+C of the NLO (FKS) outputs. SETPARA keeps the flag.
+      UPDATELOOP=.TRUE.
 C first call to set up the parameters
       call setpara('param_card.dat')
 ## if(Onia) {
