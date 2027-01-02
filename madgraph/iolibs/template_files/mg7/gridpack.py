@@ -26,6 +26,7 @@ from gridpack_setup import (
     load_systematics,
     load_weighting_groups,
     make_context,
+    report_loop_statistics,
     resolve_seed,
     source_hash_matches,
 )
@@ -366,6 +367,7 @@ def main() -> None:
 
     # run generation
     event_generator.generate()
+    report_loop_statistics(madspace_data)
     output_format = args.output_format
     # MadSpin reads the lhe_npy events as they are: no LHE file is written and
     # parsed in between. For LHE output, not when the undecayed LHE events are

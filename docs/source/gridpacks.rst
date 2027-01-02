@@ -191,7 +191,9 @@ With ``[amplicol]`` processes unweighted to full colour, ``max_overweight_trunca
 run. The other processes are unweighted once, as set by ``[generation]``. The colour
 accuracy and the mode are fixed when the gridpack is created. The pyamplicol artifacts
 the libraries read are copied to ``SubProcesses/``, and ``include_source = true`` is not
-supported for these processes.
+supported for these processes. The same holds for
+:doc:`loop-induced processes <loop_induced>`, whose libraries are copied to ``MadLoop/`` or
+``SubProcesses/``.
 
 The card names the ``cpu_mode`` that the gridpack was built with, which can differ from the
 ``"auto"`` of the original run card. The matrix element libraries carry this name. If you

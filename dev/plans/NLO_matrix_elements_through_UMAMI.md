@@ -1,6 +1,6 @@
 # NLO matrix elements through UMAMI
 
-Nov 17, 2026, last updated Nov 28, 2026 · @Ramon
+Nov 17, 2026, last updated Dec 18, 2026 · @Ramon
 
 ## What this is
 
@@ -88,7 +88,7 @@ NLO needs four new outputs, besides the existing `OUT_DIAGRAM_AMP2`. A correlati
 | tree (1, 0) | `OUT_COLOR_CORRELATED` | `(orders, n_c (n_c - 1) / 2)` | none | FKS soft, CS dipoles, I, K, P | NLO |
 | tree (0, 1) | `OUT_SPIN_CORRELATED` | `(orders)` | one spin leg and vector | collinear limits of gluons and photons, MC@NLO | NLO |
 | one loop (0, 0) | `OUT_LOOP` | `(orders, 3)` | `IN_SCALE`, the renormalization scale | the virtual | NLO |
-| one loop | `OUT_LOOP_STATUS`, `OUT_LOOP_ACCURACY` | `()` | none | stability of the virtual | reserved |
+| one loop | `OUT_LOOP_STATUS`, `OUT_LOOP_ACCURACY` | `()` | none | stability of the virtual | reserved, `OUT_LOOP_STATUS` provisional on the loop-induced branch |
 | tree, colour flows | `OUT_COLOR_FLOW_WEIGHTS` | `(colour count)` | none | colour flow of the Born of MC@NLO | MC@NLO |
 | tree, EW Sudakov | `OUT_EW_SUDAKOV_DIAGONAL`, `OUT_EW_SUDAKOV_LO2` | `(h)` | none | the Sudakov approximation of the EW virtual | NLO EW |
 | tree, EW Sudakov | `OUT_EW_SUDAKOV_DERIVATIVES` | `(h, 6)` | none | its parameter renormalization | NLO EW |
@@ -149,15 +149,18 @@ The flows themselves (the colour and anticolour of each leg) and which of them a
 
 ## The MadLoop shim
 
-The virtual stays in MadLoop. A C-callable shim presents `sloopmatrix*_thres_flavor` of a generated MadLoop output as a loop library, in the style of the real bridge of MadMatrix.
+The virtual stays in MadLoop. A C-callable shim presents `sloopmatrix*_thres_flavor` of a generated MadLoop output as a loop library, in the style of the real bridge of MadMatrix. MadLoop runs in worker processes, the design of the loop-induced processes in MG7 (`dev/plans/loop_induced_mg7_umami.md`, section 8, branch `feat-mg7-loop-induced`), which already serves one NLO virtual.
 
-- **Initialization.** MadLoop reads its resource directory (`MadLoop5_resources` with the helicity filter `ML5_*_HelFilter.dat` and the colour factors) and `MadLoopParams.dat`. `umami_initialize` takes only the parameter card, so the shim finds the resource directory from the location of the card, with an environment override.
-- **Threads.** UMAMI promises an independent instance per thread, while MadLoop keeps common blocks and saved state. The shim serializes its calls with a lock per library, so it never blocks the Born and real libraries. The OpenMP-safe vector entry (`BinothLHA_vec`, `sloopmatrix_thres_flavor`) can replace the lock later. This is the main risk for the speed of the virtual.
-- **Several processes.** MadLoop symbols are not namespaced per process. The shim exports only `umami_*` and is loaded with `RTLD_LOCAL`, so the shims of two processes do not clash.
-- **Flavours.** `BinothLHA` maps the FKS process to its virtual flavour through `VIRTUAL_FLAVOR_INDEX_D`. Without FKS rows the shim maps the flavour index of the caller to it.
-- **Helicities.** With a random number the shim samples a helicity from the helicity filter of MadLoop (`goodhel`, `hel`, `mc_hel_flavor`) and reports its index. A helicity index selects one. With neither it sums.
-- **Stability.** `OUT_LOOP_STATUS` and `OUT_LOOP_ACCURACY` give `ret_code` of MadLoop and its estimated accuracy. The pole check stays with the caller or a debug build, off the hot path. It compares with the Born of the Born library, which must be the Born MadLoop uses.
+- **Threads.** UMAMI promises an independent instance per thread, while MadLoop keeps common blocks and saved state. Each UMAMI instance therefore gets a worker process of its own, started at its first call: the library exports only `umami_*`, copies a batch to shared memory and wakes its worker. The instances never wait for each other, with no lock. 4 workers are 3.3 to 3.7 times faster than 1, and a worker takes 4 to 5 MB of private memory. Idle workers exit after 5 minutes, and with their parent. A point that crashes the worker gets the failed status and changes no other point.
+- **Several processes.** One worker executable and one client library per `P*` directory, linked against the MadLoop of that directory. A single executable for all subprocesses does not work for NLO: MadFKS writes MadLoop without a prefix (`export_fks.py:500`), every virtual has `UNIQUE_ID=1`, and every `P*` directory has its own `MadLoop5_resources`. Since the client library contains no Fortran, `RTLD_LOCAL` is no longer needed for the MadLoop symbols.
+- **Initialization.** The worker gets the path of `MadLoop5_resources` and `MadLoopParams.dat` explicitly, from the location of the library. Every worker starts with the same warm-up calls, since the cache of COLLIER and the helicity filter of the Born are learned on the first calls and change the last digits. Then the results of 1 and 4 workers agree to the last bit. Gridpacks carry the runtime libraries of the worker (reduction libraries, gfortran) next to it.
+- **Flavours.** `BinothLHA` maps the FKS process to its virtual flavour through `VIRTUAL_FLAVOR_INDEX_D`. Without FKS rows the shim maps the flavour index of the caller to it. The worker takes one flavour so far: several flavours per matrix element need the flavour index in its input row.
+- **Helicities.** With a random number the shim samples a helicity from the helicity filter of MadLoop (`goodhel`, `hel`, `mc_hel_flavor`) and reports its index. A helicity index selects one. With neither it sums. The worker sums for a virtual so far. For loop-induced processes it takes a helicity index, and the library samples it.
+- **Stability.** `OUT_LOOP_STATUS` and `OUT_LOOP_ACCURACY` give the stability of the point and its estimated accuracy. The pole check stays with the caller or a debug build, off the hot path. It compares with the Born of the Born library, which must be the Born MadLoop uses. The loop-induced branch maps the `ret_code` of MadLoop to a status common to all providers: 0 stable, 1 rescued at higher precision, 2 accuracy not established, 3 failed or not finite, the last with weight 0. Whether `OUT_LOOP_STATUS` carries that status or the raw `ret_code` is to be agreed before either branch is merged (open question 11).
+- **Reduction.** COLLIER alone (`MLReductionLib = 7`). In g g > z z at small transverse momentum, Ninja and CutTools were wrong by orders of magnitude, also in quadruple precision, while passing the stability test. This was seen for loop-induced processes, not yet checked for virtuals.
 - **Tagged photons.** The shim applies `get_virtual_a0Gmu_conv`, since it multiplies the virtual and needs only parameters.
+
+The worker of the loop-induced branch returns the Born, the finite part and both poles of the virtual, summed over the orders, at the renormalization scale of the input row. `OUT_LOOP` takes them per order. Agreement with MadLoop standalone for p p > t t~ \[virt=QCD\] (g g and u u~): 1e-13 for the finite part and both poles.
 
 ## MadMatrix and the GPU
 
@@ -211,7 +214,7 @@ What it showed:
 
 - One library per matrix element works. The caller splits a batch by real matrix element in the graph.
 - Without FKS rows the provider evaluates the Born in the frame of another configuration than the Python driver does, so the two agree to the last bits instead of bit for bit.
-- The runtime calls one library from several threads at once. The adapter needed a lock, as one provider process serves them all.
+- The runtime calls one library from several threads at once. The adapter needed a lock, as one provider process serves them all. Putting `fks_provider.f` behind the worker layer of [the MadLoop shim](#the-madloop-shim), one worker per UMAMI instance, removes the lock and Python from the call.
 - `me_frame` boosts the momenta but not the spin vectors, so `MatrixElement` refuses the two together.
 - FKS takes the Born, amp2 and both correlations in one call per Born kinematics, so one Born library call per event suffices.
 - The scale and PDF variations need no key beyond these.
@@ -228,8 +231,9 @@ Since then the prototype takes `IN_G_EW` (the libraries at the e of the model), 
 6. **Flavours.** One flavour index across the Born, real and loop libraries of a subprocess, or a translation in the caller?
 7. **Colour flows.** The proposal is `OUT_COLOR_FLOW_WEIGHTS` summed over the orders, written out in [Colour flows](#colour-flows) and in the prototype as a provisional key. Open: whether the colour choice of LO takes the same weights. MadEvent picks the colour of LO with the same jamp2, but only among the flows of the diagram of the channel, MC@NLO among the flows of any Born diagram.
 8. **EW Sudakov.** The proposal is the first of the three ways, keys for the blocks of the Born that the `EWSudakov` of madspace (compute\_ewsudakov of MadFKS) takes, written out in [EW Sudakov](#ew-sudakov) and in the prototype as provisional keys. The other ways were complex helicity amplitudes of every partner process with the derivatives from calls at shifted parameters, more general but with many more calls, and the correction itself per mode computed in the library, which would put the Sudakov logic into every provider. Open: whether the keys are acceptable as they are, and whether pyAmpliCol or MadMatrix can give the Goldstone and interference amplitudes. The interference output is `(h, t, 2)` rather than the `(t, 2)` of the first draft, since the interferences are those of the base amplitude of each helicity combination. The status and accuracy of the loop are not designed yet either.
-9. **MadLoop setup.** How the shim finds the resources of moved or gridpack trees, and which settings are cheap per call (the scale) and which only per handle (the scheme).
+9. **MadLoop setup.** Which settings are cheap per call (the scale) and which only per handle (the scheme). The resources of moved and gridpack trees are found from the location of the library, as for the loop-induced processes.
 10. **Colour accuracy.** A library at leading colour, as pyAmpliCol by default, fills the same pairs, with zeros for the pairs that no colour line joins, which ones depending on the process. The caller needs to know it, for the leading-colour Casimirs of the diagonal (C\_F becomes N\_c / 2). A sparse output of only the non-zero pairs, linear rather than quadratic in n\_c, can come later as a key of its own for high multiplicities.
+11. **Loop status.** `OUT_LOOP_STATUS` as the status common to all providers (0 stable, 1 rescued, 2 accuracy not established, 3 failed), as on the loop-induced branch, or the raw `ret_code` of MadLoop, with the position of the key in `umami.h`.
 
 ## What changed from Theo's design
 
@@ -254,5 +258,6 @@ Theo's design of 1 November routed every block through an aggregating library pe
 | EW Sudakov | not covered | four outputs for the blocks of the Born per helicity combination and the interference count as metadata, a proposal (open question 8) | 28 November |
 | Reserved | MC@NLO colour flows as a separate design | colour flows and the status of the loop named now, NNLO left to later keys | 14 and 17 November |
 | Version | 1.2 | 1.3, since 1.2 now carries other keys | 14 November |
+| MadLoop threads | a lock per library | a worker process per UMAMI instance, from the loop-induced processes | 18 December |
 
-Kept from Theo's design and written out above: building blocks rather than counterterms, MadLoop wrapped by a shim with its lock, `RTLD_LOCAL` loading and helicity sampling, the complex axis, capability reporting, `IN_G_EW`, `META_LOOP_SCHEME`, `META_SQUARED_ORDER_POWERS`, the GPU split and the colour flows of MC@NLO as a later output. Polarized processes need nothing further, since the library boosts the vector with the momenta, and reweighting takes the blocks per order. R10 and R12 only updated the status of madspace and noted EW Sudakov for later.
+Kept from Theo's design and written out above: building blocks rather than counterterms, MadLoop wrapped by a shim (now in worker processes instead of behind a lock, 18 December), helicity sampling, the complex axis, capability reporting, `IN_G_EW`, `META_LOOP_SCHEME`, `META_SQUARED_ORDER_POWERS`, the GPU split and the colour flows of MC@NLO as a later output. Polarized processes need nothing further, since the library boosts the vector with the momenta, and reweighting takes the blocks per order. R10 and R12 only updated the status of madspace and noted EW Sudakov for later.

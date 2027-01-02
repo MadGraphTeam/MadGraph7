@@ -514,7 +514,7 @@ private:
         int subprocess_index;
         int bias;
         int matrix_element;
-        int random, rest;
+        int random;
     };
 
     GeneratorStatus _status;
@@ -529,6 +529,8 @@ private:
     std::string _weight_file_path;
     std::optional<VegasGridOptimizer> _vegas_optimizer;
     std::optional<DiscreteOptimizer> _discrete_optimizer;
+    // integrand outputs the discrete optimizer learns from
+    std::vector<int> _discrete_indices;
     std::size_t _batch_size;
     std::size_t _particle_count;
     Function _integrand_channel_function;

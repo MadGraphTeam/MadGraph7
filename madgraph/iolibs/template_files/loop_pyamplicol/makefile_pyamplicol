@@ -1,0 +1,23 @@
+# The UMAMI libraries of the loop-induced matrix elements of pyAmpliCol, in SubProcesses
+RUSTICOL_CONFIG ?= $(CURDIR)/rusticol-config
+CXX ?= c++
+# export only the interface, so that the linker drops what it does not use of the runtime
+ifeq ($(shell uname -s),Darwin)
+EXPORTS = -Wl,-exported_symbol,_umami_* -Wl,-exported_symbol,_loop_statistics -Wl,-x
+else
+EXPORTS = -Wl,--version-script=exports.map -Wl,-s
+endif
+LIBRARIES := $(patsubst %/loop_pyamplicol_process.h,%/libpyamplicol_umami.so,$(wildcard P*/loop_pyamplicol_process.h))
+
+all: $(LIBRARIES)
+
+check:
+	$(CURDIR)/check-pyamplicol
+
+%/libpyamplicol_umami.so: %/loop_pyamplicol_process.h loop_umami_pyamplicol.cpp umami.h amplicol_pyamplicol.json exports.map | check
+	$(CXX) -O2 -std=c++17 -fPIC -shared -I$* -I. $$($(RUSTICOL_CONFIG) --cflags) loop_umami_pyamplicol.cpp -o $@ $$($(RUSTICOL_CONFIG) --libs) $(EXPORTS)
+
+exports.map:
+	echo '{ global: umami_*; loop_statistics; local: *; };' > $@
+
+.PHONY: all check

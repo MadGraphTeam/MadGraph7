@@ -123,3 +123,49 @@ def generate(job):
             initial_legs=process.get('initial_legs'),
             denominator_artifact=os.path.join(path, LC_ALL_FLOWS)))
     return providers
+
+
+def generate_loop_induced(job, artifact):
+    """Generate the artifact of a loop-induced process (see
+    export_mg7_loop.PyAmplicolExporterMG7) and return what its UMAMI library and
+    the param card have to agree with."""
+    import os
+    import pyamplicol
+    from pyamplicol.config import resolve_config
+
+    def name(pdg):
+        names = job['names']
+        return names[pdg] if pdg in names else names[-pdg]
+
+    model = pyamplicol.ModelSource.from_path(job['model'],
+                                             restriction=job['restriction'])
+    config = resolve_config({
+        'schema_version': 1,
+        'action': 'generate',
+        'process': {'loop_coupling_orders': ['QCD'], 'loop_induced': 'only',
+                    'coupling_order_policy': 'explicit',
+                    'max_coupling_orders': {order: value for order, value
+                                            in job['orders'].items() if order != 'QCD'}},
+        'generation': {'emit_api_bundle': False,
+                       'particle_veto': [name(pdg) for pdg in job['veto']],
+                       'validation': {'enabled': False}},
+    })
+    expression = '%s > %s' % (' '.join(name(pdg) for pdg in job['incoming']),
+                              ' '.join(name(pdg) for pdg in job['outgoing']))
+    pyamplicol.Generator(config).generate(expression, artifact, model=model,
+                                          mode='replace')
+
+    def load(*path):
+        with open(os.path.join(artifact, *path)) as stream:
+            return json.load(stream)
+
+    (process,) = load('artifact.json')['processes']
+    physics = load(process['physics_path'])
+    if list(physics['external_pdgs']) != list(job['incoming']) + list(job['outgoing']):
+        raise ValueError('the particles of the artifact are in another order')
+    return {'process_id': process['id'], 'helicities': physics['helicities'],
+            'squared_orders': [dict(sector['order'])
+                               for sector in physics['metadata']['sectors']],
+            'parameters': {key: value[0] for key, value
+                           in load('model', 'parameters.json')['parameters'].items()},
+            'alpha_s': 'aS', 'scale': 'MU_R'}

@@ -47,6 +47,14 @@ public:
      * @param subnet_layers     Number of layers in the subnetworks.
      * @param subnet_activation  Activation of the subnetworks.
      * @param subnet_precision  Float type of the subnetworks (see @ref MLP).
+     * @param prior_name        Global with fixed prior probabilities of the first
+     *                          dimension, e.g. of a @ref DiscreteSampler; empty
+     *                          for none. Needs a conditioning input and excludes
+     *                          the first dimension from @p dims_with_prior.
+     * @param prior_floor       With @p prior_name, the fraction of the choices
+     *                          made with the prior alone.
+     * @param logit_bound       With @p prior_name, bound c of the learned logits x,
+     *                          c tanh(x / c); 0 for unbounded.
      */
     DiscreteFlow(
         const std::vector<std::size_t>& option_counts,
@@ -56,7 +64,10 @@ public:
         std::size_t subnet_hidden_dim = 32,
         std::size_t subnet_layers = 3,
         MLP::Activation subnet_activation = MLP::leaky_relu,
-        DataType subnet_precision = DataType::dt_float64
+        DataType subnet_precision = DataType::dt_float64,
+        const std::string& prior_name = "",
+        double prior_floor = 0.,
+        double logit_bound = 0.
     );
     /// Number of categories per discrete dimension.
     const std::vector<std::size_t>& option_counts() const { return _option_counts; }
@@ -89,12 +100,18 @@ private:
         const NamedVector<Value>& conditions,
         bool inverse
     ) const;
+    // the probabilities of the first dimension with the fixed prior
+    Value learned_correction(
+        FunctionBuilder& fb, Value logits, std::size_t option_count
+    ) const;
 
     std::vector<std::size_t> _option_counts;
     std::size_t _condition_dim;
     std::optional<std::string> _first_prob_name;
     std::vector<MLP> _subnets;
     std::vector<bool> _dim_has_prior;
+    std::string _prior_name;
+    double _prior_floor, _logit_bound;
 };
 
 } // namespace madspace

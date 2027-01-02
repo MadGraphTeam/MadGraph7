@@ -759,6 +759,10 @@ class AmplicolSubprocess(MadgraphSubprocess):
             self.channel_index,
         )]
 
+    def sampled_helicity_count(self) -> int:
+        # the second pass needs the helicity sum
+        return 0
+
     def has_weighting_steps(self) -> bool:
         return self.ratio_matrix_element is not None
 

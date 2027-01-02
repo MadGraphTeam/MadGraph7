@@ -122,7 +122,8 @@ Integrand::Integrand(
     int mlm_history_qcd_power,
     const std::optional<EELuminosity>& lepton_luminosity,
     const std::optional<TabulatedLuminosity>& tabulated_luminosity,
-    bool parton_density_output
+    bool parton_density_output,
+    const AdaptiveDiscrete& discrete_helicity
 ) :
     FunctionGenerator(
         "Integrand",
@@ -175,6 +176,9 @@ Integrand::Integrand(
                     )
                 );
                 ret_types.push_back("channel_index_in_group", batch_int);
+                if (!std::holds_alternative<std::monostate>(discrete_helicity)) {
+                    ret_types.push_back("discrete_helicity_index", batch_int);
+                }
                 if (flav_count > 1 &&
                     !std::holds_alternative<std::monostate>(discrete_flavor)) {
                     ret_types.push_back("discrete_flavor_index", batch_int);
@@ -262,6 +266,9 @@ Integrand::Integrand(
                     !std::holds_alternative<std::monostate>(discrete_flavor)) {
                     ret_types.push_back("discrete_flavor_index", batch_int);
                 }
+                if (!std::holds_alternative<std::monostate>(discrete_helicity)) {
+                    ret_types.push_back("discrete_helicity_index", batch_int);
+                }
             }
             return ret_types;
         }()
@@ -271,6 +278,7 @@ Integrand::Integrand(
     _adaptive_map(adaptive_map),
     _discrete_sym(discrete_sym),
     _discrete_flavor(discrete_flavor),
+    _discrete_helicity(discrete_helicity),
     _pid_options(pid_options),
     _running_coupling(running_coupling),
     _energy_scale(energy_scale),
@@ -293,6 +301,7 @@ Integrand::Integrand(
         mapping.random_dim() +          // phasespace
         (mapping.channel_count() > 1) + // symmetric channel
         (pid_options.size() > 1) +      // flavor
+        !std::holds_alternative<std::monostate>(discrete_helicity) +
         // flipped initial state
         std::any_of(flavor_mirror.begin(), flavor_mirror.end(), std::identity{})
     ),
@@ -309,6 +318,22 @@ Integrand::Integrand(
     ),
     _custom_bias(custom_bias) {
     _mlm_history_qcd_power = mlm_history_qcd_power;
+    for (auto& xs : diff_xs) {
+        const auto& inputs = xs.matrix_element().external_inputs();
+        bool takes_helicity =
+            std::find(inputs.begin(), inputs.end(), MatrixElement::helicity_in) !=
+            inputs.end();
+        if (takes_helicity ==
+            std::holds_alternative<std::monostate>(discrete_helicity)) {
+            throw std::invalid_argument(
+                "the matrix elements need the helicity_in input if and only if "
+                "discrete_helicity is given"
+            );
+        }
+    }
+    if (std::holds_alternative<DiscreteFlavorLevels>(discrete_helicity)) {
+        throw std::invalid_argument("DiscreteFlavorLevels cannot sample helicities");
+    }
     if (tabulated_luminosity &&
         (!std::holds_alternative<std::monostate>(pdf_grid) || pdf_grid2 ||
          lepton_luminosity)) {
@@ -542,11 +567,12 @@ Integrand::Integrand(
     }
     for (auto input : me_first.external_inputs()) {
         if (input != MatrixElement::momenta_in && input != MatrixElement::flavor_in &&
-            input != MatrixElement::alpha_s_in && input != MatrixElement::diagram_in) {
+            input != MatrixElement::alpha_s_in && input != MatrixElement::diagram_in &&
+            input != MatrixElement::helicity_in) {
             throw std::invalid_argument(
-                "the integrand only supplies momenta, flavor, alpha_s and diagram to "
-                "the "
-                "matrix element, the random inputs have to be sampled internally"
+                "the integrand only supplies momenta, flavor, alpha_s, diagram and "
+                "helicity to the matrix element, the random inputs have to be sampled "
+                "internally"
             );
         }
     }
@@ -602,6 +628,10 @@ std::tuple<std::vector<std::size_t>, std::vector<bool>> Integrand::latent_dims()
     std::vector<std::size_t> dims{_mapping.random_dim(), 1};
     std::vector<bool> is_float{true, false};
 
+    if (!std::holds_alternative<std::monostate>(_discrete_helicity)) {
+        dims.push_back(1);
+        is_float.push_back(false);
+    }
     auto flav_count = _pid_options.size();
     if (flav_count > 1 && !std::holds_alternative<std::monostate>(_discrete_flavor)) {
         dims.push_back(1);
@@ -645,6 +675,9 @@ NamedVector<Type> Integrand::compute_channel_part_ret_types() const {
     ret.push_back("adaptive_prob", batch_float);
     ret.push_back("chan_index", batch_int);
     ret.push_back("chan_index_in_group", batch_int);
+    if (!std::holds_alternative<std::monostate>(_discrete_helicity)) {
+        ret.push_back("helicity", batch_int);
+    }
     if (!_madnis_training) {
         ret.push_back("momenta", batch_four_vec_array(particle_count));
     }
@@ -733,7 +766,12 @@ NamedVector<Value> Integrand::build_channel_part(
     ValueVec extra_weights_before_cuts;
 
     // Split off discrete random numbers
-    Value chan_random, flavor_random, mirror_random;
+    Value chan_random, flavor_random, mirror_random, helicity_random;
+    if (!std::holds_alternative<std::monostate>(_discrete_helicity)) {
+        auto [r_rest, r_val] = fb.pop(r);
+        r = r_rest;
+        helicity_random = r_val;
+    }
     if (has_permutations) {
         auto [r_rest, r_val] = fb.pop(r);
         r = r_rest;
@@ -818,6 +856,42 @@ NamedVector<Value> Integrand::build_channel_part(
             fb.full({static_cast<me_int_t>(_channel_indices.at(0)), batch_size_val});
         chan_index_in_group = fb.full({static_cast<me_int_t>(0), batch_size_val});
     }
+
+    // Sample the helicity, if the matrix element is evaluated for a single one
+    Value helicity;
+    std::visit(
+        Overloaded{
+            [&](std::monostate) {},
+            [&](const auto& discrete_helicity) {
+                ValueVec discrete_condition;
+                using TDiscrete = std::decay_t<decltype(discrete_helicity)>;
+                if constexpr (std::is_same_v<TDiscrete, DiscreteFlow>) {
+                    if (flow_conditions.size() == 1) {
+                        discrete_condition.push_back(flow_conditions.at(0));
+                    } else if (flow_conditions.size() > 1) {
+                        discrete_condition.push_back(fb.cat(flow_conditions));
+                    }
+                }
+                auto discrete_result = discrete_helicity.build_forward(
+                    fb, {helicity_random}, discrete_condition
+                );
+                helicity = discrete_result.at(0);
+                if (_madnis_training) {
+                    extra_weights_before_cuts.push_back(discrete_result["det"]);
+                } else {
+                    weights_before_cuts.push_back(discrete_result["det"]);
+                }
+                adaptive_probs.push_back(discrete_result["det"]);
+                if constexpr (std::is_same_v<TDiscrete, DiscreteFlow>) {
+                    // the flavour network sees the helicity
+                    flow_conditions.push_back(fb.one_hot(
+                        helicity, static_cast<me_int_t>(helicity_option_count())
+                    ));
+                }
+            }
+        },
+        _discrete_helicity
+    );
 
     // Orientation of the event, for a mapping with a mirror_index condition.
     // Drawn uniformly; the flavor-dependent factor follows the flavor sampling.
@@ -1133,6 +1207,9 @@ NamedVector<Value> Integrand::build_channel_part(
     out.push_back("adaptive_prob", adaptive_prob);
     out.push_back("chan_index", chan_index);
     out.push_back("chan_index_in_group", chan_index_in_group);
+    if (helicity) {
+        out.push_back("helicity", helicity);
+    }
     if (!_madnis_training) {
         out.push_back("momenta", momenta);
     }
@@ -1519,6 +1596,10 @@ NamedVector<Value> Integrand::build_common_part(
     const bool accepts_diagram =
         std::find(me_inputs.begin(), me_inputs.end(), MatrixElement::diagram_in) !=
         me_inputs.end();
+    Value helicity_acc;
+    if (!std::holds_alternative<std::monostate>(_discrete_helicity)) {
+        helicity_acc = fb.batch_gather(args.at("indices_acc"), args.at("helicity"));
+    }
     auto make_xs_args = [&](std::array<Value, 2>& pdfs, Value alpha) {
         ValueVec xs_args;
         for (auto input : me_first.external_inputs()) {
@@ -1528,6 +1609,8 @@ NamedVector<Value> Integrand::build_common_part(
                 xs_args.push_back(me_flavor_id);
             } else if (input == MatrixElement::diagram_in) {
                 xs_args.push_back(mlm_diagram);
+            } else if (input == MatrixElement::helicity_in) {
+                xs_args.push_back(helicity_acc);
             }
         }
         xs_args.push_back(x1_acc);
@@ -1882,6 +1965,11 @@ NamedVector<Value> Integrand::build_common_part(
         outputs.push_back(
             "channel_index_in_group", optional_cut(args.at("chan_index_in_group"))
         );
+        if (helicity_acc) {
+            outputs.push_back(
+                "discrete_helicity_index", optional_cut(args.at("helicity"))
+            );
+        }
         if (has_multi_flavor &&
             !std::holds_alternative<std::monostate>(_discrete_flavor)) {
             auto zeros = fb.full({static_cast<me_int_t>(0), batch_size_val});
@@ -2030,9 +2118,31 @@ NamedVector<Value> Integrand::build_common_part(
                 "discrete_flavor_index", scatter_or_drop(zeros_int, flavor_id)
             );
         }
+        if (helicity_acc) {
+            // events failing the cuts get an index of their own, so that they do
+            // not count for the helicity probabilities
+            outputs.push_back(
+                "discrete_helicity_index",
+                scatter_or_drop(
+                    fb.full(
+                        {static_cast<me_int_t>(helicity_option_count()), batch_size_val}
+                    ),
+                    helicity_acc
+                )
+            );
+        }
     }
 
     return outputs;
+}
+
+std::size_t Integrand::helicity_option_count() const {
+    if (auto sampler = std::get_if<DiscreteSampler>(&_discrete_helicity)) {
+        return sampler->option_counts().at(0);
+    } else if (auto flow = std::get_if<DiscreteFlow>(&_discrete_helicity)) {
+        return flow->option_counts().at(0);
+    }
+    return 0;
 }
 
 void Integrand::set_flavor_prior_factors(const std::vector<double>& factors) {
@@ -2208,6 +2318,9 @@ IntegrandProbability::IntegrandProbability(const Integrand& integrand) :
                 {"latent", batch_float_array(integrand._mapping.random_dim())},
                 {"channel_index_in_group", batch_int}
             };
+            if (!std::holds_alternative<std::monostate>(integrand._discrete_helicity)) {
+                arg_types.push_back("discrete_helicity_index", batch_int);
+            }
             auto flavor_count = integrand._pid_options.size();
             if (flavor_count > 1 &&
                 !std::holds_alternative<std::monostate>(integrand._discrete_flavor)) {
@@ -2224,6 +2337,7 @@ IntegrandProbability::IntegrandProbability(const Integrand& integrand) :
     _adaptive_map(integrand._adaptive_map),
     _discrete_sym(integrand._discrete_sym),
     _discrete_flavor(integrand._discrete_flavor),
+    _discrete_helicity(integrand._discrete_helicity),
     _permutation_count(integrand._mapping.channel_count()),
     _flavor_count(integrand._pid_options.size()),
     _has_pdf_prior(
@@ -2279,6 +2393,34 @@ NamedVector<Value> IntegrandProbability::build_function_impl(
     }
 
     std::size_t arg_index = 2;
+    std::visit(
+        Overloaded{
+            [](std::monostate) {},
+            [&](const auto& discrete_helicity) {
+                ValueVec discrete_condition;
+                using TDiscrete = std::decay_t<decltype(discrete_helicity)>;
+                if constexpr (std::is_same_v<TDiscrete, DiscreteFlow>) {
+                    if (flow_conditions.size() == 1) {
+                        discrete_condition.push_back(flow_conditions.at(0));
+                    } else if (flow_conditions.size() > 1) {
+                        discrete_condition.push_back(fb.cat(flow_conditions));
+                    }
+                }
+                auto helicity = args.at(arg_index);
+                ++arg_index;
+                auto discrete_result =
+                    discrete_helicity.build_inverse(fb, {helicity}, discrete_condition);
+                probs.push_back(discrete_result["det"]);
+                if constexpr (std::is_same_v<TDiscrete, DiscreteFlow>) {
+                    flow_conditions.push_back(fb.one_hot(
+                        helicity,
+                        static_cast<me_int_t>(discrete_helicity.option_counts().at(0))
+                    ));
+                }
+            }
+        },
+        _discrete_helicity
+    );
     if (_flavor_count > 1) {
         std::visit(
             Overloaded{

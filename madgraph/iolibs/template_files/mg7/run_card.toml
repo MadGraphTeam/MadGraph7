@@ -98,6 +98,8 @@ discrete_activation = %(madnis.discrete_activation)s # options: relu, leaky_relu
 flavor_levels = %(madnis.flavor_levels)s
 flavor_prior_floor = %(madnis.flavor_prior_floor)s
 flavor_logit_bound = %(madnis.flavor_logit_bound)s
+helicity_prior_floor = %(madnis.helicity_prior_floor)s
+helicity_logit_bound = %(madnis.helicity_logit_bound)s
 # channel weight network
 cwnet_hidden_dim = %(madnis.cwnet_hidden_dim)s
 cwnet_layers = %(madnis.cwnet_layers)s
