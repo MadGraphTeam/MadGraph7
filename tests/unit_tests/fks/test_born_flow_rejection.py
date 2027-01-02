@@ -61,6 +61,7 @@ class NativeIntegrandFixture(unittest.TestCase):
             shutil.which('gfortran'), '-O2', '-std=legacy', '-fcheck=all',
             '-ffixed-line-length-none', '-I', str(work),
             str(TEMPLATE / 'FKSParams.f90'),
+            str(TEMPLATE.parent / 'Source/BornSupport/mc_finite.f90'),
             str(TEMPLATE / 'mc_context_memory.f90'), str(TEMPLATE / 'weight_lines.f'),
             str(ROOT / 'tests/input_files/born_flow_rejection_context.f90'),
             str(TEMPLATE / 'mc_point_state.f'), str(TEMPLATE / 'native_mc_point.f'), str(work / 'routines.f'), str(work / 'noops.f90'),

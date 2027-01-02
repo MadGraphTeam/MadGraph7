@@ -165,6 +165,7 @@ end program
                        "-o", "check", "mint.f90", "native.f90",
                        str(template / "fks_phase_space_data.f"),
                        str(template.parent / "Source/timing.f"),
+                       str(template.parent / "Source/BornSupport/mc_finite.f90"),
                        str(template / "genps_fks_helpers.f"),
                        "sampling.f",
                        "maps.f", "check.f90"]
