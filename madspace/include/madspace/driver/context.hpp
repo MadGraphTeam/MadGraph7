@@ -319,6 +319,9 @@ public:
         const SizeVec& shape,
         bool requires_grad = false
     );
+    /// Store `tensor` as the new global named `name`, without a copy. It must live
+    /// on this context's device and have a leading batch dimension of size 1.
+    void adopt_global(const std::string& name, Tensor tensor, bool requires_grad = false);
     /// The global tensor named `name`.
     Tensor global(const std::string& name);
     /// Whether the global named `name` accumulates a gradient during training.

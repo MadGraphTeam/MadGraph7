@@ -53,6 +53,14 @@ struct PdfGrid {
     std::vector<std::size_t> logq2_shape(bool batch_dim = false) const;
     /// Upload the grid to @p context as compute-graph globals under @p prefix.
     void initialize_globals(ContextPtr context, const std::string& prefix = "") const;
+    /// CPU tensors (`log(x)`, `log(q^2)`, coefficients) with a batch axis, filled
+    /// without a context so that several grids can be prepared in parallel.
+    std::array<Tensor, 3> host_tensors() const;
+    /// Upload @p host, as returned by host_tensors(), as the globals under
+    /// @p prefix.
+    void upload_globals(
+        ContextPtr context, const std::string& prefix, const std::array<Tensor, 3>& host
+    ) const;
 };
 
 /**

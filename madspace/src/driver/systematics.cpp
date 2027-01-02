@@ -205,12 +205,21 @@ SystematicsCalculator::PdfEvaluator SystematicsCalculator::make_pdf_evaluator(
     std::size_t alpha_s_index
 ) {
     PdfGrid reduced = reduce_grid(grid, pids);
+    return make_pdf_evaluator(reduced, reduced.host_tensors(), name, alpha_s_index);
+}
+
+SystematicsCalculator::PdfEvaluator SystematicsCalculator::make_pdf_evaluator(
+    const PdfGrid& reduced,
+    const std::array<Tensor, 3>& host,
+    const std::string& name,
+    std::size_t alpha_s_index
+) {
     std::string prefix = std::format("{}.{}", _prefix, name);
-    reduced.initialize_globals(_context, prefix);
-    PartonDensity density(reduced, pids, true, prefix);
+    reduced.upload_globals(_context, prefix, host);
+    PartonDensity density(reduced, reduced.pids, true, prefix);
     return PdfEvaluator{
         .function_index = add_function(density.function()),
-        .pids = pids,
+        .pids = reduced.pids,
         .alpha_s_index = alpha_s_index,
     };
 }
@@ -332,7 +341,7 @@ SystematicsCalculator::SystematicsCalculator(
     }
 
     // the varied PDF members; the alpha_s grid of a set is shared by its members
-    std::map<std::string, std::size_t> alpha_s_indices;
+    std::vector<const PdfMemberSpec*> accepted;
     for (auto& spec : _config.pdf_members) {
         if (!_config.has_pdf) {
             _warnings.push_back(
@@ -370,8 +379,38 @@ SystematicsCalculator::SystematicsCalculator(
             );
             continue;
         }
+        accepted.push_back(&spec);
+    }
+
+    // Grids parse and interpolate in parallel; registering them in member order
+    // keeps global names and function indices deterministic.
+    std::map<std::string, std::size_t> alpha_s_indices;
+    std::vector<std::optional<std::pair<PdfGrid, std::array<Tensor, 3>>>> prepared(
+        accepted.size()
+    );
+    std::vector<bool> ready(accepted.size());
+    // after `prepared`: on unwinding, the workers join before it is destroyed
+    ThreadPool pool(accepted.empty() ? 0 : -1);
+    auto prepare = [&](std::size_t i) {
+        pool.submit([&, i]() -> std::optional<std::size_t> {
+            PdfGrid reduced = reduce_grid(PdfGrid(accepted[i]->grid_file), pids);
+            auto host = reduced.host_tensors();
+            prepared[i].emplace(std::move(reduced), std::move(host));
+            return i;
+        });
+    };
+    // window bounds the host memory of members prepared but not yet registered
+    std::size_t window = 2 * pool.thread_count();
+    for (std::size_t i = 0; i < std::min(window, accepted.size()); ++i) {
+        prepare(i);
+    }
+    for (std::size_t i = 0; i < accepted.size(); ++i) {
+        while (!ready[i]) {
+            ready[pool.wait().value()] = true;
+        }
+        auto& spec = *accepted[i];
         std::size_t alpha_s_index;
-        if (same_set) {
+        if (spec.set_lhaid == _config.nominal_lhaid) {
             alpha_s_index = 0;
         } else if (auto search = alpha_s_indices.find(spec.info_file);
                    search != alpha_s_indices.end()) {
@@ -380,13 +419,15 @@ SystematicsCalculator::SystematicsCalculator(
             alpha_s_index = add_alpha_s(AlphaSGrid(spec.info_file));
             alpha_s_indices[spec.info_file] = alpha_s_index;
         }
+        auto& [reduced, host] = prepared[i].value();
         _member_pdfs.push_back(make_pdf_evaluator(
-            PdfGrid(spec.grid_file),
-            pids,
-            std::format("member{}", _members.size()),
-            alpha_s_index
+            reduced, host, std::format("member{}", _members.size()), alpha_s_index
         ));
         _members.push_back(spec);
+        prepared[i].reset();
+        if (i + window < accepted.size()) {
+            prepare(i + window);
+        }
     }
 
     build_variations();
