@@ -74,9 +74,9 @@ old refusals is `docs/benchmarkfolder/research/tirust_qp_repro`.
 photon or Higgs boson in the Born, a gluon can connect the two lines as well. These loops
 are QCD corrections of that Born: without them the finite part is incomplete, and often the
 single pole too (`u d~ > Jpsi(1|3S11) c s~`, P waves with a gluon). In processes with bound
-states MadLoop keeps them, and `generate` prints their number. In all other processes it
-discards them, as always, with the warning "Some loop diagrams ... are discarded because
-they are not pure (QCD)-perturbation".
+states MadLoop keeps them, and `generate` prints their number with `[virt=QCD]`. In all
+other processes it discards them, as always, with the warning "Some loop diagrams ... are
+discarded because they are not pure (QCD)-perturbation".
 
 Two kinds of loops are left out with bound states too:
 - *Photon loops with infrared poles of QED*, which `ONIA_IR_POLES` does not have. The poles
