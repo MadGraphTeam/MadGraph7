@@ -1572,8 +1572,10 @@ differ only in the documentation (`data/raw/pin_e4f`).
     $B_c$ P waves within $1.7 dot 10^(-11)$;
   - with $b$, $t$ at $10^4$ GeV all 161 points are stable, as on da7902b.
 - *Two P waves.* $g g -> chi_(c 1) thin chi_(b 0)$ at 20 GeV reproduces its da7902b
-  record (@tab:v16) to $3 dot 10^(-14)$ at both points. None of the 3470
-  integral calls of a loop direction is refused.
+  record (@tab:v16) to $3 dot 10^(-14)$ at both points, and
+  $g g -> c overline(c)[""^3 P_2^((8))] thin c overline(c)[""^3 P_1^((8))] thin g$ (2027-01-02)
+  to $2 dot 10^(-10)$ in each loop direction, with the 1/ε as predicted to $4 dot 10^(-11)$. None
+  of the 3470 and 73074 integral calls of a loop direction is refused.
 - *Weak point 1: quadruple precision.* When it is forced (`CTModeRun` 4), TIRust
   refuses some integrals, and MadLoop always reports the point unstable (code 420,
   accuracy 1). Its values must not be used then: some are right, but the finite
@@ -1602,6 +1604,13 @@ differ only in the documentation (`data/raw/pin_e4f`).
     `onia_fks` (2026-12-09), 0.6–1% of the $g g -> B_c^+ B_c^-$ points were unstable
     and not rescued. One of them, at 700 GeV, was traced here: TIRust refuses
     integrals in both precisions, and MadLoop flags the point (code 420).
+  - *Toponium with a jet at low $p_T$*, $g g -> t overline(t)[""^3 S_1^((8))] thin g$ at 2.2–3.4 TeV with
+    $p_T$ of 0.5–10 GeV, reported by `onia_fks`. Most points fail MadLoop's double-precision test
+    and need the rescue. Of 48 points here (2027-01-02, with the model of `onia_fks`), 18 end unstable
+    (code 420), 23 are rescued and 7 are stable in double precision. `onia_fks` finds 111 of 303 unstable,
+    and none with `6ba4b53`. In six points traced, TIRust refuses 12 of 2940 quadruple-precision
+    integrals and none in double precision: boxes of two gluons and two top quarks, whose
+    identity holds to $1.1 dot 10^(-33)$–$1.4 dot 10^(-33)$ (`data/raw/pin_e4f/toponium_jet`).
 - *Weak point 2: charmonium with a jet at high energy*, S waves included. At 1 TeV
   (setup A of @stability) TIRust refuses in double precision 5732 of 10000 points of
   $g g -> eta_c thin g$ and of $g g -> J\/psi thin g$, 1154 of 2000 of
@@ -1623,12 +1632,12 @@ differ only in the documentation (`data/raw/pin_e4f`).
   - Use the switch for a charmonium P wave with a jet at high energy. It costs 5 to
     6 times the time. FKS outputs do not have it, so their virtuals at high energy
     need the TIRust fix.
-- *Next.* TIRust's developers are preparing a fix for weak point 1 and for $chi_(c 0)$ with
-  a jet. Some $B_c$ integrals are expected to stay refused. Whether the fix serves
-  $e^+ e^- -> chi_(c 0) thin h_c$ and the S waves with a jet at high energy is not known yet.
-- *Not rerun yet:* the stability profiles and
-  $g g -> c overline(c)[""^3 P_2^((8))] thin c overline(c)[""^3 P_1^((8))] thin g$
-  (both running); $g g -> chi_(c 0) thin chi_(c 0)$ and
+- *Next.* TIRust's developers are preparing a fix for both weak points; no verified version is
+  out. According to their own tests (2027-01-02) a first version serves the traced S-wave and toponium integrals, except
+  those in double precision at 5 TeV. For toponium at low $p_T$ it still refuses integrals at 8 of 200
+  points at 2.2–3.4 TeV and at about half of them from 5 TeV on; they are extending it. Some $B_c$ integrals are expected to stay refused,
+  and for $e^+ e^- -> chi_(c 0) thin h_c$ it is not known.
+- *Not rerun yet:* the stability profiles (running); $g g -> chi_(c 0) thin chi_(c 0)$ and
   $u overline(u) -> chi_(c 0) thin c overline(c)[""^3 P_0^((8))]$; the finite differences of
   @tab:fd2; the paired timing (@perf);
   and the sections on decays and loop-induced processes, which keep their
@@ -2105,7 +2114,7 @@ with a PASSED/FAILED verdict at `#OniaIRPoleCheckThreshold` (plan item F).
   `tools/onia_loop_validate.py --work DIR --cases swave --libs 9 --npoints 100 --jobs 11 --json validate.json`, and `--cases pwave` for the $2 -> 1$ P waves; `collect.py` with `--git $(git rev-parse --short=10 HEAD) --date YYYY-MM-DD` stamps the revision
   (cases and references in the tool, `research/literature.md` and `research/ee_refs`; `--momenta validate.json` evaluates the saved points again; MadGraph scripts of each process in `commands/`).
 - Reducers (`data/raw/reducers.json`): the same with `--libs 9 3 8 6 7 1 --npoints 10 --timeout 240`, at the saved points (`--momenta reducers.json`).
-- The pin `e4f03f1` (@pine4f; `data/raw/pin_e4f/`): `campaign/` is the campaign of @v16all with its launcher, and `compare.txt` its comparison with the `6ba4b53` and da7902b records (`compare_v16.py`); `val/compare_val.txt` compares the validation and the reducers with the `6ba4b53` records they replaced (`compare_val.py` reads them from git at `e88930756f`); `two_pwave/` has $g g -> chi_(c 1) thin chi_(b 0)$; `stability/` has the finished profiles quoted in @pine4f (`stability.py` cases with the suffix `e4f`, and `e4fep` with the 80-bit switch on; `A`: 1 TeV, `B`: 20 GeV). The traces of the refusals and the 24 points of 2026-12-08 (at `231725ba8a`) are outside the repository, in the workspace of this branch: `references/tirust_traces/swave_qp_e4f03f1`, `pwave_jet_pin_e4f03f1` and `bcbc_unequal/qp_identity_e4f03f1`.
+- The pin `e4f03f1` (@pine4f; `data/raw/pin_e4f/`): `campaign/` is the campaign of @v16all with its launcher, and `compare.txt` its comparison with the `6ba4b53` and da7902b records (`compare_v16.py`); `val/compare_val.txt` compares the validation and the reducers with the `6ba4b53` records they replaced (`compare_val.py` reads them from git at `e88930756f`); `two_pwave/` has $g g -> chi_(c 1) thin chi_(b 0)$ and the process with two octets and a gluon; `toponium_jet/` the 48 toponium points; `stability/` has the finished profiles quoted in @pine4f (`stability.py` cases with the suffix `e4f`, and `e4fep` with the 80-bit switch on; `A`: 1 TeV, `B`: 20 GeV). The traces of the refusals and the 24 points of 2026-12-08 (at `231725ba8a`) are outside the repository, in the workspace of this branch: `references/tirust_traces/swave_qp_e4f03f1`, `pwave_jet_pin_e4f03f1`, `toponium_jet_qp_e4f03f1` and `bcbc_unequal/qp_identity_e4f03f1`.
 - Frames and Ward identity of the $2 -> 2$ S waves (`research/swave22`, 2026-12-09, at `16d04046cc`): `frames.py CASE`, `ward.py CASE` and `summarize.py` (options in the README there).
 - $gamma gamma -> B_c^+ B_c^(*-)$ (`research/aa_bcbc`, 2027-01-01, at `cb219ada02`): `aa_bcbc.py`; the values of the paper are from the `onia_fks` session.
 - Before 2026-12-03 (records kept): validation and reducers in one campaign at 10 points (`--libs 9 3 8 6 7 1 --npoints 10`).

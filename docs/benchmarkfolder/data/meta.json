@@ -1,5 +1,5 @@
 {
- "revision": "df7b121657",
+ "revision": "860a5288b9",
  "date": "2027-01-02",
  "host": "AMD EPYC 9754 (shared host)",
  "baseline": "5c5b573794",
@@ -671,6 +671,18 @@
   [
    "df7b121657",
    "MadLoop, P waves: complex-mass scheme and off-shell external legs"
+  ],
+  [
+   "e71f2ef663",
+   "MadLoop onia: warn when loops with a gluon across a W, Z, photon or H are dropped"
+  ],
+  [
+   "c8844c45eb",
+   "MadLoop onia: gluon across a boson, docs: an internal gluon in the Born is enough"
+  ],
+  [
+   "860a5288b9",
+   "onia_loop report: the loops with a gluon across an electroweak boson"
   ]
  ],
  "decisions": [
@@ -706,10 +718,10 @@
  ],
  "open_items": [
   "*A gluon across an electroweak boson* (@gxw): MadLoop drops these loops, so the virtual of a bound state is incomplete when two quark lines exchange a $W$, $Z$, photon or Higgs boson, e.g. $u overline(d) -> J\\/psi thin c overline(s)$. `generate` warns. Whether to keep them for bound states is to be decided.",
-  "*Quadruple precision on the pin `e4f03f1`* (@pine4f): TIRust refuses some integrals of S waves and of $e^+ e^- -> chi_(c 0) thin h_c$; MadLoop flags the point (code 420). In an FKS run of `onia_fks` this loses 0.6\u20131% of the $g g -> B_c^+ B_c^-$ points. TIRust's developers are preparing a fix; some $B_c$ integrals are expected to stay refused, and for $chi_(c 0) thin h_c$ it is not known. Then the affected points are to be rerun.",
+  "*Quadruple precision on the pin `e4f03f1`* (@pine4f): TIRust refuses some integrals of S waves and of $e^+ e^- -> chi_(c 0) thin h_c$; MadLoop flags the point (code 420). In an FKS run of `onia_fks` this loses 0.6\u20131% of the $g g -> B_c^+ B_c^-$ points, and 37% of $g g -> t overline(t)[\"\"^3 S_1^((8))] thin g$ at 2.2\u20133.4 TeV with $p_T$ of 0.5\u201310 GeV. TIRust's developers are preparing a fix; some $B_c$ integrals are expected to stay refused, and for $chi_(c 0) thin h_c$ it is not known. Then the affected points are to be rerun.",
   "*S wave with a jet at high energy on `e4f03f1`* (@pine4f): 5732 of 10000 points of $g g -> eta_c thin g$ and of $g g -> J\\/psi thin g$ at 1 TeV are refused in double precision, and the quadruple-precision rescue does not serve them. MadLoop flags them (code 420). `6ba4b53` refused none. TIRust has the traces; any FKS run that reaches these energies is affected.",
   "*$chi_(c 0)$ with a jet at high energy on `e4f03f1`* (@pine4f): without `#PWaveExtendedPrecision`, 1154 of 2000 $u overline(u) -> chi_(c 0) thin g$ points and 1212 of 2000 $g g -> chi_(c 0) thin g$ points at 1 TeV are refused; with it no $u overline(u)$ point is. The same TIRust fix is awaited. The FKS outputs of `onia_fks` have no such switch.",
-  "*Not rerun on `e4f03f1` yet:* the stability profiles (@stability), to show what the binary64 gate and the relation tiers, now in MadGraph's bridge, do to the $J\\/psi$, $Upsilon$ tail and the P waves; $g g -> c overline(c)[\"\"^3 P_2^((8))] thin c overline(c)[\"\"^3 P_1^((8))] thin g$ (@tab:v16); both are running. The finite differences of @tab:fd2 and the paired timing (@perf) were not repeated either.",
+  "*Not rerun on `e4f03f1` yet:* the stability profiles (@stability), to show what the binary64 gate and the relation tiers, now in MadGraph's bridge, do to the $J\\/psi$, $Upsilon$ tail and the P waves; they are running. The finite differences of @tab:fd2 and the paired timing (@perf) were not repeated either.",
   "*FKS integration* on `onia_fks` (its `BinothLHA` can call this virtual, decays included). The bound-state loop outputs have no Python (f2py) wrapper: `check_sa` and the points driver of `tools/onia_loop_check.py` only.",
   "*Two P-wave bound states:* MadGraph's bridge serves two dotted propagators since `6ba4b53`, and the rank-7 pentagons of a process with a jet since `e4f03f1`. A quadruple-precision pass of $g g -> chi_(c 0) thin chi_(c 0)$ takes about 75 minutes, nearly all in MadLoop's binary128 numerator. No one-loop finite part is published to compare with (@twopw).",
   "*MadLoop speed, not yet applied:* rank-limited clearing of the DP updaters' output (it breaks tests that pin full clearing) and the opt-in `-march` builds of the audit."

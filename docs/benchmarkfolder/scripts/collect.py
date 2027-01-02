@@ -179,7 +179,8 @@ OPEN_ITEMS = [
     '*Quadruple precision on the pin `e4f03f1`* (@pine4f): TIRust refuses some '
     'integrals of S waves and of $e^+ e^- -> chi_(c 0) thin h_c$; MadLoop flags the '
     'point (code 420). In an FKS run of `onia_fks` this loses 0.6–1% of the '
-    '$g g -> B_c^+ B_c^-$ points. TIRust\'s developers are preparing a fix; some $B_c$ integrals are expected to stay refused, '
+    '$g g -> B_c^+ B_c^-$ points, and 37% of $g g -> t overline(t)[""^3 S_1^((8))] thin g$ at 2.2–3.4 TeV '
+    'with $p_T$ of 0.5–10 GeV. TIRust\'s developers are preparing a fix; some $B_c$ integrals are expected to stay refused, '
     'and for $chi_(c 0) thin h_c$ it is not known. Then the affected points are to be rerun.',
     '*S wave with a jet at high energy on `e4f03f1`* (@pine4f): 5732 of 10000 points of '
     '$g g -> eta_c thin g$ and of $g g -> J\\/psi thin g$ at 1 TeV are refused in double precision, and '
@@ -191,8 +192,7 @@ OPEN_ITEMS = [
     'is. The same TIRust fix is awaited. The FKS outputs of `onia_fks` have no such switch.',
     '*Not rerun on `e4f03f1` yet:* the stability profiles (@stability), to show what the binary64 '
     'gate and the relation tiers, now in MadGraph\'s bridge, do to the $J\\/psi$, $Upsilon$ tail '
-    'and the P waves; $g g -> c overline(c)[""^3 P_2^((8))] thin c overline(c)[""^3 P_1^((8))] thin g$ '
-    '(@tab:v16); both are running. The finite differences of @tab:fd2 and the paired timing '
+    'and the P waves; they are running. The finite differences of @tab:fd2 and the paired timing '
     '(@perf) were not repeated either.',
     '*FKS integration* on `onia_fks` (its `BinothLHA` can call this virtual, decays '
     'included). The bound-state loop outputs have no Python (f2py) wrapper: `check_sa` and the '
