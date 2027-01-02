@@ -10,6 +10,7 @@ make_mcatnlo_mass_reference.py):
   generation against the momenta and masses MadFKS writes, put_on_MC_mshell_
   Hevout, put_on_MC_mshell_Hevin and getxmss_madfks, with the fallback to
   the event of MadGraph;
+- its momentum conservation for events with a large boost;
 - the mass shell of a channel with the masses of MadGraph gives the events of
   MadGraph back, so that its mappings are those of the kinematics at the same
   random numbers;
@@ -299,6 +300,64 @@ def test_kernel_fallback(context):
 
 
 SETUPS = ["epem_jj_pythia8", "epem_jjj_pythia8", "pp_epem_pythia8", "pp_ttx_pythia8"]
+
+
+def light_cone_boost(p, y):
+    """boost() without the loss of precision of cosh and sinh."""
+    out = np.array(p, dtype=float)
+    plus = (out[..., 0] + out[..., 3]) * np.exp(-y)
+    minus = (out[..., 0] - out[..., 3]) * np.exp(y)
+    out[..., 0], out[..., 3] = (plus + minus) / 2, (plus - minus) / 2
+    return out
+
+
+@pytest.mark.parametrize("ratio", [1.0, 1e4, 1e6])
+@pytest.mark.parametrize("kind", [0, 1, 2])
+def test_momentum_conservation(kind, ratio, context):
+    """The events on the masses of the shower conserve momentum to the rounding
+    of their energy, for x1 / x2 up to 1e6: an S event of two massless
+    particles, and the same with a third one that is i_fks of an emitter in the
+    final or the initial state."""
+    rng = np.random.default_rng(11)
+    count, beam = 200, 6500.0
+    shat = 0.3 * 4 * beam**2 / ratio
+    half = math.sqrt(shat) / 2
+    y = -0.5 * math.log(ratio)
+    rotations = np.linalg.qr(rng.normal(size=(count, 3, 3)))[0]
+    if kind == 0:
+        vectors = np.array([[1.0, 0, 0], [-1, 0, 0], [0, 0, 0]])
+    else:
+        # fractions 0.9, 0.8 and 0.3 of half the energy
+        cosine = (0.3**2 - 0.9**2 - 0.8**2) / (2 * 0.9 * 0.8)
+        sine = math.sqrt(1 - cosine**2)
+        vectors = np.array([[0.9, 0, 0], [0.8 * cosine, 0.8 * sine, 0], [0, 0, 0]])
+        vectors[2] = -vectors.sum(0)
+    vectors = half * vectors @ rotations
+    momenta = np.zeros((count, 5, 4))
+    momenta[:, 0], momenta[:, 1] = [half, 0, 0, half], [half, 0, 0, -half]
+    momenta[:, 2:, 1:] = vectors
+    momenta[:, 2:, 0] = np.linalg.norm(vectors, axis=-1)
+    momenta = light_cone_boost(momenta, y)
+    quark = 0.33
+    masses = [quark, quark, 0.0, quark if kind == 1 else 0.0, quark if kind else 0.0]
+    rows = dict(
+        momenta=momenta,
+        mg_momenta=momenta,
+        ecm=np.full(count, 2 * half),
+        kinds=np.full(count, kind),
+        fks_i=np.full(count, 4),
+        fks_j=np.full(count, [0, 3, 0][kind]),
+        emsum=np.zeros(count),
+        mc_masses=np.tile(masses, (count, 1)),
+        mg_masses=np.zeros((count, 5)),
+    )
+    out, _, status = run_kernel(context, rows, [beam, beam])
+    # some fail for the pair masses at a small energy
+    written = status == 0
+    assert written.mean() > 0.4
+    missing = out[:, :2].sum(1) - out[:, 2:].sum(1)
+    energy = out[:, :2, 0].sum(1)
+    assert np.abs(missing[written]).max() < 1e-14 * energy.max()
 
 
 def mcatnlo_setup(name):

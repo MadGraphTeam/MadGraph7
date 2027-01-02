@@ -15,15 +15,32 @@ namespace kernels {
 
 constexpr int MCATNLO_MASS_SHELL_PARTICLES_MAX = 16;
 
-// boost along z with boostwdir2 of MadFKS along (0, 0, 1): E' = E cosh(y) -
-// p_z sinh(y), so that y = ybst_til_tolab of MadFKS takes the c.m. frame to the
-// lab
+// boost along z with the sign of boostwdir2 of MadFKS along (0, 0, 1): E' = E
+// cosh(y) - p_z sinh(y), so that y = ybst_til_tolab of MadFKS takes the c.m.
+// frame to the lab. On the light cone as boost_z_onshell of MadFKS: cosh and
+// sinh mix the components, and a boost to the c.m. frame and back then loses
+// momentum conservation by the rounding times x1 / x2
 template <typename T>
 KERNELSPEC void mcatnlo_mass_boost(FVal<T>* p, FVal<T> y) {
-    FVal<T> c = cosh(y), s = sinh(y);
-    FVal<T> e = p[0], z = p[3];
-    p[0] = e * c - z * s;
-    p[3] = z * c - e * s;
+    FVal<T> scale = exp(-y);
+    FVal<T> plus = (p[0] + p[3]) * scale;
+    FVal<T> minus = (p[0] - p[3]) / scale;
+    p[0] = 0.5 * (plus + minus);
+    p[3] = 0.5 * (plus - minus);
+}
+
+// the same for a massless momentum, whose smaller component comes from the
+// transverse momentum, as E - |p_z| of a forward one is only its rounding
+template <typename T>
+KERNELSPEC void mcatnlo_massless_boost(FVal<T>* p, FVal<T> y) {
+    FVal<T> pt2 = p[1] * p[1] + p[2] * p[2];
+    FVal<T> large = p[0] + fabs(p[3]);
+    FVal<T> small = large > 0. ? pt2 / large : FVal<T>(0.);
+    FVal<T> scale = exp(-y);
+    FVal<T> plus = (p[3] < 0. ? small : large) * scale;
+    FVal<T> minus = (p[3] < 0. ? large : small) / scale;
+    p[0] = 0.5 * (plus + minus);
+    p[3] = 0.5 * (plus - minus);
 }
 
 // getxmss_madfks (donotforce false): the momenta along z of the incoming
@@ -347,15 +364,20 @@ KERNELSPEC void kernel_mcatnlo_mass_shell(
     }
     // the c.m. frame of the incoming partons, ycm the boost of boostwdir2
     // back to the lab
-    FVal<T> plus = p[0][0] + p[0][3] + p[1][0] + p[1][3];
-    FVal<T> minus = p[0][0] - p[0][3] + p[1][0] - p[1][3];
+    FVal<T> plus = 2. * p[0][0];
+    FVal<T> minus = 2. * p[1][0];
     if (!(plus > 0.) || !(minus > 0.)) {
         fallback(1);
         return;
     }
     FVal<T> ycm = -0.5 * log(plus / minus);
+    // the incoming partons and i of the generation are massless
     for (int a = 0; a < m; ++a) {
-        mcatnlo_mass_boost<T>(p[a], -ycm);
+        if (a < 2 || (kind != 0 && a == int(fks_i[k]))) {
+            mcatnlo_massless_boost<T>(p[a], -ycm);
+        } else {
+            mcatnlo_mass_boost<T>(p[a], -ycm);
+        }
     }
     FVal<T> shat = plus * minus;
     FVal<T> xm1 = masses[0], xm2 = masses[1];
