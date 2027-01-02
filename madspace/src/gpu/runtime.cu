@@ -1922,12 +1922,6 @@ GpuRuntime::GpuRuntime(const Function& function_arg, ContextPtr context) :
     auto& gpu_device = *static_cast<const GpuDevice*>(_context->device());
     gpu_device.activate();
 
-    // cudaMemPool_t pool;
-    // check_error(cudaDeviceGetMemPool(&pool, 0));
-    // uint64_t thresh = UINT64_MAX;
-    // check_error(cudaMemPoolSetAttribute(pool, cudaMemPoolAttrReleaseThreshold,
-    // &thresh));
-
     // MADSPACE_NO_FUSION skips fuse_instructions (fusing conversions and activations
     // into matmuls), to compare the fused and unfused instructions
     Function function = sort_breadth_first(

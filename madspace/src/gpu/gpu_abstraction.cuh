@@ -37,6 +37,10 @@
 #define gpuEventSynchronize cudaEventSynchronize
 #define gpuErrorNotReady cudaErrorNotReady
 #define gpuDeviceSynchronize cudaDeviceSynchronize
+#define gpuMemPool_t cudaMemPool_t
+#define gpuDeviceGetMemPool cudaDeviceGetMemPool
+#define gpuMemPoolSetAttribute cudaMemPoolSetAttribute
+#define gpuMemPoolAttrReleaseThreshold cudaMemPoolAttrReleaseThreshold
 
 #define gpublasStatus_t cublasStatus_t
 #define gpublasHandle_t cublasHandle_t
@@ -91,6 +95,10 @@
 #define gpuEventSynchronize hipEventSynchronize
 #define gpuErrorNotReady hipErrorNotReady
 #define gpuDeviceSynchronize hipDeviceSynchronize
+#define gpuMemPool_t hipMemPool_t
+#define gpuDeviceGetMemPool hipDeviceGetMemPool
+#define gpuMemPoolSetAttribute hipMemPoolSetAttribute
+#define gpuMemPoolAttrReleaseThreshold hipMemPoolAttrReleaseThreshold
 
 #define gpublasStatus_t rocblas_status
 #define gpublasHandle_t rocblas_handle
