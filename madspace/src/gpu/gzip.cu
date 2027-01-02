@@ -4,8 +4,8 @@
 #include "madspace/driver/logger.hpp"
 
 #include <algorithm>
+#include <deque>
 #include <mutex>
-#include <vector>
 
 using namespace madspace;
 using namespace madspace::gpu;
@@ -88,8 +88,34 @@ private:
     T* _ptr = nullptr;
 };
 
+template <typename T>
+class PinnedArray {
+public:
+    PinnedArray() = default;
+    PinnedArray(const PinnedArray&) = delete;
+    PinnedArray& operator=(const PinnedArray&) = delete;
+    ~PinnedArray() {
+        if (_ptr != nullptr) {
+            ignore_error(gpuFreeHost(_ptr));
+        }
+    }
+    void resize(std::size_t count) {
+        if (_ptr != nullptr) {
+            check_error(gpuFreeHost(_ptr));
+        }
+        check_error(gpuMallocHost(
+            reinterpret_cast<void**>(&_ptr), std::max<std::size_t>(count, 1) * sizeof(T)
+        ));
+    }
+    T* get() const { return _ptr; }
+
+private:
+    T* _ptr = nullptr;
+};
+
 /// One H2D copy of the text and one D2H copy of the packed gzip members per call,
-/// both pageable: on H100 faster than staging through pinned memory.
+/// both pinned when the text is in a @ref host_buffer. One batch per call: nvCOMP
+/// is latency-bound, a quarter of the chunks takes 70% of the time of all of them.
 class GpuGzipCompressor : public GzipCompressor {
 public:
     GpuGzipCompressor(const GpuDevice& device, int algorithm) : _device(device) {
@@ -122,6 +148,13 @@ public:
         if (_stream != nullptr) {
             ignore_error(gpuStreamDestroy(_stream));
         }
+    }
+
+    std::span<char> host_buffer(std::size_t bytes) override {
+        _device.activate();
+        auto& buffer = _host_buffers.emplace_back();
+        buffer.resize(bytes);
+        return {buffer.get(), bytes};
     }
 
     void compress(std::string_view data, std::string& out) override {
@@ -180,16 +213,15 @@ public:
             _out_ptrs.get(), _offsets.get(), _out_sizes.get(), _packed.get()
         );
         check_error();
-        std::size_t packed_bytes;
         check_error(gpuMemcpyAsync(
-            &packed_bytes,
+            _host_packed_bytes.get(),
             _offsets.get() + chunk_count,
             sizeof(std::size_t),
             gpuMemcpyDeviceToHost,
             _stream
         ));
         check_error(gpuMemcpyAsync(
-            _host_statuses.data(),
+            _host_statuses.get(),
             _statuses.get(),
             chunk_count * sizeof(gpucompStatus_t),
             gpuMemcpyDeviceToHost,
@@ -197,13 +229,18 @@ public:
         ));
         check_error(gpuStreamSynchronize(_stream));
         for (std::size_t i = 0; i < chunk_count; ++i) {
-            check_gpucomp(_host_statuses[i], "chunk compression");
+            check_gpucomp(_host_statuses.get()[i], "chunk compression");
         }
-        std::size_t out_offset = out.size();
-        out.resize(out_offset + packed_bytes);
-        check_error(gpuMemcpy(
-            out.data() + out_offset, _packed.get(), packed_bytes, gpuMemcpyDeviceToHost
+        std::size_t packed_bytes = *_host_packed_bytes.get();
+        check_error(gpuMemcpyAsync(
+            _host_packed.get(),
+            _packed.get(),
+            packed_bytes,
+            gpuMemcpyDeviceToHost,
+            _stream
         ));
+        check_error(gpuStreamSynchronize(_stream));
+        out.append(_host_packed.get(), packed_bytes);
     }
 
 private:
@@ -213,10 +250,12 @@ private:
         }
         if (_stream == nullptr) {
             check_error(gpuStreamCreate(&_stream));
+            _host_packed_bytes.resize(1);
         }
         _capacity = round_up(data_bytes, chunk_bytes);
         std::size_t chunk_count = _capacity / chunk_bytes;
         _host_statuses.resize(chunk_count);
+        _host_packed.resize(chunk_count * _out_stride);
         _data.resize(_capacity);
         _chunks_out.resize(chunk_count * _out_stride);
         _packed.resize(chunk_count * _out_stride);
@@ -252,7 +291,10 @@ private:
     std::size_t _out_stride;
     std::size_t _capacity = 0;
     gpuStream_t _stream = nullptr;
-    std::vector<gpucompStatus_t> _host_statuses;
+    std::deque<PinnedArray<char>> _host_buffers;
+    PinnedArray<std::size_t> _host_packed_bytes;
+    PinnedArray<gpucompStatus_t> _host_statuses;
+    PinnedArray<char> _host_packed;
     DeviceArray<char> _data;
     DeviceArray<char> _chunks_out;
     DeviceArray<char> _packed;

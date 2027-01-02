@@ -4,7 +4,6 @@
 #include <atomic>
 #include <cmath>
 #include <format>
-#include <limits>
 #include <map>
 #include <set>
 #include <sstream>
@@ -167,33 +166,62 @@ std::size_t SystematicsCalculator::add_function(const Function& function) {
     return _functions.size() - 1;
 }
 
-void SystematicsCalculator::reserve_threads(std::size_t thread_count) {
+void SystematicsCalculator::reserve_threads(ThreadPool& pool) {
+    std::size_t thread_count = pool.thread_count();
     bool has_matrix_elements = std::any_of(
         _matrix_elements.begin(), _matrix_elements.end(), [](const auto& me) {
             return me.has_value();
         }
     );
-    auto& pool = _context->thread_pool();
-    if (has_matrix_elements && pool.thread_count() < thread_count) {
-        pool.set_thread_count(thread_count);
+    auto& context_pool = _context->thread_pool();
+    if (has_matrix_elements && context_pool.thread_count() < thread_count) {
+        context_pool.set_thread_count(thread_count);
+    }
+    _thread_runtimes.resize(std::max<std::size_t>(thread_count, 1));
+    auto build_thread_runtimes = [this](std::size_t thread_index) {
+        auto& runtimes = _thread_runtimes.at(thread_index);
+        runtimes.resize(_functions.size());
+        for (std::size_t i = 0; i < _functions.size(); ++i) {
+            if (!runtimes[i]) {
+                runtimes[i] = build_runtime(_functions[i], _context, false);
+            }
+        }
+    };
+    // The first build creates the context resources, later ones only read them.
+    build_thread_runtimes(0);
+    for (std::size_t i = 1; i < thread_count; ++i) {
+        pool.submit([i, &build_thread_runtimes]() -> std::optional<std::size_t> {
+            build_thread_runtimes(i);
+            return i;
+        });
+    }
+    for (std::size_t i = 1; i < thread_count; ++i) {
+        pool.wait();
     }
 }
 
 TensorVec
 SystematicsCalculator::run_function(std::size_t index, const TensorVec& inputs) const {
-    // Runtimes of the calculator this thread used last, found without locking.
-    thread_local std::size_t cached_id = std::numeric_limits<std::size_t>::max();
-    thread_local std::vector<RuntimePtr>* cached_runtimes = nullptr;
-    if (cached_id != _id) {
-        std::lock_guard<std::mutex> lock(_thread_runtimes_mutex);
-        cached_runtimes = &_thread_runtimes[std::this_thread::get_id()];
-        cached_runtimes->resize(_functions.size());
-        cached_id = _id;
+    std::size_t thread_index = ThreadPool::thread_index();
+    // Single-threaded callers (npy combine, Python) skip reserve_threads.
+    if (_thread_runtimes.empty()) {
+        _thread_runtimes.resize(1);
     }
-    auto& runtime = cached_runtimes->at(index);
+    if (thread_index >= _thread_runtimes.size()) {
+        throw std::logic_error(
+            std::format(
+                "SystematicsCalculator used by thread {}, but reserve_threads "
+                "covered only {}",
+                thread_index,
+                _thread_runtimes.size()
+            )
+        );
+    }
+    auto& runtimes = _thread_runtimes[thread_index];
+    runtimes.resize(_functions.size());
+    auto& runtime = runtimes[index];
     if (!runtime) {
-        std::lock_guard<std::mutex> lock(_thread_runtimes_mutex);
-        runtime = build_runtime(_functions.at(index), _context, false);
+        runtime = build_runtime(_functions[index], _context, false);
     }
     return runtime->run(inputs);
 }

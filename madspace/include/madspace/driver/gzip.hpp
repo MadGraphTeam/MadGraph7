@@ -1,5 +1,6 @@
 #pragma once
 
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -20,6 +21,9 @@ public:
     virtual ~GzipCompressor() = default;
     /// Append `data`, gzip-compressed, to `out`.
     virtual void compress(std::string_view data, std::string& out) = 0;
+    /// Host buffer of `bytes`, owned by the compressor, that @ref compress reads
+    /// fastest from (page-locked for a GPU).
+    virtual std::span<char> host_buffer(std::size_t bytes) = 0;
 };
 
 } // namespace madspace

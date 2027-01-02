@@ -1065,7 +1065,7 @@ void EventGenerator::combine_to_lhe(
     MixMaxRandom select_rng(DerivedSeed(seed, DerivedSeed::combine_select));
     ThreadPool pool(_config.combine_thread_count);
     if (_systematics) {
-        _systematics->reserve_threads(pool.thread_count());
+        _systematics->reserve_threads(pool);
     }
     auto [channel_data, particle_count, norm_factors] = init_combine();
     struct CombineBuffers {
