@@ -105,9 +105,9 @@ class TestFortranTriangleConvention(unittest.TestCase):
             conjugated_matrices_real_delta_result, real_delta_result, places=13
         )
 
-    def test_square_matrix_is_transpose_of_unpacked_triangle(self):
-        """DensityMatrixObservables.square_matrix is the transpose of the
-        unpacked triangle, and its elementwise conjugate for a Hermitian line."""
+    def test_square_matrix_is_unpacked_triangle(self):
+        """DensityMatrixObservables.square_matrix is the unpacked triangle,
+        B[h,h'] = M_h conj(M_h') (until 2026-12-15 it was its transpose)."""
         rng = np.random.default_rng(29)
         for dim in (2, 3, 4, 6, 9):
             amplitudes = rng.normal(size=dim) + 1j * rng.normal(size=dim)
@@ -118,9 +118,9 @@ class TestFortranTriangleConvention(unittest.TestCase):
             observables = density_functions.DensityMatrixObservables(line)
             square = np.asarray(observables.square_matrix())
 
-            np.testing.assert_array_equal(square, unpacked.T)
-            np.testing.assert_array_equal(square, np.conj(unpacked))
-            self.assertGreater(np.max(np.abs(square - unpacked)), 1.0e-6)
+            np.testing.assert_array_equal(square, unpacked)
+            np.testing.assert_allclose(square, hermitian, rtol=0, atol=1e-14)
+            self.assertGreater(np.max(np.abs(square - unpacked.T)), 1.0e-6)
 
     def test_unpacked_triangle_keeps_stored_entries_up_to_len_tri(self):
         """The upper triangle, diagonal included, is the stored line, the

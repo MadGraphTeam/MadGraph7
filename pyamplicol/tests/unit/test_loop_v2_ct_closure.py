@@ -662,8 +662,7 @@ def test_slice_counterterms_from_recursion_equal_sites(
     lowered = [n for n, rule in program.recursion.rules.items() if about(rule)]
     assert lowered and all(program.recursion.admission[n] for n in lowered), lowered
     assert not {n for n, rule in rules.items() if about(rule)} & set(residual)
-    variant = "full" if name in SLICE_FULL_KERNELS else "transverse"
-    assert recursion.blocks.kernel_variant == variant
+    assert recursion.blocks.kernel_variant == "full"
     worst = _route_differences(slice_routes, name, carrier, SLICE_PARAMETERS)
     assert all(value <= SLICE_TOLERANCE[carrier] for value in worst.values()), worst
 

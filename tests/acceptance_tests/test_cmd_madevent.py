@@ -94,8 +94,9 @@ def _set_toml_key(text, section, key, value):
     `value`, whatever it was; the same key of any other table (the `enable`
     of [vegas] next to the one of [systematics]) is left alone. A regex
     spanning from the section header to the next `key = ...` would not stop
-    at the end of the table."""
-    lines, current = text.split('\n'), None
+    at the end of the table. A key missing from the card (in a hidden option
+    group) is added to its table, which is created if needed."""
+    lines, current, found = text.split('\n'), None, False
     for i, line in enumerate(lines):
         header = re.match(r'^\s*\[+\s*([^\]]+?)\s*\]+\s*(#.*)?$', line)
         if header:
@@ -103,7 +104,15 @@ def _set_toml_key(text, section, key, value):
         elif current == section and \
                 re.match(r'^\s*%s\s*=' % re.escape(key), line):
             lines[i] = '%s = %s' % (key, value)
-    return '\n'.join(lines)
+            found = True
+    text = '\n'.join(lines)
+    if found:
+        return text
+    line = '%s = %s' % (key, value)
+    header = re.search(r'(?m)^\[%s\][ \t]*\n' % re.escape(section), text)
+    if header:
+        return text[:header.end()] + line + '\n' + text[header.end():]
+    return text.rstrip('\n') + '\n\n[%s]\n%s\n' % (section, line)
 
 
 def _run_mg7_xsec(test, setup_cmds, run_dir, datadir):
@@ -135,11 +144,9 @@ def _run_mg7_xsec(test, setup_cmds, run_dir, datadir):
     t = t.replace('fixed_ren_scale = true', 'fixed_ren_scale = false')
     t = t.replace('fixed_fact_scale = true', 'fixed_fact_scale = false')
     t = re.sub(r'events = \d+', 'events = 50000', t)
-    # Switch both systematics paths off: [postprocessing] systematics (the
-    # legacy systematics.py pass) and the native [systematics] enable, which
-    # defaults to true and is the one that actually costs the time here. The
-    # cross-section these callers read does not depend on either.
-    t = re.sub(r'^systematics = true$', 'systematics = false', t, flags=re.M)
+    # Switch the systematics off: [systematics] enable defaults to true and
+    # costs the time here; the cross-section these callers read does not
+    # depend on it.
     t = _set_toml_key(t, 'systematics', 'enable', 'false')
     open(toml, 'w').write(t)
     env = dict(os.environ)
@@ -251,8 +258,9 @@ def _run_mg7_postproc(test, setup_cmds, run_dir, datadir, switch_lines=None,
     t = t.replace('fixed_ren_scale = true', 'fixed_ren_scale = false')
     t = t.replace('fixed_fact_scale = true', 'fixed_fact_scale = false')
     t = re.sub(r'events = \d+', 'events = %d' % events, t)
-    for pat, repl in (toml_edits or []):
-        t = re.sub(pat, repl, t)
+    for edit in (toml_edits or []):
+        # a (pattern, replacement) pair, or a function of the card text
+        t = edit(t) if callable(edit) else re.sub(edit[0], edit[1], t)
     open(toml, 'w').write(t)
 
     env = dict(os.environ)
@@ -1422,8 +1430,9 @@ class TestMECmdShell(unittest.TestCase):
         self.assertEqual(0, single_qcd_order(
             ['generate e+ e- > mu+ mu-'], pjoin(self.path, 'MG7_nqcd_ee')))
         # mixed QCD/QED orders (QCD=2 and QED=2 contributions) -> not uniform
+        # (@2: with the same number the output is refused)
         self.assertEqual(-1, single_qcd_order(
-            ['generate u u~ > d d~', 'add process u u~ > d d~ QED=2'],
+            ['generate u u~ > d d~', 'add process u u~ > d d~ QED=2 @2'],
             pjoin(self.path, 'MG7_nqcd_mixed')))
 
     def _check_systematics_weights(self, lhe_path, expected_ids=None):
@@ -1528,8 +1537,6 @@ class TestMECmdShell(unittest.TestCase):
         for lo, nom, hi in zip(env['low'], hist['bin_values'], env['high']):
             self.assertLessEqual(lo, nom + 1e-12)
             self.assertGreaterEqual(hi, nom - 1e-12)
-        # no legacy systematics.py run happened
-        self.assertFalse(glob.glob(pjoin(run, '*systematics*crash.log')))
 
     def test_systematics_mixed_order_mg7(self):
         """A process whose |M|^2 mixes several alpha_s powers (u u~ > d d~ with
@@ -1543,7 +1550,7 @@ class TestMECmdShell(unittest.TestCase):
             ['set automatic_html_opening False --no_save',
              'import model sm',
              'generate u u~ > d d~',
-             'add process u u~ > d d~ QED=2'],
+             'add process u u~ > d d~ QED=2 @2'],
             pjoin(self.path, 'MG7_syst_mixed'), datadir,
             switch_lines=None,
             toml_edits=[(r'\npdf = \[[^\]]*\]', '\npdf = ["central"]')],
@@ -1565,34 +1572,6 @@ class TestMECmdShell(unittest.TestCase):
                abs(rwgt['7'] - evt.wgt) > 1e-6 * abs(evt.wgt):
                 moved += 1
         self.assertGreater(moved, 0, 'the mu_R weights equal the nominal weight')
-
-    def test_systematics_mg7_legacy(self):
-        """The legacy path ([postprocessing] systematics = true, systematics.py
-        + the LHAPDF python module) still works when the native computation is
-        switched off, and reads the reweighting inputs from the LHE (the
-        single alpha_s power recorded at output time, single_qcd_order)."""
-        datadir = _mg7_datadir_or_skip(self)
-        run = _run_mg7_postproc(
-            self,
-            ['set automatic_html_opening False --no_save',
-             'import model sm',
-             'generate u u > u u'],
-            pjoin(self.path, 'MG7_syst_legacy'), datadir,
-            switch_lines=None,   # -f: run_lhe_postprocessing runs systematics
-            toml_edits=[(r'\nenable = true\nmur', '\nenable = false\nmur'),
-                        (r'\nsystematics = false\n', '\nsystematics = true\n'),
-                        (r'systematics_pdf = \[[^\]]*\]',
-                         'systematics_pdf = ["central"]')],
-            events=100, tolerated_crashes=('*systematics*',))
-
-        lhe_path = pjoin(run, 'events.lhe')
-        if not os.path.exists(lhe_path):
-            misc.gunzip(pjoin(run, 'events.lhe.gz'), keep=True, stdout=lhe_path)
-        crash = glob.glob(pjoin(run, '*systematics*crash.log'))
-        if crash:
-            self.skipTest('legacy systematics.py could not run (LHAPDF python '
-                          'module?): %s' % open(crash[0]).read()[-500:])
-        self._check_systematics_weights(lhe_path)
 
     def test_relaunch_switch_defaults_mg7(self):
         """Re-launching an mg7 output must not turn every tool on.
@@ -1752,7 +1731,7 @@ class TestMECmdShell(unittest.TestCase):
         toml = pjoin(self.run_dir, 'Cards', 'run_card.toml')
         t = open(toml).read()
         t = _re.sub(r'(?m)^events = \d+', 'events = 2000', t)
-        t = _re.sub(r'(?m)^save_gridpack = .*', 'save_gridpack = true', t)
+        t = _set_toml_key(t, 'gridpack', 'save_gridpack', 'true')
         open(toml, 'w').write(t)
 
         env = dict(os.environ)
@@ -2486,6 +2465,54 @@ class TestMECmdShell(unittest.TestCase):
             self.assertLess(abs(val - val0) / math.hypot(err, err0), 4,
                             '%s: %s +- %s vs hel_scalar %s +- %s' % (name, val, err, val0, err0))
 
+    def test_vector_mode_mlm_resonances(self):
+        """check that the events of u u~ > e+ e- e+ e- with MLM merging have the
+        same resonances in scalar and vector mode. In vector mode all the events
+        of a call are clustered before the first one is written, and with
+        nb_warp > 1 they come from channels with the resonances on different
+        legs: without the fix, 40% of the resonances were missing (nb_warp=4)
+        and a few were far off shell (also with nb_warp=1)."""
+
+        nb_res = {}
+        for vector_size, nb_warp in [(1, 1), (8, 1), (8, 4)]:
+            name = '%s_%s' % (vector_size, nb_warp)
+            self.run_dir = pjoin(self.path, 'MGPROC_%s' % name)
+            mg_cmd = MGCmd.MasterCmd()
+            mg_cmd.no_notification()
+            mg_cmd.exec_cmd('set automatic_html_opening False --no_save')
+            mg_cmd.exec_cmd('generate u u~ > e+ e- e+ e-')
+            mg_cmd.exec_cmd('output madevent %s' % self.run_dir)
+
+            run_card = banner.RunCardLO(pjoin(self.run_dir, 'Cards', 'run_card.dat'))
+            for key, value in [('nevents', 2000), ('iseed', 21), ('ickkw', 1),
+                               ('xqcut', 0), ('mmll', 60), ('use_syst', False),
+                               ('vector_size', vector_size),
+                               ('nb_warp', nb_warp)]:
+                run_card.set(key, value, user=True)
+            run_card.write(pjoin(self.run_dir, 'Cards', 'run_card.dat'))
+
+            self.cmd_line = MECmd.MadEventCmdShell(me_dir=self.run_dir)
+            self.cmd_line.no_notification()
+            self.cmd_line.exec_cmd('set automatic_html_opening False')
+            self.do('generate_events -f')
+
+            found = []
+            for event in lhe_parser.EventFile(pjoin(self.run_dir, 'Events',
+                                    'run_01', 'unweighted_events.lhe.gz')):
+                resonances = [p for p in event if p.status == 2]
+                found.append(len(resonances))
+                for p in resonances:
+                    self.assertEqual(p.pid, 23, name)
+                    self.assertLess(abs(p.mass - 91.188), 15 * 2.4414 + 0.01,
+                                    name)
+            self.assertEqual(len(found), 2000)
+            nb_res[name] = sum(found) / 2000.
+
+        # 1.86 per event, with a standard deviation of 0.36
+        for name in nb_res:
+            self.assertLess(abs(nb_res[name] - nb_res['1_1']), 0.05, nb_res)
+            self.assertGreater(nb_res[name], 1.8, nb_res)
+
     def test_e_p_collision(self):
         """check that e p > e j gives the correct result"""
         
@@ -2575,6 +2602,39 @@ class TestMECmdShell(unittest.TestCase):
                         'common madmatrix library not built: %s' % libs)
 
 
+    def test_split_survey_tchannel(self):
+        """check that splitting the survey in partial jobs does not change the
+           cross-section of channels with more than one t-channel propagator"""
+
+        mg_cmd = MGCmd.MasterCmd()
+        mg_cmd.no_notification()
+        mg_cmd.exec_cmd('set automatic_html_opening False --save')
+        mg_cmd.exec_cmd('generate u d > u d g')
+        mg_cmd.exec_cmd('output madevent %s/' % self.run_dir)
+        self.cmd_line = MECmd.MadEventCmdShell(me_dir=self.run_dir)
+        self.cmd_line.no_notification()
+        self.cmd_line.exec_cmd('set automatic_html_opening False')
+        self.cmd_line.exec_cmd('set run_mode 2')
+        self.cmd_line.exec_cmd('set nb_core 2')
+
+        card_path = pjoin(self.run_dir, 'Cards', 'run_card.dat')
+        cross = {}
+        for name, splitting in [('nosplit', -1), ('split', 4)]:
+            run_card = banner.RunCardLO(card_path)
+            run_card.set('ptj', 30., user=True)
+            run_card.set('iseed', 77, user=True)
+            run_card.set('survey_splitting', splitting, user=True)
+            run_card.write(card_path)
+            self.do('survey %s' % name)
+            cross[name] = (self.cmd_line.results.current['cross'],
+                           self.cmd_line.results.current['error'])
+
+        # the split survey was about 40% too low
+        ratio = cross['split'][0] / cross['nosplit'][0]
+        self.assertLess(abs(ratio - 1), 0.2,
+            'split survey: %s +- %s, not split: %s +- %s' %
+                        (cross['split'] + cross['nosplit']))
+
     def test_eva_collision(self):
         """check that w+ w- > t t~ with EVA gives the correct result
         assuming x > MV/Ebeam restriction (eva_xcut=1) [2502.07878]"""
@@ -2661,11 +2721,12 @@ class TestMECmdShell(unittest.TestCase):
         val1 = self.cmd_line.results.current['cross']
         err1 = self.cmd_line.results.current['error']
         
-        target = 0.02187245
-        self.assertTrue(abs(val1 - target) / err1 < 2., 'large difference between %s and %s +- %s (%s sigma)'%
-                        (target, val1, err1, abs(val1 - target) / err1))    
+        # average of 12 runs of MG5aMC 3.8.2: 6 iseed, with and without the seeded unweighting
+        target, target_err = 0.021860, 0.000015
+        err = (err1**2 + target_err**2)**0.5
+        self.assertTrue(abs(val1 - target) / err < 2., 'large difference between %s and %s +- %s (%s sigma)'%
+                        (target, val1, err, abs(val1 - target) / err))
 
-        
     def test_ieva_collision(self):
         """check that w+ w- > t t~ with EVA at full LP gives the correct result"""
 
@@ -3187,7 +3248,7 @@ C
 
         with open(pjoin(self.run_dir, 'src', 'Parameters.h')) as fsock:
             text = fsock.read()
-        self.assertIn('const cxtype_sv mdl_G__exp__2 =', text)
+        self.assertIn('const cxtype_coup mdl_G__exp__2 =', text)
         # no live (uncommented) constexpr assignment from aS is left
         self.assertFalse(re.search(r'^\s*constexpr cxsmpl<double> '
                                    r'(G|mdl_sqrt__aS|mdl_G__exp__2) =',
@@ -3402,6 +3463,25 @@ C
         peak = mll['bin_values'].index(max(mll['bin_values'])) - 1
         self.assertLessEqual(mll['min'] + peak * bin_width, 80.419)
         self.assertGreater(mll['min'] + (peak + 1) * bin_width, 80.419)
+
+    def test_decay_chain_of_a_decay_mg7(self):
+        """mg7 partial width of a decay with two levels:
+        z > ta+ ta-, ta- > vt e- ve~, ta+ > vt~ mu+ vm.
+
+        The phase space had a subchannel with an on-shell W in the decay of the
+        tau, and the weights of the subchannels expected two beams: the run
+        stopped with 'Invalid shape, expected (8, 4), got (7, 4) [in
+        SubchannelWeights]', also as decay generator of MadSpin.
+        madevent: 0.002482 +- 0.000005 GeV.
+        Self-skips where the mg7 runtime stack is unavailable.
+        """
+        datadir = _mg7_datadir_or_skip(self)
+        width, error = _run_mg7_xsec(self,
+            ['set automatic_html_opening False --no_save',
+             'import model sm-full',
+             'generate z > ta+ ta-, ta- > vt e- ve~, ta+ > vt~ mu+ vm'],
+            pjoin(self.path, 'MG7_z_decay_chain'), datadir)
+        self.assertAlmostEqual(width, 0.002482, delta=max(2.5e-5, 5 * error))
 
     def load_result(self, run_name):
         
@@ -4003,6 +4083,9 @@ class TestMEfromfile(unittest.TestCase):
         Test 1: check that various permutations can be called
         Test 2: check helicity-flipping process (massive limit)
         Test 3: check helicity-flipping process (massless limit)
+        In the unitary gauge: {A} and {S} are the remainders of -g + qq/M^2
+        (vanishing with m_tau), the FD gauge chosen automatically for t > w+ b
+        has its own remainder.
         """
 
         cwd = os.getcwd()
@@ -4026,6 +4109,7 @@ class TestMEfromfile(unittest.TestCase):
         command = open(pjoin(self.path, 'cmd'), 'w')
         command.write("""set group_subprocesses False
         import model loop_sm
+        set gauge unitary
         set automatic_html_opening False --no_save
         set notification_center False --no_save
         generate    t{L} > w+{0} b{R}, w+ > ta+ vt
@@ -4064,6 +4148,7 @@ class TestMEfromfile(unittest.TestCase):
         command = open(pjoin(self.path, 'cmd'), 'w')
         command.write("""set group_subprocesses False
         import model loop_sm
+        set gauge unitary
         set automatic_html_opening False --no_save
         set notification_center False --no_save
         generate    t > w+{A} b, w+ > ta+ vt
@@ -4084,13 +4169,12 @@ class TestMEfromfile(unittest.TestCase):
                          cwd=pjoin(_file_path, os.path.pardir),
                         stdout=stdout,stderr=stdout)
 
-        # Width : 1.3760e-05 (GeV) for 40k events: mean of 8 seeds. The former
-        # 1.3303e-05 +- 2.1e-08 was the (x/sigma)^2 average of the refine
-        # iterations, biased low by ~3.5% (the reported cross-section is now the
-        # last iteration's mean). The error is the one a run reports (~7.5e-08):
-        # the 8 seeds lie within 2.5 sigma, the old estimator 4.4-5.8 sigma away.
-        # (The seed-to-seed spread, 1.6e-07, would let the old value pass.)
-        self.check_parton_output(cross= 1.3760e-05, error=tolerance*7.5e-08,target_event=40000)
+        # Width : 1.3710e-05 (GeV), from the numerical quadrature of the matrix
+        # element. The mean of 8 seeds with 40k events is 1.3760e-05 +- 6e-08.
+        # The error is the one a run reports (~7.5e-08). The former reference,
+        # 1.3303e-05 +- 2.1e-08, was the (x/sigma)^2 average of the refine
+        # iterations, biased low by ~3.5%.
+        self.check_parton_output(cross= 1.3710e-05, error=tolerance*7.5e-08,target_event=40000)
 
         #
         #  START REAL CODE (3/3)
@@ -4098,6 +4182,7 @@ class TestMEfromfile(unittest.TestCase):
         command = open(pjoin(self.path, 'cmd'), 'w')
         command.write("""set group_subprocesses False
         import model loop_sm
+        set gauge unitary
         set automatic_html_opening False --no_save
         set notification_center False --no_save
         generate    t > w+{A} b, w+ > ta+ vt
@@ -4322,7 +4407,7 @@ set draw_rivet_plots True
     def test_add_time_of_flight_mg7(self):
         """time-of-flight LHE post-processing chained on the mg7 output.
 
-        Mirrors test_add_time_of_flight: the run_card.toml [postprocessing]
+        Mirrors test_add_time_of_flight: the run_card.toml [output]
         time_of_flight threshold is applied to the generated events (this is the
         mg7 equivalent of the madevent 'add_time_of_flight' command), and the
         invariant lifetime written on the LHE particles is checked against the
@@ -4335,8 +4420,8 @@ set draw_rivet_plots True
              'generate p p > w+ z'],
             pjoin(self.path, 'MG7_tof'), datadir,
             switch_lines=None,
-            toml_edits=[(r'time_of_flight = -?[\d.eE+-]+',
-                         'time_of_flight = 4e-14')],
+            toml_edits=[lambda t: _set_toml_key(t, 'output', 'time_of_flight',
+                                                '4e-14')],
             events=100)
 
         event = pjoin(run, 'events.lhe')

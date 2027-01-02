@@ -1,7 +1,6 @@
 ! Runtime-sized results never alias a subprocess's fixed Born COMMON blocks.
 module mc_born_types
   implicit none
-  private :: born_is_finite_standard
   integer, parameter :: BORN_OK=0, BORN_UNKNOWN_CONTEXT=1, BORN_BAD_SECTOR=2
   integer, parameter :: BORN_INVALID_REQUEST=3, BORN_MISSING_CORRELATION=4
   integer, parameter :: BORN_INCOMPLETE_HISTORY=5
@@ -12,6 +11,10 @@ module mc_born_types
   ! Scoped caller basis for the learned zero mask; numerical cache keys keep
   ! their exact momentum/model semantics. Raw callers retain the zero key.
   integer, save :: born_active_helicity_frame(2)=0
+  ! Lanes of the caller's native MC cohort. Each provider keeps an LRU of
+  ! Born points per lane, up to born_cache_bytes of entries per provider.
+  integer, save :: born_cache_lanes=1
+  integer(8), parameter :: born_cache_bytes=67108864_8
   ! A configured fixed snapshot is immutable; configure again after editing.
   type BornModelConfiguration
     real(8), allocatable :: real_values(:)
@@ -22,6 +25,14 @@ module mc_born_types
     real(8), allocatable :: real_values(:)
     complex(8), allocatable :: complex_values(:)
     integer(8) :: configuration_epoch=0
+  end type
+  ! A suspended native caller can read model inputs outside the Born
+  ! amplitude's compact cache key (including real-only couplings).
+  type BornLiveModel
+    real(8), allocatable :: real_values(:)
+    complex(8), allocatable :: complex_values(:)
+    type(BornModelConfiguration) :: configuration
+    integer :: helicity_frame(2)=0
   end type
   type BornHistory
     integer :: owner_sector=0, provider=0, context=0, sector=0, i=0, j=0, extra=0
@@ -35,6 +46,8 @@ module mc_born_types
     integer, allocatable :: fks(:,:)
     integer, allocatable :: frame_map(:)
     integer, allocatable :: born_ids(:,:), born_mothers(:,:,:), born_colours(:,:,:)
+    integer, allocatable :: sector_born_ids(:,:)
+    real(8), allocatable :: sector_born_identities(:)
     integer, allocatable :: configurations(:), tree(:,:,:), sprop(:,:), tprid(:,:)
     logical, allocatable :: force_bw(:,:)
     logical, allocatable :: colour_amplitudes(:,:,:)
@@ -64,29 +77,18 @@ module mc_born_types
     complex(8), allocatable :: counterterms(:,:), split_counterterms(:,:,:), extra(:,:)
   end type
 contains
-  elemental logical function born_is_finite(x) result(finite)
-    use, intrinsic :: iso_fortran_env, only: int64
-    real(8), intent(in) :: x
-    integer(int64), parameter :: exponent_mask=int(z'7ff0000000000000',int64)
-    ! Check the representation at compile time, including mixed-endian
-    ! layouts. Integer classification leaves exception flags untouched and
-    ! avoids saving/restoring the FPU state around every provider request.
-    logical, parameter :: binary64=storage_size(0d0).eq.64.and. &
-         radix(0d0).eq.2.and.digits(0d0).eq.53.and. &
-         transfer(1d0,0_int64).eq.int(z'3ff0000000000000',int64).and. &
-         transfer(-1d0,0_int64).eq.int(z'bff0000000000000',int64).and. &
-         transfer(huge(0d0),0_int64).eq.int(z'7fefffffffffffff',int64)
-    if (binary64) then
-      finite=iand(transfer(x,0_int64),exponent_mask).ne.exponent_mask
-    else
-      finite=born_is_finite_standard(x)
-    endif
-  end function
+  subroutine born_set_cache_lanes(lanes)
+    integer, intent(in) :: lanes
+    if (lanes<1) error stop 'Invalid Born cache lane count'
+    born_cache_lanes=lanes
+  end subroutine
 
-  elemental logical function born_is_finite_standard(x) result(finite)
-    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
-    real(8), intent(in) :: x
-    finite=ieee_is_finite(x)
+  integer function born_cache_slots(per_lane,slot_bytes) result(slots)
+    integer, intent(in) :: per_lane
+    integer(8), intent(in) :: slot_bytes
+    integer(8) :: affordable
+    affordable=born_cache_bytes/max(1_8,slot_bytes)
+    slots=int(max(int(per_lane,8),min(int(per_lane,8)*born_cache_lanes,affordable)))
   end function
 
   logical function born_model_state_equal(a,b)

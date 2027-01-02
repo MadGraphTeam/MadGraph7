@@ -17,6 +17,7 @@ from __future__ import division
 
 from __future__ import absolute_import
 import copy
+import fractions
 import os
 import sys
 import time
@@ -35,6 +36,89 @@ import madgraph.models as ufomodels
 import madgraph.various.misc as misc
 
 _file_path = os.path.split(os.path.dirname(os.path.realpath(__file__)))[0]
+
+
+#===============================================================================
+# TestNLOFlavorGrouping
+#===============================================================================
+class TestNLOFlavorGrouping(unittest.TestCase):
+    """Import policy and coupling-shape coverage for loop-capable models."""
+
+    def test_nlo_model_flavor_grouping_policy(self):
+        """Perturbation couplings alone are not a reason to suppress the
+        existing merged-particle transformation, while the explicit user
+        opt-out must remain authoritative.
+        """
+        grouped = import_ufo.import_model(
+            'loop_sm', options={'apply_flavor_grouping': True})
+        self.assertEqual(grouped.get('merged_particles'), {
+            81: [1, 2, 3, 4],
+            83: [12, 14, 16],
+            92: [11, 13],
+        })
+        self.assertEqual(grouped.get_particle(82).get('name'), 'gh')
+        self.assertEqual(grouped.get_particle(82).get_color(), 8)
+
+        ungrouped = import_ufo.import_model(
+            'loop_sm', options={'apply_flavor_grouping': False})
+        self.assertEqual(ungrouped.get('merged_particles'), {})
+
+        # Loop models can place a coupling at a non-(0,0) color/Lorentz key.
+        # This is still a supported flavor table, not a reason to disable NLO
+        # grouping or assume one distinguished coupling key.
+        loop_ew_path = os.path.abspath(os.path.join(
+            _file_path, os.pardir, 'input_files',
+            'LoopSMEWTest'))
+        loop_ew = import_ufo.import_model(
+            loop_ew_path, options={'apply_flavor_grouping': True})
+        self.assertEqual(
+            sorted(loop_ew.get('merged_particles').values()),
+            sorted([[1, 2, 3, 4, 5], [11, 13, 15], [12, 14, 16]]))
+        interaction = [interaction for interaction in loop_ew['interactions']
+                       if [particle.get_pdg_code()
+                           for particle in interaction['particles'][:2]] ==
+                       [-81, 81] and
+                       (0, 2) in interaction.get('couplings')][0]
+        self.assertIn((0, 2), interaction.get('couplings'))
+        self.assertIsInstance(
+            interaction.get('couplings')[(0, 2)],
+            base_objects.FLV_Coupling)
+
+        unsupported_path = os.path.abspath(os.path.join(
+            _file_path, os.pardir, 'input_files', 'fourfermion_UFO'))
+        unsupported = import_ufo.import_model(
+            unsupported_path, options={'apply_flavor_grouping': True})
+        self.assertEqual(unsupported.get('merged_particles'), {})
+        self.assertIn(
+            'more than two fermions',
+            unsupported.get_flavor_grouping_unsupported_reason())
+
+    def test_merged_pseudo_pdg_collision_labels(self):
+        """Fallback pseudo-PDGs keep semantic process/directory labels."""
+        grouped = import_ufo.import_model(
+            'loop_sm', options={'apply_flavor_grouping': True})
+        self.assertEqual(grouped.get('merged_particles')[92], [11, 13])
+        self.assertEqual(grouped.get_merged_particle_kind(92), 'lepton')
+        self.assertEqual(grouped.get_merged_particle_label(92), 'L')
+        self.assertEqual(grouped.get_merged_particle_label(-92), 'Lx')
+        self.assertEqual([grouped.get_conventional_merged_pdg(pdg)
+                          for pdg in (92, -92, 81, 23)], [82, -82, 81, 23])
+
+        # loop_sm's ghost occupies 82, moving the merged lepton to 92.  The
+        # fallback number must not leak into user-visible P*/V* names.
+        process = base_objects.Process({
+            'legs': base_objects.LegList([
+                base_objects.Leg({'id': 92, 'number': 1, 'state': False,
+                                  'flavor': [11, 13]}),
+                base_objects.Leg({'id': -92, 'number': 2, 'state': False,
+                                  'flavor': [-11, -13]}),
+                base_objects.Leg({'id': 24, 'number': 3, 'state': True}),
+                base_objects.Leg({'id': -24, 'number': 4, 'state': True}),
+            ]),
+            'model': grouped,
+        })
+        self.assertEqual(process.base_string(), 'L Lx > w+ w-')
+        self.assertEqual(process.shell_string(), '0_LLx_wpwm')
 
 
 #===============================================================================
@@ -105,7 +189,6 @@ class TestImportUFO(unittest.TestCase):
         """Test that the expansion_order is set"""
         self.assertEqual(self.base_model.get('expansion_order'),
                          {'QCD': 99, 'QED': 99, 'HIG':1, 'HIW': 1})
-        
 
     def test_get_symmetric_lorentz(self):
 
@@ -245,6 +328,111 @@ class TestImportUFO(unittest.TestCase):
         inter = find_interaction(model, 'FFV1', 'FFV2')
         output = fct(model, inter)
         self.assertEqual(output, [(1, 1, 0, 0), (1, -1, 0, 0)])
+
+    @staticmethod
+    def get_chiral_couplings(converter, interaction):
+        """{(colour index, chirality): value} summed over a two-fermion vertex"""
+
+        # the values are cached by name: forget the ones of an earlier call
+        for cache in ('_coupling_values', '_coupling_expr'):
+            converter.__dict__.pop(cache, None)
+        out = {}
+        for (col, lor), name in interaction['couplings'].items():
+            structure = converter.model.get_lorentz(interaction['lorentz'][lor]).get('structure')
+            for chirality, weight in import_ufo.parse_fermion_structure(structure).items():
+                key = (col, chirality)
+                out[key] = out.get(key, 0) + weight * converter.get_coupling_value(name)
+        return dict((key, value) for key, value in out.items() if abs(value) > 1e-12)
+
+    def assertSameChiral(self, first, second, msg=None):
+        self.assertEqual(set(first), set(second), msg)
+        for key in first:
+            self.assertAlmostEqual(first[key], second[key], places=12, msg=msg)
+
+    def test_optimise_FFV_keeps_the_vertex(self):
+        """Moving a FFV vertex to the chiral basis must not change it, whatever
+        the number of structures, their order and the couplings they share"""
+
+        ufo_model = ufomodels.load_model(import_ufo.find_ufo_path('sm'), decay=False)
+
+        # GC_51 is defined before GC_58 in the UFO. FFV2 = L, FFV5 = L + 4 R,
+        # FFV1 = L + R, FFS2 = ProjM - ProjP
+        cases = {
+            'as in the sm': (['FFV2', 'FFV5'], {(0, 0): 'GC_51', (0, 1): 'GC_58'}),
+            'structures in the other order':
+                (['FFV5', 'FFV2'], {(0, 0): 'GC_58', (0, 1): 'GC_51'}),
+            'same coupling twice': (['FFV2', 'FFV5'], {(0, 0): 'GC_51', (0, 1): 'GC_51'}),
+            'coupling with a sign': (['FFV2', 'FFV5'], {(0, 0): '-GC_51', (0, 1): 'GC_58'}),
+            'one structure and the goldstone':
+                (['FFV2', 'FFS2'], {(0, 0): 'GC_51', (0, 1): 'GC_95'}),
+            'one structure per colour':
+                (['FFV1', 'FFV5'], {(0, 0): 'GC_51', (1, 1): 'GC_58'}),
+            'one structure for two colours': (['FFV5'], {(0, 0): 'GC_51', (1, 0): 'GC_58'}),
+            'structure with a fraction': (['FFV2', 'FFV5'], {(0, 0): 'GC_51', (0, 1): 'GC_58'},
+                 'Gamma(3,2,-1)*ProjM(-1,1) + (2*Gamma(3,2,-1)*ProjP(-1,1))/3.'),
+            'three terms': (['FFV2', 'FFV5'], {(0, 0): 'GC_51', (0, 1): 'GC_58'},
+                 'Gamma(3,2,1) - Gamma(3,2,-1)*ProjM(-1,1) + (Gamma(3,2,-1)*ProjP(-1,1))/2.'),
+            }
+        for name, (lorentz, couplings, *structure) in cases.items():
+            converter = import_ufo.UFOMG5Converter(ufo_model, FFV=False)
+            model = converter.load_model()
+            if structure:
+                ffv5 = model.get_lorentz('FFV5')
+                patch = mock.patch.object(ffv5, 'structure', structure[0])
+                patch.start()
+                self.addCleanup(patch.stop)
+            pos, vertex = [(i, inter) for i, inter in enumerate(converter.interactions)
+                   if [p.get_pdg_code() for p in inter.get('particles')] == [-2, 2, 23]][0]
+            vertex.set('lorentz', list(lorentz))
+            vertex.set('couplings', dict(couplings))
+            before = self.get_chiral_couplings(converter, vertex)
+
+            coeff = converter.reshape_FFV_coeff(model, vertex)
+            self.assertIsNotNone(coeff, name)
+            converter.optimise_FFV(vertex, coeff)
+
+            after = converter.interactions[pos]
+            self.assertIsNot(after, vertex, name)
+            self.assertEqual([model.get_lorentz(l).get('structure') for l in after['lorentz']],
+                             ['Gamma(3,2,-1)*ProjP(-1,1)', 'Gamma(3,2,-1)*ProjM(-1,1)',
+                              'ProjP(2,1)', 'ProjM(2,1)'], name)
+            self.assertSameChiral(self.get_chiral_couplings(converter, after), before, name)
+
+    def test_import_single_FFV_structure_fd_gauge(self):
+        """A Z with a purely left-handed coupling to massive quarks can be
+        imported in FD gauge, where the goldstone is the second structure of the
+        vertex, for the forms of the goldstone structure met in the UFO models"""
+
+        import aloha
+
+        ufo_model = ufomodels.load_model(import_ufo.find_ufo_path('sm'), decay=False)
+        vertices = [v for v in ufo_model.all_vertices if [p.pdg_code for p in v.particles]
+                                               in ([-4, 4, 23], [-6, 6, 23])]
+        self.assertEqual(len(vertices), 2)
+        goldstone = [l for l in ufo_model.all_lorentz if l.name == 'FFS2'][0]
+
+        for structure in ['ProjM(2,1) - ProjP(2,1)', 'Gamma5(2,1)', 'Identity(2,1)']:
+            result = []
+            for optimised in [False, True]:
+                with mock.patch.object(aloha, 'unitary_gauge', 3), \
+                     mock.patch.object(goldstone, 'structure', structure), \
+                     mock.patch.object(vertices[0], 'lorentz', vertices[0].lorentz[:1]), \
+                     mock.patch.object(vertices[1], 'lorentz', vertices[1].lorentz[:1]), \
+                     mock.patch.object(vertices[0], 'couplings', {(0, 0): vertices[0].couplings[(0, 0)]}), \
+                     mock.patch.object(vertices[1], 'couplings', {(0, 0): vertices[1].couplings[(0, 0)]}):
+                    converter = import_ufo.UFOMG5Converter(ufo_model, FFV=optimised)
+                    model = converter.load_model()
+                    result.append(dict(
+                        (inter.get('particles')[1].get_pdg_code(),
+                         self.get_chiral_couplings(converter, inter))
+                        for inter in model.get('interactions')
+                        if [p.get_pdg_code() for p in inter.get('particles')]
+                                               in ([-4, 4, 23], [-6, 6, 23])))
+            raw, optimised = result
+            self.assertEqual(set(raw), set([4, 6]))
+            for pdg in raw:
+                self.assertEqual(set(raw[pdg]), set([(0, 'L'), (0, 'P'), (0, 'M')]))
+                self.assertSameChiral(optimised[pdg], raw[pdg], (structure, pdg))
 
     def test_reshape_FFV_coeff_unknown_structure_ignored(self):
         """test that unrecognized FFV Lorentz structures are ignored (return None)
@@ -522,10 +710,21 @@ class TestImportUFO(unittest.TestCase):
             {'L': 1, 'R': 4})
         # ... and the pseudoscalar coupling as a gamma5
         self.assertEqual(fct('Gamma5(2,1)'), {'P': 1, 'M': -1})
+        self.assertEqual(fct('Gamma5(-1,1)*Gamma(3,2,-1)'), {'R': 1, 'L': -1})
+        self.assertEqual(fct('Identity(2,1)'), {'P': 1, 'M': 1})
+        self.assertEqual(fct("Gamma(3,2,'s1')*ProjM('s1',1)"), {'L': 1})
+        # parentheses, divisions and any number of terms
+        self.assertEqual(
+            fct('(Gamma(3,2,-1)*ProjM(-1,1))+(-2*Gamma(3,2,-1)*ProjP(-1,1))'),
+            {'L': 1, 'R': -2})
+        self.assertEqual(
+            fct('Gamma(3,2,1) - (3*Gamma(3,2,-1)*ProjM(-1,1))/2. + Gamma(3,2,-1)*ProjP(-1,1)'),
+            {'L': fractions.Fraction(-1, 2), 'R': 2})
         # anything else is refused rather than guessed at
         self.assertIsNone(fct('P(3,1)*Gamma(-1,2,1)'))
         self.assertIsNone(fct('Gamma(3,2,1) + Sigma(1,2,3,4)'))
         self.assertIsNone(fct('Metric(1,2)'))
+        self.assertIsNone(fct('complex(0,1)*Gamma(3,2,1)'))
 
     @staticmethod
     def feynman_gauge_sm():
@@ -647,6 +846,14 @@ class TestImportUFO(unittest.TestCase):
         self.assertEqual(expr[rotated], '(complex(0,1))*(%s)' % base['GC_1'])
         # a different rotation is a different coupling
         self.assertNotEqual(converter.rotate_coupling('GC_1', -1), rotated)
+
+        # each new coupling is defined once (a duplicate name is declared
+        # twice in the generated code: SMEFTatNLO p p > t t~ NP<=1 in FD gauge)
+        summed = converter.sum_couplings('GC_1', 'GC_2')
+        names = [c.name for c in converter.additional_couplings]
+        for name in (rotated, summed):
+            self.assertEqual(names.count(name), 1, name)
+        self.assertEqual(len(names), len(set(names)))
 
 
     def test_goldstone_mass_mismatches(self):

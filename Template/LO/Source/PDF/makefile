@@ -67,3 +67,4 @@ bstrahl.o: bstrahl_pars.inc
 
 clean:
 	@($(RM) *.o $(LIBDIR)$(LIBRARY))
+	@if [ -d gammaUPC ]; then $(MAKE) -C gammaUPC clean; fi

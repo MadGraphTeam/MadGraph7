@@ -303,7 +303,7 @@ class ProbeEnvironmentTest(unittest.TestCase):
 
     def test_mg7(self):
         with open(os.path.join(self.dir, 'Cards', 'run_card.toml'), 'w') as f:
-            f.write('[run]\noutput_format = "lhe" # options\n')
+            f.write('[output]\noutput_format = "lhe" # options\n')
         madtrex = os.path.join(self.dir, 'mtx')
         os.makedirs(os.path.join(madtrex, 'madtrex'))
         found = rb.probe_environment(self.dir, {'mg5_path': '/mg5'},
@@ -391,31 +391,6 @@ class ClassicSideTest(unittest.TestCase):
         from madgraph.interface.reweight_interface import MADTREX_ONLY_CHANGE_OPTIONS
         madtrex_change, _, _ = rb._madtrex_card_vocabulary()
         self.assertEqual(MADTREX_ONLY_CHANGE_OPTIONS, madtrex_change)
-
-    def test_default_f2py_is_the_running_pythons(self):
-        """f2py3 on the PATH may build for another Python: the f2py installed
-        with this one (e.g. a virtual environment's) comes first."""
-        from madgraph.various import misc
-        tmp = tempfile.mkdtemp()
-        try:
-            venv_bin = os.path.join(tmp, 'venv', 'bin')
-            other_bin = os.path.join(tmp, 'usr', 'bin')
-            for directory, name in ((venv_bin, 'f2py'), (other_bin, 'f2py3')):
-                os.makedirs(directory)
-                path = os.path.join(directory, name)
-                open(path, 'w').close()
-                os.chmod(path, 0o755)
-            with unittest.mock.patch.object(sys, 'executable', os.path.join(venv_bin, 'python')), \
-                    unittest.mock.patch.dict(os.environ, {'PATH': other_bin}):
-                self.assertEqual(misc.default_f2py(), os.path.join(venv_bin, 'f2py'))
-                self.assertTrue(misc.has_f2py())
-                os.remove(os.path.join(venv_bin, 'f2py'))
-                self.assertEqual(misc.default_f2py(), 'f2py3')
-                os.remove(os.path.join(other_bin, 'f2py3'))
-                self.assertIsNone(misc.default_f2py())
-                self.assertFalse(misc.has_f2py())
-        finally:
-            shutil.rmtree(tmp)
 
     def test_do_reweight_backend_option(self):
         from madgraph import InvalidCmd

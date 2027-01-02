@@ -137,6 +137,11 @@ class Cluster(object):
         self.packet = {}
         self.id_to_packet = {}
 
+    def transfers_files(self):
+        """Whether submit2 runs the job in a directory of its own, with a copy
+        of its input files, and not in the original directory."""
+        return bool(self.temp_dir)
+
     def extra_submit_args(self):
         """The arguments of the cluster_extra_args option for the submit
         command (sbatch, qsub, bsub), e.g. "--gres=gpu:1" to ask for a GPU."""
@@ -754,14 +759,16 @@ class MultiCore(Cluster):
                     if self.stoprequest.isSet():
                         break
                     tag, exe, arg, opt = args
-                    if 'env' not in opt and env2:
-                        opt['env'] = env2
-                    if 'env' in opt and env2:
-                        for key in env2:
-                            if key not in opt['env']:
-                                opt['env'][key] = env2[key]
                     # check for executable case
                     if isinstance(exe,str):
+                        # The GPU assignment is an environment of the child
+                        # process. For a python function opt holds its keyword
+                        # arguments (by default the shared python_opts={}):
+                        # an 'env' key there breaks the call.
+                        if env2:
+                            env = dict(env2)
+                            env.update(opt.get('env') or {})
+                            opt['env'] = env
                         if os.path.exists(exe) and not exe.startswith('/'):
                             exe = './' + exe
                         if isinstance(opt['stdout'],str):
@@ -1061,6 +1068,9 @@ class CondorCluster(Cluster):
     name = 'condor'
     job_id = 'CONDOR_ID'
 
+    def transfers_files(self):
+        """Condor transfers them itself, whatever cluster_temp_path is"""
+        return self.options.get('enforce_shared_disk') in (None, False, '', 'None')
 
 
     @multiple_try()
@@ -1202,12 +1212,7 @@ class CondorCluster(Cluster):
         if not required_output and output_files:
             required_output = output_files
 
-        enforce_shared_disk = False
-        if 'enforce_shared_disk' in self.options and self.options['enforce_shared_disk']\
-            and self.options['enforce_shared_disk'] != 'None':
-            enforce_shared_disk = True
-
-        if (input_files == [] == output_files) or enforce_shared_disk:
+        if (input_files == [] == output_files) or not self.transfers_files():
             return self.submit(prog, argument, cwd, stdout, stderr, log, 
                                required_output=required_output, nb_submit=nb_submit)
         

@@ -131,6 +131,68 @@ pub(super) fn apply_rational_factor(values: &mut [f64], factor: NativeRationalFa
     }
 }
 
+/// The canonical ID of an LC flow named by its formerly published spelling:
+/// the flow whose word (a permuted selection keeps the stored word relabelled
+/// in the stored block order, `apply_process_permutation_metadata`) spells
+/// `id`, when its ID differs from that spelling; None otherwise. A
+/// lines-and-traces flow keeps its trace boundaries: its spelling is the
+/// word's open-line labels, then the ID's closed traces (`flow:5,6,3,4|1,2`),
+/// so the same labels without the separators name no flow.
+pub(super) fn execution_flow_alias(physics: &ProcessPhysicsV1, id: &str) -> Option<String> {
+    let join = |labels: &[usize]| {
+        labels
+            .iter()
+            .map(usize::to_string)
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    physics
+        .color_components
+        .iter()
+        .find_map(|color| match color {
+            PhysicsColorComponentV1::LcFlow(flow) => {
+                let traced = flow
+                    .id
+                    .strip_prefix("flow:")
+                    .and_then(|payload| payload.split_once('|'));
+                let spelled = match traced {
+                    Some((open, traces)) => {
+                        let count = if open.is_empty() {
+                            0
+                        } else {
+                            open.split(',').count()
+                        };
+                        format!("flow:{}|{traces}", join(flow.word.get(..count)?))
+                    }
+                    None if flow.word.is_empty() => "flow:singlet".to_owned(),
+                    None => format!("flow:{}", join(&flow.word)),
+                };
+                (spelled == id && flow.id != id).then(|| flow.id.clone())
+            }
+            PhysicsColorComponentV1::ContractedColor(_) => None,
+        })
+}
+
+/// The execution IDs of requested colour IDs: a listed ID as given (also
+/// when another requested ID needs the alias), any other through its
+/// formerly published spelling (`execution_flow_alias`), else as given (and
+/// refused by the selector).
+pub(super) fn execution_flow_ids(
+    physics: &ProcessPhysicsV1,
+    listed: impl Fn(&str) -> bool,
+    ids: &[String],
+) -> Vec<String> {
+    ids.iter()
+        .map(|id| {
+            if listed(id) {
+                id.clone()
+            } else {
+                execution_flow_alias(physics, id).unwrap_or_else(|| id.clone())
+            }
+        })
+        .collect()
+}
+
 /// Public metadata of `selection`: the representative physics remapped to the
 /// requested order and, for a process-group member, relabelled as the member.
 fn public_process_physics(
@@ -939,6 +1001,63 @@ impl OnTheFlyExecutionRuntime {
         })
     }
 
+    /// Amplitude and squared coupling-order axes of the process.
+    pub(super) fn amplitude_order_catalog(&self) -> RusticolResult<&AmplitudeOrderCatalog> {
+        self.lane.amplitude_order_catalog()
+    }
+
+    /// Point-major squared coupling-order partials of the selection.
+    pub(super) fn run_order_partials_into(
+        &mut self,
+        common: &ExecutionRuntime,
+        batch: F64MomentumBatchView<'_>,
+        selected_helicities: Option<&BTreeSet<String>>,
+        selected_colors: Option<&BTreeSet<String>>,
+        partials: &mut [f64],
+    ) -> RusticolResult<()> {
+        let result = (|| {
+            let point_count = batch.point_count();
+            self.prepare_selection(selected_helicities, selected_colors, point_count)?;
+            let input_len = self.fill_point_major(batch)?;
+            let native_point_count = u32::try_from(point_count).map_err(|_| {
+                RusticolError::invalid_argument("on-the-fly point count exceeds u32")
+            })?;
+            match &self.reduction {
+                OnTheFlyReductionV1::Lc => self.lane.run_lc_order_partials_f64(
+                    &self.point_major_scratch[..input_len],
+                    native_point_count,
+                    &common.model_parameter_values_f64,
+                    common.normalization_factor,
+                    partials,
+                ),
+                OnTheFlyReductionV1::Contracted(plan) => {
+                    let helicity_ordinals = self.lane.contracted_helicity_ordinals()?;
+                    self.lane.run_contracted_order_partials_f64(
+                        &self.selectors,
+                        &helicity_ordinals,
+                        &plan.destination_by_owner_ordinal,
+                        &plan.plan,
+                        &self.point_major_scratch[..input_len],
+                        native_point_count,
+                        &common.model_parameter_values_f64,
+                        common.normalization_factor,
+                        partials,
+                    )
+                }
+            }
+        })();
+        match result {
+            Ok(()) => {
+                self.commit_pending_selection();
+                Ok(())
+            }
+            Err(error) => {
+                self.discard_pending_selection()?;
+                Err(error)
+            }
+        }
+    }
+
     pub(super) fn run_total_into_unprofiled(
         &mut self,
         common: &ExecutionRuntime,
@@ -1705,7 +1824,14 @@ impl NativeRuntime {
         mut runtime: ExecutionRuntime,
         execution_lane: NativeExecutionLane,
         model_parameters_path: Option<&Path>,
+        specialization_guards: crate::specialization_guards::SpecializationGuards,
     ) -> Result<Self, RusticolError> {
+        let compiled_amplitude_orders = if matches!(&execution_lane, NativeExecutionLane::Compiled)
+        {
+            CompiledAmplitudeOrders::from_physics(&physics_v1)?.map(Arc::new)
+        } else {
+            None
+        };
         let process = selection.public_expression.clone();
         let process_key = selection.requested_id.clone();
         let representative_process_id = selection.process.id.clone();
@@ -1830,6 +1956,8 @@ impl NativeRuntime {
             point_selector_scratch: PointSelectorExecutionScratch::default(),
             selector_simd_lane_width,
             correlated: None,
+            compiled_amplitude_orders,
+            specialization_guards,
         };
         if let Some(path) = model_parameters_path {
             loaded.set_model_parameters_json(path)?;
@@ -1874,6 +2002,10 @@ impl NativeRuntime {
             .join("processes")
             .join(&selection.process.id);
         let representative_key = ready_execution.key.clone();
+        let specialization_guards = crate::specialization_guards::SpecializationGuards::load(
+            &artifact,
+            &selection.process.id,
+        )?;
         let loaded = load_recurrence_ready_runtime(
             &mut artifact,
             &evaluator_root,
@@ -1890,6 +2022,7 @@ impl NativeRuntime {
             loaded.common,
             NativeExecutionLane::Recurrence(Box::new(loaded.lane)),
             model_parameters_path,
+            specialization_guards,
         )
     }
 
@@ -1936,13 +2069,22 @@ impl NativeRuntime {
             }
         })?;
         let artifact_id = artifact.manifest().artifact_id.clone();
-        let selection = artifact.select_process(process_id)?;
+        let mut selection = artifact.select_process(process_id)?;
+        if selection.remaps_public_process() {
+            // The selected process's LC flows are named canonically from the
+            // artifact's model colours (`apply_process_permutation_metadata`).
+            selection.stored_leg_colours = artifact.stored_leg_colours(&selection.process);
+        }
         if selection.process_group.is_some() {
             ensure_selected_runtime_capabilities_supported(
                 &selection.process.required_runtime_capabilities,
             )?;
         }
         let (manifest, evaluator_root) = load_verified_evaluator(&artifact, &selection)?;
+        let specialization_guards = crate::specialization_guards::SpecializationGuards::load(
+            &artifact,
+            &selection.process.id,
+        )?;
         #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
         if let LoadedExecutionManifest::OnTheFly(on_the_fly) = &manifest {
             let public_remap = selection.remaps_public_process();
@@ -2025,6 +2167,8 @@ impl NativeRuntime {
                 point_selector_scratch: PointSelectorExecutionScratch::default(),
                 selector_simd_lane_width: 1,
                 correlated: None,
+                compiled_amplitude_orders: None,
+                specialization_guards,
             };
             if let Some(path) = model_parameters_path {
                 runtime.set_model_parameters_json(path)?;
@@ -2121,6 +2265,7 @@ impl NativeRuntime {
             runtime,
             execution_lane,
             model_parameters_path,
+            specialization_guards,
         )
     }
 
@@ -2316,13 +2461,17 @@ impl NativeRuntime {
         apply_rational_factor(values, group.factor);
     }
 
-    /// Translate caller color IDs to the IDs the execution lanes use.
+    /// Translate caller color IDs to the IDs the execution lanes use: a
+    /// charge-conjugated member's IDs reversed, then a formerly published
+    /// spelling of a permuted selection's flow (the stored word relabelled
+    /// in the stored block order, the ID releases before the canonical
+    /// naming listed) taken as its canonical ID (`execution_flow_alias`).
     pub(super) fn execution_color_ids<'a>(
         &self,
         ids: Option<&'a [String]>,
     ) -> Option<Cow<'a, [String]>> {
         let ids = ids?;
-        Some(if self.charge_conjugated() {
+        let ids: Cow<'a, [String]> = if self.charge_conjugated() {
             Cow::Owned(
                 ids.iter()
                     .map(|id| charge_conjugate_color_id(id).into_owned())
@@ -2330,7 +2479,21 @@ impl NativeRuntime {
             )
         } else {
             Cow::Borrowed(ids)
-        })
+        };
+        let Some(physics) = self.runtime.physics.as_deref() else {
+            return Some(ids);
+        };
+        if ids
+            .iter()
+            .all(|id| physics.color_index_by_id.contains_key(id))
+        {
+            return Some(ids);
+        }
+        Some(Cow::Owned(execution_flow_ids(
+            &physics.manifest,
+            |id| physics.color_index_by_id.contains_key(id),
+            &ids,
+        )))
     }
 
     /// Translate execution color IDs back to the caller's labels.
@@ -2529,7 +2692,7 @@ impl NativeRuntime {
         }
         let physics = self.runtime.physics.as_ref().ok_or_else(|| {
             RusticolError::artifact(
-                "schema-v3 artifact is missing resolved physics metadata; regenerate it with pyAmpliCol 0.1.0 or newer",
+                "schema-v3 artifact is missing resolved physics metadata; regenerate the artifact with this pyAmpliCol",
             )
         })?;
         let helicity_count = physics
@@ -2976,11 +3139,21 @@ impl NativeRuntime {
     /// Amplitude and squared coupling-order axes of a recurrence artifact.
     pub fn amplitude_order_catalog(&self) -> RusticolResult<&AmplitudeOrderCatalog> {
         match &self.execution_lane {
+            NativeExecutionLane::Compiled => self
+                .compiled_amplitude_orders
+                .as_deref()
+                .map(CompiledAmplitudeOrders::catalog)
+                .ok_or_else(compiled_orders_unrecorded),
             #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
             NativeExecutionLane::Recurrence(runtime) => Ok(runtime.amplitude_order_catalog()),
-            _ => Err(RusticolError::compatibility(
-                "squared coupling-order partials require a recurrence artifact",
+            #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+            NativeExecutionLane::Eager(_) => Err(RusticolError::compatibility(
+                "squared coupling-order partials are not available for eager artifacts; \
+                 regenerate with evaluator.execution_mode 'compiled', 'recurrence' or \
+                 'on-the-fly'",
             )),
+            #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+            NativeExecutionLane::OnTheFly(runtime) => runtime.amplitude_order_catalog(),
         }
     }
 
@@ -3029,12 +3202,33 @@ impl NativeRuntime {
             )));
         }
         self.validate_selector_capabilities(helicity_ids.is_some(), color_ids.is_some())?;
+        #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+        if matches!(&self.execution_lane, NativeExecutionLane::OnTheFly(_)) {
+            return self.evaluate_on_the_fly_orders_f64_into(
+                momenta,
+                point_count,
+                helicity_ids,
+                color_ids,
+                totals,
+                partials,
+            );
+        }
+        if matches!(&self.execution_lane, NativeExecutionLane::Compiled) {
+            return self.evaluate_compiled_orders_f64_into(
+                momenta,
+                point_count,
+                helicity_ids,
+                color_ids,
+                totals,
+                partials,
+            );
+        }
         let color_ids = self.execution_color_ids(color_ids);
         #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
         {
             let NativeExecutionLane::Recurrence(runtime) = &mut self.execution_lane else {
                 return Err(RusticolError::compatibility(
-                    "squared coupling-order partials require a recurrence artifact",
+                    "squared coupling-order partials are not available for this artifact's execution lane",
                 ));
             };
             let crossing_lookup = std::mem::take(&mut self.input_crossing_map);
@@ -3072,9 +3266,183 @@ impl NativeRuntime {
         {
             let _ = (color_ids, partials);
             Err(RusticolError::compatibility(
-                "squared coupling-order partials require a recurrence artifact",
+                "squared coupling-order partials are not available for this artifact's execution lane",
             ))
         }
+    }
+
+    /// [`check_partials_sum_to_totals`] of a selection: where the selection's
+    /// own magnitudes do not bound the difference (a physical zero: total and
+    /// partials of rounding size), it is checked again against the inclusive
+    /// value of the point, evaluated only then.
+    fn check_partials_against_totals(
+        &mut self,
+        momenta: &[f64],
+        point_count: usize,
+        totals: &[f64],
+        partials: &[f64],
+        squared_count: usize,
+    ) -> RusticolResult<()> {
+        let Err(error) = check_partials_sum_to_totals(totals, partials, squared_count, None) else {
+            return Ok(());
+        };
+        let mut inclusive = vec![0.0; point_count];
+        self.evaluate_f64_into_with_selectors(
+            momenta,
+            point_count,
+            None,
+            None,
+            None,
+            None,
+            &mut inclusive,
+        )?;
+        check_partials_sum_to_totals(totals, partials, squared_count, Some(&inclusive))
+            .map_err(|_| error)
+    }
+
+    /// Compiled lane of [`Self::evaluate_orders_f64_into_with_selectors`]:
+    /// totals are the ordinary evaluation's, partials are reduced from the
+    /// recorded amplitude-root orders.
+    fn evaluate_compiled_orders_f64_into(
+        &mut self,
+        momenta: &[f64],
+        point_count: usize,
+        helicity_ids: Option<&[String]>,
+        color_ids: Option<&[String]>,
+        totals: &mut [f64],
+        partials: &mut [f64],
+    ) -> RusticolResult<()> {
+        let orders = self
+            .compiled_amplitude_orders
+            .clone()
+            .ok_or_else(compiled_orders_unrecorded)?;
+        let squared_count = orders.catalog().squared_orders().len();
+        if partials.len() != point_count * squared_count {
+            return Err(RusticolError::invalid_argument(format!(
+                "partial output has length {}, expected {}",
+                partials.len(),
+                point_count * squared_count
+            )));
+        }
+        self.evaluate_f64_into_with_selectors(
+            momenta,
+            point_count,
+            helicity_ids,
+            color_ids,
+            None,
+            None,
+            totals,
+        )?;
+        if squared_count == 1 {
+            // One amplitude component: its one partial is the total.
+            partials.copy_from_slice(totals);
+            return Ok(());
+        }
+        let color_ids = self.execution_color_ids(color_ids);
+        let crossing_lookup = std::mem::take(&mut self.input_crossing_map);
+        let mut selector_scratch = std::mem::take(&mut self.point_selector_scratch);
+        let result = (|| {
+            let selected_helicities = selector_scratch
+                .helicity_selector_sets
+                .resolve(helicity_ids, "helicity")?;
+            let selected_colors = selector_scratch
+                .color_selector_sets
+                .resolve(color_ids.as_deref(), "color component")?;
+            let batch = F64MomentumBatchView::from_contiguous_prevalidated(
+                momenta,
+                point_count,
+                self.runtime.external_count,
+                crossing_lookup.as_deref(),
+            )?;
+            self.runtime.run_order_partials_f64(
+                &orders,
+                batch,
+                selected_helicities,
+                selected_colors,
+                partials,
+            )
+        })();
+        self.input_crossing_map = crossing_lookup;
+        self.point_selector_scratch = selector_scratch;
+        result?;
+        self.apply_process_group_factor(partials);
+        self.check_partials_against_totals(momenta, point_count, totals, partials, squared_count)
+    }
+
+    /// On-the-fly lane of [`Self::evaluate_orders_f64_into_with_selectors`]:
+    /// totals are the ordinary evaluation's, partials come from the
+    /// order-split family of the same selection.
+    #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+    fn evaluate_on_the_fly_orders_f64_into(
+        &mut self,
+        momenta: &[f64],
+        point_count: usize,
+        helicity_ids: Option<&[String]>,
+        color_ids: Option<&[String]>,
+        totals: &mut [f64],
+        partials: &mut [f64],
+    ) -> RusticolResult<()> {
+        let squared_count = self.amplitude_order_catalog()?.squared_orders().len();
+        if partials.len() != point_count * squared_count {
+            return Err(RusticolError::invalid_argument(format!(
+                "partial output has length {}, expected {}",
+                partials.len(),
+                point_count * squared_count
+            )));
+        }
+        self.evaluate_f64_into_with_selectors(
+            momenta,
+            point_count,
+            helicity_ids,
+            color_ids,
+            None,
+            None,
+            totals,
+        )?;
+        if squared_count == 1 {
+            // Every closure of the selection was proven to carry the one
+            // amplitude order (the order split refuses any other): the one
+            // partial is the total, bit for bit, as in the compiled lane. A
+            // second evaluation in another summation order would only compare
+            // roundoff, which for a vanishing selection (a helicity whose
+            // amplitudes cancel) is the whole value.
+            partials.copy_from_slice(totals);
+            return Ok(());
+        }
+        let color_ids = self.execution_color_ids(color_ids);
+        let crossing_lookup = std::mem::take(&mut self.input_crossing_map);
+        let mut selector_scratch = std::mem::take(&mut self.point_selector_scratch);
+        let result = (|| {
+            let selected_helicities = selector_scratch
+                .helicity_selector_sets
+                .resolve(helicity_ids, "helicity")?;
+            let selected_colors = selector_scratch
+                .color_selector_sets
+                .resolve(color_ids.as_deref(), "color component")?;
+            let batch = F64MomentumBatchView::from_contiguous_prevalidated(
+                momenta,
+                point_count,
+                self.runtime.external_count,
+                crossing_lookup.as_deref(),
+            )?;
+            let NativeExecutionLane::OnTheFly(runtime) = &mut self.execution_lane else {
+                return Err(RusticolError::integrity(
+                    "on-the-fly partials lost their execution lane",
+                ));
+            };
+            runtime.run_order_partials_into(
+                &self.runtime,
+                batch,
+                selected_helicities,
+                selected_colors,
+                partials,
+            )
+        })();
+        self.input_crossing_map = crossing_lookup;
+        self.point_selector_scratch = selector_scratch;
+        result?;
+        self.apply_process_group_factor(partials);
+        self.check_partials_against_totals(momenta, point_count, totals, partials, squared_count)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3123,7 +3491,7 @@ impl NativeRuntime {
         }
         let physics = self.runtime.physics.clone().ok_or_else(|| {
             RusticolError::artifact(
-                "schema-v3 artifact is missing resolved physics metadata; regenerate it with pyAmpliCol 0.1.0 or newer",
+                "schema-v3 artifact is missing resolved physics metadata; regenerate the artifact with this pyAmpliCol",
             )
         })?;
         let crossing_lookup = std::mem::take(&mut self.input_crossing_map);
@@ -4156,7 +4524,7 @@ impl NativeRuntime {
         } else {
             Some(self.runtime.physics.clone().ok_or_else(|| {
                 RusticolError::artifact(
-                    "schema-v3 artifact is missing resolved physics metadata; regenerate it with pyAmpliCol 0.1.0 or newer",
+                    "schema-v3 artifact is missing resolved physics metadata; regenerate the artifact with this pyAmpliCol",
                 )
             })?)
         };
@@ -4556,7 +4924,7 @@ impl NativeRuntime {
         }
         let physics = self.runtime.physics.clone().ok_or_else(|| {
             RusticolError::artifact(
-                "schema-v3 artifact is missing resolved physics metadata; regenerate it with pyAmpliCol 0.1.0 or newer",
+                "schema-v3 artifact is missing resolved physics metadata; regenerate the artifact with this pyAmpliCol",
             )
         })?;
         let crossing_lookup = std::mem::take(&mut self.input_crossing_map);
@@ -5056,6 +5424,11 @@ impl NativeRuntime {
         &mut self,
         values: &BTreeMap<String, (f64, f64)>,
     ) -> Result<(), RusticolError> {
+        // What generation specialised must stay valid at the new binding; a
+        // refused binding applies nothing.
+        if !self.specialization_guards.is_empty() {
+            self.specialization_guards.check_binding(values)?;
+        }
         #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
         if matches!(self.execution_lane, NativeExecutionLane::OnTheFly(_)) {
             return self
@@ -5696,6 +6069,45 @@ fn recurrence_parity_pending(feature: &str) -> RusticolError {
             "recurrence {feature} is not available in the initial f64 runtime slice; use compiled execution for this operation"
         ),
     )
+}
+
+/// The run-time invariant of squared coupling-order partials: per point their
+/// sum is the total within a rounding bound, `1e-9` of the larger of the
+/// total, the sum of the partials' magnitudes and, when given, the point's
+/// inclusive value (`inclusive`: the scale of the terms a selection's
+/// partials and total are rounded from; a selection that is a physical zero
+/// has a total and partials of rounding size, which are not compared with
+/// each other). A violation is a typed integrity error, never columns that do
+/// not add up.
+pub(super) fn check_partials_sum_to_totals(
+    totals: &[f64],
+    partials: &[f64],
+    squared_count: usize,
+    inclusive: Option<&[f64]>,
+) -> RusticolResult<()> {
+    if squared_count == 0 {
+        return Ok(());
+    }
+    for (point, (total, row)) in totals
+        .iter()
+        .zip(partials.chunks_exact(squared_count))
+        .enumerate()
+    {
+        let sum = row.iter().sum::<f64>();
+        let scale = row
+            .iter()
+            .map(|value| value.abs())
+            .sum::<f64>()
+            .max(total.abs())
+            .max(inclusive.map_or(0.0, |values| values[point].abs()));
+        if !(sum - total).abs().le(&(1e-9 * scale)) {
+            return Err(RusticolError::integrity(format!(
+                "squared coupling-order partials do not sum to the total at point {point} \
+                 ({sum:e} against {total:e})"
+            )));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

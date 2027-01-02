@@ -19,6 +19,10 @@ typedef struct {
     const size_t *permutation;
     /* Exported helicity index -> runtime index of each process, -1 if absent. */
     const int *reference_helicity, *target_helicity;
+    /* The process and helicity map of the denominator: the reference ones unless
+     * the provider has a denominator artifact. */
+    size_t denominator_process;
+    const int *denominator_helicity;
 } ReweightFlavour;
 
 typedef struct {
@@ -81,5 +85,10 @@ typedef struct {
     const ReweightChannel *channels;
     bool supports_alpha_s;
     const ReweightSwitch *flavor_switch;
+    /* Optional leading-colour artifact the denominator is evaluated in (NULL: the
+     * reference one), e.g. one with the all-flow-union layout. */
+    const char *denominator_artifact, *denominator_artifact_id;
+    size_t denominator_process_count;
+    const ReweightProcess *denominator_processes;
 } ReweightProvider;
 #endif

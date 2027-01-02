@@ -4,6 +4,9 @@
 .gitattributes export-ignore
 .pre-commit-config.yaml export-ignore
 .bzrignore export-ignore
+dev/ export-ignore
+AGENTS.md export-ignore
+CLAUDE.md export-ignore
 
 # Patch context includes significant single-space blank lines.
 vendor/tirust/patches/*.patch -whitespace
@@ -19,3 +22,7 @@ pyamplicol/dependencies/python-runtime-lock.toml linguist-generated
 pyamplicol/tests/fixtures/** linguist-generated
 pyamplicol/src/pyamplicol/assets/selftest/** linguist-generated
 pyamplicol/src/pyamplicol/assets/models/json/** linguist-generated
+
+# Every PR adds its entry to a category of the current version's section, so
+# branches often conflict there: keep the lines of both sides instead.
+UpdateNotes.md merge=union

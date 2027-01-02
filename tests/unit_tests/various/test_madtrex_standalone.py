@@ -351,14 +351,77 @@ class InPlaceOutputTest(unittest.TestCase):
 
     def npy_driver(self, weights):
         import numpy as np
+        weight_file = self.driver._weight_file
 
         class Driver:
             def write_weights(self, prefix):
                 for weight_id, values in weights.items():
                     data = np.zeros(len(values), dtype=[("weight", "<f8")])
                     data["weight"] = values
-                    np.save(f"{prefix}_{weight_id}.npy", data)
+                    np.save(weight_file(prefix, weight_id), data)
         return Driver()
+
+    def rex_driver(self, weights):
+        """A driver whose write_weights() is MadtRex's own npy weight writer
+        (save_weights_binary(), what Driver/PdfDriver.write_weights() call
+        for npy events), so that its file names are the real ones."""
+        import pyrex
+        mtx = self.driver.mtx
+        ids = list(weights)
+        events = []
+        for i in range(len(next(iter(weights.values())))):
+            event = pyrex.Event(2)
+            event.wgts = [weights[weight_id][i] for weight_id in ids]
+            events.append(event)
+        lhe = pyrex.Lhe(events=events)
+        lhe.weight_ids = ids
+
+        class Driver:
+            def write_weights(self, prefix):
+                mtx.save_weights_binary(lhe, prefix)
+        return Driver()
+
+    def test_npy_weight_names_with_dots_and_near_collisions(self):
+        """A weight name with a "." used to be written to a file whose name
+        had a "_" instead, so the merge did not find it (FileNotFoundError),
+        and names that differ only by characters the writer replaced
+        ("mur.2", "mur_2") or by case ("MUR_2", on a case-insensitive file
+        system) were written to the same file, the last one over the others."""
+        import numpy as np
+        source = self.npy_run()
+        weights = {"muR0.5_muF1": [10., 20., 30.], "mur.2": [11., 21., 31.],
+                   "mur_2": [12., 22., 32.], "MUR_2": [13., 23., 33.],
+                   "mur 2": [14., 24., 34.], "mur/2": [15., 25., 35.]}
+        self.driver.write_weights_in_place(self.rex_driver(weights), self.Result(list(weights)),
+                                           source, source)
+        events = np.load(source)
+        self.assertEqual(events.dtype.names[2:4], ("rwgt_1", "rwgt_2"))
+        self.assertEqual(events.dtype.names[4:10],
+                         tuple(f"rwgt_{weight_id}" for weight_id in weights))
+        for weight_id, values in weights.items():
+            self.assertEqual(list(events[f"rwgt_{weight_id}"]), values)
+        with open(os.path.join(self.tmp, "header.lhe")) as f:
+            header = f.read()
+        self.assertIn("<weight id='muR0.5_muF1'></weight>", header)
+        self.assertIn("<weight id='mur.2'></weight>", header)
+        # the weight files are gone
+        self.assertEqual(sorted(os.listdir(self.tmp)), ["events.npy", "header.lhe"])
+
+    def test_weight_file_names_are_one_to_one(self):
+        mtx = self.driver.mtx
+        names = ["muR0.5_muF1", "muR0_5_muF1", "mur0.5_muf1", "MUR0.5_MUF1", "a.b", "a_b",
+                 "a-b", "a b", "a/b", "a+b", "a%b", "a%2eb", "+a", "A", "a", "", "weight",
+                 "\u00e9", "e\u0301", "..", "."]
+        tokens = [mtx.weight_file_token(name) for name in names]
+        # distinct also on a case-insensitive file system
+        self.assertEqual(len({token.lower() for token in tokens}), len(names))
+        for token in tokens:
+            self.assertEqual(token, token.lower())
+            self.assertRegex(token, r"^[a-z0-9._+%-]*$")
+        self.assertEqual(mtx.weight_file_token("muR0.5_muF1"), "mu+r0.5_mu+f1")
+        self.assertEqual(mtx.weight_file_token("mt175"), "mt175")
+        self.assertEqual(self.driver._weight_file(os.path.join("d", "p"), "a.b"),
+                         os.path.join("d", "p") + "_a.b.npy")
 
     def test_npy_gets_named_columns_after_the_systematics(self):
         import numpy as np

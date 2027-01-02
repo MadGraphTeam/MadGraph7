@@ -710,7 +710,7 @@ here. Say the orders as always -- `NP=0` asks about the Standard Model part,
 `NP<=2` includes the operators you kept, and each is a question worth asking
 of a model you did not write. `check cms` is the one dedicated to the scheme
 itself, comparing against the narrow-width approximation with the width
-shrinking; `tutorial checks` covers the family.
+shrinking; `help check` lists the family.
 
 And read `help set complex_mass_scheme` first: it says that masses become the
 electroweak input parameters, and it warns that loop processes are not
@@ -725,9 +725,7 @@ Three more things that bite in EFT work:
     not that you found something.
   * **A restriction is part of your result.** `restrict_%(restriction)s.dat`
     and `param_%(restriction)s.dat` say which operators you kept and what the
-    others were fixed to. `explain_restriction` reads one back, and
-    `tutorial checks` is the tutorial to take before you trust a model you
-    did not write.
+    others were fixed to. `explain_restriction` reads one back.
 
 %(see_also)s
 

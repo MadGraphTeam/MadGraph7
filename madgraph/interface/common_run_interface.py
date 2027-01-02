@@ -136,6 +136,14 @@ def fxfx_sudakov_reweight_options(run_card, reweight_card_path):
     return {}
 
 
+def is_density_reweight_card(text):
+    """True if the reweight card text runs 'change particle_in_density_matrix'.
+    Comments and ';' are treated as in Cmd.precmd."""
+    return any(command.split()[:2] == ['change', 'particle_in_density_matrix']
+               for line in text.splitlines()
+               for command in line.split('#')[0].split(';'))
+
+
 #===============================================================================
 # HelpToCmd
 #===============================================================================
@@ -1022,15 +1030,7 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
 
             # add the conversion from the lhaid to the pdf set names
             if amcatnlo and run_card['pdlabel']=='lhapdf':
-                pdfsetsdir=self.get_lhapdf_pdfsetsdir()
-                pdfsets=self.get_lhapdf_pdfsets_list(pdfsetsdir)
-                lhapdfsetname=[]
-                for lhaid in run_card['lhaid']:
-                    if lhaid in pdfsets:
-                        lhapdfsetname.append(pdfsets[lhaid]['filename'])
-                    else:
-                        raise MadGraph5Error("lhaid %s is not a valid PDF identification number. This can be due to the use of an outdated version of LHAPDF, or %s is not a LHAGlue number corresponding to a central PDF set (but rather one of the error sets)." % (lhaid,lhaid))
-                run_card['lhapdfsetname']=lhapdfsetname
+                self.set_lhapdf_set_names(run_card)
             run_card.write_include_file(opt['output_dir'])
 
         if mode in ['MadLoop', 'all']:
@@ -2261,11 +2261,7 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
         reweight_card_present = True
         try:
             with open(pjoin(self.me_dir,"Cards", "reweight_card.dat"), 'r') as reweight_card_data:
-                text =reweight_card_data.readlines()
-                for elem in text:
-                    if 'change particle_in_density_matrix' in elem:
-                        density_card_flag = True
-                        break
+                density_card_flag = is_density_reweight_card(reweight_card_data.read())
         except:
             reweight_card_present = False
 
@@ -2443,8 +2439,16 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
                         #stdout = open(pjoin(self.me_dir,'Events', self.run_name, 'reweight%s.log' % i),'w')
                         new_command.append('--multicore=wait')
                     mycluster.submit(prog=command[0], argument=new_command[1:], stdout=stdout, cwd=os.getcwd())
-                mycluster.wait(self.me_dir,update_status)
-                devnull.close()
+                try:
+                    mycluster.wait(self.me_dir,update_status)
+                except Exception:
+                    # the events are unchanged: only remove the split files
+                    for path in all_lhe:
+                        if os.path.exists(path):
+                            os.remove(path)
+                    raise
+                finally:
+                    devnull.close()
                 logger.info("Collect and combine the various output file.")
                 try:
                     os.remove(new_args[0])
@@ -3946,8 +3950,7 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
             # self.cluster update at the end of the routine
         elif args[0] == 'nb_core':
             if args[1] == 'None':
-                import multiprocessing
-                self.nb_core = multiprocessing.cpu_count()
+                self.nb_core = misc.available_cores()
                 self.options['nb_core'] = self.nb_core
                 return
             if not args[1].isdigit():
@@ -4063,8 +4066,7 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
             return value
         value = self.options.get('nb_core', None)
         if value in (None, 'None', ''):
-            import multiprocessing
-            return multiprocessing.cpu_count()
+            return misc.available_cores()
         return max(int(value), 1)
 
     @contextlib.contextmanager
@@ -4129,8 +4131,7 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
 
         if run_mode == 2:
             if not self.options['nb_core']:
-                import multiprocessing
-                self.options['nb_core'] = multiprocessing.cpu_count()
+                self.options['nb_core'] = misc.available_cores()
             nb_core = self.options['nb_core']
         elif run_mode == 0:
             nb_core = 1
@@ -5090,7 +5091,9 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
                          pdfset_dir)
             return
         try:
-            info_names = [n for n in os.listdir(pdfset_dir) if n.endswith('.info')]
+            # skip hidden files from binary AppleDouble
+            info_names = [n for n in os.listdir(pdfset_dir)
+                          if n.endswith('.info') and not n.startswith('.')]
         except OSError:
             return
         for name in info_names:
@@ -5098,7 +5101,7 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
             try:
                 with open(path, 'r') as f:
                     content = f.read()
-            except (OSError, IOError):
+            except (OSError, IOError, ValueError):
                 continue
             present = set()
             mirror = {}
@@ -5266,38 +5269,32 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
                     except Exception as error:
                         logger.debug('%s', error)
                 continue
-            if not require_local and (os.path.exists(pjoin(pdfsets_dir, pdfset)) or \
-                                    os.path.isdir(pjoin(pdfsets_dir, pdfset))):
-                self.patch_lhapdf_info_file(pjoin(pdfsets_dir, pdfset))
+            # the set can be in pdfsets_dir or in any directory of LHAPDF_DATA_PATH
+            set_dir = pdfsets_dir
+            for path in [pdfsets_dir] + os.environ.get('LHAPDF_DATA_PATH', '').split(':'):
+                if path and os.path.exists(pjoin(path, pdfset)):
+                    set_dir = path
+                    break
+            if not require_local and os.path.exists(pjoin(set_dir, pdfset)):
+                self.patch_lhapdf_info_file(pjoin(set_dir, pdfset))
                 continue
-            if not require_local:
-                if 'LHAPDF_DATA_PATH' in os.environ:
-                    found = False
-                    for path in os.environ['LHAPDF_DATA_PATH'].split(":"):
-                        if (os.path.exists(pjoin(path, pdfset)) or \
-                                    os.path.isdir(pjoin(path, pdfset))):
-                            found =True
-                            break
-                    if found:
-                        self.patch_lhapdf_info_file(pjoin(path, pdfset))
-                        continue
 
             # ensure that the set used at run time has the metadata required
             # by recent LHAPDF versions: the code can read the global copy
             # (in particular if the local one is not picked up), and the
             # local copy is created from it.
-            self.patch_lhapdf_info_file(pjoin(pdfsets_dir, pdfset))
+            self.patch_lhapdf_info_file(pjoin(set_dir, pdfset))
 
             #check that the pdfset is not already there
             if not os.path.exists(pjoin(self.me_dir, 'lib', 'PDFsets', pdfset)) and \
                not os.path.isdir(pjoin(self.me_dir, 'lib', 'PDFsets', pdfset)):
 
-                if pdfset and not os.path.exists(pjoin(pdfsets_dir, pdfset)):
+                if pdfset and not os.path.exists(pjoin(set_dir, pdfset)):
                     self.install_lhapdf_pdfset(pdfsets_dir, pdfset)
                     self.patch_lhapdf_info_file(pjoin(pdfsets_dir, pdfset))
 
-                if os.path.exists(pjoin(pdfsets_dir, pdfset)):
-                    files.cp(pjoin(pdfsets_dir, pdfset), pjoin(self.me_dir, 'lib', 'PDFsets'))
+                if os.path.exists(pjoin(set_dir, pdfset)):
+                    files.cp(pjoin(set_dir, pdfset), pjoin(self.me_dir, 'lib', 'PDFsets'))
                 elif os.path.exists(pjoin(os.path.dirname(pdfsets_dir), pdfset)):
                     self.patch_lhapdf_info_file(pjoin(os.path.dirname(pdfsets_dir), pdfset))
                     files.cp(pjoin(os.path.dirname(pdfsets_dir), pdfset), pjoin(self.me_dir, 'lib', 'PDFsets'))
@@ -5446,12 +5443,29 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
 
 
 
+    def set_lhapdf_set_names(self, run_card):
+        """add the names of the PDF sets in lhaid to the run card"""
+        pdfsets=self.get_lhapdf_pdfsets_list(self.get_lhapdf_pdfsetsdir())
+        lhapdfsetname=[]
+        for lhaid in run_card['lhaid']:
+            if lhaid in pdfsets:
+                lhapdfsetname.append(pdfsets[lhaid]['filename'])
+            else:
+                raise MadGraph5Error("lhaid %s is not a valid PDF identification number. This can be due to the use of an outdated version of LHAPDF, or %s is not a LHAGlue number corresponding to a central PDF set (but rather one of the error sets)." % (lhaid,lhaid))
+        run_card['lhapdfsetname']=lhapdfsetname
+
     def get_lhapdf_pdfsets_list(self, pdfsets_dir):
         """read the PDFsets.index file, which should be located in the same
         place as pdfsets_dir, and return a list of dictionaries with the information
-        about each pdf set"""
+        about each pdf set. The sets of the directories in LHAPDF_DATA_PATH are added:
+        for the same lhaid, the first directory has priority (as in LHAPDF)."""
         lhapdf_version = self.get_lhapdf_version()
-        return self.get_lhapdf_pdfsets_list_static(pdfsets_dir, lhapdf_version)
+        pdfsets = self.get_lhapdf_pdfsets_list_static(pdfsets_dir, lhapdf_version)
+        if not lhapdf_version.startswith('5.'):
+            for path in reversed(os.environ.get('LHAPDF_DATA_PATH', '').split(':')):
+                if path and os.path.exists(pjoin(path, 'pdfsets.index')):
+                    pdfsets.update(self.get_lhapdf_pdfsets_list_static(path, lhapdf_version))
+        return pdfsets
 
     @staticmethod
     def get_lhapdf_pdfsets_list_static(pdfsets_dir, lhapdf_version):
@@ -5707,6 +5721,9 @@ class AskforEditCard(cmd.OneLinePathCompletion):
         self.param_consistency = True
         if 'param_consistency' in opt:
             self.param_consistency = opt['param_consistency']
+        # alphas_from_pdf=False: 'update dependent' keeps the alpha_s of the
+        # param_card instead of setting it to the one of the run_card's PDF
+        self.alphas_from_pdf = opt.get('alphas_from_pdf', True)
 
         cmd.OneLinePathCompletion.__init__(self, question, *args, **opt)
 
@@ -5906,6 +5923,8 @@ class AskforEditCard(cmd.OneLinePathCompletion):
     })
             
         self.update_block += [b.name for b in self.run_card.blocks]
+        # the option groups of an mg7 run_card.toml
+        self.update_block += list(getattr(self.run_card, 'option_groups', ()))
         
         return self.run_set
 
@@ -6114,10 +6133,10 @@ class AskforEditCard(cmd.OneLinePathCompletion):
         half = n != 1
         factor = 2. / n if half else 1.
         if isinstance(self.run_card, banner_mod.RunCardMG7):
-            fixed = ['beam.fixed_ren_scale', 'beam.fixed_fact_scale']
-            cmds = ['beam.dynamical_scale_choice %s' % (
+            fixed = ['scale.fixed_ren_scale', 'scale.fixed_fact_scale']
+            cmds = ['scale.dynamical_scale_choice %s' % (
                         'half_transverse_mass' if half else 'transverse_mass'),
-                    'beam.scale_factor %r' % factor]
+                    'scale.scale_factor %r' % factor]
         elif isinstance(self.run_card, banner_mod.RunCardNLO):
             fixed = ['fixed_ren_scale', 'fixed_fac_scale']
             cmds = ['dynamical_scale_choice %d' % (3 if half else 2),
@@ -6197,13 +6216,13 @@ class AskforEditCard(cmd.OneLinePathCompletion):
         
         start = 0
         card = ''
-        if  args[0]+'_card' in self.all_card_name+ self.cards:
+        if  args[0]+'_card' in self.all_card_name + list(self.cards):
             args[0] += '_card'
-        elif  args[0]+'.dat' in self.all_card_name+ self.cards:
+        elif  args[0]+'.dat' in self.all_card_name + list(self.cards):
             args[0] += '.dat'
-        elif  args[0]+'_card.dat' in self.all_card_name+ self.cards:
+        elif  args[0]+'_card.dat' in self.all_card_name + list(self.cards):
             args[0] += '_card.dat'
-        if args[0] in self.all_card_name + self.cards:
+        if args[0] in self.all_card_name + list(self.cards):
             start += 1
             card = args[0]
             if len(args) == 1:
@@ -6231,7 +6250,24 @@ class AskforEditCard(cmd.OneLinePathCompletion):
                 if banner:
                     logger.info('*** END HELP ***', '$MG:BOLD')  
                 return card
-                    
+
+        # mg7 TOML run card: a bare key, as `set` takes it ('save_gridpack'
+        # for 'gridpack.save_gridpack'); an ambiguous one gets every match
+        if card in ('', 'run_card') and \
+                hasattr(self.run_card, 'bare_key_matches') and \
+                '.' not in args[start]:
+            matches = self.run_card.bare_key_matches(args[start])
+            if len(matches) > 1:
+                logger.info('%s is in several sections: use the full name',
+                            args[start], '$MG:BOLD')
+                for name in matches:
+                    self.run_card.do_help(name)
+                if banner:
+                    logger.info('*** END HELP ***', '$MG:BOLD')
+                return card
+            elif matches:
+                args[start] = matches[0]
+
         #### RUN CARD
         if args[start] in [l.lower() for l in self.run_card.keys()] and card in ['', 'run_card']:
             if args[start] not in self.run_set:
@@ -6357,7 +6393,8 @@ class AskforEditCard(cmd.OneLinePathCompletion):
             self.stdout.write(line)
             self.stdout.flush()
 
-        valid = ['dependent', 'missing', 'to_slha1', 'to_slha2', 'to_full']
+        valid = ['dependent', 'missing', 'to_slha1', 'to_slha2', 'to_full',
+                 'all', 'list']
         valid += self.update_block
 
         arg = line[:begidx].split()
@@ -6679,6 +6716,33 @@ class AskforEditCard(cmd.OneLinePathCompletion):
             raise InvalidCmd(text)
         logger.warning(text)
 
+    ENABLE_WORDS = {'enable': 'True', 'disable': 'False'}
+
+    def expand_enable_shortcut(self, args):
+        """On an mg7 card, for a section with an `enable` key (cluster,
+        madnis, vegas, systematics, ...):
+
+            set cluster.enable / set cluster enable    -> cluster.enable True
+            set cluster.disable / set cluster disable  -> cluster.enable False
+
+        Anything else, or a section with no `enable`, is returned as is."""
+
+        sections = getattr(self.run_card, 'toml_sections', None)
+        if not sections or not args:
+            return args
+        start = 1 if args[0] == 'run_card' and len(args) > 1 else 0
+        rest = args[start:]
+        if len(rest) == 1 and '.' in rest[0]:
+            section, _, word = rest[0].partition('.')
+        elif len(rest) == 2 and '.' not in rest[0]:
+            section, word = rest[0], rest[1].lower()
+        else:
+            return args
+        if word not in self.ENABLE_WORDS or \
+                'enable' not in sections.get(section, []):
+            return args
+        return args[:start] + ['%s.enable' % section, self.ENABLE_WORDS[word]]
+
     def do_set(self, line):
         """ edit the value of one parameter in the card"""
 
@@ -6701,6 +6765,7 @@ class AskforEditCard(cmd.OneLinePathCompletion):
         args[:-1] = [ a.lower() for a in args[:-1]]
         if len(args) == 1: #special shortcut without argument -> lowercase
             args = [args[0].lower()]
+        args = self.expand_enable_shortcut(args)
         # special shortcut:
         if args[0] in self.special_shortcut:
             targettypes , cmd = self.special_shortcut[args[0]]
@@ -7329,8 +7394,15 @@ class AskforEditCard(cmd.OneLinePathCompletion):
         
         self.mw_card[block][name] = value
     
+    # MadNIS training batches of a run that makes a gridpack, when not set
+    GRIDPACK_TRAIN_BATCHES = 10000
+    # train_batches set in this session; raised by set save_gridpack true
+    train_batches_set = False
+    train_batches_raised = False
+
     def setR(self, name, value):
 
+        was_on = self.mg7_save_gridpack()
         with misc.TMP_variable(banner_mod.RunCard, 'allow_scan', True):
             try:
                 self.run_card.set(name, value, user=True, raiseerror=self._scripted())
@@ -7340,7 +7412,61 @@ class AskforEditCard(cmd.OneLinePathCompletion):
                 self.invalid_set("invalid 'set %s %s': %s" % (name, value, error))
                 return
             new_value = self.run_card.get(name)
-            logger.info('modify parameter %s of the run_card.dat to %s' % (name, new_value),'$MG:BOLD')        
+            logger.info('modify parameter %s of the run card to %s' % (name, new_value),'$MG:BOLD')
+        self.run_card_param_set(name, was_on)
+
+    def mg7_save_gridpack(self):
+        """save_gridpack of an mg7 run card, None for another card."""
+        if not isinstance(self.run_card, banner_mod.RunCardMG7):
+            return None
+        return bool(self.run_card['gridpack.save_gridpack'])
+
+    def run_card_param_set(self, name, was_on):
+        """After a set of the mg7 run card parameter name: raise
+        madnis.train_batches when save_gridpack is turned on, restore it
+        when it is turned off. was_on is mg7_save_gridpack() before."""
+        if was_on is None:
+            return
+        key = name.lower().rsplit('.', 1)[-1]
+        if key == 'train_batches':
+            self.train_batches_set = True
+            self.train_batches_raised = False
+        elif key == 'save_gridpack':
+            is_on = self.mg7_save_gridpack()
+            if is_on and not was_on:
+                self.raise_gridpack_train_batches()
+            elif was_on and not is_on:
+                self.restore_train_batches()
+
+    def raise_gridpack_train_batches(self):
+        """A gridpack is for large-scale runs: raise madnis.train_batches from
+        its default, which is meant for a single run, unless it was set or
+        MadNIS is off."""
+        key = 'madnis.train_batches'
+        default = self.run_card.toml_defaults[key]
+        if self.train_batches_set or self.run_card[key] != default or \
+                self.run_card['madnis.enable'] is False:
+            return
+        self.run_card.set(key, self.GRIDPACK_TRAIN_BATCHES, user=True)
+        self.train_batches_raised = True
+        logger.warning(
+            'save_gridpack is on: madnis.train_batches changed from %s to %s '
+            '(used only if MadNIS trains). For large-scale runs of the gridpack, '
+            'consider training even longer (set madnis.train_batches <n>). For '
+            'guidance on the training time, see Sec. 4.2 and Figs. 5 and 6 of '
+            'arXiv:2610.17177.', default, self.GRIDPACK_TRAIN_BATCHES)
+
+    def restore_train_batches(self):
+        """Undo raise_gridpack_train_batches when save_gridpack is turned off."""
+        key = 'madnis.train_batches'
+        if not self.train_batches_raised:
+            return
+        self.train_batches_raised = False
+        if self.run_card[key] != self.GRIDPACK_TRAIN_BATCHES:
+            return
+        default = self.run_card.toml_defaults[key]
+        self.run_card.set(key, default, user=True)
+        logger.info('save_gridpack is off: madnis.train_batches changed back to %s', default)
 
 
     def setML(self, name, value, default=False):
@@ -7671,12 +7797,16 @@ class AskforEditCard(cmd.OneLinePathCompletion):
                       "You can NOT run with FxFx matching/merging. Please check if merging outside MadGraph7 are suitable or refrain to use merging with this model")
             
             # FxFx requires shower matching, so it cannot be used at fixed order.
-            if 'shower_cards' not in self.cards and self.opt['switch']['fixed_order'] == 'ON':
+            # A card question without run switches (the FKS standalone check
+            # of 'output standalone_fortran --fks --limits', which asks for the
+            # run_card) has no run mode to check.
+            switch = self.opt.get('switch') or {}
+            if 'shower_cards' not in self.cards and switch.get('fixed_order') == 'ON':
                 if self.run_card['ickkw'] == 3:
                     raise Exception("You are running in fixed order mode but ICKKW is set to 3 (FxFx). This does not make sense. Please fix and retry")
 
 
-            if 'fix_scale' in proc_charac['limitations']:
+            if proc_charac and 'fix_scale' in proc_charac['limitations']:
                 raise Exception( "Your model is identified as not fully supported within MadGraph7.\n" +\
                                  "Your model does not have a SM like running of the strong coupling.")
                         
@@ -7859,9 +7989,11 @@ class AskforEditCard(cmd.OneLinePathCompletion):
                     update missing:   add to the current param_card missing blocks/parameters.
                     update to_slha1: pass SLHA2 card to SLHA1 convention. (beta)
                     update to_slha2: pass SLHA1 card to SLHA2 convention. (beta)
-                    update to_full [run_card]
+                    update to_full [run_card]: add every hidden block and every hidden parameter
                     update XXX [where XXX correspond to a hidden block of the run_card]:
                     supported block are %s
+                    update all: add all the hidden blocks above (not the hidden parameters outside of them)
+                    update list: show this help
         """, ', '.join(self.update_block))
     
     
@@ -7872,6 +8004,8 @@ class AskforEditCard(cmd.OneLinePathCompletion):
                     update to_slha2: pass SLHA1 card to SLHA2 convention. (beta)
                     update to_full [run_card]
                     update XXX [where XXX correspond to a hidden block of the run_card]
+                    update all: every hidden block of the run_card
+                    update list: the hidden blocks (same as help update)
         """
         args = self.split_arg(line)
         if len(args)==0:
@@ -7897,8 +8031,11 @@ class AskforEditCard(cmd.OneLinePathCompletion):
                 self.param_card = param_card_mod.ParamCard(self.paths['param'])
                 
             # calling the routine doing the work    
+            run_card = self.run_card
+            if not getattr(self, 'alphas_from_pdf', True):
+                run_card = None # the run_card only sets alpha_s from the PDF
             self.update_dependent(self.mother_interface, self.me_dir, self.param_card,
-                                   self.paths['param'], timer, run_card=self.run_card,
+                                   self.paths['param'], timer, run_card=run_card,
                                    lhapdfconfig=self.lhapdf)
             self.update_dependent_done = True
             
@@ -7923,6 +8060,21 @@ class AskforEditCard(cmd.OneLinePathCompletion):
             self.param_card = param_card_mod.ParamCard(self.paths['param'])            
         elif args[0] == 'to_full':
             return self.update_to_full(args[1:])
+        elif args[0] == 'list':
+            self.help_update()
+        elif args[0] == 'all':
+            # every hidden block (option group of an mg7 card), as if each
+            # had been asked for by name -- unlike to_full, the hidden
+            # parameters outside of these blocks stay hidden
+            added = [name for name in self.update_block
+                     if name not in self.run_card.display_block]
+            if not added:
+                logger.info('all optional blocks are already in the run_card')
+                return
+            self.run_card.display_block.extend(added)
+            self.modified_card.add('run') # delay writing of the run_card
+            logger.info('add optional blocks %s to the run_card',
+                        ', '.join(added))
         elif args[0] in self.update_block:
             self.run_card.display_block.append(args[0].lower())
             self.modified_card.add('run') # delay writing of the run_card
@@ -9342,6 +9494,22 @@ class AskforEditCardWithSwitch(object):
             return cmd.ControlSwitch.default(self, line, raise_error=True)
         except cmd.NotValidInput:
             return AskforEditCard.default(self, line)
+
+    def do_help(self, line, *args, **opts):
+        """`help NAME` for a switch is the switch's help; for anything else
+        (a card parameter, a command, a card) the card editor's.
+
+        ControlSwitch comes first in the method order and knows only the
+        switches: `help save_gridpack` used to print nothing at all."""
+
+        words = line.split()
+        if not words:
+            cmd.ControlSwitch.do_help(self, line)
+            return AskforEditCard.do_help(self, line, *args, **opts)
+        key = words[0].lower()
+        if key in self.switch or hasattr(self, 'ans_%s' % key):
+            return cmd.ControlSwitch.do_help(self, line)
+        return AskforEditCard.do_help(self, line, *args, **opts)
 
     def postcmd(self, stop, line):
         # ControlSwitch.postcmd cooperatively calls AskforEditCard.postcmd

@@ -127,3 +127,27 @@ fn leg_dependent_public_ids_have_no_length_cap() {
     assert!(validate_public_id("", "helicity id").is_err());
     assert!(validate_public_id("h:+1/2", "helicity id").is_err());
 }
+
+#[test]
+fn lines_and_traces_colour_ids_may_separate_their_traces() {
+    for valid in [
+        "flow:3,4|1,2",
+        "flow:1,5,2|3,4|6,7",
+        "flow:1,3,4,2",
+        "flow:|1,2|3,4",
+    ] {
+        validate_color_id(valid).unwrap();
+    }
+    for invalid in [
+        "flow:3,4|",
+        "flow:|1,2",
+        "flow:||1,2",
+        "flow:3,4||1,2",
+        "flow:3,a|1,2",
+        "h:+1|-1",
+        "|flow:1",
+    ] {
+        assert!(validate_color_id(invalid).is_err(), "{invalid}");
+    }
+    assert!(validate_public_id("flow:3,4|1,2", "helicity id").is_err());
+}

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import ast
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -11,7 +12,7 @@ import os
 import shutil
 import sys
 import tomllib
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from types import ModuleType
 from typing import Any, cast
@@ -224,7 +225,8 @@ def stage_packaged_prepared_models(
                     "packaged prepared-model bundle SHA-256 does not match metadata"
                 )
             try:
-                bundle = contract.load_prepared_model_bundle(bundle_path)
+                with _source_package(package_root):
+                    bundle = contract.load_prepared_model_bundle(bundle_path)
             except Exception as error:
                 raise RuntimeError(
                     f"packaged prepared-model bundle is invalid: {error}"
@@ -324,7 +326,8 @@ def _write_packaged_prepared_model_asset(
     source_bundle = bundle_path.resolve(strict=True)
     bundle_bytes = source_bundle.read_bytes()
     try:
-        bundle = contract.load_prepared_model_bundle(source_bundle)
+        with _source_package(package_root):
+            bundle = contract.load_prepared_model_bundle(source_bundle)
     except Exception as error:
         raise RuntimeError(f"prepared-model bundle is invalid: {error}") from error
     pack = bundle.kernel_pack
@@ -494,6 +497,28 @@ def _write_packaged_prepared_model_asset(
     return output_metadata, output_bundle
 
 
+def model_compiler_digest(package_root: Path) -> str:
+    """The digest of the first-party sources that can change compiled model IR
+    (``pyamplicol.models.loading._model_compiler_digest``'s rule, read from the
+    source tree): every module of ``models``, of ``_internal/physics`` and
+    ``processes/core_syntax.py``."""
+
+    paths = sorted(
+        (
+            *(package_root / "models").glob("*.py"),
+            *(package_root / "_internal" / "physics").glob("*.py"),
+            package_root / "processes" / "core_syntax.py",
+        )
+    )
+    digest = hashlib.sha256()
+    for path in paths:
+        relative = path.relative_to(package_root).as_posix()
+        digest.update(relative.encode("utf-8") + b"\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
 def _validate_bundle(
     bundle: Any,
     *,
@@ -602,6 +627,21 @@ def _validate_bundle(
         raise RuntimeError("prepared compiled-model schema is stale")
     if producer.get("model_compiler_version") != compiler_version:
         raise RuntimeError("prepared model compiler version is stale")
+    embedded_digest = producer.get("model_compiler_sha256")
+    if packaged_producer.get("model_compiler_sha256") != embedded_digest:
+        raise RuntimeError(
+            "packaged prepared-model metadata records model compiler "
+            f"{packaged_producer.get('model_compiler_sha256')!r}, its bundle was "
+            f"built by {embedded_digest!r}"
+        )
+    if mode == "release":
+        current_digest = model_compiler_digest(package_root)
+        if embedded_digest != current_digest:
+            raise RuntimeError(
+                f"packaged prepared model {identifier} was built by model "
+                f"compiler {embedded_digest!r}, not by the current sources "
+                f"({current_digest!r}); regenerate the packaged prepared models"
+            )
     if producer.get("pyamplicol") != packaged_package_version:
         raise RuntimeError(
             "prepared compiled-model package version disagrees with metadata"
@@ -720,19 +760,20 @@ def _release_package_version(
     if release is None:
         with (overlay / "dependencies" / "release-lock.toml").open("rb") as stream:
             release = tomllib.load(stream)
-    with (overlay / "Cargo.toml").open("rb") as stream:
-        cargo = tomllib.load(stream)
-    cargo_version = _required_string(
-        cargo["workspace"]["package"]["version"], "Cargo package version"
+    with (overlay / "pyproject.toml").open("rb") as stream:
+        pyproject = tomllib.load(stream)
+    python_version = _required_string(
+        pyproject["project"].get("version"), "pyproject.toml project version"
     )
     locked_version = _required_string(
         release["project"]["version"], "release-lock project version"
     )
-    if cargo_version != locked_version:
+    if python_version != locked_version:
         raise RuntimeError(
-            "release package version differs between Cargo.toml and release-lock.toml"
+            "release package version differs between pyproject.toml and "
+            "release-lock.toml"
         )
-    return cargo_version
+    return python_version
 
 
 def _cargo_package_version(overlay: Path, package_name: str) -> str:
@@ -803,6 +844,37 @@ def _literal_assignment(path: Path, name: str) -> str | int:
             break
         return value
     raise RuntimeError(f"could not read literal {name} from {path}")
+
+
+@contextlib.contextmanager
+def _source_package(package_root: Path) -> Iterator[None]:
+    """Resolve the contract's absolute ``pyamplicol`` imports in the source
+    tree being built: the build environment has no ``pyamplicol`` to import,
+    or an older installed one whose format numbers are not this tree's. The
+    package's ``__init__`` is not executed (it needs the runtime's
+    dependencies), and the symbol reservation is a stand-in: reading a bundle
+    creates no Symbolica symbol."""
+
+    def ours(name: str) -> bool:
+        return name == "pyamplicol" or name.startswith("pyamplicol.")
+
+    package = ModuleType("pyamplicol")
+    package.__package__ = "pyamplicol"
+    package.__path__ = [str(package_root)]  # type: ignore[attr-defined]
+    reservation = ModuleType("pyamplicol._internal.physics.reservation")
+    reservation.reserving = lambda function: function  # type: ignore[attr-defined]
+    hidden = {name: module for name, module in sys.modules.items() if ours(name)}
+    try:
+        for name in hidden:
+            del sys.modules[name]
+        sys.modules[package.__name__] = package
+        sys.modules[reservation.__name__] = reservation
+        yield
+    finally:
+        for name in tuple(sys.modules):
+            if ours(name):
+                del sys.modules[name]
+        sys.modules.update(hidden)
 
 
 def _load_prepared_contract(path: Path) -> ModuleType:

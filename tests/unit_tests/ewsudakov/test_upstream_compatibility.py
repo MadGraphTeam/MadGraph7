@@ -69,11 +69,14 @@ class TestCollierRuntimePath(unittest.TestCase):
         self.assertTrue(line[0].strip().startswith("libcuttools=-lcts"))
         self.assertIn("-Wl,-rpath,/opt/collier/lib", line[0])
 
-    def test_make_opts_without_collier_has_no_rpath(self):
+    def test_make_opts_without_collier_keeps_ninja_rpath(self):
         text = ProcessExporterFortranFKS.write_make_opts(
             self.exporter, None, ["-L/opt/ninja/lib -lninja"], []
         )
-        self.assertNotIn("-Wl,-rpath", text)
+        self.assertNotIn("/opt/collier/lib", text)
+        line = [row for row in text.splitlines() if "-lninja" in row]
+        self.assertEqual(len(line), 1)
+        self.assertIn("-Wl,-rpath,/opt/ninja/lib", line[0])
 
     def test_loop_makefile_is_not_given_the_rpath(self):
         text = ProcessExporterFortranFKS.write_makefile_TIR(
@@ -428,7 +431,7 @@ class TestCallSites(unittest.TestCase):
 
     def test_generation_commands_use_the_helper(self):
         tree = self.tree("madgraph/interface/reweight_interface.py")
-        self.assertEqual(len(self.calls(tree, "first_add_process_to_generate")), 3)
+        self.assertEqual(len(self.calls(tree, "first_add_process_to_generate")), 4)
         # the single-prefix test that skipped 'define ...; add process' commands
         for call in self.calls(tree, "startswith"):
             for arg in call.args:

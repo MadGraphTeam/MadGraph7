@@ -23,7 +23,7 @@ endif
 
 all: $(LIBDIR)libdhelas.a $(LIBDIR)libgeneric.a $(LIBDIR)libpdf.a	\
     $(LIBDIR)libgammaUPC.a $(LIBDIR)libmodel.a $(LIBDIR)libcernlib.a \
-    param_card.inc $(LIBS) born_support
+    $(LIBDIR)libfjcore.a param_card.inc $(LIBS) born_support
 	rm -f PDF/*.o
 
 .PHONY: born_support
@@ -35,7 +35,10 @@ $(LIBDIR)librunning.$(libext): RUNNING
 	rm -f $(LIBDIR)librunning.a
 	cd RUNNING; make
 
-$(LIBDIR)libdhelas.a: DHELAS
+# Flavor-aware ALOHA routines USE MODEL_OBJECT for FLV_COUPLING. Build the
+# model module before compiling DHELAS; ordinary ungrouped models also follow
+# this dependency without changing their generated code.
+$(LIBDIR)libdhelas.a: DHELAS $(LIBDIR)libmodel.a
 	rm -f $(LIBDIR)libdhelas.a
 	cd DHELAS; make
 	if [ -f DHELAS/aloha_object.mod ]; then cp -f DHELAS/aloha_object.mod $(LIBDIR); fi
@@ -70,6 +73,11 @@ endif
 $(LIBDIR)libcernlib.a: CERNLIB
 	rm -f $(LIBDIR)libcernlib.a
 	cd CERNLIB; make	
+
+# fjcore and its MadFKS interface, linked by the P* directories without
+# fastjet-config (see SubProcesses/makefile_fks_dir)
+$(LIBDIR)libfjcore.a: FJCORE
+	cd FJCORE; make
 
 $(LIBDIR)libmodel.a: MODEL param_card.inc
 	rm -f $(LIBDIR)libmodel.a
@@ -110,13 +118,13 @@ clean4pdf:
 	rm -f ../lib/libgammaUPC.a
 
 cleanCT:
-	cd $(CUTTOOLSDIR); make clean; cd ..
+	if [ -d "$(CUTTOOLSDIR)" ]; then $(MAKE) -C "$(CUTTOOLSDIR)" clean; fi
 
 cleanIR:
-	cd $(IREGIDIR); make clean; cd ..
+	if [ -d "$(IREGIDIR)" ]; then $(MAKE) -C "$(IREGIDIR)" clean; fi
 
 cleanStdHEP:
-	cd $(STDHEPDIR); make clean; cd ..
+	if [ -d "$(STDHEPDIR)" ]; then $(MAKE) -C "$(STDHEPDIR)" clean; fi
 
 libmodel: $(LIBDIR)libmodel.a
 
@@ -126,11 +134,12 @@ clean:
 	if [ -f BornSupport/providers.mk ]; then $(MAKE) -C BornSupport clean; fi
 	rm -f *.o
 	rm -f param_card.inc run_card.inc
-	cd MODEL; make clean; cd ..
-	cd CERNLIB; make clean; cd ..
-	cd PDF; make clean; cd ..
-	cd PDF/gammaUPC; make clean; cd ../..
-	cd DHELAS; make clean; cd ..
-	if [ -d $(CUTTOOLSDIR) ]; then cd $(CUTTOOLSDIR); make clean; cd ..; fi
-	if [ -d $(IREGIDIR) ]; then cd $(IREGIDIR); make clean; cd ..; fi
-	if [ -d $(STDHEPDIR) ]; then cd $(STDHEPDIR); make clean; cd ..; fi
+	if [ -d "MODEL" ]; then $(MAKE) -C "MODEL" clean; fi
+	if [ -d "CERNLIB" ]; then $(MAKE) -C "CERNLIB" clean; fi
+	if [ -d "FJCORE" ]; then $(MAKE) -C "FJCORE" clean; fi
+	if [ -d "PDF" ]; then $(MAKE) -C "PDF" clean; fi
+	if [ -d "PDF/gammaUPC" ]; then $(MAKE) -C "PDF/gammaUPC" clean; fi
+	if [ -d "DHELAS" ]; then $(MAKE) -C "DHELAS" clean; fi
+	if [ -d "$(CUTTOOLSDIR)" ]; then $(MAKE) -C "$(CUTTOOLSDIR)" clean; fi
+	if [ -d "$(IREGIDIR)" ]; then $(MAKE) -C "$(IREGIDIR)" clean; fi
+	if [ -d "$(STDHEPDIR)" ]; then $(MAKE) -C "$(STDHEPDIR)" clean; fi

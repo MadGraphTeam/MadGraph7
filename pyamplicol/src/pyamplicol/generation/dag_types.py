@@ -471,6 +471,11 @@ class GenericDAG:
     # output, ``color.nc_expansion``): the amplitudes are full colour and
     # every root has one N_c grade (``generation.dag_grades``).
     nc_expansion: NcExpansion | None = None
+    # The roots of every sector of ``color_plan`` were enumerated on the
+    # complete colour plan and the subset kept afterwards (a cap or a fixed
+    # selection of a plan with closed gluon traces): a kept sector without a
+    # root is an exact zero colour flow, as in a complete plan.
+    exhaustive_sector_roots: bool = False
 
     def __post_init__(self) -> None:
         if self.helicity_coverage not in {"complete", "selected"}:

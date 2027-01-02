@@ -2,6 +2,24 @@ from __future__ import absolute_import
 __date__ = "3 june 2010"
 __author__ = 'olivier.mattelaer@uclouvain.be'
 
+def import_from_model(name):
+    """Import the file 'name' of this model.
+    The other files of this model use package-relative imports, while this one is
+    also run as a script (in bin/internal/ufomodel): the directory is then imported
+    as a package. Do not add an import fallback to the other files instead:
+    pyAmpliCol recognises this model by its declarations, line numbers included."""
+
+    import importlib
+    if __package__:
+        return importlib.import_module('.' + name, __package__)
+
+    import os
+    import sys
+    parent, package = os.path.split(os.path.dirname(os.path.abspath(__file__)))
+    if parent not in sys.path:
+        sys.path.append(parent)
+    return importlib.import_module('%s.%s' % (package, name))
+
 class ParamCardWriter(object):
     
     header = \
@@ -13,7 +31,7 @@ class ParamCardWriter(object):
         """write a valid param_card.dat"""
         
         if not list_of_parameters:
-            from parameters import all_parameters
+            all_parameters = import_from_model('parameters').all_parameters
             list_of_parameters = [param for param in all_parameters if \
                                                        param.nature=='external']
         
@@ -30,7 +48,7 @@ class ParamCardWriter(object):
     def define_not_dep_param(self, list_of_parameters):
         """define self.dep_mass and self.dep_width in case that they are 
         requested in the param_card.dat"""
-        from particles import all_particles
+        all_particles = import_from_model('particles').all_particles
         
         self.dep_mass = [(part, part.mass) for part in all_particles \
                             if part.pdg_code > 0 and \
@@ -112,7 +130,7 @@ class ParamCardWriter(object):
         
     def write_dep_param_block(self, lhablock):
         import cmath
-        from parameters import all_parameters
+        all_parameters = import_from_model('parameters').all_parameters
         
         local_vars = {}
         for parameter in all_parameters:
@@ -152,7 +170,7 @@ class ParamCardWriter(object):
     
     def write_qnumber(self):
         """ write qnumber """
-        from particles import all_particles
+        all_particles = import_from_model('particles').all_particles
         
         text="""#===========================================================\n"""
         text += """# QUANTUM NUMBERS OF NEW STATE(S) (NON SM PDG CODE)\n"""

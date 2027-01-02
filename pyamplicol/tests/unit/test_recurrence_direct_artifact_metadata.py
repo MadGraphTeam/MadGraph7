@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from pyamplicol._internal import versions
+from pyamplicol._internal.versions import RUNTIME_PHYSICS_SCHEMA_VERSION
 from pyamplicol.api.errors import ArtifactError
 from pyamplicol.artifacts import inspection, load_manifest
 from pyamplicol.artifacts.writer import ArtifactBuilder
@@ -65,15 +66,15 @@ def test_recurrence_bootstrap_publishes_exact_authenticated_runtime_inputs(
     )
     producer = {
         "distribution": "pyamplicol",
-        "version": "0.1.0",
+        "version": versions.package_version(),
         "versions": {
-            "python_api": 1,
-            "toml": 1,
-            "compiled_model": 1,
-            "process_artifact": 3,
-            "runtime_physics": 1,
+            "python_api": versions.PYTHON_API_VERSION,
+            "toml": versions.TOML_SCHEMA_VERSION,
+            "compiled_model": versions.COMPILED_MODEL_SCHEMA_VERSION,
+            "process_artifact": versions.PROCESS_ARTIFACT_SCHEMA_VERSION,
+            "runtime_physics": RUNTIME_PHYSICS_SCHEMA_VERSION,
             "symbolica_serialization": "1",
-            "c_abi": 1,
+            "c_abi": versions.C_ABI_VERSION,
         },
         "target": target,
     }
@@ -88,7 +89,7 @@ def test_recurrence_bootstrap_publishes_exact_authenticated_runtime_inputs(
     }
     runtime = {
         "engine": "rusticol",
-        "engine_version": "0.1.0",
+        "engine_version": versions.package_version(),
         "evaluator_manifest_path": execution_path,
         "api_bundle_path": None,
         "required_runtime_capabilities": [capability],
@@ -235,6 +236,7 @@ def _recurrence_process() -> SimpleNamespace:
         expression="d d~ > z g",
         process_id="d_dbar_to_z_g",
         color_accuracy="lc",
+        line_trace_sectors=False,
         external_pdgs=(1, -1, 23, 21),
         recurrence_schedule_size_bytes=256,
         recurrence_schedule_sha256=_digest("a"),
@@ -594,28 +596,51 @@ def test_recurrence_selector_v2_manifest_authenticates_persisted_direct_plan() -
         )
 
     process.helicity_selector_companion = companion
+    selector_arguments = {
+        "schedule_path": (
+            f"recurrence/schedules/{_digest('f')}/recurrence-runtime.pacbin"
+        ),
+        "binding": {
+            **binding,
+            "schedule_digest": _digest("f"),
+            "process_semantic_digest": _digest("c"),
+            "path": "recurrence-binding.bin",
+        },
+        "color_contraction_record": SimpleNamespace(
+            size_bytes=5,
+            sha256=_digest("0"),
+        ),
+        "companion_binding": binding,
+    }
+    # An expanded reducer with several helicity components (incomplete
+    # per-sector blocks) takes the sparse view, with one local group per
+    # active owner sector.
+    dense_summary = process.color_contraction_summary
+    process.color_contraction_summary = {
+        **dense_summary,
+        "storage": "expanded",
+        "factorization": None,
+        "active_sector_count": companion.physical_destination_count,
+    }
+    manifest = artifact_writer._recurrence_execution_manifest(
+        process, **selector_arguments
+    )
+    assert "primary-sparse-local-color-view-v1" in json.dumps(manifest)
+    assert "primary-local-color-view-v1" not in json.dumps(manifest)
     process.color_contraction_summary = {
         **process.color_contraction_summary,
-        "storage": "expanded",
+        "active_sector_count": companion.physical_destination_count + 1,
     }
-    with pytest.raises(ValueError, match="direct, Walsh, or symmetric-group"):
-        artifact_writer._recurrence_execution_manifest(
-            process,
-            schedule_path=(
-                f"recurrence/schedules/{_digest('f')}/recurrence-runtime.pacbin"
-            ),
-            binding={
-                **binding,
-                "schedule_digest": _digest("f"),
-                "process_semantic_digest": _digest("c"),
-                "path": "recurrence-binding.bin",
-            },
-            color_contraction_record=SimpleNamespace(
-                size_bytes=5,
-                sha256=_digest("0"),
-            ),
-            companion_binding=binding,
-        )
+    with pytest.raises(ValueError, match="physical destinations do not match"):
+        artifact_writer._recurrence_execution_manifest(process, **selector_arguments)
+    # A reducer without a local-colour view still refuses.
+    process.color_contraction_summary = {
+        **dense_summary,
+        "storage": "convolution-kernels",
+        "factorization": None,
+    }
+    with pytest.raises(ValueError, match="direct, sparse, Walsh, or symmetric-group"):
+        artifact_writer._recurrence_execution_manifest(process, **selector_arguments)
 
 
 def test_recurrence_rejects_retired_on_the_fly_selector_companion() -> None:
@@ -664,7 +689,7 @@ def test_recurrence_selector_publication_emits_only_v2_plan_sidecars(
         external_pdgs=(1, -1, 23, 21),
         aliases=(),
         physics={
-            "schema_version": 1,
+            "schema_version": RUNTIME_PHYSICS_SCHEMA_VERSION,
             "kind": "pyamplicol-resolved-physics",
             "process_id": process_id,
         },

@@ -413,6 +413,8 @@ pub struct Runtime {
     /// (`reduction_policy::DEFAULT_UNCHECKED`, off, until
     /// [`Runtime::set_reduction_unchecked`]).
     unchecked: bool,
+    /// The failure policy's best-effort pass is running (`best_effort`).
+    best_effort_pass: bool,
     /// The lane rescue of later evaluations
     /// (`reduction_policy::DEFAULT_LANE_RESCUE`, on, until
     /// [`Runtime::set_lane_rescue`]).
@@ -436,6 +438,10 @@ pub struct Runtime {
     kinematics_binary64: bool,
     color_components: Vec<String>,
     history_ids: Vec<String>,
+    /// Per correlated output (`history_ids`) its column among the stored
+    /// process's correlated columns (the stored history serving it; the
+    /// identity for a stored process selected as itself).
+    history_columns: Vec<usize>,
     spin_classes: Vec<Vec<usize>>,
     /// The stored observable columns: the resolved helicity rows (1-based
     /// legs), their colour component ids, the squared Born orders of the
@@ -443,15 +449,44 @@ pub struct Runtime {
     observables: Result<Observables, String>,
 }
 
-/// The axes of a process's stored observable columns.
+/// The axes of a process's stored observable columns, on the selected
+/// process's legs.
 #[derive(Clone, Debug)]
 struct Observables {
+    /// The resolved helicity rows (1-based legs of the selected process):
+    /// the stored rows, or for a mapped process its own rows (the stored
+    /// rows read on its legs) in its sorted order, as the Python API lists
+    /// them (`V2VirtualRuntime.physics`, `evaluate_resolved`).
     rows: Vec<Vec<(usize, i32)>>,
+    /// Per row its stored row index (the identity for a stored process
+    /// selected as itself).
+    stored: Vec<usize>,
     colour_ids: Vec<String>,
     born_orders: usize,
     /// A loop-induced process's amplitude-basis size (its anchors); 0 for
     /// a Born-interfered one.
     anchors: usize,
+}
+
+impl Observables {
+    /// The selected process's row index of a stored row index.
+    fn public_row(&self, stored: usize) -> RusticolResult<usize> {
+        self.stored
+            .iter()
+            .position(|&row| row == stored)
+            .ok_or_else(|| invalid("a stored helicity row is not a row of the process"))
+    }
+    /// Resolved column keys (stored row, colour component) on the selected
+    /// process's rows.
+    fn public_keys(&self, keys: Vec<(usize, usize)>) -> RusticolResult<Vec<(usize, usize)>> {
+        keys.into_iter()
+            .map(|(row, colour)| Ok((self.public_row(row)?, colour)))
+            .collect()
+    }
+    /// The stored row indices of the selected process's row indices.
+    fn stored_rows(&self, rows: &[usize]) -> Vec<usize> {
+        rows.iter().map(|&row| self.stored[row]).collect()
+    }
 }
 
 impl Runtime {
@@ -521,23 +556,53 @@ impl Runtime {
             } else {
                 vec![accuracy.clone()]
             };
+            // The rows on the selected process's legs; a mapped process's in
+            // its sorted order.
+            let public = native.external_permutation();
+            let mut rows: Vec<(Vec<(usize, i32)>, usize)> = rows
+                .into_iter()
+                .enumerate()
+                .map(|(stored, row)| {
+                    let mut row: Vec<(usize, i32)> = row
+                        .into_iter()
+                        .map(|(leg, h)| (public[leg] + 1, h))
+                        .collect();
+                    row.sort_unstable();
+                    (row, stored)
+                })
+                .collect();
+            if native.remaps() {
+                rows.sort();
+            }
+            let (histories, classes) = native.mapped_correlations()?;
+            let stored_histories = native.correlation_histories()?;
+            let history_columns = histories
+                .iter()
+                .map(|(_, stored)| {
+                    stored_histories
+                        .iter()
+                        .position(|id| id == stored)
+                        .ok_or_else(|| invalid("a served history is not a stored column"))
+                })
+                .collect::<RusticolResult<Vec<_>>>()?;
             Ok((
                 Observables {
-                    rows: rows
-                        .into_iter()
-                        .map(|row| row.into_iter().map(|(leg, h)| (leg + 1, h)).collect())
-                        .collect(),
+                    stored: rows.iter().map(|(_, stored)| *stored).collect(),
+                    rows: rows.into_iter().map(|(row, _)| row).collect(),
                     colour_ids,
                     born_orders: native.column_born_axis()?.len(),
                     anchors: if native.loop_induced() { basis } else { 0 },
                 },
-                native.correlation_histories()?,
-                native.spin_correlation_classes()?,
+                histories.into_iter().map(|(id, _)| id).collect(),
+                history_columns,
+                classes,
             ))
         })();
-        let (observables, history_ids, spin_classes) = match observables {
-            Ok((observables, histories, classes)) => (Ok(observables), histories, classes),
-            Err(error) => (Err(error.to_string()), vec![], vec![]),
+        let (observables, history_ids, history_columns, spin_classes) = match observables {
+            Ok((observables, histories, columns, classes)) => {
+                (Ok(observables), histories, columns, classes)
+            }
+            Err(error) => (Err(error.to_string()), vec![], vec![], vec![]),
         };
         let (helicities, colours) = match &observables {
             Ok(axes) => (axes.rows.len(), axes.colour_ids.len()),
@@ -565,6 +630,7 @@ impl Runtime {
             reduction,
             target,
             unchecked: reduction_policy::DEFAULT_UNCHECKED,
+            best_effort_pass: false,
             lane_rescue: reduction_policy::DEFAULT_LANE_RESCUE,
             on_failure: OnFailure::default(),
             checks: StabilityChecks::default(),
@@ -572,6 +638,7 @@ impl Runtime {
             kinematics_binary64: kinematics_improvement::DEFAULT_BINARY64,
             threads_requested: threads,
             history_ids,
+            history_columns,
             spin_classes,
             observables,
         })
@@ -778,6 +845,7 @@ impl Runtime {
                 "reduction_direction": self.checks.reduction_direction(),
                 "rescaled": self.checks.rescaled(),
                 "cross_backend": self.checks.cross_backend(),
+                "floor_weight": self.checks.floor_weight(),
             },
             "threads": self.threads(),
             "threads_requested": self.threads_requested(),
@@ -854,6 +922,16 @@ impl Runtime {
     pub fn set_stability_checks(&mut self, checks: StabilityChecks) {
         self.checks = checks;
     }
+    /// The weight of a loop-induced estimate's first-order floor term in
+    /// later evaluations (`VirtualStabilityChecks.floor_weight`; 1 the
+    /// calibrated coverage, 0 the checks alone; None: the process's default,
+    /// by its highest-point loop, `v2_stability::default_floor_weight`): a
+    /// finite non-negative number, else an invalid-argument error and
+    /// nothing changes.
+    pub fn set_stability_floor_weight(&mut self, weight: Option<f64>) -> RusticolResult<()> {
+        self.checks = self.checks.clone().with_floor_weight(weight)?;
+        Ok(())
+    }
     /// The stability checks of later evaluations.
     pub fn stability_checks(&self) -> &StabilityChecks {
         &self.checks
@@ -899,6 +977,65 @@ impl Runtime {
     /// setting "off" records "off" where the settings reach. One branch per
     /// call when nothing applies.
     pub(crate) fn improved_inputs<'a>(
+        &mut self,
+        inputs: &'a LoopInputs,
+    ) -> RusticolResult<(Cow<'a, LoopInputs>, Option<Vec<serde_json::Value>>)> {
+        let (inputs, records) = self.improved_public_inputs(inputs)?;
+        Ok((self.stored_inputs(inputs)?, records))
+    }
+    /// A mapped process's inputs (momenta and spin-source legs in its own
+    /// order, after the kinematics improvement, which runs in the caller's
+    /// legs as the Python API's) in the stored process's order
+    /// (`q[r] = p[public[r]]`, `V2Runtime::to_stored`): every evaluation
+    /// entry takes them through [`Runtime::improved_inputs`]. A stored
+    /// process selected as itself takes the inputs unchanged.
+    fn stored_inputs<'a>(
+        &self,
+        inputs: Cow<'a, LoopInputs>,
+    ) -> RusticolResult<Cow<'a, LoopInputs>> {
+        let Engine::V4(native) = &self.engine;
+        let public = native.external_permutation();
+        if public.iter().enumerate().all(|(r, &p)| r == p) {
+            return Ok(inputs);
+        }
+        let legs = self.shape.external_count;
+        let mut mapped = inputs.into_owned();
+        let width = legs * 4;
+        if width == 0 || !mapped.momenta.len().is_multiple_of(width) {
+            return Err(invalid(
+                "momentum count must equal point_count * external_count * 4",
+            ));
+        }
+        mapped.momenta = mapped
+            .momenta
+            .chunks_exact(width)
+            .flat_map(|point| {
+                let legs: Vec<&[String]> = point.chunks_exact(4).collect();
+                native
+                    .to_stored(&legs)
+                    .into_iter()
+                    .flat_map(|leg| leg.iter().cloned())
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let mut stored = vec![0; legs];
+        for (r, &p) in public.iter().enumerate() {
+            stored[p] = r + 1;
+        }
+        mapped.spin_sources = std::mem::take(&mut mapped.spin_sources)
+            .into_iter()
+            .map(|(leg, values)| {
+                let label = leg
+                    .checked_sub(1)
+                    .and_then(|index| stored.get(index).copied())
+                    .unwrap_or(leg);
+                (label, values)
+            })
+            .collect();
+        Ok(Cow::Owned(mapped))
+    }
+    /// [`Runtime::improved_inputs`] in the caller's legs.
+    fn improved_public_inputs<'a>(
         &mut self,
         inputs: &'a LoopInputs,
     ) -> RusticolResult<(Cow<'a, LoopInputs>, Option<Vec<serde_json::Value>>)> {
@@ -975,6 +1112,10 @@ impl Runtime {
         native.set_reduction(Reduction::parse(&choice.effective)?)?;
         native.set_target(self.target)?;
         native.set_unchecked(self.unchecked);
+        native.set_best_effort_pass(self.best_effort_pass);
+        // The rescues' points follow the call's kinematics improvement, as
+        // its double-double and arbitrary-precision evaluations do.
+        native.set_rescue_kinematics(self.kinematics);
         native.set_lane_rescue(self.lane_rescue);
         Ok(Choice {
             unchecked: self.unchecked,
@@ -1060,7 +1201,17 @@ impl Runtime {
                 "certificate": certificate,
             })
         });
+        // The selected process (an alias's or process-group member's own id
+        // and expression; a side-permuted expression keeps the stored id, as
+        // the Python API's `physics.process_id`) and the stored process that
+        // serves it at the permuted momenta (`external_permutation`: the
+        // selected leg of each stored leg).
+        let (process_id, process, representative) = native.process_identity();
         serde_json::to_string(&serde_json::json!({
+            "process_id": process_id,
+            "process": process,
+            "representative_process_id": representative,
+            "external_permutation": native.external_permutation(),
             "contribution_kind":metadata.contribution_kind,
             "interference":metadata.interference,
             "reduction": {
@@ -1143,6 +1294,49 @@ impl Runtime {
             .iter()
             .map(|&v| exact_double(v))
             .collect::<RusticolResult<_>>()?;
+        let exact_scales = scales
+            .iter()
+            .map(|&v| exact_double(v))
+            .collect::<RusticolResult<Vec<_>>>()?;
+        self.evaluate_decimal(
+            exact_momenta,
+            point_ids.to_vec(),
+            exact_scales,
+            resolved,
+            strategy,
+        )
+    }
+    /// [`Runtime::evaluate`] at caller-supplied higher-accuracy kinematics
+    /// (the C ABI's `rusticol_virtual_evaluate_refined`): component `i` of
+    /// the point is `momenta[i] + Σ_w corrections[w * momenta.len() + i]`
+    /// exactly (`words` binary64 correction words per component: one gives a
+    /// double-double point, more any precision). Every `momenta[i]` must be
+    /// the binary64 value nearest to its refined component (round to
+    /// nearest, ties to even): the binary64 evaluation reads the point the
+    /// refinement refines; otherwise the call is refused, naming the point,
+    /// leg and component, and nothing is evaluated. The refined point is
+    /// then the call's exact input ([`Runtime::evaluate_decimal`]): every
+    /// carrier, the kinematics improvement, the lane rescue and the
+    /// reduction's own rescue start from it. `words` 0 is
+    /// [`Runtime::evaluate`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn evaluate_refined(
+        &mut self,
+        momenta: &[f64],
+        corrections: &[f64],
+        words: usize,
+        point_ids: &[u64],
+        scales: &[f64],
+        resolved: bool,
+        strategy: Option<&str>,
+    ) -> RusticolResult<Evaluation> {
+        let exact_momenta = refined_momenta(
+            momenta,
+            corrections,
+            words,
+            point_ids,
+            self.shape.external_count,
+        )?;
         let exact_scales = scales
             .iter()
             .map(|&v| exact_double(v))
@@ -1466,12 +1660,23 @@ impl Runtime {
                 Resolution::Contracted => axes.colour_ids.clone(),
                 Resolution::AmplitudeBasis => (0..axes.anchors).map(anchor_id).collect(),
             };
+            // The stored rows of the kept rows, in the stored order the
+            // native outputs follow, and each one's place in the layout.
+            let mut stored: Vec<(usize, usize)> = kept_rows
+                .iter()
+                .enumerate()
+                .map(|(place, &row)| (axes.stored[row], place))
+                .collect();
+            stored.sort_unstable();
+            let order: Vec<usize> = stored.iter().map(|&(_, place)| place).collect();
             let call = InducedCall::Resolved {
                 resolution,
-                rows: kept.is_some().then(|| kept_rows.clone()),
+                rows: kept
+                    .is_some()
+                    .then(|| stored.iter().map(|&(row, _)| row).collect()),
             };
             let mut evaluation = Evaluation::induced_resolved(
-                native, &inputs, &call, &kept_rows, components, request,
+                native, &inputs, &call, &kept_rows, &order, components, request,
             )?;
             with_kinematics(&mut evaluation.diagnostics_json, kinematics)?;
             return Ok(evaluation);
@@ -1481,7 +1686,8 @@ impl Runtime {
             (None, Some(by_point)) => by_point.iter().map(|&row| vec![row as usize]).collect(),
             (None, None) => unreachable!("an unselected ordinary evaluation returned above"),
         };
-        let mut evaluation = Evaluation::induced_selected(native, &inputs, &by_point, request)?;
+        let mut evaluation =
+            Evaluation::induced_selected(native, &inputs, &by_point, &axes.stored, request)?;
         with_kinematics(&mut evaluation.diagnostics_json, kinematics)?;
         Ok(evaluation)
     }
@@ -1575,7 +1781,7 @@ impl Runtime {
                 (None, Some(by_point)) => by_point.iter().map(|&row| vec![row as usize]).collect(),
                 (None, None) => unreachable!("an unselected evaluation returned before"),
             };
-            Evaluation::born_selected(native, &inputs, &by_point, request)?
+            Evaluation::born_selected(native, &inputs, &by_point, &axes.stored, request)?
         };
         with_kinematics(&mut evaluation.diagnostics_json, kinematics)?;
         Ok(evaluation)
@@ -1663,6 +1869,87 @@ fn real_overrides(values: &SourceOverrides) -> RusticolResult<Vec<(&str, &str)>>
             }
         })
         .collect()
+}
+
+/// The exact decimal literals of refined momenta
+/// ([`Runtime::evaluate_refined`]): `momenta[i]` plus its `words` correction
+/// words, exactly; refused unless `momenta[i]` is the binary64 rounding of
+/// that sum.
+pub fn refined_momenta(
+    momenta: &[f64],
+    corrections: &[f64],
+    words: usize,
+    point_ids: &[u64],
+    external_count: usize,
+) -> RusticolResult<Vec<String>> {
+    use rusticol_core::loop_v2::dress::cast;
+    if corrections.len() != product(&[words, momenta.len()])? {
+        return Err(invalid(
+            "refined momenta need words * momentum_count correction words",
+        ));
+    }
+    let exact = |value: f64, what: &str| -> RusticolResult<Rational> {
+        Rational::try_from(value)
+            .map_err(|_| invalid(format!("SDK binary64 inputs must be finite ({what})")))
+    };
+    momenta
+        .iter()
+        .enumerate()
+        .map(|(i, &hi)| {
+            if words == 0 {
+                return exact_double(hi);
+            }
+            let mut value = exact(hi, "momenta")?;
+            for w in 0..words {
+                value = &value + &exact(corrections[w * momenta.len() + i], "correction words")?;
+            }
+            if cast(&0f64, &value) != hi {
+                let width = 4 * external_count.max(1);
+                let point = point_ids
+                    .get(i / width)
+                    .copied()
+                    .unwrap_or((i / width) as u64);
+                return Err(invalid(format!(
+                    "refined momenta: point {point}, leg {}, component {}: the binary64 momentum \
+                     {hi:e} is not the binary64 rounding of its refined value {:e}; momenta must \
+                     hold the nearest binary64 values of the refined point",
+                    (i % width) / 4,
+                    ["E", "px", "py", "pz"][i % 4],
+                    cast(&0f64, &value),
+                )));
+            }
+            Ok(dyadic_decimal(&value))
+        })
+        .collect()
+}
+
+/// The exact decimal literal of a dyadic rational (a finite sum of binary64
+/// values): `n / 2^k = n 5^k / 10^k`, scaled by ten until integral.
+fn dyadic_decimal(value: &Rational) -> String {
+    let sign = if value.is_negative() { "-" } else { "" };
+    let mut scaled = if value.is_negative() {
+        -value.clone()
+    } else {
+        value.clone()
+    };
+    let ten = Rational::from(10);
+    let mut k = 0usize;
+    while !scaled.is_integer() {
+        scaled = &scaled * &ten;
+        k += 1;
+    }
+    let digits = scaled.to_string();
+    if k == 0 {
+        return format!("{sign}{digits}");
+    }
+    let padded = format!("{digits:0>width$}", width = k + 1);
+    let (whole, fraction) = padded.split_at(padded.len() - k);
+    let fraction = fraction.trim_end_matches('0');
+    if fraction.is_empty() {
+        format!("{sign}{whole}")
+    } else {
+        format!("{sign}{whole}.{fraction}")
+    }
 }
 
 fn exact_double(value: f64) -> RusticolResult<String> {
@@ -1917,6 +2204,11 @@ pub(crate) struct FallbackPoint {
 pub(crate) struct Fallbacks {
     fallback: Option<String>,
     points: BTreeMap<usize, FallbackPoint>,
+    /// Per index in the batch, the reasons of the point's lanes served
+    /// without accuracy evidence (`V2Runtime::take_uncertified`, of the
+    /// evaluation whose outcome the point keeps: the fallback's for a point
+    /// it served); points without one are absent.
+    uncertified: BTreeMap<usize, Vec<&'static str>>,
 }
 
 impl Fallbacks {
@@ -1941,6 +2233,33 @@ impl Fallbacks {
                 })
                 .collect(),
         )
+    }
+    /// The record of the uncertified points (diagnostics "uncertified"):
+    /// per successful point id with a lane served without accuracy evidence,
+    /// its reasons (sorted, distinct). Such a point has a value and status
+    /// "success", but its accuracy is not established.
+    fn uncertified_record(&self, ids: &[u64], successful: &[u64]) -> serde_json::Value {
+        serde_json::Value::Object(
+            self.uncertified
+                .iter()
+                .filter(|(index, reasons)| {
+                    !reasons.is_empty() && successful.contains(&ids[**index])
+                })
+                .map(|(&index, reasons)| (ids[index].to_string(), serde_json::json!(reasons)))
+                .collect(),
+        )
+    }
+    /// Keep the uncertified reasons of `found` (one entry per point of an
+    /// evaluation) at the batch indices `indices` (None: the point's own).
+    fn keep_uncertified(&mut self, found: Vec<Vec<&'static str>>, indices: Option<&[usize]>) {
+        for (local, reasons) in found.into_iter().enumerate() {
+            let index = indices.map_or(local, |indices| indices[local]);
+            if reasons.is_empty() {
+                self.uncertified.remove(&index);
+            } else {
+                self.uncertified.insert(index, reasons);
+            }
+        }
     }
     /// The indices of the points the fallback served.
     fn served(&self) -> impl Iterator<Item = (usize, &str)> {
@@ -1999,7 +2318,15 @@ pub(crate) fn with_fallback<P: PointOutcome>(
     arithmetic: Arithmetic,
     mut evaluate: impl FnMut(&mut V2Runtime, Option<&[usize]>) -> RusticolResult<Vec<P>>,
 ) -> RusticolResult<(Vec<P>, Fallbacks)> {
-    let mut points = match evaluate(native, None) {
+    let _ = native.take_uncertified();
+    let first = evaluate(native, None);
+    let mut record = Fallbacks {
+        fallback: choice.fallback.clone(),
+        points: BTreeMap::new(),
+        uncertified: BTreeMap::new(),
+    };
+    record.keep_uncertified(native.take_uncertified(), None);
+    let mut points = match first {
         Ok(points) => points,
         Err(error)
             if choice.fallback.is_some()
@@ -2011,10 +2338,6 @@ pub(crate) fn with_fallback<P: PointOutcome>(
                 .collect()
         }
         Err(error) => return Err(error),
-    };
-    let mut record = Fallbacks {
-        fallback: choice.fallback.clone(),
-        points: BTreeMap::new(),
     };
     let Some(fallback) = choice.fallback.as_deref() else {
         return Ok((points, record));
@@ -2029,10 +2352,14 @@ pub(crate) fn with_fallback<P: PointOutcome>(
     // with the fallback's own evaluation of the served points (its outcome
     // carries the estimate of the outputs the call returns).
     let checking = reduction_policy::fallback_guarded(arithmetic.name());
-    let again = native.on_other(|native| evaluate(native, Some(&failed)))?;
+    let (again, again_uncertified) = native.on_other(|native| {
+        let again = evaluate(native, Some(&failed))?;
+        Ok((again, native.take_uncertified()))
+    })?;
     if again.len() != failed.len() {
         return Err(invalid("the fallback evaluation lost points"));
     }
+    record.keep_uncertified(again_uncertified, Some(&failed));
     let guarded: Vec<Option<f64>> = again
         .iter()
         .map(|point| match point.reasons() {
@@ -2300,7 +2627,7 @@ impl Evaluation {
         monitoring: Monitoring<'_>,
     ) -> RusticolResult<Self> {
         let (momenta, scales) = exact_inputs(&inputs, shape.external_count)?;
-        let keys = native.resolved_keys()?;
+        let keys = axes.public_keys(native.resolved_keys()?)?;
         let stability = monitoring.not_run_resolved();
         match arithmetic {
             Arithmetic::Double => {
@@ -2448,15 +2775,20 @@ impl Evaluation {
         inputs: &LoopInputs,
         call: &InducedCall,
         rows: &[usize],
+        order: &[usize],
         components: Vec<String>,
         request: InducedRequest<'_>,
     ) -> RusticolResult<Self> {
         let shape = request.shape;
         let (momenta, scales) = exact_inputs(&inputs, shape.external_count)?;
-        let keys: Vec<(usize, usize)> = (0..rows.len())
-            .flat_map(|row| (0..components.len()).map(move |colour| (row, colour)))
+        // The native outputs come per kept stored row in the stored order:
+        // `order` places each in the layout's rows.
+        let keys: Vec<(usize, usize)> = order
+            .iter()
+            .flat_map(|&row| (0..components.len()).map(move |colour| (row, colour)))
             .collect();
         let axes = Observables {
+            stored: (0..rows.len()).collect(),
             rows: vec![Vec::new(); rows.len()],
             colour_ids: components,
             born_orders: 0,
@@ -2555,6 +2887,7 @@ impl Evaluation {
         native: &mut V2Runtime,
         inputs: &LoopInputs,
         by_point: &[Vec<usize>],
+        stored: &[usize],
         request: InducedRequest<'_>,
     ) -> RusticolResult<Self> {
         let shape = request.shape;
@@ -2589,10 +2922,12 @@ impl Evaluation {
                 let mut fallbacks = Fallbacks {
                     fallback: request.reduction.fallback.clone(),
                     points: BTreeMap::new(),
+                    uncertified: BTreeMap::new(),
                 };
                 for (rows, members) in &groups {
                     let call = InducedCall::Selection {
-                        rows: (*rows).clone(),
+                        // The stored rows of the selected process's rows.
+                        rows: rows.iter().map(|&row| stored[row]).collect(),
                     };
                     let part_momenta: Vec<Vec<Rational>> =
                         members.iter().map(|&p| momenta[p].clone()).collect();
@@ -2615,6 +2950,9 @@ impl Evaluation {
                     )?;
                     for (local, record) in part.points {
                         fallbacks.points.insert(members[local], record);
+                    }
+                    for (local, reasons) in part.uncertified {
+                        fallbacks.uncertified.insert(members[local], reasons);
                     }
                     for (&point, value) in members.iter().zip(found) {
                         points[point] = Some(summed(value.into_point()));
@@ -2685,6 +3023,7 @@ impl Evaluation {
         native: &mut V2Runtime,
         inputs: &LoopInputs,
         by_point: &[Vec<usize>],
+        stored: &[usize],
         request: InducedRequest<'_>,
     ) -> RusticolResult<Self> {
         let shape = request.shape;
@@ -2717,9 +3056,11 @@ impl Evaluation {
                 let mut fallbacks = Fallbacks {
                     fallback: request.reduction.fallback.clone(),
                     points: BTreeMap::new(),
+                    uncertified: BTreeMap::new(),
                 };
                 for (rows, members) in &groups {
-                    let kept: BTreeSet<usize> = rows.iter().copied().collect();
+                    // The stored rows of the selected process's rows.
+                    let kept: BTreeSet<usize> = rows.iter().map(|&row| stored[row]).collect();
                     let part_momenta: Vec<Vec<Rational>> =
                         members.iter().map(|&p| momenta[p].clone()).collect();
                     let part_scales: Vec<Rational> =
@@ -2740,6 +3081,9 @@ impl Evaluation {
                     )?;
                     for (local, record) in part.points {
                         fallbacks.points.insert(members[local], record);
+                    }
+                    for (local, reasons) in part.uncertified {
+                        fallbacks.uncertified.insert(members[local], reasons);
                     }
                     for (&point, value) in members.iter().zip(found) {
                         points[point] = Some(one(value));
@@ -2812,7 +3156,7 @@ impl Evaluation {
             ..request.shape
         };
         let (momenta, scales) = exact_inputs(&inputs, shape.external_count)?;
-        let rows: BTreeSet<usize> = kept.iter().copied().collect();
+        let rows: BTreeSet<usize> = axes.stored_rows(kept).into_iter().collect();
         let poles = request.poles.v2();
         let precision = request.arithmetic.v2();
         let mut keys = Vec::new();
@@ -2832,7 +3176,7 @@ impl Evaluation {
                             poles,
                             precision,
                         )?;
-                        keys = found;
+                        keys = axes.public_keys(found)?;
                         match points {
                             ResolvedPoints::$variant(points) => Ok(points),
                             _ => Err(invalid("a resolved selection of another carrier")),
@@ -3050,6 +3394,7 @@ fn public_estimate(estimate: &Estimate, with_poles: bool, native: &V2Runtime) ->
             .iter()
             .map(|(name, reason)| serde_json::json!([name, reason]))
             .collect::<Vec<_>>(),
+        "floor_weight": estimate.floor_weight,
     })
 }
 
@@ -3088,6 +3433,14 @@ pub(crate) fn diagnostics(
         // reasons in "failures") and the reason. Every other point is the
         // call's effective backend's.
         "fallbacks": fallbacks.record(requested),
+        // Per successful point id whose value includes a reduction lane
+        // served without accuracy evidence (a lane that vanishes within the
+        // resolution of its own terms, one outside NinjaRS's rescue domain
+        // without refined kinematics): the reasons. Such a point has status
+        // "success" and a value, but its accuracy is not established (the
+        // Python API's `VirtualLaneDiagnostic.uncertified`). Points without
+        // one are absent. Additive: no other field changes.
+        "uncertified": fallbacks.uncertified_record(requested, successful),
         "requested_point_ids":requested,
         "successful_point_ids":successful,
         "failures": failures
@@ -3125,6 +3478,57 @@ pub(crate) fn diagnostics(
 mod tests {
     use super::*;
     use symbolica::domains::rational::Rational;
+
+    /// `evaluate_refined`'s inputs: a double-double point (one word) round
+    /// trips exactly as decimal literals, words 0 is the binary64 input,
+    /// and momenta that are not the binary64 roundings of the refined point
+    /// are refused naming the point, leg and component.
+    #[test]
+    fn refined_momenta_are_exact_and_consistent() {
+        use rusticol_core::loop_v2::dress::parse_rational;
+        let hi = [1.0, -0.1, 3.0e2, 0.0, 1.0, 2.0, 3.0, 4.0];
+        let lo = [
+            2f64.powi(-60),
+            -1.0e-20,
+            1.0e-15,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            -2f64.powi(-80),
+        ];
+        let texts = refined_momenta(&hi, &lo, 1, &[7], 2).unwrap();
+        for ((text, &h), &l) in texts.iter().zip(&hi).zip(&lo) {
+            let exact = &Rational::try_from(h).unwrap() + &Rational::try_from(l).unwrap();
+            assert_eq!(parse_rational(text).unwrap(), exact, "{text}");
+        }
+        assert_eq!(
+            texts[0],
+            "1.000000000000000000867361737988403547205962240695953369140625"
+        );
+        let plain = refined_momenta(&hi, &[], 0, &[7], 2).unwrap();
+        assert_eq!(plain[1], exact_double(-0.1).unwrap());
+        // Two words: any precision.
+        let two =
+            refined_momenta(&hi[..1], &[2f64.powi(-60), 2f64.powi(-120)], 2, &[7], 1).unwrap();
+        let exact = &(&Rational::from(1) + &Rational::try_from(2f64.powi(-60)).unwrap())
+            + &Rational::try_from(2f64.powi(-120)).unwrap();
+        assert_eq!(parse_rational(&two[0]).unwrap(), exact);
+        let mut far = lo;
+        far[6] = 1e-9; // 3 + 1e-9 does not round to 3
+        let refusal = refined_momenta(&hi, &far, 1, &[7], 2)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refusal.contains("point 7, leg 1, component py")
+                && refusal.contains("binary64 rounding"),
+            "{refusal}"
+        );
+        assert!(
+            refined_momenta(&hi, &lo[..4], 1, &[7], 2).is_err(),
+            "whole words only"
+        );
+    }
 
     #[test]
     fn pole_selection_parses_every_selection_of_the_api() {

@@ -1,1 +1,1 @@
-../../SubProcesses/fjcore.hh
+../../Source/FJCORE/fjcore.hh

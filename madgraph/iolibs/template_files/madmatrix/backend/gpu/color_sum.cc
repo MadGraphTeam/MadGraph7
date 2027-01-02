@@ -33,7 +33,35 @@ namespace madmatrix
   };
   // The fptype_colour version is the default used by kernels (supporting mixed floating point mode).
   // Statically initialized: every device has it as soon as the module is loaded.
+#ifdef MADMATRIX_DOUBLEDOUBLE
+  // DW division is not constexpr (FPTYPE=dd): keep the exact entries on the device, divide on use.
+  struct ColorMatrixEntries
+  {
+    constexpr __host__ __device__ ColorMatrixEntries()
+      : num(), den()
+    {
+      for( int icol = 0; icol < ncolor; icol++ )
+      {
+        den[icol] = static_cast<double>( colorDenom[icol] );
+        for( int jcol = 0; jcol < ncolor; jcol++ )
+          num[icol * ncolor + jcol] = static_cast<double>( colorMatrix[icol][jcol] );
+      }
+    }
+    double num[ncolor * ncolor];
+    double den[ncolor];
+  };
+  static __device__ const ColorMatrixEntries s_colorMatrixEntries{};
+  struct NormalizedColorMatrixOnUse
+  {
+    struct Values
+    {
+      __device__ fptype_colour operator[]( int k ) const { return fptype_colour( s_colorMatrixEntries.num[k] ) / s_colorMatrixEntries.den[k / ncolor]; }
+    } value;
+  };
+  static __device__ const NormalizedColorMatrixOnUse s_normalizedColorMatrix2{};
+#else
   static __device__ const NormalizedColorMatrix<fptype_colour> s_normalizedColorMatrix2{};
+#endif
 
   //--------------------------------------------------------------------------
 
