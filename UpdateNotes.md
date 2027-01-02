@@ -4,6 +4,9 @@
      a first line in bold saying what changed for the user, then the details,
      starting with your initials. -->
 
+## 1.1.0 (XX/01/27)
+
+
 ## 1.0.1 (01/01/27)
 
 Categories:
