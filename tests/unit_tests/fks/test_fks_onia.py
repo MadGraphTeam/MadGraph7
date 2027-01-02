@@ -1470,6 +1470,7 @@ class TestFKSOniaElectroweakBorn(unittest.TestCase):
                                 ('u g > Jpsi(1|3S11) u QED=2 QCD=1', 1),
                                 ('a u > Jpsi(1|3S18) u QED=1 QCD=2', 3),
                                 ('a g > Jpsi(1|3S11) g QED=1 QCD=2', 0),
+                                ('a g > etac(1|1S08) QED=1 QCD=1', 0),
                                 ('u u~ > Jpsi(1|3P18) QED=2 QCD=0', 0),
                                 ('u u~ > Jpsi(1|3S18) QED=2 QCD=0', 0),
                                 ('u u~ > Jpsi(1|3S11) QED=2 QCD=0', 0),
@@ -1522,7 +1523,8 @@ class TestFKSOniaElectroweakBorn(unittest.TestCase):
 
     def test_default_orders_no_factorization_warning(self):
         """Without coupling orders, MadLoop does not warn about the photon and
-        Z diagrams of the Born, which the squared orders remove."""
+        Z diagrams of the Born, which the squared orders remove; the loops are
+        those of the process with its orders."""
         records = []
         handler = logging.Handler()
         handler.emit = lambda record: records.append(record.getMessage())
@@ -1530,12 +1532,33 @@ class TestFKSOniaElectroweakBorn(unittest.TestCase):
         loop_logger.addHandler(handler)
         try:
             self.cmd.exec_cmd('import model loop_sm_onia-c_mass')
-            self.cmd.exec_cmd('generate u u~ > Jpsi(1|3S18) [QCD]')
+            for process, orders in [('u u~ > Jpsi(1|3S18)', 'QED=0 QCD=2'),
+                                    ('d d~ > Jpsi(1|3S18) a', 'QED=1 QCD=2')]:
+                loops = []
+                for line in (process, process + ' ' + orders):
+                    del records[:]
+                    self.cmd.exec_cmd('generate %s [QCD]' % line)
+                    self.assertEqual([text for text in records if 'factorize' in text or
+                                      'might be discarded' in text], [], line)
+                    born, = self.cmd._fks_multi_proc['born_processes']
+                    loops.append(sorted(sorted(diag.get_loop_line_types())
+                                        for diag in born.virt_amp['loop_diagrams']))
+                self.assertEqual(loops[0], loops[1])
+                self.assertTrue(loops[0])
         finally:
             loop_logger.removeHandler(handler)
+
+    def test_squared_orders_qcd_reals(self):
+        """With squared orders only, the reals have the QCD splittings only, as
+        the virtual: the photon emission left poles that it does not cancel."""
+        self.cmd.exec_cmd('import model loop_sm_onia-c_mass')
+        self.cmd.exec_cmd('generate u u~ > Jpsi(1|3S18) $$ a / z h w+ w- '
+                          'QED^2<=2 QCD^2<=4 [QCD]')
         born, = self.cmd._fks_multi_proc['born_processes']
-        self.assertEqual(len(born.virt_amp['born_diagrams']), 1)
-        self.assertEqual([text for text in records if 'factorize' in text], [])
+        self.assertEqual(len(born.real_amps), 3)
+        for real in born.real_amps:
+            self.assertFalse(22 in [leg['id'] for leg in real.process['legs']])
+            self.assertTrue(all(info['splitting_type'] == ['QCD'] for info in real.fks_infos))
 
     def test_spacelike_width_reset(self):
         """An NLO output sets the width of the spacelike propagators from the

@@ -641,15 +641,18 @@ class FKSMultiProcess(diagram_generation.MultiProcess): #test written
                 # QCD corrections only (fks_onia.check_nlo_onia), also without
                 # [orders], as in the standalone output: the loops with an
                 # electroweak boson and no gluon need counterterms that the
-                # model does not have. The Born of the virtual is then generated
-                # with the orders of the Born: MadLoop would warn about the
-                # other diagrams, which the squared orders remove
+                # model does not have
                 myproc['perturbation_couplings'] = ['QCD']
                 if not myproc['orders']:
+                    # the amplitude orders that the squared orders leave to a
+                    # loop (its partner is a Born diagram; LoopAmplitude adds
+                    # the two powers of g_s of the loop): without them MadLoop
+                    # generates, and warns about, the Borns of other orders
+                    borns = born.born_amp.get('diagrams')
                     myproc['orders'] = dict(
-                        (order, max(diagram.get_order(order) for diagram in
-                                    born.born_amp.get('diagrams')))
-                        for order in myproc['model']['coupling_orders'])
+                        (order, value - borns.get_min_order(order) - 2 * (order == 'QCD'))
+                        for order, value in myproc['squared_orders'].items()
+                        if order != 'WEIGHTED')
                 logger.info('Bound states: MadLoop computes the virtual of %s.' % name)
                 myproc['legs'] = fks_onia.virtual_legs(myproc['legs'])
                 born.virt_process = myproc
@@ -1293,7 +1296,11 @@ class FKSProcess(object):
         # (this is the case for EW corrections, where only squared orders
         # are imposed)
         if not pert_orders:
-            if not self.born_amp['process']['orders']:
+            if fks_onia.has_onia(self.get_leglist()):
+                # bound states: QCD corrections only, as the virtual
+                # (FKSMultiProcess.set_virtual_processes)
+                pert_orders = ['QCD']
+            elif not self.born_amp['process']['orders']:
                 pert_orders = MG.visible_orders(model['coupling_orders'])
             else:
                 pert_orders = self.born_amp['process']['perturbation_couplings']

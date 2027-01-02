@@ -244,7 +244,8 @@ class TestTaggedPhotonStatistics(unittest.TestCase):
         # other helpers of that module still call the legacy one.
         routines.append(fortran_routine(self.root / 'Template/NLO/Source/kin_functions.f', 'dot'))
         # fks_Sij leaves bound states out of the partition (onia_legs.f); no onia here
-        routines.append(fortran_routine(template / 'onia_legs_dummy.f', 'fks_onia_leg'))
+        routines += [fortran_routine(template / 'onia_legs_dummy.f', name)
+                     for name in ('fks_onia_leg', 'fks_onia_nosector')]
         (work / 'partition.f').write_text('\n'.join(routines))
         source = PARTITION_DRIVER.replace('@PHOTONS@', ints(photons))
         for key, values in (('PAIR_I', [pair[0] for pair in pairs]),

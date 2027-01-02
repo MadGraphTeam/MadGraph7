@@ -103,6 +103,8 @@ ANNOUNCEMENT:
    HS: fixed-order NLO with bound states and the CKM matrix, without coupling orders: the virtual
        keeps the same loops as [virt=QCD]; those with a W boson and no gluon need counterterms
        that the model does not have, and the run stopped at the check of the poles.
+   HS: fixed-order NLO with bound states and squared orders only (e.g. QED^2<=2 QCD^2<=4 [QCD]): the
+       real emissions have QCD splittings only, as the virtual; the poles did not cancel.
    HS: fixed-order NLO with bound states: 'generate' warns when a real emission is singular where
        an incoming quark splits into a quark and a photon (e.g. u u~ > etac(1|1S08) QED=2 QCD=0),
        or an incoming photon into a quark pair (e.g. a u > Jpsi(1|3S18) u): the QCD corrections
