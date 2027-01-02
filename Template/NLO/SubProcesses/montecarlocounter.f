@@ -271,8 +271,9 @@ c so that the two connections can be restored when evaluating kernels.
                enddo
             endif
          enddo
-         if( ((nglu+nsngl).gt.(nexternal-2)) .or.
-     #       (isspecial(i).and.(nglu+nsngl).ne.(nexternal-2)) )then
+c A flow with isspecial may have quarks: those of another colour singlet,
+c e.g. u u~ > z > g c c~ with c c~ in a colour-octet bound state
+         if( (nglu+nsngl).gt.(nexternal-2) )then
            write(*,*)'Error #4 in set_QCD_flows'
            write(*,*)isspecial(i),nglu,nsngl
            stop

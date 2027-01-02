@@ -687,7 +687,6 @@ class FKSHelasProcess(object):
             self.charges_born = fksproc.get_charges()
             # user numbering of the born legs, for me_frame (frame_info.inc)
             self.user_leg_order = fksproc.user_leg_order
-            real_amps_new = []
 
             for extra_cnt in fksproc.extra_cnt_amp_list:
                 self.extra_cnt_me_list.append(helas_objects.HelasMatrixElement(extra_cnt,gen_color=True))
@@ -705,7 +704,6 @@ class FKSHelasProcess(object):
                         if fksreal_me.matrix_element.get('processes') and \
                                 fksreal_me.matrix_element.get('diagrams'):
                             self.real_processes.append(fksreal_me)
-                            real_amps_new.append(proc)
             else:
                 #old mode
                 for proc in fksproc.real_amps:
@@ -719,9 +717,9 @@ class FKSHelasProcess(object):
                             if fksreal_me.matrix_element.get('processes') and \
                                     fksreal_me.matrix_element.get('diagrams'):
                                 self.real_processes.append(fksreal_me)
-                                real_amps_new.append(proc)
+            # (fksproc keeps its real amplitudes, also those combined here: an
+            # 'add process' after an output makes its matrix elements again)
 
-            fksproc.real_amps = real_amps_new
             if fksproc.virt_amp:
                 self.virt_matrix_element = \
                   loop_helas_objects.LoopHelasMatrixElement(fksproc.virt_amp, 

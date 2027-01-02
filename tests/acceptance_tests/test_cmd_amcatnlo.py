@@ -1873,6 +1873,35 @@ class TestOniaFixedOrder(unittest.TestCase):
         sig, err = self.run_fo('p p > etac(1|1S01) QED=0 [QCD]', 3.1, ['req_acc_FO 0.01'])
         self.check(sig, err, ONIA_REF['etac'][0], ONIA_REF['etac'][1])
 
+    def test_onia_fo_octet_gluon_from_z(self):
+        """u u~ > z > 3S1[8] g: the quarks are a colour singlet, and the octet
+        and the gluon are connected by both colours. The run stopped with
+        'Error #4 in set_QCD_flows'."""
+        sig, err = self.run_fo('u u~ > Jpsi(1|3S18) g / a h QED=2 QCD=1 [real=QCD]', 10.,
+                               ['req_acc_FO -1', 'npoints_FO_grid 200', 'niters_FO_grid 1',
+                                'npoints_FO 200', 'niters_FO 1', 'WZ 0'])
+        self.assertGreater(err, 0.)
+
+    def test_onia_fo_photon_decay_madloop(self):
+        """J/psi > u u~ through a photon: 1 - 13/3 alpha_s/pi, that is -16/3 of
+        the J/psi vertex and +1 of the quark pair. Its virtual was left out, as
+        the Born vanishes through a gluon. Needs TIRust."""
+        tirust = self.tirust_libdir()
+        if not tirust:
+            self.skipTest('TIRust is not installed (install tirust, or set TIRUST_LIB)')
+        process = 'Jpsi(1|3S11) > u u~ / z h QED=2 QCD=0 [QCD]'
+        opts = dict(model='loop_sm_onia-c_mass', pre=['set tirust %s --no_save' % tirust])
+        nlo, nlo_err = self.run_fo(process, 3.1, ['req_acc_FO 0.005'], **opts)
+        self.assertTrue(glob.glob(pjoin(self.path, 'SubProcesses', 'P*', 'V*')))
+        logs = glob.glob(pjoin(self.path, 'SubProcesses', 'P*', 'all_G*', 'log*.txt'))
+        alphas = [float(m) for log in logs for m in re.findall(
+            r'alpha_s value used for the virtuals is[^:]*:\s*(\S+)', open(log).read())]
+        self.assertTrue(alphas)
+        shutil.rmtree(self.path)
+        lo, lo_err = self.run_fo(process, 3.1, ['req_acc_FO 0.005'], order='LO', **opts)
+        self.check(nlo / lo, nlo / lo * math.hypot(nlo_err / nlo, lo_err / lo),
+                   1 - 13. / 3 * alphas[0] / math.pi, 0.)
+
     def test_onia_fo_pt_min_pdg(self):
         """pt_min_pdg on a bound state (no param_card particle; massive, m1 +
         m2): accepted at NLO, and the same cross section as the cut written

@@ -1082,6 +1082,18 @@ def born_vanishes(born_me):
     return all(not col_amp for col_amp in born_me.get_color_amplitudes())
 
 
+def photon_born_vanishes(amplitude):
+    """True when a Born with an incoming gluon and photon vanishes: as in
+    born_vanishes, and g a > 3P1[8], by Landau-Yang as a a > 3P1[1]."""
+    import madgraph.core.helas_objects as helas_objects
+    phys = physical_legs(amplitude.get('process').get('legs'))
+    onium = onium_of(phys[-1])
+    if len(phys) == 3 and onium and sorted(l.get('id') for l in phys[:2]) == [21, 22] and \
+            (onium.get('L', 0), onium.get('S'), onium.get('J')) == (1, 1, 1):
+        return True
+    return born_vanishes(helas_objects.HelasMatrixElement(amplitude, gen_color=True))
+
+
 def drop_zero_virtual(matrix_element):
     """Remove the virtual of an FKSHelasProcess whose Born vanishes identically
     (born_vanishes): it is zero. No MadLoop directory, whose every evaluation
@@ -1115,7 +1127,9 @@ def builtin_virtual(amplitude):
     """The built-in virtual of a Born with bound states (amplitude, with the
     constituent legs): dict(case, bconst, label), case 0 when there is
     none (see the table above). Those of a quarkonium are of its pure QCD
-    Born: there is none if the Born has diagrams with other couplings."""
+    Born: there is none if the Born has diagrams with other couplings, also
+    if these vanish: u u~ > 3S1[8] through a photon is zero, but the loops and
+    reals that interfere with the gluon diagram at g_s^4 e^2 are not."""
     model = amplitude.get('process').get('model')
     phys = physical_legs(amplitude.get('process').get('legs'))
     none = dict(case=0, bconst=0., label='no built-in virtual')

@@ -511,6 +511,9 @@ class TestFKSOniaGeneration(unittest.TestCase):
                                  ('u u~ > etac(1|1S01) QED=2 QCD=0', True, 5),
                                  ('u u~ > Jpsi(1|3S18) QED=0 QCD=2', False, 3),
                                  ('s s~ > Jpsi(1|3S18) QED=2 QCD=0', False, 0),
+                                 # the photon diagram vanishes, but not its
+                                 # interferences at the next order
+                                 ('u u~ > Jpsi(1|3S18) QED=2 QCD=2', False, 0),
                                  ('s s~ > Jpsi(1|3S18) QED=2 QCD=2', False, 0)):
             born, = self.generate(line + ' [real=QCD]')
             self.assertEqual(fks_onia.vanishing_2to1(born.born_amp), zero, line)
@@ -1451,6 +1454,62 @@ class TestFKSOniaElectroweakBorn(unittest.TestCase):
                     self.assertEqual(found[0][0][0][2], [23], line)
         finally:
             shutil.rmtree(tmpdir)
+
+    def test_missing_photon_borns(self):
+        """u > u a in the reals of a Born through a photon, e.g.
+        g u > etac(1|1S08) u: g a > etac(1|1S08) is not a Born of [QCD]. The
+        integral diverged without a warning. Silent where g a > onium vanishes
+        (colour, C parity, Landau-Yang) and without a photon."""
+        self.cmd.exec_cmd('import model sm_onia-c_mass')
+        for process, number in [('u u~ > etac(1|1S08) QED=2 QCD=0', 2),
+                                ('u u~ > Jpsi(1|3P08) QED=2 QCD=0', 2),
+                                ('u u~ > Jpsi(1|3P28) / h QED=2 QCD=0', 2),
+                                ('u u~ > Jpsi(1|3P18) QED=2 QCD=0', 0),
+                                ('u u~ > Jpsi(1|3S18) QED=2 QCD=0', 0),
+                                ('u u~ > Jpsi(1|3S11) QED=2 QCD=0', 0),
+                                ('u u~ > etac(1|1S01) QED=2 QCD=0', 0),
+                                ('u u~ > etac(1|1S08) / a QED=2 QCD=0', 0),
+                                ('u u~ > Jpsi(1|3S18)', 0)]:
+            self.cmd.exec_cmd('generate %s [real=QCD]' % process)
+            found = self.cmd._fks_multi_proc.missing_photon_borns()
+            self.assertEqual(len(found), number, '%s: %s' % (process, found))
+            self.assertTrue(all(' a > ' in born or born.startswith('a g >')
+                                for real, born in found), found)
+
+    def test_decay_identical_quarks_regions(self):
+        """J/psi > s s~ s s~ from the Born J/psi > s s~ g: either s~ is
+        collinear to either s, whatever the order of the final state in the
+        process. A region was missing, as the legs of the Born of a decay were
+        not sorted."""
+        self.cmd.exec_cmd('import model sm_onia-c_mass')
+        for final in ('s s~ g', 's~ s g', 'g s~ s'):
+            self.cmd.exec_cmd('generate Jpsi(1|3S11) > %s [real=QCD]' % final)
+            born, = self.cmd._fks_multi_proc['born_processes']
+            real, = [amp for amp in born.real_amps if
+                     [leg['id'] for leg in amp.process['legs']].count(3) == 2]
+            ids = dict((leg['number'], leg['id']) for leg in real.process['legs'])
+            regions = dict((i, sorted(j)) for i, j in real.fks_j_from_i.items() if j)
+            quarks = sorted(number for number, pdg in ids.items() if pdg == 3)
+            self.assertEqual(regions, dict((number, quarks) for number, pdg in ids.items()
+                                           if pdg == -3), final)
+
+    def test_default_orders_keep_qcd_loops(self):
+        """Without coupling orders, the virtual has the loops of the standalone
+        output: the QCD ones and those with a gluon across the W boson. Those
+        with the W boson on one quark line, which a CKM matrix allows, need
+        counterterms that the model does not have: the poles did not
+        cancel."""
+        self.cmd.exec_cmd('import model loop_sm_onia-ckm')
+        line = 'generate u c~ > Upsilon(1|3S18) [%s]'
+        self.cmd.exec_cmd(line % 'QCD')
+        fks, = [born.virt_amp for born in self.cmd._fks_multi_proc['born_processes']]
+        self.cmd.exec_cmd(line % 'virt=QCD')
+        standalone, = self.cmd._curr_amps
+        loops = [sorted(sorted(diag.get_loop_line_types()) for diag in amp['loop_diagrams'])
+                 for amp in (fks, standalone)]
+        self.assertEqual(loops[0], loops[1])
+        self.assertEqual(len(loops[0]), 6)
+        self.assertTrue(all(21 in types for types in loops[0]))
 
     def test_spacelike_width_reset(self):
         """An NLO output sets the width of the spacelike propagators from the

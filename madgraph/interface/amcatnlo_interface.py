@@ -1058,8 +1058,9 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
 
             # Perform export and finalize right away
             self.export(nojpeg, group_processes=group_processes)
+            # (the standalone FKS output has no virtuals)
             virtuals = self.onia_virtuals_with_bosons() \
-                if self._export_format in ['NLO', 'NLO_SA'] else []
+                if self._export_format == 'NLO' else []
         finally:
             # the low_mem_multicore_nlo_generation mode: the temporary files
             # of the matrix elements, which an output reads (a next output

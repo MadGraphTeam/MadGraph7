@@ -1317,8 +1317,10 @@ class FKSLegList(MG.LegList):
                     other_legs.sort(key = itemgetter('id'), reverse=True)
                     sorted_leglist.extend(FKSLegList(other_legs))
                 else:
-                    #llist.sort(key = itemgetter('id'), reverse=True)
-                    sorted_leglist.extend(FKSLegList(spin_legs))
+                    # a decay: the underlying Borns of the reals are compared
+                    # with the Borns leg by leg (find_fks_j_from_i)
+                    sorted_leglist.extend(FKSLegList(
+                        sorted(spin_legs, key = itemgetter('id'), reverse=True)))
 
         for i, l in enumerate(sorted_leglist):
             self[i] = l

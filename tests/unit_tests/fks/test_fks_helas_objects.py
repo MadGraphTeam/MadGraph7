@@ -195,6 +195,30 @@ class testFKSHelasObjects(unittest.TestCase):
             self.assertEqual(me.get_nexternal_ninitial(), (4,2))
 
 
+    def test_fks_helas_multi_process_twice(self):
+        """An 'add process' after an output makes the matrix elements again from
+        the same FKSMultiProcess: the real emissions keep all their flavours,
+        e.g. those of g q > t t~ q (only the first one of each group of
+        combined flavours was left)."""
+        definition = MG.ProcessDefinition({
+                        'born_sq_orders': {'QED':0,'QCD':4},
+                        'squared_orders': {'QED':0,'QCD':6},
+                        'legs': MG.MultiLegList(
+                            [MG.MultiLeg({'ids': [21], 'state': False}) for _ in range(2)]
+                            + [MG.MultiLeg({'ids': [pdg], 'state': True}) for pdg in (6, -6)]),
+                        'perturbation_couplings': ['QCD'],
+                        'NLO_mode': 'real',
+                        'model': self.mymodel})
+        multi = fks_base.FKSMultiProcess(
+                {'process_definitions': MG.ProcessDefinitionList([definition])})
+        flavours = [[[[[leg['id'] for leg in proc['legs']]
+                       for proc in real.matrix_element['processes']]
+                      for real in me.real_processes]
+                     for me in fks_helas.FKSHelasMultiProcess(multi, gen_color=True)['matrix_elements']]
+                    for _ in range(2)]
+        self.assertTrue(any(len(real) > 1 for me in flavours[0] for real in me))
+        self.assertEqual(flavours[0], flavours[1])
+
     def test_fks_helas_multi_process_ppz_loonly(self):
         """tests the LOonly NLO mode. In particular test that no
         reals are generated and that the get_nexternal_ninitial function
