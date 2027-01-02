@@ -169,7 +169,19 @@ ANNOUNCEMENT:
        20 GeV is not affected). With the switch on, the 24 points checked at 1 TeV are
        all served. Reported to TIRust; switch it on for these processes until the fix
        (standalone outputs; an FKS output of onia_fks, e.g. p p > chic0(1|3P01) j [QCD],
-       waits for it).
+       waits for it). S waves with a jet are affected too: g g > etac(1|1S01) g and
+       g g > Jpsi(1|3S11) g at 1 TeV, 5732 of 10000 points unstable (return code 4xx),
+       none at 200 to 500 GeV. There is no switch for them.
+   HS: Bug fix: an output with a P-wave bound state and an off-shell external leg, e.g.
+       e+ e- > chic0(1|3P01) z* [virt=QCD], did not compile: the mass of the leg was written
+       as the square root of its dual momentum. It is now computed from the momentum's value
+       (loop_onia.pwave_dual_names). Reported by the onia_fks session.
+   HS: Bug fix: in the complex-mass scheme (set complex_mass_scheme True) the virtual of a
+       process with a P-wave bound state was wrong, with a stable return code, also with
+       zero widths: the loop routines of ALOHA declared their complex mass arguments as dual
+       numbers and read the derivative from the memory after them (g g > chic0(1|3P01): single
+       pole between -5.2 and -8.2, depending on the frame, instead of -9). S waves and the
+       default scheme are not affected.
    HS: Bug fix: on a TIRust installation with extended inputs (the pin e4f03f1), an output
        with one P-wave bound state did not compile: the module of its dual arrays (PW_DUAL
        in polynomial.f) declared the EP arrays of #PWaveExtendedPrecision with the kind EPK

@@ -16,6 +16,7 @@
 import ast
 import filecmp
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -78,6 +79,41 @@ class TestLoopSmOniaModel(unittest.TestCase):
         init = open(os.path.join(self.loop_sm_onia, '__init__.py')).read()
         self.assertIn('dual_mass_scheme = True', init)
         self.assertIn('arXiv:2510.26773', init)
+
+    def test_goldstone_counterterms(self):
+        """The QCD counterterms of the charged Goldstones (Feynman gauge), in
+        loop_sm and loop_sm_onia (mg5amcnlo issue 506): R2_GGGpGm_xy is
+        |V_xy|^2 (R2_GGG0G0_x + R2_GGG0G0_y), the SU(2) relation (it was 4
+        times that), and every q q' G+- vertex of the tree has an R2 and, for a
+        massive quark, a UV counterterm (c~ d G+ and t~ d G+ had none: the
+        finite part of d~ b > t~ t was 31 % off the unitary gauge's)"""
+        import madgraph.models.import_ufo as import_ufo
+        import madgraph.models.model_reader as model_reader
+        for name in ('loop_sm', 'loop_sm_onia'):
+            model = model_reader.ModelReader(import_ufo.import_model(name + '-full', prefix=False))
+            model.set_parameters_and_couplings()
+            c, p = model.get('coupling_dict'), model.get('parameter_dict')
+            masses = dict((q, complex(p['yb' if q == 'b' else 'yc' if q == 'c' else 'yt'])) for q in 'cbt')
+            self.assertTrue(all(abs(m) > 0 for m in masses.values()), name)
+            neutral = dict((q, c['R2_GGG0G0_' + q]) for q in 'cbt')
+            for i, x in enumerate('uct'):
+                for j, y in enumerate('dsb'):
+                    if x == 'u' and y != 'b':
+                        continue        # two massless quarks
+                    want = abs(p['CKM%dx%d' % (i + 1, j + 1)]) ** 2 * (neutral.get(x, 0) + neutral.get(y, 0))
+                    have = c['R2_GGGpGm_' + x + y]
+                    self.assertAlmostEqual(abs(have / want), 1., 10, (name, x, y, have, want))
+            ufo = import_ufo.ufomodels.load_model(os.path.join(_model_dir, name))
+
+            def vertices(kind):
+                return set(frozenset(q.pdg_code for q in v.particles) for v in kind)
+            charged = [v for v in vertices(ufo.all_vertices) if len(v) == 3 and v & {251, -251}]
+            self.assertTrue(frozenset([-6, 1, 251]) in charged and frozenset([-4, 1, 251]) in charged)
+            for kind in ('R2', 'UV'):
+                have = vertices(v for v in ufo.all_CTvertices if v.type.startswith(kind))
+                missing = [sorted(v) for v in charged if v not in have and
+                           all(abs(i) in (1, 2, 3, 4, 5, 6, 251) for i in v)]
+                self.assertEqual(missing, [], (name, kind))
 
     def test_constituents_are_particles_of_the_model(self):
         """Every constituent is a particle of loop_sm under the name a MadGraph
@@ -1202,6 +1238,38 @@ class TestPwaveCoefficientCalls(unittest.TestCase):
             finally:
                 shutil.rmtree(tmp)
 
+    def test_masses_stay_plain_in_dual_routines(self):
+        """The loop routines of a P-wave output take plain masses: real
+        outside the complex-mass scheme, complex in it. Declared dual there,
+        they read their derivative from the memory after the argument: wrong
+        poles with a stable return code."""
+        import aloha
+        import aloha.create_aloha as create_aloha
+        import madgraph.various.misc as misc
+
+        def routines(cms):
+            @misc.set_global(loop=True, unitary=False, mp=True, cms=cms, dual=1, npwave=(1,))
+            def write(path):
+                model = create_aloha.AbstractALOHAModel('sm')
+                model.compute_subset([(('FFV1',), ('L1',), 2)])
+                model.write(path, 'Fortran')
+            tmp, old_mp_dual = tempfile.mkdtemp(), aloha.mp_dual
+            aloha.mp_dual = True
+            try:
+                write(tmp)
+                for name in ('FFV1L1_2.f', 'MP_FFV1L1_2.f'):
+                    with open(os.path.join(tmp, name)) as stream:
+                        yield re.sub(' +', ' ', stream.read().upper())
+            finally:
+                aloha.mp_dual = old_mp_dual
+                shutil.rmtree(tmp)
+        for cms, (real, real16) in ((False, ('REAL*8', 'REAL*16')), (True, ('COMPLEX*16', 'COMPLEX*32'))):
+            dp, mp = routines(cms)
+            self.assertIn(' %s M2\n' % real, dp)
+            self.assertIn(' %s M2\n' % real16, mp)
+            self.assertIn(' TYPE(DUAL) P2(0:3)\n', dp)
+            self.assertIn(' TYPE(MP_DUAL) P2(0:3)\n', mp)
+
     def test_unknown_updater_is_refused(self):
         self.assertRaises(loop_onia.OniaLoopError, loop_onia.pwave_coef_construction_calls,
                           ['CALL ML5_0_DP_TERMINAL_WL_1_1(WL(1,0,1,1),4,COEFS,4,4,'
@@ -1215,6 +1283,23 @@ class TestPwaveCoefficientCalls(unittest.TestCase):
             ['CALL FFV1_0(PWW(4),PWW(3),PWW(5),GC_5,PWAMP(1))',
              'PWAMPL(2,86)=PWAMPL(2,86)*(6.0D0*UVWFCT_G_0_1EPS)',
              'CALL ML5_0_UPDATE_WL_1_1(WL(1,0,1,2),4,COEFS0,4,4,DWL(1,0,1,3))'])
+
+
+    def test_offshell_leg_mass(self):
+        """The mass of an off-shell leg (z*) next to a P-wave bound state is a
+        real number, the value of its dual momentum: SQRT of a dual number did
+        not compile."""
+        call = ('CALL VXXXXX(P(0,5),SQRT(P(0,5)**2-P(1,5)**2-P(2,5)**2-P(3,5)**2),'
+                'NHEL(5),+1,W(5))')
+        value = 'SQRT(%s)' % '-'.join('DBLE(P(%d,5)%%COMP(0))**2' % mu for mu in range(4))
+        self.assertEqual(loop_onia.pwave_dual_names([call]),
+                         ['CALL VXXXXX(P(0,5),%s,NHEL(5),+1,PWW(5))' % value])
+        value = 'SQRT(%s)' % '-'.join('REAL(P(%d,5)%%COMP(0),KIND=16)**2' % mu for mu in range(4))
+        self.assertEqual(loop_onia.pwave_dual_names([call], mp=True),
+                         ['CALL VXXXXX(P(0,5),%s,NHEL(5),+1,MPPWW(5))' % value])
+        on_shell = 'CALL VXXXXX(P(0,5),MDL_MZ,NHEL(5),+1,W(5))'
+        self.assertEqual(loop_onia.pwave_dual_names([on_shell]),
+                         [on_shell.replace('W(5)', 'PWW(5)')])
 
 
 class TestBornBornColourFactors(unittest.TestCase):

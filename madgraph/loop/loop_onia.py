@@ -1390,15 +1390,27 @@ def _pwave_coef_statements(statements, npwave=1, loop_induced=False):
 _PW_DUAL_NAMES = [(re.compile(r'\bW\('), 'PWW('), (re.compile(r'\bAMP\('), 'PWAMP('),
                   (re.compile(r'\bAMPL\('), 'PWAMPL('), (re.compile(r'\bPL\('), 'PWPL(')]
 
+# The mass of an off-shell external leg (z*), as written by
+# helas_call_writers.generate_external_wavefunction
+_OFFSHELL_MASS = re.compile(r'SQRT\(P\(0,(\d+)\)\*\*2-P\(1,\1\)\*\*2-P\(2,\1\)\*\*2-P\(3,\1\)\*\*2\)')
+
 
 def pwave_dual_names(calls, mp=False):
     """The HELAS calls of a P-wave output with the names of the dual
     wavefunctions (W), amplitudes (AMP, AMPL) and loop momenta (PL) of the
     module PW_DUAL: PWW, ... in double precision, MPPWW, ... for the
-    quadruple-precision calls (mp)."""
+    quadruple-precision calls (mp). The mass of an off-shell external leg
+    ("z*") is a real argument, computed from the values of its dual momentum
+    (which has no derivative: the leg is not a constituent)."""
     prefix = 'MP' if mp else ''
+    value = 'REAL(P(%d,%s)%%COMP(0),KIND=16)' if mp else 'DBLE(P(%d,%s)%%COMP(0))'
+
+    def offshell_mass(match):
+        return 'SQRT(%s)' % '-'.join(value % (mu, match.group(1)) + '**2' for mu in range(4))
+
     result = []
     for call in calls:
+        call = _OFFSHELL_MASS.sub(offshell_mass, call)
         for pattern, name in _PW_DUAL_NAMES:
             call = pattern.sub(prefix + name, call)
         result.append(call)

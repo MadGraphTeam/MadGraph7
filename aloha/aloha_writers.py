@@ -1728,7 +1728,9 @@ class ALOHAWriterForFortranLoop(ALOHAWriterForFortran):
                 out.write(' %s %s\n' % (self.type2def['complex'], name))
                 out.write(' external %s\n' % (name))
             else:
-                if dual and type == 'complex' and not name.startswith('COUP'):
+                # M1, M2, ... are complex in the complex-mass scheme
+                if dual and type == 'complex' and not name.startswith('COUP') \
+                                      and not re.match(r'M\d+$', name):
                     type = 'dual'
                 out.write(' %s %s\n' % (self.type2def[type], name))
 
