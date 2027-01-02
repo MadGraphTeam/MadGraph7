@@ -1460,14 +1460,17 @@ class TestFKSOniaElectroweakBorn(unittest.TestCase):
         """u > u a in the reals of a Born through a photon, e.g.
         g u > etac(1|1S08) u: g a > etac(1|1S08) is not a Born of [QCD]. The
         integral diverged without a warning. Also with a jet in the Born, which
-        a gluon can replace, and for a > u u~ with an incoming photon. Silent
+        a gluon can replace, for a > u u~ with an incoming photon, and for a
+        virtual photon that gives a quark pair in the final state. Silent
         where g a > onium vanishes (colour, C parity, Landau-Yang) and without
         a photon."""
         self.cmd.exec_cmd('import model sm_onia-c_mass')
         for process, number in [('u u~ > etac(1|1S08) QED=2 QCD=0', 2),
                                 ('u u~ > Jpsi(1|3P08) QED=2 QCD=0', 2),
                                 ('u u~ > Jpsi(1|3P28) / h QED=2 QCD=0', 2),
-                                ('u g > Jpsi(1|3S11) u QED=2 QCD=1', 1),
+                                ('u g > Jpsi(1|3S11) u QED=2 QCD=1', 2),
+                                ('u u~ > Jpsi(1|3S18) g QED=2 QCD=1', 5),
+                                ('u u~ > Jpsi(1|3S18) g / a QED=2 QCD=1', 0),
                                 ('a u > Jpsi(1|3S18) u QED=1 QCD=2', 3),
                                 ('a g > Jpsi(1|3S11) g QED=1 QCD=2', 0),
                                 ('a g > etac(1|1S08) QED=1 QCD=1', 0),
@@ -1483,8 +1486,16 @@ class TestFKSOniaElectroweakBorn(unittest.TestCase):
             incoming = [born.split(' > ')[0].split() for real, born in found]
             if process.startswith('a'):
                 self.assertFalse(any('a' in legs for legs in incoming), found)
+            elif process.startswith('u u~ > Jpsi(1|3S18) g'):
+                # one for the incoming photon and each beam, with a gluon or a
+                # quark in the final state, and one for the quark pair
+                self.assertEqual([pair for pair in found if pair[1].endswith(' a')],
+                                 [('u u~ > Jpsi(1|3S18) d d~', 'u u~ > Jpsi(1|3S18) a')]
+                                 if number else [])
             else:
-                self.assertTrue(all(sorted(legs) == ['a', 'g'] for legs in incoming), found)
+                self.assertTrue(all(sorted(legs) == ['a', 'g'] or
+                                    born.endswith(' a') for legs, (real, born)
+                                    in zip(incoming, found)), found)
 
     def test_decay_identical_quarks_regions(self):
         """J/psi > s s~ s s~ from the Born J/psi > s s~ g: either s~ is
@@ -1548,6 +1559,31 @@ class TestFKSOniaElectroweakBorn(unittest.TestCase):
         finally:
             loop_logger.removeHandler(handler)
 
+    def test_virtual_of_borns_with_several_orders(self):
+        """At QCD^2=6 QED^2=4, a closed quark loop with two gluons and two Z
+        bosons (g_s^2 e^4) interferes with the Born diagrams without a Z
+        boson (g_s^4): the virtual has the loops and the Born diagrams of
+        [virt=QCD], also those with other orders than the squared Born."""
+        self.cmd.exec_cmd('import model loop_sm_onia-c_mass')
+        process = 'g g > etac(1|1S01) etab(1|1S01) / a h w+ w- u d s t QED^2<=4 QCD^2<=%d [%s]'
+
+        def orders(diagrams):
+            return sorted((diag.get_order('QCD'), diag.get_order('QED'),
+                           tuple(sorted(diag.get_loop_line_types()))
+                           if 'type' in diag else ()) for diag in diagrams)
+
+        self.cmd.exec_cmd('generate ' + process % (4, 'QCD'))
+        born, = self.cmd._fks_multi_proc['born_processes']
+        virtual = born.virt_amp
+        self.assertEqual(set(key[:2] for key in orders(virtual['born_diagrams'])),
+                         set([(4, 0), (2, 2)]))
+        self.assertEqual(set(key[:2] for key in orders(virtual['loop_diagrams'])),
+                         set([(4, 2), (2, 4)]))
+        self.cmd.exec_cmd('generate ' + process % (6, 'virt=QCD'))
+        alone, = self.cmd._curr_amps
+        for name in ('born_diagrams', 'loop_diagrams'):
+            self.assertEqual(orders(virtual[name]), orders(alone[name]))
+
     def test_squared_orders_qcd_reals(self):
         """With squared orders only, the reals have the QCD splittings only, as
         the virtual: the photon emission left poles that it does not cancel."""
@@ -1559,6 +1595,36 @@ class TestFKSOniaElectroweakBorn(unittest.TestCase):
         for real in born.real_amps:
             self.assertFalse(22 in [leg['id'] for leg in real.process['legs']])
             self.assertTrue(all(info['splitting_type'] == ['QCD'] for info in real.fks_infos))
+
+    def test_squared_orders_partners_have_sectors(self):
+        """Borns with a gluon and with a photon in one generation, squared
+        orders only: the photon of the reals has no FKS partner, as it has no
+        sector. With the photon pairs in fks_j_from_i, the S functions of the
+        generated sectors did not add up to one. Same regions as for the
+        photon Born alone with its orders."""
+        self.cmd.exec_cmd('import model loop_sm_onia-c_mass')
+
+        def regions():
+            out = {}
+            for born in self.cmd._fks_multi_proc['born_processes']:
+                for real in born.real_amps:
+                    ids = tuple(leg['id'] for leg in real.process['legs'])
+                    pairs = dict((i, sorted(j)) for i, j in real.fks_j_from_i.items() if j)
+                    self.assertFalse(any(ids[i - 1] == 22 for i in pairs), ids)
+                    out.setdefault(ids, pairs)
+                    self.assertEqual(out[ids], pairs)
+            return out
+
+        self.cmd.exec_cmd('define ga = g a')
+        self.cmd.exec_cmd('generate u u~ > Jpsi(1|3S18) ga $$ a / z h w+ w- '
+                          'QED^2<=2 QCD^2<=6 [real=QCD]')
+        both = regions()
+        self.cmd.exec_cmd('generate u u~ > Jpsi(1|3S18) a $$ a / z h w+ w- '
+                          'QED=1 QCD=2 [real=QCD]')
+        photon = regions()
+        self.assertEqual(len(photon), 3)
+        for ids in photon:
+            self.assertEqual(both[ids], photon[ids])
 
     def test_spacelike_width_reset(self):
         """An NLO output sets the width of the spacelike propagators from the

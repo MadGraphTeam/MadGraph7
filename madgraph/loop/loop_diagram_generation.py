@@ -573,17 +573,41 @@ class LoopAmplitude(diagram_generation.Amplitude):
 #        self['loop_diagrams'] = base_objects.DiagramList(
 #        [diag for diag in self['loop_diagrams'] if diag not in newloopselection])
 
+    def born_diagrams_to_check(self):
+        """ The Born diagrams that the warnings about the coupling orders of
+        the virtual consider. All of them, except for the virtual of a MadFKS
+        process with bound states: MadFKS selects the reals with the same
+        squared orders, and the Born diagrams that these exclude (e.g. the
+        photon and the Z exchange for u u~ > Jpsi(1|3S18) [QCD]) contribute
+        to neither. """
+        process = self['process']
+        if not process.get('born_sq_orders') or \
+                 not any(leg.get('onium') for leg in process.get('legs')):
+            return self['born_diagrams']
+        # largest order of a Born diagram: a loop has at least two powers of a
+        # perturbed order, and the lowest order of the Born for the others
+        bounds = {}
+        for order, value in process['squared_orders'].items():
+            if order != 'WEIGHTED' and value >= 0 and \
+                             process.get('sqorders_types').get(order) != '>':
+                bounds[order] = value - (2 if order in \
+                    process['perturbation_couplings'] else \
+                    self['born_diagrams'].get_min_order(order))
+        return base_objects.DiagramList([diag for diag in self['born_diagrams']
+            if all(diag.get_order(order) <= bounds[order] for order in bounds)])
+
     def check_factorization(self,user_orders):
         """ Makes sure that all non perturbed orders factorize the born diagrams
         """
+        born_diagrams = self.born_diagrams_to_check()
         warning_msg = "All Born diagrams do not factorize the same sum of power(s) "+\
           "of the the perturbed order(s) %s.\nThis is potentially dangerous"+\
           " as the real-emission diagrams from aMC@NLO will not be consistent"+\
           " with these virtual contributions."
-        if self['process']['has_born']:
-            trgt_summed_order = sum([self['born_diagrams'][0].get_order(order)
+        if self['process']['has_born'] and born_diagrams:
+            trgt_summed_order = sum([born_diagrams[0].get_order(order)
                         for order in self['process']['perturbation_couplings']])
-            for diag in self['born_diagrams'][1:]:
+            for diag in born_diagrams[1:]:
                 if sum([diag.get_order(order) for order in self['process']
                                 ['perturbation_couplings']])!=trgt_summed_order:
                         logger.warning(warning_msg%' '.join(self['process']
@@ -595,12 +619,12 @@ class LoopAmplitude(diagram_generation.Amplitude):
           "specified any amplitude order. \nThis is potentially dangerous"+\
           " as the real-emission diagrams from aMC@NLO will not be consistent"+\
           " with these virtual contributions."
-        if self['process']['has_born']:
+        if self['process']['has_born'] and born_diagrams:
             for order in self['process']['model']['coupling_orders']:
                 if order not in self['process']['perturbation_couplings'] and \
                                                 order not in list(user_orders.keys()):
-                    order_power=self['born_diagrams'][0].get_order(order)
-                    for diag in self['born_diagrams'][1:]:
+                    order_power=born_diagrams[0].get_order(order)
+                    for diag in born_diagrams[1:]:
                         if diag.get_order(order)!=order_power:
                             logger.warning(warning_msg%order)
                             break
@@ -781,11 +805,12 @@ class LoopAmplitude(diagram_generation.Amplitude):
                             ','.join(self['process']['perturbation_couplings']))
         
         if self['process']['has_born']:
+            born_diagrams = self.born_diagrams_to_check()
             for order in model['coupling_orders']:
                 if order not in self['process']['perturbation_couplings']:
                     try:
                         if self['process']['orders'][order]< \
-                                     self['born_diagrams'].get_max_order(order):
+                                     born_diagrams.get_max_order(order):
                             logger.warning(warning_msg)
                             break
                     except KeyError:

@@ -200,21 +200,24 @@ class FKSMultiProcess(diagram_generation.MultiProcess): #test written
             if len(photon) > 10:
                 lines.append('  ... and %d more' % (len(photon) - 10))
             logger.warning('Some real emissions are singular where an incoming quark splits into '
-                           'a quark and a photon, or an incoming photon into a quark pair. The QCD '
+                           'a quark and a photon, or a photon into a quark pair. The QCD '
                            'corrections do not subtract these regions, so the NLO integral '
                            'diverges:\n' + '\n'.join(lines) +
-                           '\nExclude the photon exchange ("/ a"), or cut on the outgoing quark.')
+                           '\nCut on the outgoing quarks or, if the photon is not an external '
+                           'particle, exclude it ("/ a").')
         return found + photon
 
 
     def missing_photon_borns(self):
         """The real emissions of Borns with bound states in which an incoming
-        quark splits into a collinear quark and a photon, or an incoming photon
-        into a collinear quark pair, at the coupling orders of the calculation,
-        e.g. g u > eta_c[1S0(8)] u for u u~ > eta_c[1S0(8)] QED=2 QCD=0: the
-        underlying Born g a > eta_c[1S0(8)] has two more powers of g_s and two
-        fewer of e than the generated one. A cut on the jet of the Born does
-        not help: in u g > X u g the gluon can pass it.
+        quark splits into a collinear quark and a photon, or a photon (incoming
+        or virtual) into a collinear quark pair, at the coupling orders of the
+        calculation, e.g. g u > eta_c[1S0(8)] u for u u~ > eta_c[1S0(8)] QED=2
+        QCD=0: the underlying Born g a > eta_c[1S0(8)] has two more powers of
+        g_s and two fewer of e than the generated one. It counts also if it is
+        one of the generated Borns, since its photon splittings are not in the
+        calculation. A cut on the jet of the Born does not help: in u g > X u g
+        the gluon can pass it, and in u u~ > X d d~ the quark pair.
         Returns the list of (real, underlying Born) process strings."""
         found = {}
         for born in self['born_processes']:
@@ -230,9 +233,10 @@ class FKSMultiProcess(diagram_generation.MultiProcess): #test written
                 outgoing = [l for l in legs if l['state'] and not fks_onia.onium_of(l)
                             and abs(l['id']) <= 6
                             and model.get_particle(l['id'])['mass'].lower() == 'zero']
-                # the parton that enters the underlying Born
+                # the parton that replaces i and j in the underlying Born
                 splittings = [(i, j, 22) for i in outgoing for j in legs
-                              if not j['state'] and j['id'] == i['id']
+                              if ((not j['state'] and j['id'] == i['id']) or
+                                  (j in outgoing and j['id'] == -i['id'] and i['id'] > 0))
                               and 22 not in born_proc['forbidden_particles']]
                 splittings += [(i, j, -i['id']) for i in outgoing for j in legs
                                if not j['state'] and j['id'] == 22]
@@ -240,7 +244,7 @@ class FKSMultiProcess(diagram_generation.MultiProcess): #test written
                     born_legs = fks_common.to_fks_legs(copy.deepcopy(
                         [l for l in legs if l['number'] not in (i['number'], j['number'])]), model)
                     born_legs.insert(j['number'] - 1, fks_common.to_fks_leg(
-                        MG.Leg({'id': parton, 'state': False, 'number': j['number']}), model))
+                        MG.Leg({'id': parton, 'state': j['state'], 'number': j['number']}), model))
                     born_legs.sort()
                     key = tuple(l['id'] for l in born_legs)
                     if key in found:
@@ -643,16 +647,13 @@ class FKSMultiProcess(diagram_generation.MultiProcess): #test written
                 # electroweak boson and no gluon need counterterms that the
                 # model does not have
                 myproc['perturbation_couplings'] = ['QCD']
-                if not myproc['orders']:
-                    # the amplitude orders that the squared orders leave to a
-                    # loop (its partner is a Born diagram; LoopAmplitude adds
-                    # the two powers of g_s of the loop): without them MadLoop
-                    # generates, and warns about, the Borns of other orders
-                    borns = born.born_amp.get('diagrams')
-                    myproc['orders'] = dict(
-                        (order, value - borns.get_min_order(order) - 2 * (order == 'QCD'))
-                        for order, value in myproc['squared_orders'].items()
-                        if order != 'WEIGHTED')
+                if not myproc['orders'] and 'QCD' in myproc['squared_orders']:
+                    # only the Born diagrams that a loop can multiply: it has
+                    # two powers of g_s or more. No other bound: a closed quark
+                    # loop can have fewer powers of g_s than the Born has with
+                    # those of the loop. MadLoop derives the other orders of
+                    # the loops (guess_loop_orders_from_squared)
+                    myproc['orders'] = {'QCD': max(0, myproc['squared_orders']['QCD'] - 2)}
                 logger.info('Bound states: MadLoop computes the virtual of %s.' % name)
                 myproc['legs'] = fks_onia.virtual_legs(myproc['legs'])
                 born.virt_process = myproc
@@ -711,7 +712,11 @@ class FKSRealProcess(object):
                                'extra_cnt_index': -1})
 
         self.process = copy.copy(born_proc)
-        self.process['perturbation_couplings'] = \
+        # bound states: QCD splittings only (FKSProcess.find_reals). A photon
+        # pair in fks_j_from_i would have no sector, and the S functions of the
+        # others would not add up to one
+        self.process['perturbation_couplings'] = ['QCD'] if \
+                fks_onia.has_onia(leglist) else \
                 copy.copy(born_proc['perturbation_couplings'])
         for o in splitting_type:
             if o not in self.process['perturbation_couplings']:
