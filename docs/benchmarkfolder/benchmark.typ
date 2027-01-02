@@ -1134,8 +1134,8 @@ tested on 2027-01-01 (`research/bc_octet_decay`, $mu_R = M$, pin `e4f03f1`).
   massive coloured final state, and $attach(, tl: 3) P_0^((8)) -> u overline(d) thin g$.
 - *Incomplete virtuals.* For $attach(, tl: 3) P_1^((8))$, $attach(, tl: 3) P_2^((8))$ and
   $attach(, tl: 3) P_1^((1)) -> u overline(d) thin g$ the computed $1\/epsilon$ misses the prediction by 0.1 to 1.0. The
-  prediction is right. MadLoop drops the loops in which a gluon crosses the $W$ between the
-  two quark lines (@gxw).
+  prediction is right. Up to commit `0714979dac` MadLoop dropped the loops in which a gluon crosses the
+  $W$ between the two quark lines (@gxw).
 
 = Loop-induced processes <li>
 
@@ -1269,13 +1269,13 @@ and two doubled lines.
     $e^+ e^- -> chi_(c 0) thin h_c$.
 ]
 
-= Loops that MadLoop drops: a gluon across an electroweak boson <gxw>
+= Loops with a gluon across an electroweak boson <gxw>
 
 For `[virt=QCD]` MadLoop keeps only loops of particles that couple to QCD. If two quark
-lines exchange a $W$, $Z$, photon or Higgs boson in the Born, it therefore also drops the
+lines exchange a $W$, $Z$, photon or Higgs boson in the Born, it therefore also dropped the
 loops in which a gluon connects the two lines, although they have the coupling orders of
-the loops it keeps. With bound states the virtual is then incomplete
-(`research/gluon_across_w`, 2027-01-01, pin `e4f03f1`).
+the loops it keeps. Since 2027-01-02 it keeps them in processes with bound states. This chapter shows
+what they change (`research/gluon_across_w`, 2027-01-01, pin `e4f03f1`, commit `cb219ada02`).
 
 #let gx = json("research/gluon_across_w/summary.json").classes
 #let gxrows = (
@@ -1286,7 +1286,7 @@ the loops it keeps. With bound states the virtual is then incomplete
   ("3p11_prod", $u overline(d) -> c overline(b)[""^3 P_1^((1))] thin g$, [$V_(c b)$]),
 )
 #let gmax(r, k) = calc.max(..r.runs.at(k).single_minus_predicted.map(calc.abs))
-#figure(caption: [The virtual as MadLoop generates it and with the loops kept in which a gluon crosses the boson: the finite part per Born $alpha_s\/2pi$ at a point of 20 GeV and one of 150 GeV, and the largest $|$computed minus predicted$|$ of $1\/epsilon$ at four points (two of 20, two of 150 GeV). Quadruple precision (for $J\/psi thin c overline(s)$ at 150 GeV it is flagged unstable, and double precision gives the same numbers with code 213), boson widths 0, no top in the loops. "$V_(c b)$": the model with a nonzero $V_(c b)$.])[
+#figure(caption: [The virtual without and with ("kept") the loops in which a gluon crosses the boson: the finite part per Born $alpha_s\/2pi$ at a point of 20 GeV and one of 150 GeV, and the largest $|$computed minus predicted$|$ of $1\/epsilon$ at four points (two of 20, two of 150 GeV). Quadruple precision (for $J\/psi thin c overline(s)$ at 150 GeV it is flagged unstable, and double precision gives the same numbers with code 213), boson widths 0, no top in the loops. "$V_(c b)$": the model with a nonzero $V_(c b)$.])[
   #tstyle(table(columns: 8,
     stroke: tstroke, fill: thead-fill, align: (left, left, right, right, right, right, right, right),
     [Process], [Model], [20 GeV], [kept], [150 GeV], [kept], [$1\/epsilon$ off], [kept],
@@ -1294,8 +1294,8 @@ the loops it keeps. With bound states the virtual is then incomplete
       (l, m, dec(d.at(0), 3), dec(q.at(0), 3), dec(d.at(2), 3), dec(q.at(2), 3), sci(gmax(r, "def")), sci(gmax(r, "keep"))) }).flatten()))
 ] <tab:gxw>
 
-- *Which processes.* Those whose Born has an electroweak boson between two quark lines. A boson
-  that is external or couples to leptons is harmless. With the default coupling orders only
+- *Which processes.* Those whose Born has electroweak bosons between two quark lines, directly or through a
+  lepton line. With the default coupling orders only
   $W$ exchange is concerned. In the stock model that is a bound state together with
   quarks of changed flavour, such as $u overline(d) -> J\/psi thin c overline(s)$. Of the processes of the
   other chapters only the $u overline(d) thin g$ decays of @bcoct are hit (81 were generated to check
@@ -1307,8 +1307,15 @@ the loops it keeps. With bound states the virtual is then incomplete
   logarithm of a large $M_W$ has the known coefficient. By power counting no $R_2$ or UV counterterm is
   missing. The boson width must be zero, or the complex-mass scheme used. The finite parts have no
   independent calculation to compare with.
-- *Status.* MadLoop still drops the loops. `generate` now gives a second warning for processes with bound
-  states, which names the process and the boson. Processes without bound states are unchanged.
+- *What MadLoop does now.* With bound states it keeps the loops, and `generate` prints their number. Processes
+  without bound states are unchanged: there MadLoop still drops all these loops. The generated code reproduces the
+  numbers of @tab:gxw bit for bit. At new points the poles are right to $3 dot 10^(-8)$ or better in double precision, and the
+  unitary and Feynman gauges agree (`research/gluon_across_w/kept`).
+- *Photon loops that are left out.* If soft photons leave an infrared pole of QED, as for a $B_c$, a $P$ wave or an open charm
+  quark, the photon loops are left out, with a warning that names the process. That virtual stays incomplete.
+- *Rank 8.* With two $W$ or $Z$ bosons and a gluon in one loop, as in $u s -> B_c^+ thin d b gamma$, the integrals in the unitary gauge can have
+  a higher rank than TIRust serves. MadLoop then stops, or reports the points as unstable if there is a $P$ wave. `output` warns; the Feynman
+  gauge works.
 
 = Reduction libraries at threshold <reducers>
 

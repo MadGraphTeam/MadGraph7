@@ -5,10 +5,16 @@ loop with a particle that has no QCD coupling. That includes the loops in which 
 electroweak boson. They have the coupling orders of the other loops. MadLoop prints only "Some loop diagrams ... are discarded
 because they are not pure (QCD)-perturbation". The problem was found in `../bc_octet_decay`. This folder finds how far it reaches.
 
+**Since 2027-01-02 MadLoop keeps these loops with bound states** (docs/onia_loop.md). "Default" below is MadLoop up to
+0714979dac. `gxfilter.py`, `compare.py`, `survey.py` and `recheck/mutate.py` (its test is gone) need such a checkout to
+reproduce it: `gxfilter.py` takes the filter it finds as the default.
+The checks of the new code, and where it departs from the recommendation below, are in `kept/README.md`.
+
 ## Outcome
 
 - **The rule.** A process is hit when its Born has an electroweak propagator between two quark lines. The warning is then always
-  printed. An external W, Z, photon or H, or one that couples to leptons, is harmless.
+  printed. An external W, Z, photon or H, or one that couples to leptons, is harmless. (Except two bosons joined by a lepton line,
+  as the photons of e+ e- > Jpsi Upsilon with `QED=4`; found later.)
 - **The stock model is hit too, with S waves, and the poles can fail.** `u d~ > Jpsi(1|3S11) c s~`: the default 1/eps is wrong by up to
   15.6 and the finite part by up to 173 (units: Born alpha_s/(2 pi)). `u s > Bc+(1|1S01) d b`: by 0.5 and 18. `z > Bc+(1|1S01) Bc-(1|1S01)`
   through a Z: by 23 and 177. With V_cb also `Bc+(1|1S01) > etac(1|1S01) u d~`: by 0.05 and 2.3.
@@ -167,7 +173,7 @@ What is missing or must be respected:
   u u~ > Jpsi(1|3S11) g by 4e-8. In c s~ g the penguins have the order alpha_s of the other loops, so even with the cross loops kept the order alpha_s
   of that decay is not complete. `mg_keepw.py` of `../bc_octet_decay` keeps the W ones; for u d~ g there are none, so its results stand.
 - **Photons across.** A soft photon across gives QED poles times the QCD Born, if there is one. They cancel for a neutral S-wave state. For
-  Bc or P waves they need not, and `ONIA_IR_POLES` does not have them. Not run. Such mixed orders are not a pure QCD correction.
+  Bc or P waves they need not, and `ONIA_IR_POLES` does not have them. Run later, see `kept/README.md`.
 
 ## 4. Processes of docs/benchmarkfolder
 
