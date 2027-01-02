@@ -515,6 +515,48 @@ class DPTerminalConsumerProofTest(unittest.TestCase):
                           '      CALL HIDDEN(OTHER)\n      END\n')
         self.assertFalse(self.validate(fixture, source_manifest=manifest + [str(source)]))
 
+    def processes_fixture(self, prefixes=('ML5_0_', 'ML5_1_', 'ML5_11_')):
+        """A standalone export of several processes, each with the coefficient
+        tables of its own module."""
+        self.counter += 1
+        subprocesses = self.work / ('processes_%d' % self.counter) / 'SubProcesses'
+        (subprocesses.parent / 'Source').mkdir(parents=True)
+        return [self.fixture(prefix, directory=subprocesses / ('P%d_test' % number))
+                for number, prefix in enumerate(prefixes)]
+
+    def test_coefficient_tables_of_other_processes_accepted(self):
+        for fixture in self.processes_fixture():
+            self.assertTrue(self.validate(fixture))
+
+    def test_other_processes_cannot_name_the_coefficient_tables(self):
+        statements = (
+            'USE ML5_1_POLYNOMIAL_CONSTANTS\n      NCOEF_R(2)=16',
+            'USE ML5_1_POLYNOMIAL_CONSTANTS, MINE=>NCOEF_R\n      MINE(2)=16',
+            'USE :: ML5_1_POLYNOMIAL_CONSTANTS\n      CALL HIDDEN(NCOEF_R)',
+            'USE ML5_1_POLY\n     $NOMIAL_CONSTANTS\n      NCOEF_R(2)=16')
+        for statement in statements:
+            with self.subTest(statement=statement):
+                other, fixture, third = self.processes_fixture()
+                (other[0] / 'born_matrix.f').write_text(
+                    '      SUBROUTINE OTHER()\n      ' + statement + '\n      END\n')
+                self.assertFalse(self.validate(fixture))
+                self.assertTrue(self.validate(third))
+
+    def test_tables_of_another_process_cannot_be_imported(self):
+        for scope in ('P1_test', '.'):
+            with self.subTest(scope=scope):
+                _, fixture, _ = self.processes_fixture()
+                (fixture[0].parent / scope / 'born_matrix.f').write_text(
+                    '      SUBROUTINE OTHER()\n'
+                    '      USE ML5_0_POLYNOMIAL_CONSTANTS\n      END\n')
+                self.assertFalse(self.validate(fixture))
+
+    def test_shared_units_cannot_change_the_coefficient_tables(self):
+        _, fixture, _ = self.processes_fixture()
+        (fixture[0].parent / 'MadLoopCommons.f').write_text(
+            '      SUBROUTINE OTHER()\n      NCOEF_R(2)=16\n      END\n')
+        self.assertFalse(self.validate(fixture))
+
     def test_unrecognized_added_units_and_gnumakefile_rejected(self):
         for name in ('custom.f', 'custom.f90', 'GNUmakefile'):
             with self.subTest(name=name):
@@ -655,12 +697,13 @@ class DPTerminalConsumerProofTest(unittest.TestCase):
         manifest = [path.name for path in root.glob('*.f')] + [str(outside)]
         self.assertFalse(self.validate(fixture, source_manifest=manifest))
 
-    def higher_fixture(self, process_rank=4, mother_rank=3, prefix='TEST_'):
+    def higher_fixture(self, process_rank=4, mother_rank=3, prefix='TEST_',
+                       directory=None):
         """Use the actual generator, independent of the proof's monomial code."""
         from madgraph.various.q_polynomial import FortranPolynomialRoutines
         from madgraph.various.q_polynomial import get_number_of_coefs_for_rank
 
-        root, prefix, _ = self.fixture(prefix)
+        root, prefix, _ = self.fixture(prefix, directory=directory)
         count = get_number_of_coefs_for_rank(process_rank)
         self.replace(root, 'coef_specs.inc', 'LOOPMAXCOEFS=15',
                      'LOOPMAXCOEFS=%d' % count)
@@ -710,6 +753,16 @@ class DPTerminalConsumerProofTest(unittest.TestCase):
                     with self.subTest(process_rank=rank, mother_rank=mother, prefix=prefix):
                         fixture = self.higher_fixture(rank, mother, prefix)
                         self.assertEqual(self.validate(fixture), mother + 1 <= rank)
+
+    def test_higher_tables_of_other_processes_accepted(self):
+        subprocesses = self.work / 'higher_processes' / 'SubProcesses'
+        (subprocesses.parent / 'Source').mkdir(parents=True)
+        fixtures = [
+            self.higher_fixture(process_rank, mother_rank, prefix='ML5_%d_' % number,
+                                directory=subprocesses / ('P%d_test' % number))
+            for number, (process_rank, mother_rank) in enumerate(((3, 2), (4, 3)))]
+        for fixture in fixtures:
+            self.assertTrue(self.validate(fixture))
 
     def test_higher_gate_does_not_change_single_rank_one_validation(self):
         # The original 1x1 fixture has no combination table and still passes.

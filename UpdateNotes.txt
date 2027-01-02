@@ -255,6 +255,18 @@ ANNOUNCEMENT:
        times too large, and c~ d G+ and t~ d G+ had no QCD R2 and UV counterterm. Only
        Feynman-gauge outputs can see them: d~ h > t~ w+ [virt=QCD] (loop_sm_onia-ckm) now
        agrees with the unitary gauge; no bound-state process is known to change.
+   HS: Bug fixes of the shared loop outputs (from onia_fks, whose entries give the details):
+       check_sa.py passes the squared renormalization scale, and runs again with --prefix=int;
+       check_sa.f and the python wrapper of the V0_* directories of NLO outputs update the
+       parameters of the loops with the scale; the ids of the processes in all_matrix2py are
+       unique, as are those of several loop-induced processes ([noborn=QCD]) in one
+       standalone output (they shared their routines: wrong values without a warning);
+       loop-induced processes work with 'set group_subprocesses False', and their events
+       have the colour flows and the channel weights of the right diagrams.
+   HS: Standalone MadLoop outputs of several loop processes get the specialized double-precision
+       updates of the last loop propagator (DP_TERMINAL_WL) that an output of one process has:
+       the proof behind them refused the coefficient tables of the other P* directories. The
+       results are the same.
    HS: MadLoop, bound states: the loops with a gluon across a W, Z, photon or Higgs boson
        exchanged between two quark lines are kept, e.g. in u d~ > Jpsi(1|3S11) c s~ [virt=QCD].
        Without them the finite part was wrong, and in some processes the single pole too. The

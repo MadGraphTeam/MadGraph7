@@ -10,7 +10,10 @@ compiler are trusted, as they are for the dense program.
 
 Two layouts are known.  In a standalone export the loop directory is a
 SubProcesses/P* directory and every unit of SubProcesses, Source/MODEL and
-Source/DHELAS is checked in full.  In an MC@NLO (FKS) export the loop directory
+Source/DHELAS is checked in full.  The P* directories of the other processes
+of the export have coefficient tables of their own, in the module of their own
+prefix: their sources must not name the module of this one.
+In an MC@NLO (FKS) export the loop directory
 is the single SubProcesses/P*/V* directory of its process, built into the
 libMadLoop.a that only this P* directory links.  The loop directory, MODEL and
 DHELAS are then checked in full, and every other source that can be compiled
@@ -784,6 +787,32 @@ def _canonical_create(rows, prefix):
               'Repeated CREATE bound argument')
 
 
+def _table_units(expanded, directory, prefix):
+    """The units that can reach the coefficient tables of this process.
+
+    The tables NCOEF_R and COMB_COEF_POS are variables of the module
+    <prefix>POLYNOMIAL_CONSTANTS, which a unit reaches only by naming it.  The
+    P* directories of the other processes of a standalone export define and
+    read tables of the same names in the module of their own prefix: they are
+    left out of the checks of the tables if they do not name this module.  In
+    return no other unit may import the module of another process.
+    """
+    module = prefix + 'POLYNOMIAL_CONSTANTS'
+    named = re.compile(r'(?:USE(?:::)?|(?:END)?MODULE)' + re.escape(module) + r'(?![A-Z0-9_])')
+    selected = {}
+    for unit, rows in expanded.items():
+        texts = [text for text in (_compact(row.text) for row in rows)
+                 if 'POLYNOMIAL_CONSTANTS' in text]
+        if unit.parent != directory and unit.parent.parent == directory.parent:
+            _need(not any(module in text for text in texts),
+                  'Coefficient tables named by another process')
+            continue
+        _need(all(named.match(text) and text.count('POLYNOMIAL_CONSTANTS') == 1
+                  for text in texts), 'Coefficient tables of another process')
+        selected[unit] = rows
+    return selected
+
+
 def _readonly_ncoef(expanded, certified_rows):
     """The initialized count table must not later be written or escape by alias."""
     for rows in expanded.values():
@@ -1048,12 +1077,13 @@ def _proof(directory, prefix, expected, source_manifest, include_roots):
                        if unit.resolve() == (directory / 'polynomial.f').resolve()), None)
     _need(polynomial is not None, 'Missing polynomial')
     certified_counts = _polynomial(polynomial, prefix)
-    _readonly_ncoef(expanded, certified_counts)
+    table_units = _table_units(expanded, directory, prefix)
+    _readonly_ncoef(table_units, certified_counts)
     higher_ranks = {item['loop_mother_rank'] for item in expected.values()
                     if item['loop_mother_rank'] > 1}
     if higher_ranks:
         certified_comb = _canonical_comb(polynomial, prefix, higher_ranks)
-        _readonly_comb(expanded, certified_comb, prefix)
+        _readonly_comb(table_units, certified_comb, prefix)
     protected = (prefix + 'CREATE_LOOP_COEFS', prefix + 'MERGE_WL',
                  prefix + 'DP_TERMINAL_WL_1_1')
     if higher_ranks:
