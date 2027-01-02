@@ -879,7 +879,7 @@ void MadnisTraining::update_history(
                 count, abs_means[i], variances[i]
             };
         }
-        if (++channel.history_index == _config.log_interval) {
+        if (++channel.history_index == _config.integration_history_length) {
             channel.history_index = 0;
         }
         ++i;
