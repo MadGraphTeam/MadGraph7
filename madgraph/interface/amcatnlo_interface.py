@@ -1041,6 +1041,9 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
                 '--me_exporter=mg7')
         # Check Argument validity
         self.check_output(args)
+        # before the matrix elements are generated and an existing directory
+        # is removed
+        export_v4.check_running_library(self._curr_model)
         
         noclean = '-noclean' in args
         force = '-f' in args 

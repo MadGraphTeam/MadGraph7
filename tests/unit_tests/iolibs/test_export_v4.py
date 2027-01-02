@@ -18,6 +18,7 @@
 from __future__ import absolute_import
 import collections
 import copy
+import filecmp
 import fractions
 import math
 import os
@@ -26,6 +27,7 @@ import re
 import shutil
 import sys
 import tempfile
+from unittest import mock
 root_path = os.path.split(os.path.dirname(os.path.realpath( __file__ )))[0]
 sys.path.append(os.path.join(root_path, os.path.pardir, os.path.pardir))
 
@@ -52,7 +54,7 @@ import tests.unit_tests.iolibs.test_file_writers as test_file_writers
 import tests.unit_tests.iolibs.test_helas_call_writers as \
                                             test_helas_call_writers
 
-from madgraph import MG5DIR
+from madgraph import MG5DIR, InvalidCmd
 
 _file_path = os.path.dirname(os.path.realpath(__file__))
 _input_file_path = os.path.join(_file_path, os.path.pardir, os.path.pardir,
@@ -11533,8 +11535,26 @@ class RunningModelLibraryTest(unittest.TestCase):
     alpha_s routines must be inside it, and the extra-scale setup in the
     common block the f2py setters write."""
 
-    def export(self, export_format):
+    def stub_running_dir(self):
+        """Template/Running is downloaded ("install RunningCoupling", not in
+        the repository) and absent in the unit-test CI: stand in for it with
+        marked files, so that the copies are checked whether or not it is
+        installed here."""
+        stub = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, stub)
+        for name in export_v4.UFO_model_to_mg4.running_sources + ['makefile']:
+            with open(pjoin(stub, name), 'w') as fsock:
+                fsock.write('c stub %s\n' % name)
+        patcher = mock.patch.object(export_v4, 'running_template_dir',
+                                    return_value=stub)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return stub
+
+    def export(self, export_format, stub=True):
         import madgraph.models.import_ufo as import_ufo
+        if stub:
+            self.stub_running_dir()
         model = import_ufo.import_model(
             pjoin(MG5DIR, 'tests', 'input_files', 'SMEFTatNLO_running-4f'))
         tmpdir = tempfile.mkdtemp()
@@ -11548,16 +11568,98 @@ class RunningModelLibraryTest(unittest.TestCase):
         mg4_model.build()
         return mg4_model, model_dir
 
+    def test_installed_running_library(self):
+        """the real Template/Running ("install RunningCoupling"; the unit CI
+        step unittest_running_library installs it, and a skip fails that
+        step): it has the files the exporters use, and they land in the
+        output as they are"""
+        if not os.path.isdir(pjoin(MG5DIR, 'Template', 'Running')):
+            self.skipTest('Template/Running not installed: '
+                          'run "install RunningCoupling"')
+        running_dir = export_v4.running_template_dir()
+        makefile = open(pjoin(running_dir, 'makefile')).read()
+        self.assertIn('librunning', makefile)
+        sources = export_v4.UFO_model_to_mg4.running_sources
+        for name in sources:
+            self.assertTrue(os.path.isfile(pjoin(running_dir, name)), name)
+            self.assertIn(name.replace('.f', '.o'), makefile)
+        mg4_model, model_dir = self.export('madloop', stub=False)
+        for name in sources:
+            self.assertTrue(filecmp.cmp(pjoin(running_dir, name),
+                                        pjoin(model_dir, name), shallow=False),
+                            name)
+        self.assertTrue(filecmp.cmp(
+            pjoin(running_dir, 'makefile'),
+            pjoin(model_dir, '..', 'RUNNING', 'makefile'), shallow=False))
+
+    def test_missing_running_library(self):
+        """without Template/Running: the "install RunningCoupling" error,
+        not a FileNotFoundError or empty directories named *.f"""
+        empty = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, empty)
+        with mock.patch.object(export_v4, 'MG5DIR', empty):
+            with self.assertRaisesRegex(InvalidCmd,
+                                        'install RunningCoupling'):
+                export_v4.running_template_dir()
+        # an incomplete installation: same error, with the missing file
+        running_dir = pjoin(empty, 'Template', 'Running')
+        os.makedirs(running_dir)
+        names = export_v4.UFO_model_to_mg4.running_sources + ['makefile']
+        for name in names:
+            with mock.patch.object(export_v4, 'MG5DIR', empty):
+                with self.assertRaisesRegex(
+                        InvalidCmd,
+                        '%s.*install RunningCoupling' % re.escape(name)):
+                    export_v4.running_template_dir()
+            open(pjoin(running_dir, name), 'w').close()
+        with mock.patch.object(export_v4, 'MG5DIR', empty):
+            self.assertEqual(export_v4.running_template_dir(), running_dir)
+
+    def test_missing_running_library_keeps_directory(self):
+        """without Template/Running the output is refused before anything is
+        written, and before an existing output directory is removed"""
+        import madgraph.interface.master_interface as master_interface
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmpdir)
+        old = pjoin(tmpdir, 'old')
+        os.mkdir(old)
+        open(pjoin(old, 'keep'), 'w').close()
+        cmd = master_interface.MasterCmd()
+        cmd.no_notification()
+        cmd.exec_cmd('import model %s' % pjoin(
+            MG5DIR, 'tests', 'input_files', 'SMEFTatNLO_running-4f'))
+        for process, formats in [
+                ('u u~ > t t~', ['madevent', 'standalone_fortran',
+                                 'standalone_rw']),
+                ('u u~ > t t~ [virt=QCD]', ['standalone_fortran']),
+                ('u u~ > t t~ QCD=2 QED=0 NP=0 [real=QCD]', [''])]:
+            cmd.exec_cmd('generate %s' % process)
+            for export_format in formats:
+                for path in [old, pjoin(tmpdir, 'new')]:
+                    with mock.patch.object(export_v4, 'MG5DIR', tmpdir):
+                        with self.assertRaisesRegex(
+                                InvalidCmd, 'install RunningCoupling'):
+                            cmd.exec_cmd('output %s %s -f'
+                                         % (export_format, path),
+                                         errorhandling=False, precmd=True)
+                    self.assertEqual(os.listdir(tmpdir), ['old'])
+                    self.assertEqual(os.listdir(old), ['keep'])
+
     def test_running_in_shared_model_library(self):
         for export_format in ['standalone_rw', 'madloop']:
             mg4_model, model_dir = self.export(export_format)
             self.assertTrue(mg4_model.running_in_model_library())
             makeinc = open(pjoin(model_dir, 'makeinc.inc')).read()
             for name in mg4_model.running_sources + ['alfas_functions.f']:
-                self.assertTrue(os.path.exists(pjoin(model_dir, name)), name)
+                # isfile: a failed copy leaves an empty directory of that name
+                self.assertTrue(os.path.isfile(pjoin(model_dir, name)), name)
                 self.assertIn(name.replace('.f', '.o'), makeinc)
+            for name in mg4_model.running_sources:
+                self.assertEqual(open(pjoin(model_dir, name)).read(),
+                                 'c stub %s\n' % name)
             # the Source makefile of both formats builds librunning too
-            self.assertTrue(os.path.isdir(pjoin(model_dir, '..', 'RUNNING')))
+            self.assertTrue(os.path.isfile(
+                pjoin(model_dir, '..', 'RUNNING', 'makefile')))
             cuts = open(pjoin(model_dir, '..', 'cuts.inc')).read()
             self.assertIn('common/model_setup_running/', cuts)
             # MU_R and muprime are both read (block loop) with

@@ -110,6 +110,36 @@ _AMP_COMMENT_RE = re.compile(r"^(\s*#|c\$|c$|(c\s+([^=]|$))|cf2py|c\-\-|c\*\*|\s
 _AMP_CONTINUATION_RE = re.compile(r"^(?:     )[$&]")
 
 
+def running_template_dir():
+    """Template/Running, the library for models with running parameters
+    (running.py): matrix exponential plus the LGPL r8lib/c8lib. It is not
+    part of the repository (.gitignore): "install RunningCoupling" downloads
+    it. Raise a clear error when it is missing or incomplete, rather than
+    letting a copy fail (files.cp would leave empty directories in its place)
+    or the compilation of the output."""
+    path = pjoin(MG5DIR, 'Template', 'Running')
+    missing = [name for name in UFO_model_to_mg4.running_sources + ['makefile']
+               if not os.path.isfile(pjoin(path, name))]
+    if missing:
+        if os.path.isdir(path):
+            status = 'is incomplete (no %s in %s)' % (', '.join(missing), path)
+        else:
+            status = 'is not installed'
+        raise InvalidCmd('This model has running parameters (running.py), '
+                         'but the library for the running %s. '
+                         'To install it, please run "install RunningCoupling"'
+                         % status)
+    return path
+
+
+def check_running_library(model):
+    """Refuse the output of a model with running parameters when the library
+    it needs is not installed. To call before an output directory is created
+    or an existing one is removed."""
+    if model['running_elements']:
+        running_template_dir()
+
+
 def chunk_fortran_statements(lines, chunk_size, fixed_form=True):
     """Group *lines* into slices of about *chunk_size* statements each, and
     return the list of slices.
@@ -12257,9 +12287,7 @@ class ProcessExporterFortranME(ProcessExporterFortran):
         self.copy_python_file()
 
         if model["running_elements"]:
-            if not os.path.exists(pjoin(MG5DIR, 'Template',"Running")):
-                raise Exception("Library for the running have not been installed. To install them please run \"install RunningCoupling\"")
-            misc.copytree(pjoin(MG5DIR, 'Template',"Running"), 
+            misc.copytree(running_template_dir(), 
                             pjoin(self.dir_path,'Source','RUNNING'))
         
         
@@ -17444,14 +17472,16 @@ class UFO_model_to_mg4(object):
             ''')
 
             if self.model['running_elements']:
-                cp( MG5DIR + '/Template/Running',  pjoin(self.dir_path, '..', 'RUNNING'))
+                misc.copytree(running_template_dir(),
+                              pjoin(self.dir_path, '..', 'RUNNING'))
 
         if self.running_in_model_library():
             # the evolution routines go into the model library itself (see
             # create_makeinc): the shared libraries of these formats link
             # Source/MODEL/*.o or libmodel, never librunning
+            running_dir = running_template_dir()
             for name in self.running_sources:
-                cp(pjoin(MG5DIR, 'Template', 'Running', name), self.dir_path)
+                cp(pjoin(running_dir, name), self.dir_path, error=True)
 
     running_sources = ['matrix_exponential.f', 'c8lib.f', 'r8lib.f']
 

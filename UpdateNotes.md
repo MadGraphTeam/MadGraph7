@@ -6,6 +6,16 @@
 
 ## 1.1.0 (XX/01/27)
 
+### Fixes: running and interface
+
+- **Models with running parameters: clear message when the running library is not installed.**
+  OM: without `install RunningCoupling` (or with an incomplete installation), all the Fortran
+  outputs (madevent, NLO, standalone_fortran, MadLoop, reweighting) now stop with the message to
+  install it, before an existing output directory is removed. The NLO output gave a
+  FileNotFoundError, and the standalone, MadLoop and reweighting outputs went on with empty
+  directories in place of the library sources. The mg7 and standalone outputs do not use it: they
+  keep these parameters fixed, with a warning.
+
 
 ## 1.0.1 (01/01/27)
 

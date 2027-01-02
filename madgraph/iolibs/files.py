@@ -167,7 +167,7 @@ def cp(path1, path2, log=True, error=False):
             if error:
                 raise
             if log:
-                logger.warning("fail to cp", path1, path2, why)
+                logger.warning("fail to cp %s to %s: %s", path1, path2, why)
             else:
                 misc.sprint("fail to cp",path1,path2, why)
 
