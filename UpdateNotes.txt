@@ -16,6 +16,12 @@ ANNOUNCEMENT:
    HS: Bug fix: check_sa.py of the standalone loop outputs ([virt=QCD]) evaluated the virtual
        at the square root of the renormalization scale it sets (at 9.55 GeV for 91.188):
        get_me takes the squared scale since 2022.
+   HS: Bug fix: check_sa.py in SubProcesses of the standalone loop outputs with --prefix=int
+       (all the processes in one python module) runs again. It had python errors since 2020,
+       and called routines of allmatrix2py that were renamed in November 2025: it now uses
+       all_matrix2py. This script and the check_sa.py of the P* directories no longer stop
+       after having built their f2py module; the latter can be called from any directory,
+       and with a param_card.dat whose path is longer than 128 characters.
    HS: Bug fix: a bare onium label (Bc+, Jpsi) expanded into its Fock states kept the
        restrictions of the line only in its last combination of Fock states: the others
        were re-added without '/', '$', '$$', the required s-channels and '@N', with squared

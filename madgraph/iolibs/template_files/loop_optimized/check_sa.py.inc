@@ -2,6 +2,7 @@
 
 # This is an example of how to run MadLoop from Python using the f2py compilation of the wrapper file 'f2py_wrapper.f'.
 
+import importlib
 import os
 import sys
 import subprocess
@@ -9,34 +10,33 @@ import subprocess
 pjoin = os.path.join
 root_path = os.path.dirname(os.path.realpath( __file__ ))
 sys.path.insert(0, root_path)
+# MadLoop looks for MadLoop5_resources in the current directory
+os.chdir(root_path)
 
 try:
     import matrix2py
-except:
-    if os.path.isfile(pjoin(root_path,'makefile')) and \
-       os.path.isfile(pjoin(root_path,'f2py_wrapper.f')) and \
-       not os.path.isfile(pjoin(root_path,'matrix2py.so')):
-        print("Trying to automatically generate the python module 'matrix2py.so' with f2py...")
-        p = subprocess.Popen(['make','matrix2py.so'], stdout=subprocess.PIPE, 
-                             stderr=subprocess.PIPE, cwd=root_path)
-        (out, err) = p.communicate()
-        if p.returncode or not os.path.isfile(pjoin(root_path,'matrix2py.so')):
-            print("ERROR: Failed to produce 'matrix2py.so' with 'make matrix2py.so' in '%s'. The error was:\n%s"%(root_path,err))
-            sys.exit(0)
-        try:
-            import matrix2py
-        except:
-            print("ERROR: Could not load the f2py module 'matrix2py.so'. The following error occurred:\n",sys.exc_info()[0])
-            sys.exit(0)
-    else:
-        if os.path.exists(pjoin(root_path,'matrix2py.so')):
-            print("ERROR: Could not load the f2py module 'matrix2py.so'. The following error occurred:\n",sys.exc_info()[0])
-            sys.exit(0)
-        else:
-            print("ERROR: Could not find the 'matrix2py.so' f2py module. Please generate it by running:\n"+\
-                  "  > make matrix2py.so\n"+\
-                  "in the <PROC_OUTPUT>/SubProcesses/P<chosen_proc> directory.")
-            sys.exit(0)
+except Exception:
+    if not os.path.isfile(pjoin(root_path,'makefile')) or \
+       not os.path.isfile(pjoin(root_path,'f2py_wrapper.f')):
+        print( "ERROR: Could not load the f2py module 'matrix2py'. Please generate it by running:\n"+\
+              "  > make matrix2py.so\n"+\
+              "in the <PROC_OUTPUT>/SubProcesses/P<chosen_proc> directory.")
+        sys.exit(0)
+    print( "Trying to automatically generate the python module 'matrix2py' with f2py...")
+    p = subprocess.Popen(['make','matrix2py.so'], stdout=subprocess.PIPE, 
+                         stderr=subprocess.PIPE, cwd=root_path)
+    (out, err) = p.communicate()
+    if p.returncode:
+        print( "ERROR: Failed to produce 'matrix2py' with 'make matrix2py.so' in '%s'. The error was:\n%s"%(root_path,err.decode(errors='replace')))
+        sys.exit(0)
+    # The name of the file that f2py writes has a suffix depending on the python
+    # version and on the platform: whether the module is there is left to import.
+    importlib.invalidate_caches()
+    try:
+        import matrix2py
+    except Exception:
+        print( "ERROR: Could not load the f2py module 'matrix2py'. The following error occurred:\n",sys.exc_info()[1])
+        sys.exit(0)
 
 # Now we can use this MadLoop python module.
 
