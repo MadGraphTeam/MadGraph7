@@ -1122,7 +1122,7 @@ contains
   end function born_spread_get_factor
 
   subroutine born_spread_observe_sample(bvals,cvals,nvals,point_complete)
-    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+    use mc_finite, only: is_finite
     implicit none
     integer, intent(in) :: nvals
     double precision, intent(in) :: bvals(*),cvals(*)
@@ -1140,12 +1140,12 @@ contains
        do j=1,nvals
           b=bvals(j)
           c=cvals(j)
-          if (.not.ieee_is_finite(b) .or. .not.ieee_is_finite(c)) cycle
+          if (.not.is_finite(b) .or. .not.is_finite(c)) cycle
           if (b.eq.0d0) cycle
           if (c.lt.0d0.or.(c.eq.0d0.and.b.lt.0d0)) &
                born_spread_deriv0(ibin,isector)=born_spread_deriv0(ibin,isector)-b
           turn=-c/b
-          if (.not.ieee_is_finite(turn)) cycle
+          if (.not.is_finite(turn)) cycle
           if (turn.eq.0d0.and.c.lt.0d0.and.b.gt.0d0) &
                born_spread_deriv0(ibin,isector)=born_spread_deriv0(ibin,isector)+b
           if (turn.gt.0d0.and.turn.lt.1d0/born_spread_bin_area())call &
@@ -1157,7 +1157,7 @@ contains
        do j=1,nvals
           b=bvals(j)
           c=cvals(j)
-          if (.not.ieee_is_finite(b) .or. .not.ieee_is_finite(c)) cycle
+          if (.not.is_finite(b) .or. .not.is_finite(c)) cycle
           base_neg=base_neg+max(0d0,-(b+c))
           spread_neg=spread_neg+max(0d0,-(b*born_spread_get_factor()+c))
        enddo
@@ -1228,7 +1228,7 @@ contains
   end subroutine born_spread_append
 
   subroutine born_spread_load_table
-    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+    use mc_finite, only: is_finite
     implicit none
     integer :: ios,version,nxi,ny,nexternal,nincoming,nfks,ndim_in
     integer :: i,j,isector
@@ -1263,7 +1263,7 @@ contains
        enddo
     enddo
     close(lun)
-    if (any(.not.ieee_is_finite(born_spread_factor)).or. &
+    if (any(.not.is_finite(born_spread_factor)).or. &
          any(born_spread_factor.lt.0d0)) &
          call born_spread_table_error('born_spreading.dat contains invalid factors')
     do isector=1,born_spread_nfks
@@ -2100,7 +2100,7 @@ contains
     rand(:)=rand_vec(:,ivec)
   end subroutine restore_cells
   subroutine bootstrap_virtual_envelopes
-    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+    use mc_finite, only: is_finite
     implicit none
     integer :: kchan
     double precision :: candidate
@@ -2114,7 +2114,7 @@ contains
     do kchan=1,nchans
        if(ymax_virt(kchan).ne.0d0)cycle
        candidate=vtot(5,kchan)
-       if(.not.ieee_is_finite(candidate))cycle
+       if(.not.is_finite(candidate))cycle
        if(candidate.gt.0d0)ymax_virt(kchan)=candidate
     enddo
   end subroutine bootstrap_virtual_envelopes

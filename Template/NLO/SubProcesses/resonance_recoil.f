@@ -5,7 +5,7 @@ c external-leg labels, including the emitted leg (zero at Born level).
 c The aunt can be an external particle or a complete decay subtree.
 c Auxiliary incoming momenta are used only inside the radiation maps;
 c the physical incoming momenta and all non-descendants remain untouched.
-      use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+      use mc_finite, only: is_finite
       implicit none
       include 'nexternal.inc'
       double precision p(0:3,nexternal),q(0:3),qrest(0:3),mass2,
@@ -20,7 +20,7 @@ c the physical incoming momenta and all non-descendants remain untouched.
       plocal=0d0
       mass2=0d0
       if(any(in_resonance(1:nincoming)))return
-      if(.not.all(ieee_is_finite(p)))return
+      if(.not.all(is_finite(p)))return
       do i=nincoming+1,nexternal
          if(in_resonance(i))q=q+p(:,i)
       enddo
@@ -151,7 +151,7 @@ c the caller's resonance history, never inherited from a previous one.
      $     only: generate_momenta_massless_final_inverse,
      $     generate_momenta_massive_final_inverse
       use fks_phase_space_helpers, only: getangles
-      use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+      use mc_finite, only: is_finite
       implicit none
       include 'nexternal.inc'
       include 'genps.inc'
@@ -208,8 +208,8 @@ c the caller's resonance history, never inherited from a previous one.
          call generate_momenta_massive_final_inverse(pcanon,xi,y,
      $        phi,pb,x,xjac,xpswgt,mass2,mass,nexternal,jborn,m_j_fks)
       endif
-      if(.not.ieee_is_finite(xjac).or.xjac.le.0d0.or.
-     $     .not.all(ieee_is_finite(x)))goto 900
+      if(.not.is_finite(xjac).or.xjac.le.0d0.or.
+     $     .not.all(is_finite(x)))goto 900
       ib=0
       do i=1,nexternal
          if(i.eq.i_fks)cycle
@@ -222,8 +222,8 @@ c the caller's resonance history, never inherited from a previous one.
       enddo
       if(m_j_fks.eq.0d0)
      $     call resonance_collinear_phase(pb(:,jborn),q,phi,xij_aor)
-      pass=all(ieee_is_finite(pborn)).and.
-     $     ieee_is_finite(xpswgt).and.xpswgt.gt.0d0
+      pass=all(is_finite(pborn)).and.
+     $     is_finite(xpswgt).and.xpswgt.gt.0d0
       if(pass)return
  900  continue
       pass=.false.
@@ -241,7 +241,7 @@ c Integrating the soft-energy exponential difference (sec. 3 of
 c arXiv:1509.09071) with the collinear reference a_j gives log(a_j/a).
 c This routine supplies only kinematic factors, not a matrix-element or
 c FKS-sector weight. The caller must include the finite mismatch once.
-      use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+      use mc_finite, only: is_finite
       implicit none
       double precision total(0:3),q(0:3),pj(0:3),phat(0:3),
      $     soft_scale,coll_scale,angular_scale,mismatch_log,
@@ -275,10 +275,10 @@ c the collinear limit. A short series avoids rounding 1+delta to 1.
       else
          mismatch_log=log(coll_scale/soft_scale)
       endif
-      pass=ieee_is_finite(soft_scale).and.
-     $     ieee_is_finite(coll_scale).and.
-     $     ieee_is_finite(angular_scale).and.
-     $     ieee_is_finite(mismatch_log)
+      pass=is_finite(soft_scale).and.
+     $     is_finite(coll_scale).and.
+     $     is_finite(angular_scale).and.
+     $     is_finite(mismatch_log)
       end
 
 
