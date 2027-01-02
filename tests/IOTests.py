@@ -722,6 +722,8 @@ class IOTestManager(unittest.TestCase):
             # Use it for template files that every subprocess directory
             # carries identically.
             once_rules = []
+            # Explicit targets (no regular expression) that were not created
+            absent = []
             for fname in iotest.testedFiles:
                 # Disregard the veto rules
                 regexp_finder = re.compile(
@@ -754,6 +756,8 @@ class IOTestManager(unittest.TestCase):
                                     %(test_name,fn),default="y")
                         modifications['missing'].append(
                         "%s/%s/%s"%(folder_name,test_name,path.basename(fname)))
+                        if not fname.startswith('-'):
+                            absent.append(self.toFileName(fn))
                         if verbose: print("    > [ %s ] "%(colored%(31,"MISSING"))+\
                           "%s/%s/%s"%(folder_name,test_name,path.basename(fname)))
                     else:
@@ -767,22 +771,27 @@ class IOTestManager(unittest.TestCase):
             # Apply the trimming of the veto rules
             filesToCheck = [f for f in filesToCheck if f not in veto_rules]
 
-            # Every reference must have its file. Without this check a test whose
-            # output command stopped half way (the interface catches the error)
-            # compares what was written until then, or nothing, and succeeds.
+            # Every reference and every explicit target must have its file.
+            # Without this check a test whose output command stopped half way
+            # (the interface catches the error) compares what was written until
+            # then, or nothing, and succeeds.
             if not update:
                 created = set(self.toFileName(f) for f in filesToCheck)
                 missing = [path.basename(ref) for ref in sorted(glob.glob(
                                 pjoin(_hc_comparison_files,folder_name,test_name,'*')))
                            if not ref.endswith('.BackUp') and not path.isdir(ref)
-                           and path.basename(ref) not in created]
-                if missing and not verbose:
+                           and path.basename(ref) not in created.union(absent)]
+                if not verbose and (missing or absent or not filesToCheck):
                     iotest.clean_output()
-                    raise MadGraph5Error("Test %s does not create the files of its references %s"
-                                                     % (test_name, ', '.join(missing)))
+                    raise MadGraph5Error("Test %s does not create %s" % (test_name,
+                        ', '.join(absent + missing) or 'any file to compare'))
+                # (the explicit targets are reported above)
                 for ref in missing:
                     print("    > [ %s ] "%(colored%(31,"MISSING"))+\
                           "%s/%s/%s"%(folder_name,test_name,ref))
+                if not (filesToCheck or missing or absent):
+                    print("    > [ %s ] %s/%s creates no file to compare"%(
+                          colored%(31,"MISSING"),folder_name,test_name))
 
             if update:
                 # Remove files which are no longer used for comparison

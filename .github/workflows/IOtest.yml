@@ -214,6 +214,15 @@ jobs:
             export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/home/runner/work/mg5amcnlo/mg5amcnlo/HEPTools/lib
             ./tests/test_manager.py testIO_loop_induced_standalone_output -pA -t0 -l INFO
 
+      # ---- IOtest_onia ----
+      # Standalone loop outputs with one S-wave and with two P-wave bound states
+      # (neither needs a reduction library of HEPTools).
+      - name: "IOtest_onia: test the loop outputs of bound states IO tests"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py testIO_onia_standalone_output testIO_two_pwave_standalone_output -pA -t0 -l INFO
+
       # Leave /tmp empty for the next job on this self-hosted machine.
       - if: always()
         uses: ./.github/actions/clean_tmp

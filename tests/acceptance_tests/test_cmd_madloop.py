@@ -1442,6 +1442,9 @@ class TestCmdMatchBox(IOTests.IOTestManager):
         misc.deactivate_dependence('pjfry', cmd = self.interface, log='stdout')
         misc.deactivate_dependence('samurai', cmd = self.interface, log='stdout')        
         misc.deactivate_dependence('golem', cmd = self.interface, log='stdout')
+        # (the reference is without NinjaRS and TIRust, see testIO_TIR_output)
+        for tir in ('ninjars', 'tirust'):
+            self.interface.options[tir] = None
         misc.activate_dependence('ninja', cmd = self.interface, log='stdout',MG5dir=MG5DIR)
         misc.activate_dependence('collier', cmd = self.interface, log='stdout',MG5dir=MG5DIR)
 
@@ -1540,8 +1543,9 @@ class IOTestMadLoopOutputFromInterface(IOTests.IOTestManager):
         # gives the same files on any install, without TIRust included.
         from unittest import mock
         import madgraph.various.tirust_install as tirust_install
-        stand_in = tempfile.mkdtemp(prefix='no_tirust_')
-        self.addCleanup(shutil.rmtree, stand_in, ignore_errors=True)
+        # (in the folder that the runner removes)
+        stand_in = pjoin(self.IOpath, 'no_tirust')
+        os.mkdir(stand_in)
         for name in ('libtirust.a', 'mtirust.mod'):
             open(pjoin(stand_in, name), 'w').close()
         interface = MGCmd.MasterCmd()
@@ -1551,7 +1555,8 @@ class IOTestMadLoopOutputFromInterface(IOTests.IOTestManager):
         interface.exec_cmd('generate e+ e- > chic0(1|3P01) hc(1|1P11) [virt=QCD]',
                            errorhandling=False, printcmd=False, precmd=True,
                            postcmd=True)
-        with mock.patch.dict(interface.options, {'tirust': stand_in}), \
+        with mock.patch.dict(interface.options, {'tirust': stand_in,
+                                    'output_dependencies': 'external'}), \
              mock.patch.multiple(tirust_install,
                 is_available=lambda libdir: True,
                 read_config=lambda libdir: {'raised_powers': True,
@@ -1575,6 +1580,9 @@ class IOTestMadLoopOutputFromInterface(IOTests.IOTestManager):
         misc.deactivate_dependence('pjfry', cmd = interface, log='stdout')
         misc.deactivate_dependence('samurai', cmd = interface, log='stdout')
         misc.deactivate_dependence('golem', cmd = interface, log='stdout')
+        # (the reference is without NinjaRS and TIRust, see testIO_TIR_output)
+        for tir in ('ninjars', 'tirust'):
+            interface.options[tir] = None
         misc.activate_dependence('ninja', cmd = interface, log='stdout',MG5dir=MG5DIR)
 
         # no 'import model': validate_model must bootstrap sm -> loop_sm itself
