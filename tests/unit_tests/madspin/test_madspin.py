@@ -7371,6 +7371,26 @@ class TestDensityBackendChoice(unittest.TestCase):
                          'madmatrix')
 
 
+class TestMatrixElementCallProcess(unittest.TestCase):
+    """MadSpin divides the density matrix by |M|^2: both calls must name the
+    same process if several have the same particles. procid 0 is the process
+    without @N, and -1 the first one."""
+
+    def test_same_process_as_the_density(self):
+        calls = []
+        class Library(object):
+            def smatrixhel(self, pdgs, procid, p, alphas, scale2, nhel):
+                calls.append((procid, nhel))
+                return 1.
+        call = interface_madspin.MadSpinInterface._matrix_element_call(Library())
+        self.assertEqual(call([21, 21, 25], [(1., 0., 0., 1.)] * 3, 0.118, 0.), 1.)
+        self.assertEqual(calls, [(-1, -1)])
+        import inspect
+        source = inspect.getsource(interface_madspin.MadSpinInterface.get_density)
+        self.assertIn('procid=-1', source)
+        self.assertNotRegex(source, r'procid=[^-]')
+
+
 class TestDensityOutputFallback(unittest.TestCase):
     """decay_all_events_onshell.output_density_me builds a madmatrix output
     right away, while its processes are still the current ones, so that one

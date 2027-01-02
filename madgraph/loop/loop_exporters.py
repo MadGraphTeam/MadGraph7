@@ -357,6 +357,13 @@ class LoopProcessExporterFortranSA(LoopExporterFortran,
     def write_f2py_makefile(self, model):
         return
     
+    def has_f2py_wrapper(self, matrix_element):
+        """Whether f2py_wrapper.f is written for this matrix element: in loop
+        optimized mode, and not with bound states, since the wrapper passes
+        arrays of the constituent legs."""
+        return os.path.isfile(pjoin(self.template_dir, 'check_py.f.inc')) and \
+               not loop_onia.has_onia(matrix_element)
+
     def write_f2py_check_sa(self, matrix_element, output_path):
         """ Write the general check_sa.py in SubProcesses that calls all processes successively."""
  
@@ -401,6 +408,11 @@ class LoopProcessExporterFortranSA(LoopExporterFortran,
                 current_pid = [ids[1] for ids in allids if len(ids[0])==n_ext]
                 if not current_id:
                     continue
+                # 0 (or less) stands for any process id. 0 is also the id of
+                # a process generated without @N: where there is one, it is
+                # not any of the others with the same PDG codes.
+                without_id = [pdgs for pdgs, pid in zip(current_id, current_pid)
+                              if pid == 0]
                 if min_nexternal != max_nexternal:
                     if n_ext == min_nexternal:
                         text.append('       if (npdg.eq.%i)then' % n_ext)
@@ -409,10 +421,9 @@ class LoopProcessExporterFortranSA(LoopExporterFortran,
                 for ii,pdgs in enumerate(current_id):
                     pid =  current_pid[ii]
                     condition = '.and.'.join(['%i.eq.pdgs(%i)' %(pdg, i+1) for i, pdg in enumerate(pdgs)])
-                    if ii==0:
-                        text.append( ' if(%s.and.(procid.le.0.or.procid.eq.%d)) then ! %i' % (condition, pid, len(pdgs)))
-                    else:
-                        text.append( ' else if(%s.and.(procid.le.0.or.procid.eq.%d)) then ! %i' % (condition,pid,len(pdgs)))
+                    any_id = 'lt' if pid != 0 and pdgs in without_id else 'le'
+                    text.append(' %sif(%s.and.(procid.%s.0.or.procid.eq.%d)) then ! %i'
+                                % ('' if ii==0 else 'else ', condition, any_id, pid, len(pdgs)))
                     text.append(body(self.prefix_info[(pdgs,pid)][0]))
                 text.append(' endif')
             #close the function
@@ -1148,7 +1159,9 @@ class LoopProcessExporterFortranSA(LoopExporterFortran,
 
         (nexternal, ninitial) = matrix_element.get_nexternal_ninitial()
 
-        if 'prefix' in self.cmd_options and self.cmd_options['prefix'] in ['int','proc']:
+        # all_matrix2py calls the python wrapper of each of its processes
+        if 'prefix' in self.cmd_options and self.cmd_options['prefix'] in ['int','proc'] \
+           and self.has_f2py_wrapper(matrix_element):
             ncomb = matrix_element.get_helicity_combinations()
             for proc in matrix_element.get('processes'):
                 ids = [l.get('id') for l in proc.get('legs_with_decays')]
@@ -1431,12 +1444,9 @@ PARAMETER(MAX_SPIN_EXTERNAL_PARTICLE=%(max_spin_external_particle)d)
         #we add the context to distinguish density mode from regular mode
         writer.writelines(file, context=self.get_context(matrix_element))
          
-        # We can always write the f2py wrapper if present (in loop optimized mode, it is)
-        if not os.path.isfile(pjoin(self.template_dir,'check_py.f.inc')):
-            return
-        if onia:
-            # The f2py wrapper passes arrays of the constituent legs
-            logger.info('No python (f2py) wrapper for processes with bound states.')
+        if not self.has_f2py_wrapper(matrix_element):
+            if onia:
+                logger.info('No python (f2py) wrapper for processes with bound states.')
             return
         
         file = open(os.path.join(self.template_dir,\

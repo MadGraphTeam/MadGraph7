@@ -689,16 +689,8 @@ own and set the path to its library in the MadGraph7 option '%(p)s'.""" % {'p': 
                               get_matrix_elements()])
                 
                 # assign a unique id number to all process
-                uid = 0
-                id_list = set() # the id needs also to be different to ensure that 
-                                # all the prefix are different which allows to have 
-                                # a unique library  
-                for me in self._curr_matrix_elements.get_matrix_elements():
-                    uid += 1 # update the identification number
-                    me.get('processes')[0].set('uid', uid)
-                    if me.get('processes')[0].get('id') in id_list:
-                        me.get('processes')[0].set('id', uid)
-                    id_list.add(me.get('processes')[0].get('id'))
+                loop_helas_objects.set_unique_process_ids(
+                               self._curr_matrix_elements.get_matrix_elements())
 
             cpu_time2 = time.time()
             return ndiags, cpu_time2 - cpu_time1

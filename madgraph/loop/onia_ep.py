@@ -342,8 +342,8 @@ _MAKEFILE_EDITS = [
     (' $(patsubst $(DOTF),$(DOTO),$(wildcard $(LOOP_PREFIX)*/onia_loop.f))\n',
      ' $(patsubst $(DOTF),$(DOTO),$(wildcard $(LOOP_PREFIX)*/onia_loop.f)) \\\n'
      ' $(patsubst $(DOTF),$(DOTO),$(wildcard $(LOOP_PREFIX)*/ep_*.f))\n'),
-    ('             */mp_born_amps_and_wfs.f */jamp?_calls_*.f)\n',
-     '             */mp_born_amps_and_wfs.f */jamp?_calls_*.f */ep_*.f)\n'),
+    ('             */mp_born_amps_and_wfs.f */jamp?_calls_*.f */onia_loop.f)\n',
+     '             */mp_born_amps_and_wfs.f */jamp?_calls_*.f */onia_loop.f */ep_*.f)\n'),
     ('%olynomial.o : %olynomial.f\n',
      '# The extended-precision polynomial routines (onia_ep.py) use the modules\n'
      '# of polynomial.f\n'

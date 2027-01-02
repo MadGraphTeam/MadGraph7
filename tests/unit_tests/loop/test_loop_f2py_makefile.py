@@ -28,7 +28,9 @@ import unittest
 from pathlib import Path
 
 from madgraph import MG5DIR
+from madgraph.core import base_objects
 from madgraph.loop import loop_exporters
+from madgraph.loop import loop_helas_objects
 
 SUBPROCESSES = Path(MG5DIR) / 'Template/loop_material/StandAlone/SubProcesses'
 # numpy.f2py._backends._meson: "<lib with '.' replaced by '_'> = declare_dependency(...)"
@@ -82,6 +84,13 @@ class LoopF2PYMakefileTest(unittest.TestCase):
             (sub / pdir).mkdir()
             (sub / pdir / 'makefile').symlink_to('../makefile')
             files += ['%s/%s' % (pdir, name) for name in common + ['f2py_wrapper.f']]
+        # one source for each pattern of the library of MadLoop
+        patterns = re.findall(r'\$\(wildcard \$\(LOOP_PREFIX\)\*/(\S+)\.f\)',
+                              (SUBPROCESSES / 'makefile').read_text())
+        self.assertIn('onia_loop', patterns)
+        self.sources = [name.replace('*', '1').replace('?', 's') for name in patterns
+                        if name != 'f2py_wrapper']
+        files += ['P1_ddx_z/%s.f' % name for name in self.sources]
         for name in files:
             (sub / name).touch()
         for name in files:
@@ -152,6 +161,10 @@ class LoopF2PYMakefileTest(unittest.TestCase):
                     self.dry_run(sub, 'all_matrix2py.so'), uname, stdlib, dylibext,
                     ['f2py_wrapper.f'])
                 self.assertIn('all_matrix.o', liball)
+                # a source missing here (onia_loop.f was) stops the import of
+                # the module, also for the other processes
+                for name in self.sources:
+                    self.assertIn('P1_ddx_z/%s.o' % name, liball)
 
                 lines = self.dry_run(sub, 'allmatrix2py.so')
                 env, link = self.check_build(lines, uname, stdlib, dylibext,
@@ -229,8 +242,9 @@ class LoopF2PYExampleScriptsTest(unittest.TestCase):
         exporter.write_f2py_check_sa(None, str(self.directory / 'check_sa.py'))
         (self.directory / 'all_matrix2py.stub').write_text(stub)
 
-    def run_script(self):
-        result = subprocess.run([sys.executable, 'check_sa.py'], cwd=self.directory,
+    def run_script(self, cwd=None):
+        result = subprocess.run([sys.executable, str(self.directory / 'check_sa.py')],
+                                cwd=cwd or self.directory,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 universal_newlines=True)
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -267,6 +281,10 @@ def smatrixhel(pdgs, procid, p, alphas, scales2, nhel):
     def test_all_processes_bad_input(self):
         self.write_all(self.ALL_STUB)
         self.assertIn('No kinematics defined', self.run_script())
+        # the format of the P* directories
+        for text in (self.MOMENTA + '1000. 0. 0. 0.\n', ''):
+            (self.directory / 'PS.input').write_text(text)
+            self.assertIn('ERROR: File PS.input is malformed', self.run_script())
         for process, momenta in (('[1,-1,25]', 3), ('[21,21,25,21]', 3)):
             (self.directory / 'PS.input').write_text(
                 'Process=%s\n%s' % (process, '1. 0. 0. 1.\n' * momenta))
@@ -296,17 +314,28 @@ def smatrixhel(pdgs, procid, p, alphas, scales2, nhel):
         (self.directory / 'check_sa.py').write_text(
             script.format('p= [[None,]*4]*3', 'g g > h', 'ml5_0_'))
         (self.directory / 'PS.input').write_text(self.MOMENTA + '1000. 0. 0. 0.\n')
+        (self.directory / 'MadLoop5_resources').mkdir()
         (self.directory / 'matrix2py.stub').write_text("""
+import os
 def ml5_0_initialise(path): assert path.endswith('param_card.dat')
 def ml5_0_get_me(p, alphas, scale2, nhel):
+    assert os.path.isdir('MadLoop5_resources') # where MadLoop looks for it
     assert scale2 == 91.188**2
     return 42., 213
 """)
-        for call in ('first', 'second'):
-            output = self.run_script()
+        for call, cwd in (('first', None), ('second', None), ('elsewhere', '/')):
+            output = self.run_script(cwd)
             self.assertEqual('Trying to' in output, call == 'first', output)
             self.assertNotIn('ERROR', output)
             self.assertIn('4.2000000000', output)
+
+    def test_long_param_card_path(self):
+        """The scripts pass an absolute path: 128 characters were not enough"""
+        for name in ('loop_optimized/check_py.f.inc', 'loop/f2py_wrapper_subproccesses.f'):
+            text = (self.TEMPLATES / name).read_text()
+            lengths = re.findall(r'^ +CHARACTER[(*](\d+)\)? +PATH$', text, re.M | re.I)
+            self.assertTrue(lengths, name)
+            self.assertEqual(set(lengths), {'512'}, name)
 
     def test_failing_build_is_reported(self):
         self.write_all(self.ALL_STUB)
@@ -314,6 +343,83 @@ def ml5_0_get_me(p, alphas, scale2, nhel):
         output = self.run_script()
         self.assertIn("ERROR: Failed to produce 'all_matrix2py'", output)
         self.assertIn('all_matrix2py.stub', output)
+
+
+class LoopF2PYProcessesTest(unittest.TestCase):
+    """The processes that all_matrix2py knows, and their ids"""
+
+    UUX, CCX, DDX = [(pdg, -pdg, -11, 11) for pdg in (2, 4, 1)]
+
+    class MatrixElement(dict):
+        def __init__(self, process_id, *pdgs, nonia=0):
+            super().__init__(processes=[base_objects.Process({
+                'id': process_id,
+                'legs': base_objects.LegList([base_objects.Leg({'id': pdg}) for pdg in codes])})
+                for codes in pdgs or [(21, 21, 25)]])
+            self.nonia = nonia
+
+        def get_nonia(self):
+            return self.nonia
+
+    def unique_ids(self, *matrix_elements):
+        """The ids after set_unique_process_ids for (id, pdgs, pdgs, ...)"""
+        matrix_elements = [self.MatrixElement(*me) for me in matrix_elements]
+        loop_helas_objects.set_unique_process_ids(matrix_elements)
+        self.assertEqual([me['processes'][0].get('uid') for me in matrix_elements],
+                         list(range(1, len(matrix_elements) + 1)))
+        return [[proc.get('id') for proc in me['processes']] for me in matrix_elements]
+
+    def test_unique_ids(self):
+        # the ids of the user, and the one of processes without @N, stay
+        self.assertEqual(self.unique_ids([4, self.UUX], [1, self.UUX, self.CCX], [0, self.UUX]),
+                         [[4], [1, 1], [0]])
+        self.assertEqual(self.unique_ids([0], [0], [0]), [[0], [2], [3]])
+        # u u~ and c c~ share their matrix elements: c c~ kept id 0 in the
+        # second one, which replaced the first one in all_matrix2py
+        self.assertEqual(self.unique_ids([0, self.UUX, self.CCX], [0, self.UUX, self.CCX]),
+                         [[0, 0], [2, 2]])
+        # no clash: the reweighting finds c c~ with the id of the user
+        self.assertEqual(self.unique_ids([1, self.DDX], [1, self.UUX, self.CCX]), [[1], [2, 1]])
+        # 3 is in use: two processes had the prefix ML5_3_
+        self.assertEqual(self.unique_ids([3], [0], [0]), [[3], [0], [4]])
+        self.assertEqual(self.unique_ids([0], [0], [2], [0]), [[0], [3], [2], [4]])
+
+    def dispatch(self, *processes):
+        """[(prefix, condition on procid)] in the SMATRIXHEL of all_matrix.f"""
+        tmp = tempfile.TemporaryDirectory(prefix='loop-f2py-dispatch-')
+        self.addCleanup(tmp.cleanup)
+        (Path(tmp.name) / 'SubProcesses').mkdir()
+        exporter = object.__new__(loop_exporters.LoopProcessOptimizedExporterFortranSA)
+        exporter.dir_path = tmp.name
+        exporter.opt = {'output_options': {}}
+        exporter.density_prefixes = set()
+        exporter.model = None
+        exporter.get_model_parameter = lambda model: {}
+        exporter.prefix_info = {(pdgs, pid): ['ML5_%d_' % pid, '', 16, 4]
+                                for pdgs, pid in processes}
+        exporter.write_f2py_splitter()
+        text = (Path(tmp.name) / 'SubProcesses/all_matrix.f').read_text()
+        text = re.sub(r'\n     \$ *', '', text)
+        return re.findall(r'PROCID\.(L[ET])\.0\.OR\.PROCID\.EQ\.(\d+)\)\) *THEN[^\n]*\n'
+                          r' *CALL (ML5_\d+_)GET_ME', text)
+
+    def test_id_zero(self):
+        """procid=0 stands for any process, but for a process with the id 0"""
+        uux, ddx, uuxg = (-11, 11, 2, -2), (-11, 11, 1, -1), (-11, 11, 2, -2, 21)
+        self.assertEqual(self.dispatch((uux, 1), (uux, 0), (ddx, 3), (uuxg, 2)),
+                         [('LT', '1', 'ML5_1_'), ('LE', '0', 'ML5_0_'),
+                          ('LE', '3', 'ML5_3_'), ('LE', '2', 'ML5_2_')])
+        self.assertEqual(self.dispatch((uux, 1), (uux, 4)),
+                         [('LE', '1', 'ML5_1_'), ('LE', '4', 'ML5_4_')])
+
+    def test_no_wrapper(self):
+        """all_matrix2py calls the wrapper of each of its processes: it
+        leaves out those without one (bound states, not optimized output)"""
+        for name, expected in (('LoopProcessOptimizedExporterFortranSA', True),
+                               ('LoopProcessExporterFortranSA', False)):
+            exporter = object.__new__(getattr(loop_exporters, name))
+            self.assertEqual(exporter.has_f2py_wrapper(self.MatrixElement(0)), expected)
+            self.assertFalse(exporter.has_f2py_wrapper(self.MatrixElement(0, nonia=1)))
 
 
 if __name__ == '__main__':

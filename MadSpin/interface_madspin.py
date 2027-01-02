@@ -13638,10 +13638,11 @@ class MadSpinInterface(extended_cmd.Cmd):
             return lambda pdg_list, p, alphas, scale2: \
                 module.matrix_element(pdg_list, p, alphas)
         # f2py: momenta as the Fortran P(0:3, NEXTERNAL), and the helicity sum is
-        # NHEL = -1
+        # NHEL = -1. The process id is the one get_density gives (-1: the first
+        # process with these PDG codes): the weight is the ratio of the two
         invert = rwgt_interface.ReweightInterface.invert_momenta
         return lambda pdg_list, p, alphas, scale2: \
-            module.smatrixhel(pdg_list, 0, invert(p), alphas, scale2, -1)
+            module.smatrixhel(pdg_list, -1, invert(p), alphas, scale2, -1)
         
         
     def generate_all_matrix_element(self):
