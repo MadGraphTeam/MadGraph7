@@ -4857,6 +4857,19 @@ class LoopInducedExporterME(LoopProcessOptimizedExporterFortranSA):
                         for amp in amps)]
         return dict((index, number) for number, index in enumerate(loops, 1))
 
+    def get_config_map_definition(self, matrix_element, loop_amp_ID_to_config):
+        """The DATA statements of CONFIG_MAP: the channel of each amplitude, 0
+        if it belongs to none (the tree amplitudes of an interference
+        [LIxtree=], numbered between the R2 and the loop ones)."""
+
+        amp_list = [loop_amp_ID_to_config.get(i, 0) for i in
+                    range(1, matrix_element.get_number_of_loop_amplitudes()+1)]
+        chunk_size = 6
+        return '\n'.join("DATA (CONFIG_MAP(i),i=%6r,%6r) /%s/" %
+                (k + 1, min(k + chunk_size, len(amp_list)),
+                    ','.join(["%6r" % i for i in amp_list[k:k + chunk_size]]))
+                for k in range(0, len(amp_list), chunk_size))
+
     def get_amp2_lines(self, *args, **opts):
         """Make sure the function is implemented in the daughters"""
 
@@ -4909,11 +4922,11 @@ class LoopInducedExporterMEGroup(LoopInducedExporterME,
 
         self.proc_characteristic['loop_induced'] = True
         
-        export_v4.ProcessExporterFortranMEGroup.finalize(self,*args,**opts)
-
-        # And the finalize from LoopInducedExporterME which essentially takes
-        # care of MadLoop virtuals initialization
+        # First the finalize from LoopInducedExporterME, which writes files that
+        # madevent.tar.gz must contain
         LoopInducedExporterME.finalize(self,*args,**opts)
+
+        export_v4.ProcessExporterFortranMEGroup.finalize(self,*args,**opts)
         
     def generate_subprocess_directory(self, subproc_group,
                                                     fortran_model,group_number,
@@ -5039,17 +5052,8 @@ class LoopInducedExporterMEGroup(LoopInducedExporterME,
 
         replace_dict['config_index_map_definition'] = '\n'.join(res_list)
 
-        res_list = []
-        n_loop_amps = max(loop_amp_ID_to_config.keys())
-        amp_list = [loop_amp_ID_to_config[i] for i in \
-                                   sorted(loop_amp_ID_to_config.keys()) if i!=0]
-        chunk_size = 6
-        for k in range(0, len(amp_list), chunk_size):
-            res_list.append("DATA (CONFIG_MAP(i),i=%6r,%6r) /%s/" % \
-                (k + 1, min(k + chunk_size, len(amp_list)),
-                    ','.join(["%6r" % i for i in amp_list[k:k + chunk_size]])))
-
-        replace_dict['config_map_definition'] = '\n'.join(res_list)
+        replace_dict['config_map_definition'] = self.get_config_map_definition(
+                                         matrix_element, loop_amp_ID_to_config)
 
         return
     
@@ -5101,11 +5105,11 @@ class LoopInducedExporterMENoGroup(LoopInducedExporterME,
         self.proc_characteristic['loop_induced'] = True
         # Call specifically what finalize must be used, so that the
         # MRO doesn't interfere.
-        export_v4.ProcessExporterFortranME.finalize(self, *args, **opts)
-
-        # And the finilize_v4 from LoopInducedExporterME which essentially takes
-        # care of MadLoop virtuals initialization
+        # First the one from LoopInducedExporterME, which writes files that
+        # madevent.tar.gz must contain
         LoopInducedExporterME.finalize(self, *args, **opts)
+
+        export_v4.ProcessExporterFortranME.finalize(self, *args, **opts)
 
     def generate_subprocess_directory(self, matrix_element, fortran_model, me_number,
                                       second_exporter=None, second_helas=None):
@@ -5194,14 +5198,5 @@ class LoopInducedExporterMENoGroup(LoopInducedExporterME,
 
         replace_dict['config_index_map_definition'] = '\n'.join(res_list)
 
-        res_list = []
-        n_loop_amps = max(loop_amp_ID_to_config.keys())
-        amp_list = [loop_amp_ID_to_config[i] for i in \
-                                   sorted(loop_amp_ID_to_config.keys()) if i!=0]
-        chunk_size = 6
-        for k in range(0, len(amp_list), chunk_size):
-            res_list.append("DATA (CONFIG_MAP(i),i=%6r,%6r) /%s/" % \
-                (k + 1, min(k + chunk_size, len(amp_list)),
-                    ','.join(["%6r" % i for i in amp_list[k:k + chunk_size]])))
-
-        replace_dict['config_map_definition'] = '\n'.join(res_list)
+        replace_dict['config_map_definition'] = self.get_config_map_definition(
+                                         matrix_element, loop_amp_ID_to_config)
