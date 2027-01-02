@@ -56,6 +56,7 @@ recommends would be refused along with everything else.
 from __future__ import absolute_import
 
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -65,8 +66,10 @@ sys.path.append(os.path.join(root_path, os.path.pardir, os.path.pardir))
 
 import tests.unit_tests as unittest
 
+import madgraph.core.base_objects as base_objects
 import madgraph.interface.master_interface as MGCmd
 import madgraph.iolibs.export_v4 as export_v4
+import madgraph.iolibs.group_subprocs as group_subprocs
 import madgraph.loop.loop_diagram_generation as loop_diagram_generation
 import madgraph.loop.loop_exporters as loop_exporters
 import madgraph.loop.loop_helas_objects as loop_helas_objects
@@ -430,6 +433,108 @@ class TestLoopInducedOutput(unittest.TestCase):
         self.assertIn('IF(RHEL.LT.SUMHEL)THEN', text)
         self.assertIn('HEL_SELECTED=I', text)
         self.assertNotIn('HEL_BUFF', text)
+        # the common block of write_good_hel and read_good_hel (auto_dsig.f)
+        self.assertIn('GOODHEL(NCOMB,MAXFLAVPERPROC)', text)
+        self.assertIn('NTRY(MAXFLAVPERPROC)', text)
+        # CutTools has this function too: two of them do not link on Linux
+        text = open(pjoin(out_dir, 'Source', 'setrun.f')).read().upper()
+        self.assertIn('SUBROUTINE SETRUN', text)
+        self.assertNotIn('FUNCTION DDILOG', text)
+
+    def channels(self, out_dir):
+        """The diagrams of the channels in configs.inc, the colour flows of each
+        one in coloramps.inc and the diagrams in symfact_orig.dat"""
+
+        pdir, = [name for name in os.listdir(pjoin(out_dir, 'SubProcesses'))
+                 if name.startswith('P0')]
+        def read(name):
+            with open(pjoin(out_dir, 'SubProcesses', pdir, name)) as stream:
+                return stream.read().upper().replace('\n     $', '')
+        configs = dict((int(i), int(diagram)) for i, diagram in re.findall(
+                       r'DATA MAPCONFIG\((\d+)\)/(\d+)/', read('configs.inc')))
+        self.assertEqual(configs.pop(0), len(configs))
+        flows = dict((int(i), [j+1 for j, flow in enumerate(row.split(','))
+                               if flow.strip() == '.TRUE.'])
+                     for i, row in re.findall(
+                         r'DATA\(ICOLAMP\(I,(\d+),1\),I=1,\d+\)/([^/]*)/',
+                         read('coloramps.inc')))
+        symfact = [int(line.split()[0]) for line in
+                   read('symfact_orig.dat').strip().split('\n')]
+        return configs, flows, symfact
+
+    def test_ungrouped_channels(self):
+        """Each channel has the colour flows of its own diagram (the rows were
+        those of all the diagrams, and the loops were numbered together with
+        their R2 counterterms) and a symmetry factor, also where tree diagrams
+        come before the loops ([LIxtree=]: gensym stopped)."""
+
+        for name, process, diagrams, expected in (
+                # the three triangles of each quark and orientation, no boxes
+                ('hg', 'g g > h g [noborn=QCD]',
+                 [1, 2, 3, 4, 5, 6, 13, 14, 15, 16, 17, 18], [1, 2]),
+                ('tt', 'g g > h > t t~ [LIxtree=QCD]', [1, 2, 3, 4], [3])):
+            out_dir = pjoin(self.tmpdir, name)
+            get_interface(process, group_subprocesses=False).exec_cmd(
+                'output madevent %s -f' % out_dir, printcmd=False, precmd=True)
+            configs, flows, symfact = self.channels(out_dir)
+            self.assertEqual([configs[i] for i in sorted(configs)], diagrams)
+            self.assertEqual(flows, dict((i, expected) for i in configs))
+            self.assertEqual(symfact, diagrams)
+
+    def test_color_flows_of_grouped_channels(self):
+        """The same with grouping. The channels of u g > h u g are those of the
+        effective Higgs-gluon vertex, with the same colour flows, and one where
+        a Z goes to two gluons. Most of them had those of another diagram."""
+
+        interface = get_interface('u g > h u g [noborn=QCD]')
+        max_n_loop = base_objects.Vertex.max_n_loop_for_multichanneling
+        # as in 'output madevent': no boxes
+        base_objects.Vertex.max_n_loop_for_multichanneling = 3
+        try:
+            group, = group_subprocs.SubProcessGroup.group_amplitudes(
+                                             interface._curr_amps, 'madevent')
+            group.generate_matrix_elements()
+            matrix_element, = group.get('matrix_elements')
+            exporter = loop_exporters.LoopInducedExporterMEGroup.__new__(
+                                  loop_exporters.LoopInducedExporterMEGroup)
+            exporter.proc_characteristic = {}
+            exporter.diagram_maps = [(matrix_element,
+                                      group.get('diagram_maps')[0])]
+            diagrams = exporter.get_confdiag_from_group_mapconfig(
+                                          group.get('diagrams_for_configs'))[0]
+            lines = exporter.get_icolamp_lines(diagrams, matrix_element, 1)
+        finally:
+            base_objects.Vertex.max_n_loop_for_multichanneling = max_n_loop
+        names = [str(key) for key in sorted(
+                 matrix_element.get('color_basis').get_flow_basis().keys())]
+        ug, gu, singlet = [names.index(name) for name in (
+            "(('T', (2, 5, 4, 1)),)", "(('T', (5, 2, 4, 1)),)",
+            "(('T', (4, 1)), ('Tr', (2, 5)))")]
+        found = {}
+        model = interface._curr_model
+        for number, line in zip(diagrams, lines):
+            s_channels, t_channels = matrix_element.get_loop_diagrams()[
+                number-1].get('amplitudes')[0].get_s_and_t_channels(
+                                                            2, model, 9999999)
+            # the legs on the side of leg 1 of each propagator
+            legs = dict((i, set([i])) for i in range(1, 6))
+            topology = set()
+            for vertex in s_channels + t_channels:
+                numbers = [leg.get('number') for leg in vertex.get('legs')]
+                side = set().union(*[legs[i] for i in numbers[:-1]])
+                legs[numbers[-1]] = side
+                if 1 not in side:
+                    side = set(range(1, 6)) - side
+                if 1 < len(side) < 4:
+                    topology.add(''.join(str(i) for i in sorted(side)))
+            row = line.split('/')[1].split(',')
+            found.setdefault(' '.join(sorted(topology)), []).append(
+                [i for i in (ug, gu, singlet) if row[i] == '.true.'])
+        self.assertEqual(found, {
+            '12 124': [[gu]], '123 145': [[gu]],
+            '124 135': [[ug]], '145 15': [[ug]],
+            '124 14': [[ug, gu]], '14 145': [[ug, gu]],
+            '134 14': [[singlet], [ug, gu]]})
 
     def test_decays_after_a_standalone_output(self):
         """Several decays with the same @N are not grouped by default. Their ids

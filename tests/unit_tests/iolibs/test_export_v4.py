@@ -10843,6 +10843,57 @@ if __name__ == '__main__':
         
 
 
+class UngroupedColorFlowsTest(unittest.TestCase):
+    """coloramps.inc of 'set group_subprocesses False'"""
+
+    def test_one_row_per_channel(self):
+        """SELECT_COLOR reads the row of the channel, not of the diagram: the
+        four-gluon vertex, the first diagram of g g > g g, is no channel, and
+        each channel had the colour flows of the diagram before it."""
+
+        import madgraph.interface.master_interface as MGCmd
+        interface = MGCmd.MasterCmd()
+        interface.no_notification()
+        for line in ('import model sm', 'generate g g > g g'):
+            interface.exec_cmd(line, printcmd=False, precmd=True)
+        matrix_element, = helas_objects.HelasMultiProcess(
+            copy.copy(interface._curr_amps)).get_matrix_elements()
+        exporter = export_v4.ProcessExporterFortranME()
+        exporter.model = interface._curr_model
+        tmpdir = tempfile.mkdtemp(prefix='ungrouped_flows')
+        try:
+            path = os.path.join(tmpdir, 'configs.inc')
+            mapconfigs, _ = exporter.write_configs_file(
+                writers.FortranWriter(path), matrix_element)
+            with open(path) as stream:
+                configs = re.findall(r'MAPCONFIG\((\d+)\)/(\d+)/',
+                                     stream.read().upper())
+            path = os.path.join(tmpdir, 'coloramps.inc')
+            exporter.write_coloramps_file(writers.FortranWriter(path),
+                                          mapconfigs, matrix_element)
+            with open(path) as stream:
+                text = ''.join(stream.read().upper().replace('\n     $', '')
+                               .split(' '))
+        finally:
+            shutil.rmtree(tmpdir)
+        self.assertEqual(configs, [('1', '2'), ('2', '3'), ('3', '4'),
+                                   ('0', '3')])
+        self.assertIn('ICOLAMP(6,3,1)', text)
+        rows = re.findall(r'I=1,6\)/([^/]*)/', text)
+        self.assertEqual(len(rows), 3)
+        # the s, t and u channel: the traces where its two pairs of gluons are
+        # neighbours
+        names = [str(key) for key in
+                 sorted(matrix_element.get('color_basis').keys())]
+        for (pair, row) in zip(((1, 2), (1, 3), (1, 4)), rows):
+            expected = []
+            for name in names:
+                trace = [int(i) for i in re.findall(r'\d+', name)]
+                distance = abs(trace.index(pair[0]) - trace.index(pair[1]))
+                expected.append('.TRUE.' if distance in (1, 3) else '.FALSE.')
+            self.assertEqual(row.split(','), expected)
+
+
 class OptimiseJampTest(unittest.TestCase):
     """Test the common sub-expression elimination applied to the JAMP
     definitions."""
