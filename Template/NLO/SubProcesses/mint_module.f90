@@ -69,7 +69,8 @@ module mint_module
   ! imports make gfortran save/restore FPU state in unrelated module users.
   use FKSParams ! contains use_poly_virtual
   use virt_surrogate, only: vs_begin_point,vs_vcomp,vs_ratio_set,vs_ratio, &
-       vs_reset,vs_solve,vs_write_grids,vs_read_grids
+       vs_reset,vs_solve,vs_write_grids,vs_read_grids,surrogate_point,capture_surrogate_point,restore_surrogate_point
+  use iso_fortran_env, only: int64
   implicit none
   integer, parameter, private :: nintervals=32    ! max number of intervals in the integration grids
   integer, parameter, public  :: ndimmax=60       ! max number of dimensions of the integral
@@ -100,6 +101,21 @@ module mint_module
 ! public variables 
   integer, public :: ncalls0,ndim,itmax,imode,n_ord_virt,nchans,iconfig,ichan,ifold_energy,ifold_yij,ifold_phi
   integer, dimension(ndimmax), public :: ifold
+  integer, public :: native_mc_capacity=1
+  ! |f|/bound of the last trial that passed the hit-or-miss, at least 1
+  double precision, public :: accepted_overweight=1d0
+  ! Largest share of the absolute rate of a channel that the events above the
+  ! upper bound may carry (no limit if it is not positive)
+  double precision, public :: max_overweight=0d0
+  ! |f| of the points of imode=1 in bins of log(|f|/bound); bin 0: below the
+  ! bound. (:,1,:) are the points without the virtual, (:,2,:) the virtual, and
+  ! (:,:,1:3) the previous and the current epoch, and the current iteration
+  integer, parameter, private :: overweight_bins=1000,overweight_bins_per_e=50
+  double precision, private :: overweight_hist(0:overweight_bins,2,3)=0d0
+  ! Number of points before the current epoch, in it, and in the iteration
+  integer(int64), private :: overweight_points(3)=0
+  integer(int64), private :: issued_draws=0,calibration_draws=0,cohorts_evaluated=0
+  integer, private :: peak_cohort=0
   integer, dimension(maxchannels), public :: iconfigs
   double precision, public :: accuracy,min_virt_fraction_mint,wgt_mult
   double precision, dimension(0:n_ave_virt,maxchannels), public :: average_virtual
@@ -133,6 +149,7 @@ module mint_module
   double precision, dimension(:), allocatable, private :: born_spread_jump
   integer, private :: born_spread_nbreak=0,born_spread_capacity=0
   logical :: only_virt,new_point,pass_cuts_check
+  integer,allocatable :: mint_schannel_order(:)
 
 ! private variables
   character(len=13), parameter, dimension(nintegrals), private :: title=(/ &
@@ -207,7 +224,37 @@ module mint_module
   double precision, dimension(nintervals_virt,ndimmax,0:n_ave_virt,maxchannels), private :: ave_virt,ave_virt_acc,ave_born_acc
   double precision, private :: upper_bound,vol_chan
   double precision, dimension(ndimmax), private :: rand
+  ! Per-lane copies of the random cell state (vector mode): get_random_x
+  ! leaves the cells of the last lane in icell/ncell/rand, but each lane
+  ! must be added to the grids (and folded) with its own cells.
+  integer, allocatable, dimension(:,:), private :: icell_vec,ncell_vec
+  double precision, allocatable, dimension(:,:), private :: rand_vec
   double precision, dimension(0:nintervals,ndimmax) :: xgrid_new
+
+  ! The MINT half of an in-flight point. Grids, sampler statistics, fitted
+  ! coefficients and RNG engines belong to the job; none is rolled back.
+  type :: mint_draw
+     integer(int64) :: id=0
+     integer :: channel=0, config=0, fold_number=1, ifl=0
+     integer :: cell(ndimmax), base_cell(ndimmax), folds(ndimmax)
+     double precision :: offset(ndimmax), coordinates(ndimmax), volume, channel_prob, envelope
+     double precision :: integrals(nintegrals)=0d0, virtual_approx(0:n_ave_virt)=0d0
+     double precision :: virtual_weight(0:n_ave_virt)=0d0, born_weight(0:n_ave_virt)=0d0
+     logical :: first=.true., passed_cuts=.false., complete=.false.
+     double precision :: overweight=1d0
+     type(surrogate_point) :: surrogate
+     integer, allocatable :: schannel_order(:)
+     integer :: spread_bin=1, spread_sector=1
+     double precision :: spread_x=0d0, spread_y=0d0
+     integer, allocatable :: spread_by_fold(:,:)
+  end type
+
+  abstract interface
+     subroutine mc_evaluate_cohort(draws)
+       import :: mint_draw
+       type(mint_draw), intent(inout) :: draws(:)
+     end subroutine
+  end interface
 
 ! Common blocks used elsewhere in the code
   integer                                   npoints
@@ -217,7 +264,8 @@ module mint_module
   common /c_fnlo_nlops/fixed_order,nlo_ps
 
 ! functions and subroutines:
-  public :: mint,gen,read_grids_from_file,get_mint_wgt
+  public :: mint,gen,read_grids_from_file,mint_vec,get_ave_virt
+  public :: get_mint_wgt
   public :: born_spread_configure,born_spread_set_point
   public :: born_spread_observe_sample,born_spread_get_factor
   public :: born_spread_load_table,born_spread_write_table
@@ -233,6 +281,7 @@ module mint_module
        &,check_for_special_channels_loop &
        &,combine_results_channels_special_loop,get_amount_of_points &
        &,add_point_to_grids,add_point_to_bounding_envelope &
+       &,monitor_overweight,accept_overweight,limit_overweight &
        &,accumulate_the_point,compute_integrand,get_random_x &
        &,start_iteration,reset_accumulated_grids_for_updating &
        &,check_evenly_random_numbers,finalise_mint,write_results &
@@ -240,34 +289,123 @@ module mint_module
        &,reset_upper_bounding_envelope,setup_imode_m1,setup_imode_0 &
        &,reset_mint_grids,setup_common,write_grids_to_file &
        &,double_grid,regrid,smooth_xacc,nextlexi ,init_ave_virt&
-       &,get_ave_virt,fill_ave_virt,regrid_ave_virt ,double_ave_virt&
+       &,fill_ave_virt,regrid_ave_virt ,double_ave_virt&
        &,get_channel,update_channel_sampling,set_channel_probabilities,close_run_zero_res,ran3 &
        &,initialize_even_random_numbers,get_ran &
-       &,increase_gen_counters_middle,increase_gen_counters_before &
-       &,increase_gen_counters_end,check_upper_bound &
+       &,increase_gen_counters_middle,check_upper_bound &
        &,get_random_cell_flat,get_weighted_cell,initialise_mint_gen &
        &,print_gen_counters
 contains
 
-  subroutine mint(fun)
+  subroutine read_mc_job_header(unit,mode,capacity,label,events)
+    use iso_fortran_env, only: iostat_end
+    integer,intent(in) :: unit,mode
+    integer,intent(out) :: capacity,label,events
+    integer :: status,second,comment
+    character(512) :: header
+    capacity=1
+    label=0
+    events=0
+    read(unit,'(a)',iostat=status) header
+    if (status==iostat_end.and.mode/=2) return
+    if (status/=0) error stop 'Missing native MINT job header'
+    comment=index(header,'!')
+    if (comment>0) header(comment:)=' '
+    read(header,*,iostat=status) capacity
+    if (status/=0) error stop 'Invalid native MINT job header'
+    read(header,*,iostat=status) label,second
+    if (status==0) then
+       if (mode/=2) error stop 'Expected only a native MINT integration width'
+       ! The legacy first pair is a process label (which may be zero)
+       ! and an event target. Its implicit capacity is one.
+       events=second
+       capacity=1
+    else
+       if (status/=iostat_end.or.capacity<1) error stop 'Invalid native MINT vector size'
+       if (mode==2) then
+          read(unit,*,iostat=status) label,events
+          if (status/=0) error stop 'Expected native process label and number of events'
+       endif
+    endif
+    if (mode==2.and.events<0) error stop 'Negative native event count'
+  end subroutine
+
+  subroutine trace_mc_draw(action)
+    use mc_batch_trace, only: batch_trace_unit
+    use mc_decision_ledger, only: current_draw
+    character(*), intent(in) :: action
+    integer :: unit
+    unit=batch_trace_unit()
+    if (unit/=-1) write(unit,'(a,1x,i0,1x,i0)') action,imode,current_draw
+  end subroutine
+
+  subroutine begin_mc_draw()
+    use mc_decision_ledger, only: decision_begin_draw
+    call decision_begin_draw()
+    issued_draws=issued_draws+1
+    if (born_spread_calibrating) calibration_draws=calibration_draws+1
+    call trace_mc_draw('DRAW')
+  end subroutine
+
+  subroutine record_native_cohort(active)
+    integer,intent(in) :: active
+    cohorts_evaluated=cohorts_evaluated+1
+    peak_cohort=max(peak_cohort,active)
+  end subroutine
+
+  subroutine report_native_draws()
+    write(*,'(a,i0,4(1x,i0))') 'Native MINT mode/draws/calibration/cohorts/max-cohort ', &
+         imode,issued_draws,calibration_draws,cohorts_evaluated,peak_cohort
+  end subroutine
+
+  subroutine mint(fun,evaluate_cohort,capacity)
     implicit none
     integer kpoint
     double precision :: vol
     double precision, dimension(ndimmax) :: x
     integer, dimension(ndimmax) :: kfold
     double precision, external :: fun
+    procedure(mc_evaluate_cohort), optional :: evaluate_cohort
+    integer, optional, intent(in) :: capacity
+    type(mint_draw), allocatable :: draws(:)
+    integer :: active,lane
     logical :: enough_points,channel_loop_done
+    if (present(evaluate_cohort)) then
+       if (fixed_order.or..not.present(capacity)) error stop 'Native MC cohort requires an explicit capacity'
+       if (capacity<1) error stop 'Invalid native MC cohort capacity'
+       allocate(draws(capacity))
+    endif
     call initialise_mint
 10  continue
     do while (nit.lt.itmax)
        call start_iteration
 2      kpoint_iter=kpoint_iter+1
-       do kpoint=1,ncalls
+       if (present(evaluate_cohort)) then
+          do kpoint=1,ncalls,size(draws)
+             active=min(size(draws),ncalls-kpoint+1)
+             do lane=1,active
+                call collect_mint_draw(draws(lane),0)
+             enddo
+             call record_native_cohort(active)
+             call evaluate_cohort(draws(:active))
+             do lane=1,active
+                if (.not.draws(lane)%complete) error stop 'Committing an unfinished native MC draw'
+                call activate_mint_draw(draws(lane))
+                call accumulate_the_point(draws(lane)%coordinates)
+                call trace_mc_draw('COMMIT')
+             enddo
+          enddo
+       else
+        do kpoint=1,ncalls
+          if (.not.fixed_order) call begin_mc_draw()
           new_point=.true.
+          call get_channel
           call get_random_x(x,vol,kfold)
           call compute_integrand(fun,x,vol)
           call accumulate_the_point(x)
-       enddo
+          if (.not.fixed_order) call trace_mc_draw('COMMIT')
+        enddo
+       endif
        call get_amount_of_points(enough_points)
        if (.not.enough_points) goto 2
        ! Only a grid reset installs the unit channel markers for this scan.
@@ -283,7 +421,7 @@ contains
     enddo
     if (imode.eq.0 .and. born_spread_active .and. &
          .not.born_spread_ready) then
-       call calibrate_born_spreading(fun)
+       call calibrate_born_spreading(fun,evaluate_cohort,capacity)
        call born_spread_write_table
        born_spread_ready=.true.
        born_spread_phase=3
@@ -300,11 +438,225 @@ contains
     call finalise_mint
   end subroutine mint
 
-  subroutine calibrate_born_spreading(fun)
+  subroutine collect_mint_draw(point,stream)
+    use mc_decision_ledger, only: current_draw
+    type(mint_draw), intent(inout) :: point
+    integer, intent(in) :: stream
+    integer :: count
+    call begin_mc_draw()
+    new_point=.true.
+    point%id=current_draw
+    point%fold_number=1
+    point%ifl=0
+    point%folds=1
+    point%coordinates=0d0
+    point%envelope=0d0
+    select case(stream)
+    case(-1)
+       ! Calibration samples the current channel at its fixed post-fit grids.
+       call get_random_x(point%coordinates,point%volume,point%folds)
+    case(0)
+       call get_channel
+       call get_random_x(point%coordinates,point%volume,point%folds)
+    case(1)
+       call get_random_cell_flat(point%coordinates,point%volume)
+       point%envelope=upper_bound
+    case(2,3)
+       call get_weighted_cell(point%coordinates,point%volume)
+       point%envelope=upper_bound
+    case default
+       error stop 'Unknown native MC candidate stream'
+    end select
+    point%channel=ichan
+    point%config=iconfig
+    point%channel_prob=vol_chan
+    point%first=.true.
+    if (allocated(point%schannel_order)) deallocate(point%schannel_order)
+    point%passed_cuts=.false.
+    point%complete=.false.
+    point%integrals=0d0
+    point%virtual_weight=0d0
+    point%born_weight=0d0
+    point%surrogate=surrogate_point()
+    if (born_spread_active) then
+       count=product(ifold(:ndim))
+       if (count<1.or.count>max_fold) error stop 'Invalid fold count collecting native draw'
+       if (allocated(point%spread_by_fold)) then
+          if (size(point%spread_by_fold,2)/=count) deallocate(point%spread_by_fold)
+       endif
+       if (.not.allocated(point%spread_by_fold)) allocate(point%spread_by_fold(2,count))
+       point%spread_by_fold=1
+       point%spread_bin=1
+       point%spread_sector=1
+       point%spread_x=0d0
+       point%spread_y=0d0
+    endif
+    call capture_draw_cells(point)
+  end subroutine
+
+  subroutine capture_draw_cells(point)
+    type(mint_draw), intent(inout) :: point
+    point%cell(:ndim)=icell(:ndim)
+    point%base_cell(:ndim)=ncell(:ndim)
+    point%offset(:ndim)=rand(:ndim)
+    if (use_poly_virtual) then
+       point%virtual_approx(:n_ord_virt)=polyfit(:n_ord_virt)
+    else
+       point%virtual_approx(:n_ord_virt)=average_virtual(:n_ord_virt,ichan)
+    endif
+  end subroutine
+
+  subroutine activate_mint_draw(point)
+    use mc_decision_ledger, only: decision_context,stage_physics,stage_closing
+    type(mint_draw), intent(in) :: point
+    integer :: count
+    call decision_context(point%id,point%fold_number,merge(stage_closing,stage_physics,point%ifl==2))
+    ichan=point%channel
+    iconfig=point%config
+    vol_chan=point%channel_prob
+    upper_bound=point%envelope
+    icell(:ndim)=point%cell(:ndim)
+    ncell(:ndim)=point%base_cell(:ndim)
+    rand(:ndim)=point%offset(:ndim)
+    if (use_poly_virtual) then
+       polyfit(:n_ord_virt)=point%virtual_approx(:n_ord_virt)
+    else
+       average_virtual(:n_ord_virt,ichan)=point%virtual_approx(:n_ord_virt)
+    endif
+    new_point=point%first
+    if (allocated(point%schannel_order)) then
+       mint_schannel_order=point%schannel_order
+    elseif (allocated(mint_schannel_order)) then
+       deallocate(mint_schannel_order)
+    endif
+    pass_cuts_check=point%passed_cuts
+    f=point%integrals
+    virt_wgt_mint=point%virtual_weight
+    born_wgt_mint=point%born_weight
+    call restore_surrogate_point(point%surrogate)
+    if (born_spread_active) then
+       count=size(point%spread_by_fold,2)
+       born_spread_current_bin=point%spread_bin
+       born_spread_current_sector=point%spread_sector
+       born_spread_x=point%spread_x
+       born_spread_y=point%spread_y
+       born_spread_bin_fold(:count)=point%spread_by_fold(1,:)
+       born_spread_sector_fold(:count)=point%spread_by_fold(2,:)
+    endif
+  end subroutine
+
+  ! Called with the owner's MINT cells active, only after the native
+  ! evaluator has completely finished its current fold (including closing).
+  subroutine finish_mint_fold(point)
+    use mc_decision_ledger, only: decision_context,stage_physics,stage_closing
+    type(mint_draw),intent(inout) :: point
+    integer :: last
+    if (point%complete) error stop 'Native MINT fold already closed'
+    if (point%ifl==2) then
+       point%complete=.true.
+       return
+    endif
+    last=1
+    if (imode/=0) call nextlexi(ifold,point%folds,last)
+    if (last==0) then
+       point%fold_number=point%fold_number+1
+       point%ifl=1
+       call decision_context(point%id,point%fold_number,stage_physics)
+       call get_random_x_next_fold(point%coordinates,point%volume,point%folds)
+    else
+       point%ifl=2
+       call decision_context(point%id,point%fold_number,stage_closing)
+    endif
+  end subroutine
+
+  subroutine park_mint_draw(point)
+    type(mint_draw), intent(inout) :: point
+    integer :: count
+    point%first=new_point
+    if (allocated(mint_schannel_order)) point%schannel_order=mint_schannel_order
+    point%passed_cuts=pass_cuts_check
+    point%virtual_weight=virt_wgt_mint
+    point%born_weight=born_wgt_mint
+    call capture_surrogate_point(point%surrogate)
+    if (born_spread_active) then
+       count=size(point%spread_by_fold,2)
+       point%spread_bin=born_spread_current_bin
+       point%spread_sector=born_spread_current_sector
+       point%spread_x=born_spread_x
+       point%spread_y=born_spread_y
+       point%spread_by_fold(1,:)=born_spread_bin_fold(:count)
+       point%spread_by_fold(2,:)=born_spread_sector_fold(:count)
+    endif
+    call capture_draw_cells(point)
+  end subroutine
+
+  
+  subroutine mint_vec(fun)
+   use driver_vec
+    implicit none
+    integer kpoint
+    double precision :: vol
+    double precision, dimension(ndimmax) :: x
+    integer, dimension(ndimmax) :: kfold
+    double precision, external :: fun
+    logical :: enough_points,channel_loop_done
+    integer :: vector_size, ivec
+    double precision :: max_f
+    call initialise_mint
+      if(driver_vector_size.eq.0) then
+         write(*,*)'Error: driver_vector_size not set in mint_vec'
+         stop 1
+      endif
+      vector_size=driver_vector_size
+      call allocate_cell_vec(vector_size)
+    do while (nit.lt.itmax)
+       call start_iteration
+2      kpoint_iter=kpoint_iter+1
+       do kpoint=1,ncalls,vector_size
+          driver_active_size=min(vector_size,ncalls-kpoint+1)
+         f_vec(:,:)=0d0
+          new_point=.true.
+          call get_channel
+           do ivec=1,driver_active_size
+             call get_random_x(x,vol,kfold)
+             x_mint_vec(:,ivec)=x
+             vegas_wgt_vec(ivec)=vol
+             call save_cells(ivec)
+          enddo
+          call compute_integrand_vec(fun)
+           do ivec=1,driver_active_size
+             call restore_cells(ivec)
+             x(:)=x_mint_vec(:,ivec)
+             f(:)=f_vec(:,ivec)
+             virt_wgt_mint(:)=virt_wgt_vec(:,ivec)
+               born_wgt_mint(:)=born_wgt_vec(:,ivec)
+             pass_cuts_check=pass_cuts_check_vec(ivec)
+             ! Reconstruct this lane's virtual for approximation-grid training.
+             average_virtual(:,ichan)=average_virtual_vec(:,ivec)
+             polyfit(:)=polyfit_vec(:,ivec)
+             call accumulate_the_point(x)
+             virt_wgt_vec(:,ivec)=virt_wgt_mint
+               born_wgt_vec(:,ivec)=born_wgt_mint
+          enddo
+       enddo
+       call get_amount_of_points(enough_points)
+       if (.not.enough_points) goto 2
+       if (imode.eq.0 .and. nit.eq.1 .and. double_events) then
+          call check_for_special_channels_loop(channel_loop_done)
+          if (.not.channel_loop_done) goto 2
+          call combine_results_channels_special_loop
+       else
+          call combine_results_channels
+       endif
+       call update_accumulated_results
+    enddo
+    call finalise_mint
+  end subroutine mint_vec
+  subroutine calibrate_born_spreading(fun,evaluate_cohort,capacity)
     implicit none
     double precision, external :: fun
-    double precision :: x(ndimmax),vol
-    integer :: kfold(ndimmax),ipoint
+    procedure(mc_evaluate_cohort), optional :: evaluate_cohort
+    integer,intent(in), optional :: capacity
     logical :: old_even_rn
     born_spread_phase=1
     born_spread_calibrating=.true.
@@ -322,20 +674,12 @@ contains
     even_rn=.false.
     write(*,*) 'Training born-spreading table with ', &
          born_spread_train_points,' independent phase-space points'
-    do ipoint=1,born_spread_train_points
-       new_point=.true.
-       call get_random_x(x,vol,kfold)
-       call compute_integrand(fun,x,vol)
-    enddo
+    call sample_born_calibration(born_spread_train_points,fun,evaluate_cohort,capacity)
     call solve_born_spreading_table
     born_spread_phase=2
     write(*,*) 'Validating born-spreading table with ', &
          born_spread_validation_points,' independent phase-space points'
-    do ipoint=1,born_spread_validation_points
-       new_point=.true.
-       call get_random_x(x,vol,kfold)
-       call compute_integrand(fun,x,vol)
-    enddo
+    call sample_born_calibration(born_spread_validation_points,fun,evaluate_cohort,capacity)
     born_spread_calibrating=.false.
     even_rn=old_even_rn
     call finish_born_spreading_validation
@@ -346,6 +690,40 @@ contains
     born_spread_nbreak=0
     born_spread_capacity=0
   end subroutine calibrate_born_spreading
+
+  subroutine sample_born_calibration(number,fun,evaluate_cohort,capacity)
+    double precision, external :: fun
+    procedure(mc_evaluate_cohort), optional :: evaluate_cohort
+    integer,intent(in), optional :: capacity
+    integer,intent(in) :: number
+    integer :: ipoint,lane,active,kfold(ndimmax)
+    double precision :: x(ndimmax),vol
+    type(mint_draw),allocatable :: draws(:)
+    if (present(evaluate_cohort)) then
+       allocate(draws(capacity))
+       do ipoint=1,number,capacity
+          active=min(capacity,number-ipoint+1)
+          do lane=1,active
+             call collect_mint_draw(draws(lane),-1)
+          enddo
+          call record_native_cohort(active)
+          call evaluate_cohort(draws(:active))
+          do lane=1,active
+             if (.not.draws(lane)%complete) error stop 'Incomplete native calibration sample'
+             call activate_mint_draw(draws(lane))
+             call trace_mc_draw('COMMIT')
+          enddo
+       enddo
+    else
+       do ipoint=1,number
+          call begin_mc_draw()
+          new_point=.true.
+          call get_random_x(x,vol,kfold)
+          call compute_integrand(fun,x,vol)
+          call trace_mc_draw('COMMIT')
+       enddo
+    endif
+  end subroutine sample_born_calibration
 
   subroutine solve_born_spreading_table
     implicit none
@@ -992,6 +1370,7 @@ contains
     call update_channel_sampling
     call check_fractional_uncertainty(efrac)
     if (reset) return ! iteration was not accurate enough: do not include it
+    if (imode.eq.1) call accept_overweight
     call bootstrap_virtual_envelopes
     call combine_iterations
     call combine_final_three_iterations
@@ -1338,7 +1717,8 @@ contains
 ! skip the increase of the upper bounding envelope. So, simply
 ! continue here. Note that no matter how large the integrand for the
 ! PS point, the upper bounding envelope is at most increased by a
-! factor 2, so this should be fine).
+! factor 2, so this should be fine). The points do not count for
+! limit_overweight.
        reset=.true.
 ! double the number of points for the next iteration
        if (double_events) ncalls0=ncalls0*2
@@ -1465,8 +1845,19 @@ contains
     enddo
     
     if (.not.double_events) then
-! If not doubling the number of events for each iteration, nothing
-! needs to be done here.
+! If not doubling the number of events for each iteration, the only thing
+! to do here is to recognise an integral that is zero (e.g. a Born without
+! any of the requested orders): its iterations cannot be averaged (0/0).
+! Ask for as many points passing the cuts as the first iteration has when
+! doubling. With fewer of them, 'zero' cannot be trusted.
+       if (imode.eq.0 .and. nit.eq.1 .and. non_zero_point(1).eq.0 .and. &
+            pass_cuts_point.ge.80*ndim*(nchans/3+1)) then
+          write (*,*) 'THE INTEGRAL APPEARS TO BE ZERO: END THE RUN GRACEFULLY.'
+          write (*,*) 'TRIED',ntotcalls(1),'PS POINTS:',pass_cuts_point &
+               ,' PASSED THE CUTS, NONE GAVE A NON-ZERO INTEGRAND.'
+          call close_run_zero_res
+          stop 0
+       endif
        enough_points=.true.
        return
     endif
@@ -1568,6 +1959,75 @@ contains
     enddo
   end subroutine add_point_to_grids
 
+  subroutine monitor_overweight(bound)
+! Compare a point of imode=1 with the bounds before the point can raise them, as
+! in the event generation. The points count once their iteration is accepted.
+    implicit none
+    double precision, intent(in) :: bound
+    overweight_points(3)=overweight_points(3)+1
+    call fill(1,f(1),bound)
+    call fill(2,f(5)*virtual_fraction(ichan),ymax_virt(ichan))
+  contains
+    subroutine fill(stream,value,limit)
+      integer, intent(in) :: stream
+      double precision, intent(in) :: value,limit
+      integer :: bin
+      if (value.le.0d0 .or. limit.le.0d0) return
+      bin=0
+      if (value.gt.limit) bin=1+int(min(dble(overweight_bins-1), &
+           overweight_bins_per_e*log(value/limit)))
+      overweight_hist(bin,stream,3)=overweight_hist(bin,stream,3)+value
+    end subroutine fill
+  end subroutine monitor_overweight
+
+  subroutine accept_overweight
+! Include the points of the current iteration. This is not done for an iteration
+! that is rejected for a large fluctuation: the increase of the bounds in
+! limit_overweight is not limited, so that a single bad point could make the
+! event generation endless.
+! The bounds still improve during step 1: only the last points count. An epoch
+! ends when it has as many points as there were before it, and two are kept, i.e.
+! at least the second half of the points.
+    implicit none
+    if (overweight_points(2).ge.overweight_points(1)) then
+       overweight_hist(:,:,1)=overweight_hist(:,:,2)
+       overweight_hist(:,:,2)=0d0
+       overweight_points(1)=overweight_points(1)+overweight_points(2)
+       overweight_points(2)=0
+    endif
+    overweight_hist(:,:,2)=overweight_hist(:,:,2)+overweight_hist(:,:,3)
+    overweight_points(2)=overweight_points(2)+overweight_points(3)
+    overweight_hist(:,:,3)=0d0
+    overweight_points(3)=0
+  end subroutine accept_overweight
+
+  subroutine limit_overweight
+! Raise the bounds of the channel such that the points above them carry at most
+! the fraction max_overweight of the absolute rate. This has to be done before
+! the event generation: a bound that depends on the events biases them.
+    implicit none
+    integer :: stream,bin
+    double precision :: above,factor,hist(0:overweight_bins)
+    if (max_overweight.le.0d0 .or. nchans.ne.1) return
+    do stream=1,2
+       hist=overweight_hist(:,stream,1)+overweight_hist(:,stream,2)
+       above=0d0
+       do bin=overweight_bins,1,-1
+          above=above+hist(bin)
+          if (above.gt.max_overweight*sum(hist)) exit
+       enddo
+! the upper edge of the bin (or 1 if there is no need to raise the bound)
+       factor=exp(dble(bin)/overweight_bins_per_e)
+       if (stream.eq.1) then
+          ymax(:,1:ndim,1)=ymax(:,1:ndim,1)*factor**(1d0/ndim)
+          write (*,'(1x,a,es11.3)') 'Upper bound raised by a factor',factor
+       else
+          ymax_virt(1)=ymax_virt(1)*factor
+          write (*,'(1x,a,es11.3)') 'Upper bound of the virtual raised by a factor',factor
+       endif
+    enddo
+  end subroutine limit_overweight
+
   subroutine add_point_to_bounding_envelope
     implicit none
     integer :: kdim,k_ord_virt,ithree,isix
@@ -1577,6 +2037,7 @@ contains
     do kdim=1,ndim
        prod=prod*ymax(ncell(kdim),kdim,ichan)
     enddo
+    if (.not.fixed_order) call monitor_overweight(prod)
     prod=(f(1)/prod)
     if (prod.gt.1d0) then
 ! Weight for this PS point is larger than current upper bound. Increase
@@ -1612,6 +2073,32 @@ contains
     enddo
   end subroutine add_point_to_bounding_envelope
      
+  subroutine allocate_cell_vec(vector_size)
+    implicit none
+    integer :: vector_size
+    if (allocated(icell_vec)) then
+       if (size(icell_vec,2).ge.vector_size) return
+       deallocate(icell_vec,ncell_vec,rand_vec)
+    endif
+    allocate(icell_vec(ndimmax,vector_size),ncell_vec(ndimmax,vector_size))
+    allocate(rand_vec(ndimmax,vector_size))
+  end subroutine allocate_cell_vec
+
+  subroutine save_cells(ivec)
+    implicit none
+    integer :: ivec
+    icell_vec(:,ivec)=icell(:)
+    ncell_vec(:,ivec)=ncell(:)
+    rand_vec(:,ivec)=rand(:)
+  end subroutine save_cells
+
+  subroutine restore_cells(ivec)
+    implicit none
+    integer :: ivec
+    icell(:)=icell_vec(:,ivec)
+    ncell(:)=ncell_vec(:,ivec)
+    rand(:)=rand_vec(:,ivec)
+  end subroutine restore_cells
   subroutine bootstrap_virtual_envelopes
     use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     implicit none
@@ -1663,8 +2150,9 @@ contains
 
   
   subroutine compute_integrand(fun,x,vol)
+    use mc_decision_ledger, only: decision_context,current_draw,stage_physics,stage_closing
     implicit none
-    integer :: ifirst,iret
+    integer :: ifirst,iret,fold
     integer, dimension(ndimmax) :: kfold
     double precision :: dummy,vol
     double precision, dimension(nintegrals) :: f1
@@ -1674,30 +2162,91 @@ contains
     call timing_begin_point()
     ! contribution to integral
     ifirst=0
+    fold=1
     if(imode.eq.0) then
+       if (.not.fixed_order) call decision_context(current_draw,fold,stage_physics)
        dummy=fun(x,vol,ifirst,f1)
-       if (.not. fixed_order) dummy=fun(x,vol,2,f1)
+       if (.not.fixed_order) then
+          call decision_context(current_draw,fold,stage_closing)
+          dummy=fun(x,vol,2,f1)
+       endif
        f(1:nintegrals)=f1(1:nintegrals)
     else
        f(1:nintegrals)=0d0
        kfold(1:ndim)=1
 1      continue
        ! this accumulated value will not be used
+       if (.not.fixed_order) call decision_context(current_draw,fold,stage_physics)
        dummy=fun(x,vol,ifirst,f1)
        ifirst=1
        call nextlexi(ifold,kfold,iret)
        if(iret.eq.0) then
           call get_random_x_next_fold(x,vol,kfold)
+          fold=fold+1
           goto 1
        endif
        !closing call: accumulated value with correct sign
        ifirst=2
+       if (.not.fixed_order) call decision_context(current_draw,fold,stage_closing)
        dummy=fun(x,vol,ifirst,f1)
        f(1:nintegrals)=f1(1:nintegrals)
     endif
     call timing_end_point()
   end subroutine compute_integrand
 
+  
+  subroutine compute_integrand_vec(fun)
+    use driver_vec
+    implicit none
+    integer :: ifirst,iret
+    integer, dimension(ndimmax) :: kfold
+    double precision :: dummy,vol
+    double precision, dimension(nintegrals) :: f1
+    double precision, dimension(ndimmax) :: x
+    double precision, external :: fun
+    integer :: ivec, vector_size
+    ! Sample one vector page as compute_integrand samples one point, so the
+    ! category timings of batched fixed-order runs are filled too.
+    call timing_begin_point()
+    ! contribution to integral
+    ifirst=0
+    vector_size = driver_active_size
+    if(vector_size.eq.0) then
+         write(*,*) 'ERROR: driver_vector_size not set in compute_integrand_vec'
+         stop 1
+    endif
+    if(imode.eq.0) then
+       dummy=fun(ifirst)
+       if (.not. fixed_order) dummy=fun(2)
+       f(1:nintegrals)=f_vec(1:nintegrals,1)
+    else
+       f(1:nintegrals)=0d0
+       f_vec(1:nintegrals,1:vector_size)=0d0
+       kfold(1:ndim)=1
+1      continue
+       ! this accumulated value will not be used
+       dummy=fun(ifirst)
+       ifirst=1
+       call nextlexi(ifold,kfold,iret)
+       if(iret.eq.0) then
+          do ivec=1,vector_size
+            x(:) = x_mint_vec(:,ivec)
+            vol = vegas_wgt_vec(ivec)
+            call restore_cells(ivec)
+            call get_random_x_next_fold(x,vol,kfold)
+            call save_cells(ivec)
+            x_mint_vec(:,ivec) = x(:)
+            vegas_wgt_vec(ivec) = vol
+          enddo
+          goto 1
+       endif
+       !closing call: accumulated value with correct sign
+       ifirst=2
+       dummy=fun(2)
+       f(1:nintegrals)=f_vec(1:nintegrals,1)
+    endif
+    call timing_end_point()
+  end subroutine compute_integrand_vec
   subroutine get_mint_wgt(x,vol)
     ! Given a random point x, compute the corresponding wgt from the
     ! importance sampling accompanying that point.
@@ -1726,7 +2275,7 @@ contains
     integer, dimension(ndimmax) :: kfold
     double precision :: vol,dx
     double precision, dimension(ndimmax) :: x
-    call get_channel
+!    call get_channel
 ! find random x, and its random cell
     do kdim=1,ndim
 ! if(even_rn), we should compute the ncell and the rand from the ran3()
@@ -1774,6 +2323,8 @@ contains
     else
        ! Start MINT1 with a fresh iteration-rejection flag.
        reset=.false.
+       overweight_hist(:,:,3)=0d0
+       overweight_points(3)=0
     endif
     vtot(1:nintegrals,0:nchans)=0d0
     etot(1:nintegrals,0:nchans)=0d0
@@ -1840,6 +2391,7 @@ contains
           nhits_in_grids(kchan)=sum(nhits(1:nint_used,1,kchan),dim=1) 
        endif
     enddo
+    if (imode.eq.1 .and. .not.fixed_order) call limit_overweight
     call write_grids_to_file
     call write_results
   end subroutine finalise_mint
@@ -1911,6 +2463,8 @@ contains
     even_rn=.false.
     min_it=min_it1
     call reset_upper_bounding_envelope
+    overweight_hist=0d0
+    overweight_points=0
     ans_chan(1:nchans)=ans(1,1:nchans)
     ans_chan(0)=sum(ans(1,1:nchans))
   end subroutine setup_imode_1
@@ -2502,6 +3056,12 @@ contains
     average_virtual(0,1:nchans)=0d0
     call write_grids_to_file
     call write_results
+    if (.not.fixed_order .and. imode.eq.0) then
+! The driver writes this file when mint returns, i.e. not in this case
+       open(unit=58,file='results.dat',status='unknown')
+       write(58,*)ans(1,1),unc(2,1),0d0,0,0,0,0,0d0,0d0,ans(2,1)
+       close(58)
+    endif
     call regrid_MC_integer
     open (unit=12, file='res.dat',status='unknown')
     do kchan=0,nchans
@@ -2570,9 +3130,8 @@ contains
 
 
 
-
-
   subroutine gen(fun,gen_mode,vn,x)
+    use mc_decision_ledger, only: decision_context,current_draw,stage_hit
     implicit none
     integer :: vn,gen_mode
     logical :: found_point
@@ -2586,6 +3145,7 @@ contains
     elseif(gen_mode.eq.1) then
        call increase_gen_counters_before(vn)
 10     continue
+       call begin_mc_draw()
        new_point=.true.
        if (vn.eq.1) then
           call get_random_cell_flat(x,vol)
@@ -2594,7 +3154,10 @@ contains
        endif
        call compute_integrand(fun,x,vol)
        call increase_gen_counters_middle(vn)
+       call decision_context(current_draw,0,stage_hit)
        call check_upper_bound(vn,found_point)
+       call trace_mc_draw('COMMIT')
+       call trace_mc_draw(merge('ACCEPT','REJECT',found_point))
        if (.not.found_point) goto 10
        call increase_gen_counters_end(vn)
     else
@@ -2602,6 +3165,107 @@ contains
        stop 1
     endif
   end subroutine gen
+
+  subroutine generate_mc_trials(draws,evaluate_cohort,vn,accepted)
+    use mc_decision_ledger, only: decision_context,current_draw,stage_hit
+    type(mint_draw),intent(inout) :: draws(:)
+    procedure(mc_evaluate_cohort) :: evaluate_cohort
+    integer,intent(in) :: vn
+    logical,intent(out) :: accepted(:)
+    integer :: lane
+    if (imode/=2.or.vn<1.or.vn>3) error stop 'Invalid MINT generation stream'
+    if (size(draws)<1.or.size(draws)/=size(accepted)) error stop 'Invalid MINT candidate batch'
+    do lane=1,size(draws)
+       call collect_mint_draw(draws(lane),vn)
+    enddo
+    call record_native_cohort(size(draws))
+    call evaluate_cohort(draws)
+    do lane=1,size(draws)
+       if (.not.draws(lane)%complete) error stop 'Testing an unfinished native MC candidate'
+       call activate_mint_draw(draws(lane))
+       call increase_gen_counters_middle(vn)
+       call decision_context(current_draw,0,stage_hit)
+       call check_upper_bound(vn,accepted(lane))
+       draws(lane)%overweight=accepted_overweight
+       call trace_mc_draw('COMMIT')
+       call trace_mc_draw(merge('ACCEPT','REJECT',accepted(lane)))
+    enddo
+  end subroutine
+
+
+  subroutine gen_vec(fun,gen_mode,vn,nlanes,nevaluated)
+! Event generation with batches of at most driver_vector_size lanes.
+!  gen_mode=0: initialise.
+!  gen_mode=1: draw batches of lanes for events of type vn until at least
+!              one lane passes the hit-or-miss (driver_accepted). Every
+!              accepted lane is an event of type vn: driver_mintMC.f
+!              writes them all and serves the next requests of that type
+!              from them, before it draws a new batch. The first batch
+!              has nlanes lanes (default driver_vector_size); a batch
+!              without any accepted lane doubles the size of the next
+!              one. nevaluated returns the number of lanes evaluated.
+!  gen_mode=2: count one event of type vn written to the event file.
+!  gen_mode=3: print the counters.
+! Nothing calls this routine at present. A driver that does must also give
+! each event its weight above the bound, like check_upper_bound does.
+   use driver_vec
+    implicit none
+    integer :: vn,gen_mode
+    integer, optional :: nlanes,nevaluated
+    logical :: found_point
+    double precision, external :: fun
+    double precision, dimension(ndimmax) :: x
+    double precision :: vol
+    double precision, allocatable :: upper_bounds(:)
+    integer :: vector_size,ivec,nbatch,ntot
+    if (driver_vector_size.le.0) then
+      write (*,*) "Error: driver_vector_size not set in gen_vec"
+      stop 1
+    else
+       vector_size=driver_vector_size
+      endif
+    if (gen_mode.eq.0) then
+       call initialise_mint_gen
+    elseif(gen_mode.eq.3) then
+       call print_gen_counters
+    elseif(gen_mode.eq.1) then
+       nbatch=vector_size
+       if (present(nlanes)) nbatch=min(max(nlanes,1),vector_size)
+       ntot=0
+       allocate(upper_bounds(vector_size))
+       call allocate_cell_vec(vector_size)
+ 10     continue
+       driver_active_size=nbatch
+       new_point=.true.
+       do ivec=1,nbatch
+         if (vn.eq.1) then
+            call get_random_cell_flat(x,vol)
+         else
+            call get_weighted_cell(x,vol)
+          endif
+          x_mint_vec(:,ivec)=x
+          vegas_wgt_vec(ivec)=vol
+          upper_bounds(ivec)=upper_bound
+          call save_cells(ivec)
+       enddo
+       call compute_integrand_vec(fun)
+       call increase_gen_counters_middle_vec(vn,nbatch)
+       ntot=ntot+nbatch
+       call check_upper_bound_vec(vn,upper_bounds,found_point)
+       if (.not.found_point) then
+          nbatch=min(2*nbatch,vector_size)
+          goto 10
+       endif
+       deallocate(upper_bounds)
+       if (present(nevaluated)) nevaluated=ntot
+    elseif(gen_mode.eq.2) then
+       call increase_gen_counters_before_vec(vn,1)
+       call increase_gen_counters_end_vec(vn,1)
+    else
+       write (*,*) "Unknown gen_mode in gen (from mint_module)",gen_mode
+       stop 1
+    endif
+  end subroutine gen_vec
 
   subroutine increase_gen_counters_middle(vn)
     implicit none
@@ -2616,34 +3280,83 @@ contains
        gen_counters(4)=gen_counters(4)+1
     endif
   end subroutine increase_gen_counters_middle
+
+  subroutine increase_gen_counters_middle_vec(vn,vector_size)
+    use driver_vec
+    implicit none
+    integer :: vn,ivec
+    integer :: vector_size
+    gen_counters(3)=gen_counters(3)+vector_size
+    if (vn.eq.1) then
+       gen_counters(5)=gen_counters(5)+vector_size
+    else
+       gen_counters(6)=gen_counters(6)+vector_size
+    endif
+    do ivec=1,vector_size
+       if (f_vec(1,ivec).eq.0d0) then
+          gen_counters(4)=gen_counters(4)+1
+       endif
+    enddo
+  end subroutine increase_gen_counters_middle_vec
+
   
   subroutine increase_gen_counters_before(vn)
     implicit none
     integer :: vn
-    if (vn.eq.1) then
-       gen_counters(1)=gen_counters(1)+1
-    else
-       gen_counters(2)=gen_counters(2)+1
-    endif
+   !  if (vn.eq.1) then
+   !     gen_counters(1)=gen_counters(1)+1
+   !  else
+   !     gen_counters(2)=gen_counters(2)+1
+   !  endif
+      call increase_gen_counters_before_vec(vn,1)
   end subroutine increase_gen_counters_before
+
+  subroutine increase_gen_counters_before_vec(vn,vector_size)
+    implicit none
+    integer :: vn
+    integer :: vector_size
+    if (vn.eq.1) then
+       gen_counters(1)=gen_counters(1)+vector_size
+    else
+       gen_counters(2)=gen_counters(2)+vector_size
+    endif
+  end subroutine increase_gen_counters_before_vec
 
   subroutine increase_gen_counters_end(vn)
     implicit none
     integer :: vn
-    if (vn.eq.2) then
-       gen_counters(11)=gen_counters(11)+1
-    elseif (vn.eq.1) then
-       gen_counters(12)=gen_counters(12)+1
-    elseif (vn.eq.3) then
-       gen_counters(13)=gen_counters(13)+1
-    endif
+   !  if (vn.eq.2) then
+   !     gen_counters(11)=gen_counters(11)+1
+   !  elseif (vn.eq.1) then
+   !     gen_counters(12)=gen_counters(12)+1
+   !  elseif (vn.eq.3) then
+   !     gen_counters(13)=gen_counters(13)+1
+   !  endif
+      call increase_gen_counters_end_vec(vn,1)
   end subroutine increase_gen_counters_end
 
+  subroutine increase_gen_counters_end_vec(vn,vector_size)
+    implicit none
+    integer :: vn
+    integer :: vector_size
+    if (vn.eq.2) then
+       gen_counters(11)=gen_counters(11)+vector_size
+    elseif (vn.eq.1) then
+       gen_counters(12)=gen_counters(12)+vector_size
+    elseif (vn.eq.3) then
+       gen_counters(13)=gen_counters(13)+vector_size
+    endif
+  end subroutine increase_gen_counters_end_vec
+
   subroutine check_upper_bound(vn,found_point)
+! The hit-or-miss samples min(f(1),upper_bound). The event of a point above
+! the bound needs the weight accepted_overweight to compensate for that.
     implicit none
     logical :: found_point
     integer :: vn
+    accepted_overweight=1d0
     if (f(1).gt.upper_bound) then
+       if (upper_bound.gt.0d0) accepted_overweight=max(1d0,f(1)/upper_bound)
        if (vn.eq.2) then
           gen_counters(7)=gen_counters(7)+1
        elseif (vn.eq.1) then
@@ -2660,12 +3373,44 @@ contains
        found_point=.true.
     endif
   end subroutine check_upper_bound
+
+  
+  subroutine check_upper_bound_vec(vn,upper_bounds,found_point)
+   use driver_vec
+    implicit none
+    logical :: found_point
+    integer :: vn
+    integer :: ivec
+    double precision :: test_bound
+    double precision, dimension(:) :: upper_bounds
+    found_point=.false.
+    driver_accepted(:)=.false.
+    do ivec=1,driver_active_size
+      if (f_vec(1,ivec).gt.upper_bounds(ivec)) then
+         if (vn.eq.2) then
+            gen_counters(7)=gen_counters(7)+1
+         elseif (vn.eq.1) then
+            gen_counters(8)=gen_counters(8)+1
+         elseif(vn.eq.3) then
+            gen_counters(9)=gen_counters(9)+1
+         endif
+      endif
+      test_bound=upper_bounds(ivec)*ran3(.false.)
+      if (test_bound.gt.f_vec(1,ivec)) then
+         gen_counters(10)=gen_counters(10)+1
+      else
+          driver_accepted(ivec)=.true.
+         found_point=.true.
+      endif
+   enddo
+  end subroutine check_upper_bound_vec
   
   subroutine get_random_cell_flat(x,vol)
     implicit none
     double precision :: vol
     double precision, dimension(ndimmax) :: x
     integer, dimension(ndimmax) :: kfold
+    call get_channel
     call get_random_x(x,vol,kfold)
     upper_bound=ymax_virt(ichan)
   end subroutine get_random_cell_flat

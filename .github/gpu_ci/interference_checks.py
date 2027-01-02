@@ -10,7 +10,9 @@ Any CPU backend (scalar, simd_128, ...) works too, to try the script without a G
      -5.5828747824035893e-02 (an unmasked colour sum would give the total, +2.776);
    - the three components add up to the QED^2<=4 total of the same build: this pins the
      pair loop of the colour sum (all ORDERED pairs of amplitude orders, not a triangle);
-   and QED^2==2 again with FPTYPE=m (colour algebra in single precision).
+   and QED^2==2 again with FPTYPE=v, the default precision (single precision but for the
+   momenta and the propagator denominators): 4.1e-8 from the Fortran value on the CPU
+   (scalar and simd_128), checked to 1e-5.
 2. the helicity drawn for an interference |M|^2 through umami (event generation), on
    ``u u~ > t t~ g QED^2==2``, whose helicities have both signs at most points, with
    check_sa.exe perf on a grid of random numbers for each RAMBO point (--momenta,
@@ -125,11 +127,11 @@ def check_standalone(repo, backend):
     check('uux_sum_rule_d', rel < 1e-12,
           'QED=0+2+4 %.16e vs QED^2<=4 %.16e, rel %.1e' % (parts, values['total'], rel))
 
-    proc = standalone(repo, backend, 'uux_qed2_m', 'u u~ > u u~ QED^2==2', 'm')
+    proc = standalone(repo, backend, 'uux_qed2_v', 'u u~ > u u~ QED^2==2', 'v')
     value = matrix_element(proc)
     rel = abs(value - UUX_INTERFERENCE) / abs(UUX_INTERFERENCE)
-    check('uux_interference_m', rel < 1e-4,
-          'FPTYPE=m %.8e vs %.8e, rel %.1e' % (value, UUX_INTERFERENCE, rel))
+    check('uux_interference_v', rel < 1e-5,
+          'FPTYPE=v %.8e vs %.8e, rel %.1e' % (value, UUX_INTERFERENCE, rel))
 
 
 # ---------------------------------------------------------------------------

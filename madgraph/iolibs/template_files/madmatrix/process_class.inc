@@ -80,7 +80,7 @@
 
     // Store the parameters and couplings in m_params (the calls are generated in initProc
     // and refreshIndependentParams)
-    void setIndependentParams( const fptype* tIPD );
+    void setIndependentParams( const fptype_denom* tIPD );
     void setIndependentCouplings( const cxtype* tIPC );
     void setFlavorCouplings( const int* tIPF_partner1, const int* tIPF_partner2, const cxtype* tIPF_value );
     void setBsmIndepParam( const double* values, int n );

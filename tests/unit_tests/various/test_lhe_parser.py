@@ -23,6 +23,7 @@ import os
 import re
 import shutil
 import math
+import random
 pjoin = os.path.join
 from madgraph import MG5DIR
 import itertools
@@ -58,7 +59,7 @@ class TestEvent(unittest.TestCase):
          13    1    1    2    0    0  0.14853818370E+02  0.17995227830E+02 -0.17330067716E+03  0.17475253998E+03  0.00000000000E+00 0. -1.
 <clustering>
 </clustering>
-<beamstrahlung>  0.9814200E+00  0.9993100E+00 </beamstrahlung>
+<beamstrahlung>  9.99999987654321E-01  9.99310000000000E-01 </beamstrahlung>
 </event>"""
 
     def test_parse_beamstrahlung(self):
@@ -66,12 +67,20 @@ class TestEvent(unittest.TestCase):
         parse/write round trip: the shower interface reads them from the
         file after MadSpin/reweight have passed the events along."""
 
+        # rw_events.f writes the fractions as 1P,E22.14: 1-x_BS = 1.2e-8 here,
+        # which the former E15.7 stored as exactly 1
         event = lhe_parser.Event(self.bstrahl_event)
         self.assertEqual(event.parse_beamstrahlung(),
-                         [0.98142, 0.99931])
+                         [0.999999987654321, 0.99931])
         # reading them must not consume the block
         self.assertIn('<beamstrahlung>', str(event))
         self.assertEqual(lhe_parser.Event(str(event)).parse_beamstrahlung(),
+                         [0.999999987654321, 0.99931])
+        # files written with the former E15.7 still read back
+        old = self.bstrahl_event.replace(
+            '9.99999987654321E-01  9.99310000000000E-01',
+            '0.9814200E+00  0.9993100E+00')
+        self.assertEqual(lhe_parser.Event(old).parse_beamstrahlung(),
                          [0.98142, 0.99931])
 
     def test_parse_beamstrahlung_absent(self):
@@ -257,6 +266,33 @@ class TestEvent(unittest.TestCase):
         self.assertAlmostEqual(new_a.px, b.px) 
         self.assertAlmostEqual(new_a.py, b.py)
         self.assertAlmostEqual(new_a.pz, b.pz)
+
+    def test_lorentzmap_of_an_energetic_light_particle(self):
+        """The rounding of the momentum in the event file (10 digits after the
+        comma) is a large error on the mass of an energetic tau."""
+        mass = 1.777
+        rest = FourMomentum(mass, 0, 0, 0)
+        for scale in (1, 3, 10):
+            p = [217.3*scale, -391.7*scale, 533.1*scale]
+            energy = math.sqrt(mass**2 + sum(x**2 for x in p))
+            # half a unit of the last digit
+            tau = FourMomentum(energy + 5e-8, *p)
+            self.assertGreater(abs(tau.mass_sqr / mass**2 - 1), 1e-5)
+            for start, target in ((tau, rest), (rest, tau)):
+                # apply_lorentzmap changes the momentum itself
+                new = FourMomentum(start).apply_lorentzmap(
+                                                 start.get_lorentz_map(target))
+                for name in ('px', 'py', 'pz'):
+                    self.assertAlmostEqual(getattr(new, name),
+                                           getattr(target, name), places=4)
+                self.assertAlmostEqual(new.E, target.E, places=3)
+        # but not for a really different mass, nor for a mass (electron) which
+        # is only the rounding of the momentum
+        electrons = [FourMomentum(2134.202588, 211.88389723, 2122.3227526, -75.312910683),
+                     FourMomentum(4705.1619645, 2223.0830131, -3471.9814731, 2267.5527953)]
+        self.assertRaises(ValueError, electrons[0].get_lorentz_map, electrons[1])
+        for mom in (FourMomentum(1.778, 0, 0, 0), FourMomentum(energy + 0.1, *p)):
+            self.assertRaises(ValueError, mom.get_lorentz_map, rest)
 
     def test_reshuffle_event_1(self):
         """check that one can reshuffle some event by change some mass..."""
@@ -914,6 +950,88 @@ class TestFxFxDecayScales(unittest.TestCase):
                          [-1, -1, 100, 100, 100])
 
 
+class TestDecayOfEnergeticParticle(unittest.TestCase):
+    """The mass of a TeV tau, recomputed from its momentum in the event file
+    (11 digits), is wrong by up to 1e-4 relative: more than the 1e-5 accepted
+    between the decay and the particle."""
+
+    mass = 1.777
+    # E, px, py, pz
+    momenta = [(1137.6313427, -14.763765451, 34.961784474, -1136.9967541),
+               (1248.1092085, -46.601620916, 403.01698643, -1180.330054),
+               (5000.0003158, 3000, 0, 4000)]
+
+    def decay_event(self, mass):
+        """ta- > vt e- ve~ at rest, in the plane x-z"""
+        lines = ['3 1 1 91.188 0.0078 0.118',
+                 '15 -1 0 0 0 0 0 0 0 %.15g %.15g 0 9' % (mass, mass)]
+        for pdg, angle in [(16, 0), (11, 120), (-12, 240)]:
+            lines.append('%i 1 1 1 0 0 %.17g 0 %.17g %.17g 0 0 9' % (pdg,
+                 mass / 3 * math.sin(math.radians(angle)),
+                 mass / 3 * math.cos(math.radians(angle)), mass / 3))
+        return lhe_parser.Event('<event>\n%s\n</event>' % '\n'.join(lines))
+
+    def production_event(self, momentum):
+        E, px, py, pz = momentum
+        return lhe_parser.Event("""<event>
+3 1 1 91.188 0.0078 0.118
+11 -1 0 0 0 0 0 0 6500 6500 0 0 9
+-11 -1 0 0 0 0 0 0 -6500 6500 0 0 9
+15 1 1 2 0 0 %.10e %.10e %.10e %.10e %.10e 0 9
+</event>""" % (px, py, pz, E, self.mass))
+
+    def check_decay(self, decay, momentum):
+        """the decay products have the momentum of the particle in the event"""
+        event = self.production_event(momentum)
+        event.add_decay_to_particle(2, decay)
+        self.assertEqual([p.status for p in event], [-1, -1, 2, 1, 1, 1])
+        total = sum((FourMomentum(p) for p in event[3:]), FourMomentum())
+        for name, value in zip(('E', 'px', 'py', 'pz'), momentum):
+            self.assertAlmostEqual(getattr(total, name), value, delta=5e-6)
+
+    def test_energetic_tau_decay_at_rest(self):
+        """spinmode none: momentum was violated by up to 0.3 GeV"""
+        for momentum in self.momenta:
+            self.assertGreater(abs(FourMomentum(momentum).mass / self.mass - 1), 1e-5)
+            self.check_decay(self.decay_event(self.mass), momentum)
+
+    def test_energetic_tau_decay_already_boosted(self):
+        """spinmode PA: the decay comes boosted with the rounded mass. This
+        stopped with 'inconsistent decay boost'"""
+        for momentum in self.momenta:
+            E, px, py, pz = momentum
+            decay = self.decay_event(self.mass)
+            decay.boost(FourMomentum(E, -px, -py, -pz))
+            self.assertGreater(abs(decay[0].E - E), 1e-5 * E)
+            self.check_decay(decay, momentum)
+
+    def test_muon_decay_at_rest_10TeV(self):
+        """the rounding of the momentum is here larger than the mass"""
+        momentum = (10000.000001, 6000, 0, 8000)
+        self.assertGreater(FourMomentum(momentum).mass, 1.3 * 0.10566)
+        self.check_decay(self.decay_event(0.10566), momentum)
+
+    def test_decay_with_another_momentum_is_refused(self):
+        E, px, py, pz = self.momenta[0]
+        for wrong in [(E, px, py, -pz), (E, px + 0.1, py, pz), (1.01*E, px, py, pz)]:
+            decay = self.decay_event(self.mass)
+            decay.boost(FourMomentum(wrong[0], *[-x for x in wrong[1:]]))
+            self.assertRaises(AssertionError,
+                self.production_event(self.momenta[0]).add_decay_to_particle, 2, decay)
+
+    def test_decay_with_another_virtuality(self):
+        """A mass that is really different is kept as before: the products of
+        a decay at rest are boosted with the velocity of the particle"""
+        momentum = (50., 30., 0., -20.)
+        mass = FourMomentum(momentum).mass
+        self.check_decay(self.decay_event(mass), momentum)
+        event = self.production_event(momentum)
+        event.add_decay_to_particle(2, self.decay_event(1.1 * mass))
+        total = sum((FourMomentum(p) for p in event[3:]), FourMomentum())
+        for name, value in zip(('E', 'px', 'py', 'pz'), momentum):
+            self.assertAlmostEqual(getattr(total, name), 1.1 * value, places=8)
+
+
 class TestMasslessProjection(unittest.TestCase):
     """lhe_parser.project_massless_initial_state.
 
@@ -1252,6 +1370,59 @@ class TestFourMomentum(unittest.TestCase):
         out = p.boost(almost)
         self.assertAlmostEqual(out.E, p.E, places=6)
         self.assertAlmostEqual(out.pz, p.pz, places=6)
+
+    def test_event_boost(self):
+        """Event.boost selects the particles with a function that returns a
+        bool, as its default one, or a list, and leaves the momenta alone if
+        their system is at rest."""
+
+        momenta = [(-1, (50., 0., 0., 50.)), (-1, (50., 0., 0., -50.)),
+                   (1, (70., 30., 0., 40.)), (1, (30., -30., 0., -40.))]
+
+        def boosted(*args):
+            event = lhe_parser.Event()
+            for status, momentum in momenta:
+                part = lhe_parser.Particle(event=event)
+                part.status = status
+                part.E, part.px, part.py, part.pz = momentum
+                event.append(part)
+            event.boost(*args)
+            return [(p.E, p.px, p.py, p.pz) for p in event]
+
+        # the beams are at rest already
+        wanted = [momentum for _, momentum in momenta]
+        self.assertEqual(boosted(), wanted)
+        self.assertEqual(boosted(lambda p: p.status == 1), wanted)
+        self.assertEqual(boosted(FourMomentum(100., 0., 0., 0.)), wanted)
+
+        # the first final state particle, of mass sqrt(2400)
+        selected = boosted(lambda p: p.E == 70.)
+        self.assertAlmostEqual(selected[2][0], math.sqrt(2400.))
+        self.assertEqual(selected[2][1:], (0., 0., 0.))
+        self.assertEqual(boosted(lambda p: [1] if p.E == 70. else []),
+                         selected)
+
+    def test_event_boost_single_particle_at_rest(self):
+        """A particle boosted to its own rest frame is exactly at rest. It kept
+        a momentum of about 1e-14 GeV for some events, whose direction was then
+        its helicity axis (helicity reweighting with 'change boost')."""
+
+        rng = random.Random(1)
+        for _ in range(300):
+            px, py, pz = [rng.gauss(0., 80.) for _ in range(3)]
+            energy = math.sqrt(91.188**2 + px**2 + py**2 + pz**2)
+            event = lhe_parser.Event()
+            for pid, momentum in [(23, (energy, px, py, pz)),
+                                  (2, (150., -px, -py, -pz))]:
+                part = lhe_parser.Particle(event=event)
+                part.pid, part.status = pid, 1
+                part.E, part.px, part.py, part.pz = momentum
+                event.append(part)
+            event.boost(lambda p: p.pid == 23)
+            self.assertEqual((event[0].px, event[0].py, event[0].pz),
+                             (0., 0., 0.))
+            self.assertAlmostEqual(event[0].E, 91.188)
+            self.assertNotEqual(event[1].pz, 0.)
 
     def test_y_eta_massless(self):
         """test that rapidity and pseudorapidity coincide for
@@ -2070,6 +2241,121 @@ class TestProductionJacobian(unittest.TestCase):
         evt = self._event(new_mass=1e6)
         self.assertEqual(evt.production_jacobian(), -1)
         self.assertEqual(evt[2].new_mass, 1e6)  # not resampled behind our back
+
+    # -- new masses for the decay products of a resonance of the event, as in
+    #    a production with an onshell t > b w+ whose w+ is decayed by MadSpin
+
+    def _event_with(self, **new_mass):
+        evt = lhe_parser.Event()
+        evt.parse(self.EVENT)
+        names = {'top': 2, 'antitop': 3, 'w': 5}
+        for name, mass in new_mass.items():
+            evt[names[name]].new_mass = mass
+        return evt
+
+    def _check_momenta(self, evt):
+        total = lambda parts: sum((FourMomentum(p) for p in parts), FourMomentum())
+        initial = total(p for p in evt if p.status == -1)
+        final = total(p for p in evt if p.status == 1)
+        top = total(evt[4:6])
+        for name in ('E', 'px', 'py', 'pz'):
+            self.assertAlmostEqual(getattr(initial, name), getattr(final, name),
+                                   places=5)
+            self.assertAlmostEqual(getattr(top, name), getattr(evt[2], name),
+                                   places=5)
+        for part in evt:
+            self.assertAlmostEqual(FourMomentum(part).mass, part.mass, places=4)
+
+    def test_resonance_decay_with_new_masses(self):
+        """The decay products follow their mother when another particle of the
+        production has a new mass too, and the jacobian of the decay is
+        included, like for a top-level particle."""
+        alone = self._event_with(w=90)
+        jac_w = alone.reshuffle_production()
+        self._check_momenta(alone)
+        self.assertAlmostEqual(alone[5].mass, 90)
+        # t > b w+: the ratio of the momenta in the rest frame of the top
+        momentum = lambda M, a, b: math.sqrt((M**2 - (a + b)**2) *
+                                             (M**2 - (a - b)**2)) / (2 * M)
+        self.assertAlmostEqual(jac_w, momentum(173, 90, 4.7) /
+                                      momentum(173, 79.761361725, 4.7), places=6)
+
+        antitop = self._event_with(antitop=165)
+        jac_antitop = antitop.reshuffle_production()
+        both = self._event_with(antitop=165, w=90)
+        self.assertAlmostEqual(both.reshuffle_production(), jac_w * jac_antitop,
+                               places=6)
+        self._check_momenta(both)
+        self.assertAlmostEqual(both[3].mass, 165)
+        self.assertAlmostEqual(both[5].mass, 90)
+
+    def test_impossible_resonance_decay(self):
+        """A mass that the resonance cannot decay to: 0, whatever _allow_retry
+        says, and the event is left as it was."""
+        for masses in ({'w': 170}, {'antitop': 165, 'w': 170}):
+            with self.subTest(masses=masses):
+                evt = self._event_with(**masses)
+                before = str(evt)
+                self.assertEqual(evt.production_jacobian(), 0)
+                self.assertEqual(evt.reshuffle_production(), 0)
+                self.assertEqual(str(evt), before)
+        # the antitop, first in the event, already has its new momentum when
+        # the decay of the top fails
+        lines = self.EVENT.split('\n')
+        lines[4:8] = [lines[5], lines[4]] + [
+                      line.replace(' 1    3    3 ', ' 1    4    4 ') for line in lines[6:8]]
+        evt = lhe_parser.Event()
+        evt.parse('\n'.join(lines))
+        evt[2].new_mass, evt[5].new_mass = 165, 170
+        before = str(evt)
+        self.assertEqual((evt[2].pid, evt[5].pid, evt[5].mother1), (-6, 24, evt[3]))
+        self.assertEqual(evt.reshuffle_production(), 0)
+        self.assertEqual(str(evt), before)
+
+    def test_resonance_alone_in_the_final_state(self):
+        """p p > h2 > t t~: the mass of the h2 is fixed by the production, but
+        the tops can have new masses."""
+        text = self.EVENT.replace('  6      1', '  5      1', 1).split('\n')
+        beams, top, antitop = text[2:4], text[4], text[5]
+        momenta = [[float(x) for x in line.split()[6:10]] for line in beams]
+        total = [sum(x) for x in zip(*momenta)]
+        shat = total[3]**2 - sum(x**2 for x in total[:3])
+        resonance = '  35  2    1    2    0    0 %s 0.0000e+00 0.0000e+00' % (
+            ' '.join('%.10e' % x for x in total + [math.sqrt(shat)]))
+        lines = [resonance]
+        for line in (top, antitop):
+            line = line.split()
+            lines.append(' '.join([line[0], '1', '3', '3'] + line[4:]))
+        text = '\n'.join(text[:4] + lines + ['</event>'])
+        def event(**new_mass):
+            evt = lhe_parser.Event()
+            evt.parse(text)
+            for name, mass in new_mass.items():
+                evt[{'h2': 2, 'top': 3, 'antitop': 4}[name]].new_mass = mass
+            return evt
+
+        # nothing to do for the resonance only
+        evt = event(h2=450)
+        before = str(evt)
+        self.assertEqual(evt.reshuffle_production(), 1)
+        self.assertEqual(str(evt), before)
+        for masses in ({'top': 165}, {'top': 165, 'antitop': 180},
+                       {'top': 165, 'antitop': 180, 'h2': 450}):
+            with self.subTest(masses=masses):
+                evt = event(**masses)
+                self.assertGreater(evt.reshuffle_production(), 0)
+                for part, mass in ((evt[2], math.sqrt(shat)),
+                                   (evt[3], 165),
+                                   (evt[4], masses.get('antitop', 173))):
+                    self.assertAlmostEqual(part.mass, mass, places=5)
+                    self.assertAlmostEqual(FourMomentum(part).mass, mass, places=4)
+                for name, x in zip(('px', 'py', 'pz', 'E'), total):
+                    self.assertAlmostEqual(getattr(evt[2], name), x, places=5)
+                    self.assertAlmostEqual(getattr(evt[3], name) +
+                                           getattr(evt[4], name), x, places=5)
+        evt = event(top=math.sqrt(shat) - 100)
+        self.assertEqual(evt.reshuffle_production(), 0)
+        self.assertEqual(str(evt), before)
 
 
 class TestMergeRuns(unittest.TestCase):

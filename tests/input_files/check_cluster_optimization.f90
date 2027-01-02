@@ -276,7 +276,7 @@ contains
   subroutine check_candidates(nconf)
     integer, intent(in) :: nconf
     integer :: lst(6,nconf),mask,step,nleft,imap(6),bw(2,0:3),ctype(63),ptypes(6)
-    integer :: i,j,conf,id,wi,wj,win,ei,ej,ewin,scenario,word
+    integer :: i,j,conf,id,wi,wj,win,ei,ej,ewin,scenario,word,cpdg(0:2,0:6,nconf)
     integer(kind=8) :: config_masks((nconf+63)/64,63),valid_words((nconf+63)/64)
     double precision :: p(0:4,6),scale,expected_scale,test_scale,inter(0:4,0:2),cluster_scale
     logical :: valid(nconf),is_bw,expected_bw,candidate_bw,present
@@ -288,6 +288,7 @@ contains
     do conf=5,nconf
        lst(:,conf)=lst(:,1+mod(conf-1,4))
     enddo
+    cpdg=21
     call make_cluster_config_masks(6,3,nconf,lst,config_masks)
     do scenario=1,2
        do mask=1,15
@@ -318,7 +319,8 @@ contains
           endif
           nleft=6
           do step=1,3
-             call cluster_one_step(nleft,p,imap,3,nconf,valid_words,config_masks,bw,wi,wj,win,scale,is_bw,ctype,ptypes)
+             call cluster_one_step(nleft,p,imap,3,nconf,valid_words,config_masks,lst,cpdg, &
+                  bw,wi,wj,win,scale,is_bw,ctype,ptypes)
              expected_scale=99d99
              ei=-1
              do i=3,nleft

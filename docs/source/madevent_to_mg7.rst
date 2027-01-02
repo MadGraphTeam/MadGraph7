@@ -154,20 +154,53 @@ MLM merging
 As MadEvent, MG7 sets up MLM merging by itself when the process has several jet
 multiplicities (for example ``p p > w+`` with ``add process p p > w+ j``): the scale choice
 ``"mlm"``, a merging cut ``xqcut = 30`` GeV and no jet ``delta_r`` cuts. The shower then does
-the jet matching (``ickkw = 1``, ``JetMatching:qCut = 1.5 xqcut``, and
+the jet matching (``ickkw = 1``, ``JetMatching:qCut = max(xqcut + 20 GeV, 1.5 xqcut)``, and
 ``JetMatching:coneRadius`` equal to ``merging.jet_radius``). It is not set up for an output
 with ``[amplicol]`` subprocesses.
 
-By default MG7 reads the scales off the clustering in its own way. To cluster the events as
-MadEvent does, type ``set mlm madevent`` in the launch question. It turns MLM merging on and
-sets every hidden clustering option to MadEvent's choice: ``scale_scheme``,
-``clustering_measure`` and ``clustering_history`` become ``"madevent"``, ``min_scale`` becomes
-MadEvent's 2 GeV floor, and ``jet_scale_scheme``, ``parton_line_scheme``,
-``alphas_reweighting`` and ``pdf_reweighting`` are set to the values the two codes share. A
-merging cut of 30 GeV is added if ``xqcut`` is 0. ``jet_radius``, ``max_jet_flavor`` and
-``mlm_shower_start`` are left as they are, since MadEvent has them as run card parameters too
-(``d``, ``maxjetflavor`` and ``mlm_shower_start``). A MadEvent run card with ``ickkw = 1`` is
-converted the same way. ``set mlm mg7`` puts MG7's defaults back.
+MG7 has two ways of clustering the events back, set by hidden options of the run card. Both
+are turned on, with a merging cut of 30 GeV if ``xqcut`` is 0, by typing ``set mlm mg7`` or
+``set mlm madevent`` in the launch question.
+
+* ``set mlm mg7``, the default: FxFx's scales and measure (``scale_scheme =
+  "clustering_mean"``, ``clustering_measure = "fxfx"``), reclustered as MadEvent does along a
+  diagram drawn from its propagators (``clustering_history = "madevent"``,
+  ``clustering_diagram_weight = "propagator"``). It needs one evaluation of the matrix
+  element per event and is the same for Feynman-diagram and ``[amplicol]`` matrix elements.
+* ``set mlm madevent``: MadEvent's choices. ``scale_scheme``, ``clustering_measure`` and
+  ``clustering_history`` are ``"madevent"``, the diagram is drawn from :math:`|A_i|^2`
+  (``clustering_diagram_weight = "auto"``), ``min_scale`` is MadEvent's 2 GeV floor, and
+  ``jet_scale_scheme``, ``parton_line_scheme``, ``alphas_reweighting`` and
+  ``pdf_reweighting`` have the values the two codes share. ``jet_radius``, ``max_jet_flavor``
+  and ``mlm_shower_start`` are left as they are, since MadEvent has them as run card
+  parameters too (``d``, ``maxjetflavor`` and ``mlm_shower_start``). A MadEvent run card with
+  ``ickkw = 1`` is converted the same way.
+
+The two modes differ in the scales: the geometric mean of the clustering scales for
+``mg7``, MadEvent's scales along the parton lines of each beam for ``madevent``.
+
+MadEvent clusters each event over all diagrams, but reclusters along the diagram of the
+event's integration channel when that one calls a different number of partons jets (for
+``q g > w q``, the s-channel diagram makes the quark part of the hard process, which the
+shower then leaves out of the matching). ``clustering_history = "madevent"`` does the same
+with a diagram drawn per event, in one of two ways set by the hidden
+``beam.clustering_diagram_weight``:
+
+* ``"amplitude"``: in proportion to the single-diagram weight :math:`|A_i|^2`, as MadEvent's
+  channels with ``sde_strategy = 1``. Only the matrix element knows it, so the history is
+  chosen after a first evaluation, whose result is rescaled to the scales of that history.
+* ``"propagator"``: in proportion to a product over the diagram's propagators of
+  :math:`(|p^2|+m^2)/((p^2-m^2)^2+m^2\Gamma^2)`: the Breit-Wigner of ``sde_strategy =
+  "denominators"`` near a pole, and :math:`1/|p^2|` for a massless line, as such a line
+  enters :math:`|A_i|^2`. The clustering draws it from the momenta, before the matrix
+  element, which needs no diagram weights.
+* ``"auto"``: the first for Feynman-diagram matrix elements, the second for ``[amplicol]``
+  subprocesses, which draw among the planar diagrams of the event's leading-colour flow.
+
+``clustering_history = "diagram"`` clusters along the drawn diagram alone. Over all diagrams
+at once (``clustering_history = "all_diagrams"``), the FxFx measure takes the jet of about half
+of the ``q g > W q`` events into the core process, where the shower leaves it unmatched: the
+merged jet rates of W + jets then dip by 15-20 % just above qCut.
 
 .. list-table::
     :header-rows: 1

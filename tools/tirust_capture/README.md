@@ -45,8 +45,48 @@ python3 -B tools/tirust_capture/dd_gate.py --production $W/h26.jsonl \
 ```
 
 `--fetch` is needed only once per workspace. Later variants reuse
-`$W/replay/sources/tirust`. The installer deletes its own staging tree, so either
-fetch a tree or snapshot the stage during installation.
+`$W/replay/sources/tirust`. The installer removes its patched tree after a
+successful installation, so either fetch a tree or copy
+`<prefix>/.tirust-workspace/sources/tirust` during installation (a failed
+installation keeps it until the next one).
+
+## Cargo directories
+
+For the Cargo variables below, `tools/tirust_env.sh` sets defaults only; values
+already in the environment win.
+
+- **Target directory.** `CARGO_TARGET_DIR` defaults to `.tirust-build/target`,
+  unless `CARGO_BUILD_TARGET_DIR` or `build.target-dir` in a Cargo configuration
+  sets another one, which the script then exports. `prepare_replay.py --build`
+  uses `$W/replay/target` and copies the binary to
+  `$W/replay/replay-<variant>.bin`.
+- **Build-dir.** Cargo's build-dir (`CARGO_BUILD_BUILD_DIR`, or
+  `build.build-dir` in a Cargo configuration) is never set. Without one, Cargo
+  keeps intermediates in the target directory.
+- **Cargo home.** `CARGO_HOME` defaults to `.tirust-build/cargo-home`. Once
+  filled, it builds offline and keeps registry and Git checkouts out of `$HOME`.
+  Another Cargo home can change Cargo's settings: `~/.cargo/config.toml` is then
+  read only for builds below `$HOME`, and a build-dir based on
+  `{cargo-cache-home}` moves with it. So the script asks Cargo
+  (`cargo metadata`) for its directories with both homes and uses the local one
+  only if they agree. Otherwise `CARGO_HOME` stays `~/.cargo`, and builds need
+  the crates cached there or network access. On a node without network access,
+  set `CARGO_HOME` to a filled cache whose `config.toml` sets the same build-dir,
+  or export `CARGO_BUILD_BUILD_DIR` as well.
+- **Build-dirs keyed on the workspace path** (`{workspace-path-hash}`). Each
+  `replay-<variant>` crate is its own Cargo workspace: Cargo refuses two
+  `madloop-tirust` path packages in one. So each variant gets its own build-dir
+  and compiles the pinned dependencies again; rebuilding a variant in the same
+  workspace reuses its build-dir. Deleting a replay workspace leaves these
+  build-dirs in the cache. Remove them first with
+  `for c in $W/replay/replay-*/; do (cd "$c" && CARGO_TARGET_DIR=$W/replay/target cargo clean); done`,
+  which also deletes `$W/replay/target` but not the copied binaries.
+  `install tirust` builds at a fixed path under its prefix, so it adds one
+  build-dir per prefix and reports where it is. `tools/tirust_requalify.sh`
+  uses a new prefix and a new replay workspace per campaign, so each campaign
+  adds four build-dirs.
+- **Upgrading.** Earlier versions of the script set the build-dir to
+  `.tirust-build/cargo-build`. Nothing uses it now, so it can be deleted.
 
 ## What the comparison means
 

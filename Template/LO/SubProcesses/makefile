@@ -89,17 +89,26 @@ libcollier.$(dylibext):
 gensym: $(SYMMETRY) configs.inc $(LIBS) libcollier.$(dylibext)
 	$(FC) -o gensym $(SYMMETRY) -L../../lib/ $(LINKLIBS) $(LDFLAGS)
 
+# The Source libraries are built by Source/makefile, one sub-make at a time.
+# Under 'make -j' these four rules would otherwise run together. Each of them
+# reaches into Source: the full Source make regenerates param_card.inc and
+# rebuilds MODEL, and the MODEL make does the same. Two 'treatcards param' then
+# raced on Source/param_card.inc.tmp, and two 'ar' on lib/libmodel.a ("ranlib:
+# ... file truncated"). PDF also reads the model_object module that MODEL
+# writes. The order-only chain below (libmodel, then libgeneric, libpdf,
+# libgammaUPC) serialises them without changing what triggers each rebuild.
+# Once the first one has run, the next is usually a no-op.
 $(LIBDIR)libmodel.$(libext): ../../Cards/param_card.dat
-	cd ../../Source/MODEL; make
+	cd ../../Source && make ../lib/libmodel.$(libext)
 
-$(LIBDIR)libgeneric.$(libext): ../../Cards/run_card.dat
-	cd ../../Source; make
+$(LIBDIR)libgeneric.$(libext): ../../Cards/run_card.dat | $(LIBDIR)libmodel.$(libext)
+	cd ../../Source && make
 
-$(LIBDIR)libpdf.$(libext): 
-	cd ../../Source/PDF; make
+$(LIBDIR)libpdf.$(libext): | $(LIBDIR)libgeneric.$(libext)
+	cd ../../Source && make ../lib/libpdf.$(libext)
 
 # through Source/makefile, which picks the real or the dummy library
-$(LIBDIR)libgammaUPC.$(libext):
+$(LIBDIR)libgammaUPC.$(libext): | $(LIBDIR)libpdf.$(libext)
 	cd ../../Source && make ../lib/libgammaUPC.$(libext)
 
 # Add source so that the compiler finds the DiscreteSampler module.
@@ -118,19 +127,24 @@ $(AMPCHUNK): %.o: %.f
 # Dependencies
 
 driver.f: genps.inc
-symmetry.o: genps.inc nexternal.inc configs.inc run_config.inc ../../Source/run_card.inc
-genps.o: genps.inc nexternal.inc configs.inc
+symmetry.o: genps.inc nexternal.inc configs.inc run_config.inc ../../Source/run_card.inc \
+	    to_stot.inc
+genps.o: genps.inc nexternal.inc configs.inc to_forest.inc to_sprop.inc to_stot.inc
 dummy_fct.0: run.inc genps.inc
-cuts.o: genps.inc nexternal.inc pmass.inc
-setcuts.o: genps.inc run_config.inc
+cuts.o: genps.inc nexternal.inc pmass.inc to_cuts.inc
+setcuts.o: genps.inc run_config.inc to_cuts.inc to_forest.inc to_sprop.inc
 invarients.o: genps.inc nexternal.inc
-myamp.o: props.inc genps.inc nexternal.inc
+myamp.o: props.inc genps.inc nexternal.inc to_cuts.inc to_forest.inc \
+	 to_sprop.inc to_stot.inc
 reweight.o: sudakov.inc cluster.inc sudakov.inc run.inc message.inc \
-	    run_config.inc
-cluster.o: cluster.inc genps.inc nexternal.inc message.inc
-addmothers.o: genps.inc nexternal.inc symswap.inc message.inc
+	    run_config.inc to_sprop.inc to_stot.inc
+cluster.o: cluster.inc genps.inc nexternal.inc message.inc to_forest.inc \
+	   to_sprop.inc
+addmothers.o: genps.inc nexternal.inc symswap.inc message.inc to_forest.inc \
+	      to_sprop.inc
 unwgt.o: genps.inc nexternal.inc symswap.inc cluster.inc run.inc message.inc \
-	 run_config.inc
+	 run_config.inc to_stot.inc
+idenparts.o: to_stot.inc
 initcluster.o: message.inc
 
 clean:

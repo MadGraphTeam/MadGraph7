@@ -112,6 +112,14 @@ def split_channels(path: str) -> dict:
         while text[position] in " \t\r\n":
             position += 1
         value, end = decoder.raw_decode(text, position)
+        if name in channels:
+            # a json parser would keep the last entry only, and lose the
+            # cross section of the others
+            raise MergeError(
+                f"{path} lists the channel {name} more than once: make that "
+                "gridpack again, with a version of MG7 that gives the "
+                "sub-channels of a multi-topology channel names of their own"
+            )
         channels[name] = (text[position:end], value)
         position = end
 

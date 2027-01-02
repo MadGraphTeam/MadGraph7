@@ -33,6 +33,11 @@ def _ensure_symbolica() -> None:
     global TensorNetwork, TensorExpression, as_tensor
     global _INDEX_PATTERN, _DUMMY_PATTERN, _WILDCARDS, _SYMBOLICA_READY
 
+    from pyamplicol._internal.physics.reservation import reserve
+
+    # The models' Symbolica work (here, through the UFO loader and Spenso)
+    # follows the reservation of the aligned symbol blocks.
+    reserve()
     if _SYMBOLICA_READY:
         return
     with _SYMBOLICA_LOCK:

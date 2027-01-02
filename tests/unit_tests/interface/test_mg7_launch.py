@@ -29,7 +29,6 @@ madspace is not installed.
 from __future__ import absolute_import
 
 import logging
-import multiprocessing
 import json
 import os
 import shutil
@@ -46,6 +45,7 @@ import madgraph.interface.extended_cmd as ext_cmd
 import madgraph.interface.master_interface as mgcmd
 from madgraph.mg7 import bootstrap as mg7_bootstrap
 import madgraph.various.banner as bannermod
+import madgraph.various.misc as misc
 
 LAUNCH_MODULE = 'madgraph.mg7.launch'
 _MG_ROOT = str(mg7_bootstrap.MG_ROOT)
@@ -250,8 +250,34 @@ class MG7LaunchWiringTest(unittest.TestCase):
         self.assertEqual(stopped, [True])
         self.assertEqual(self.built[-1].commands, ['', 'quit'])
 
-    @unittest.skipUnless(__debug__, 'error_handling only consults '
-                         'crash_on_error for Ctrl-C in debug mode')
+    def test_keyboard_interrupt_is_not_reported_as_a_bug(self):
+        """Ctrl-C is the user's choice: no bug report and no debug file."""
+        self.interrupted_launch()
+        with self.assertLogs(level='DEBUG') as logs:
+            self.cmd.do_launch(self.me_dir)
+        text = '\n'.join(logs.output)
+        self.assertNotIn('report this bug', text)
+        self.assertFalse(any(r.levelno >= logging.CRITICAL for r in logs.records))
+        self.assertFalse(os.path.exists(os.path.join(self.tmpdir.name, 'debug')))
+
+    def test_keyboard_interrupt_moves_back_to_the_start_directory(self):
+        """A command interrupted after a chdir must not leave the shell
+        there, or the next command resolves relative paths wrongly."""
+        start = os.getcwd()
+        cmd = FakeMG7Cmd(self.me_dir)
+        cmd.stop_on_keyboard_stop = lambda: None
+        subdir = os.path.join(self.tmpdir.name, 'sub')
+        os.mkdir(subdir)
+
+        def interrupted(line):
+            os.chdir(subdir)
+            raise KeyboardInterrupt()
+
+        cmd.do_generate_events = interrupted
+        with self.assertLogs(level='DEBUG'):
+            cmd.onecmd('generate_events')
+        self.assertEqual(os.getcwd(), start)
+
     def test_keyboard_interrupt_with_crash_on_error_stops_mg5(self):
         """With crash_on_error = True the interrupt ends MG5, after the run
         has had its stop_on_keyboard_stop."""
@@ -301,12 +327,12 @@ class MG7LaunchWiringTest(unittest.TestCase):
         self.launch('')
         self.assertEqual(self.bootstrap_jobs, [3])
 
-        # `set nb_core None` resolves to the machine's core count
+        # `set nb_core None` resolves to the number of available cores
         self.bootstrap_jobs[:] = []
         self.cmd.do_set('nb_core None --no_save')
         self.launch('')
         self.assertEqual(self.bootstrap_jobs,
-                         [multiprocessing.cpu_count()])
+                         [misc.available_cores()])
 
 
 class MG7BootstrapTest(unittest.TestCase):
@@ -365,7 +391,10 @@ class MG7BootstrapTest(unittest.TestCase):
             mg7_bootstrap.ensure_madspace(interactive=False)
         self.assertEqual(len(calls), 1)
         cmd, opts = calls[0]
-        self.assertIn('--source', cmd)
+        # --yes alone: the installer picks the release wheel when one
+        # matches, a source build otherwise
+        self.assertNotIn('--source', cmd)
+        self.assertNotIn('--bin', cmd)
         self.assertIn('--yes', cmd)
         # must not eat the caller's stdin, which carries the run's script
         self.assertEqual(opts['stdin'], subprocess.DEVNULL)
@@ -467,10 +496,10 @@ class MadspaceInstallCommandTest(unittest.TestCase):
         self.assertIn('install.py', args[1])
         self.assertEqual(args[-2:], ['-j', '5'])
 
-    def test_unset_nb_core_uses_every_core(self):
+    def test_unset_nb_core_uses_every_available_core(self):
         self.cmd.do_set('nb_core None --no_save')
         args = self.installer_args('madspace --source -y')
-        self.assertEqual(args[-2:], ['-j', str(multiprocessing.cpu_count())])
+        self.assertEqual(args[-2:], ['-j', str(misc.available_cores())])
 
     def test_an_explicit_job_count_is_left_alone(self):
         self.cmd.do_set('nb_core 5 --no_save')
@@ -703,6 +732,42 @@ class MG7CmdTest(unittest.TestCase):
         obj.modified_card = set()
         return obj
 
+    def test_mlm_sample_showers_with_pythia8_by_default(self):
+        """An MLM merged sample double counts without the matched shower:
+        the launch question selects Pythia8 for it when Pythia8 is there.
+        Pythia8 also comes first among the showers."""
+        from madgraph.various.banner import RunCardMG7
+        path = os.path.join(self.me_dir, 'Cards', 'run_card.toml')
+        cwd = os.getcwd()
+        os.chdir(self.me_dir)
+        try:
+            selector_class, _ = self.launch.build_selector_cmd()
+        finally:
+            os.chdir(cwd)
+
+        def selector(card, modules):
+            card.write(path)
+            obj = selector_class.__new__(selector_class)
+            obj.me_dir = self.me_dir
+            obj.available_module = set(modules)
+            obj.switch = {}
+            return obj
+
+        def default_shower(card, modules):
+            obj = selector(card, modules)
+            obj.set_default_shower()
+            return obj.switch['shower']
+
+        card = RunCardMG7()
+        self.assertEqual(default_shower(card, {'PY8'}), 'OFF')
+        card.set('scale.dynamical_scale_choice', 'mlm')
+        card.set('merging.xqcut', 30.)
+        self.assertEqual(default_shower(card, {'PY8'}), 'Pythia8')
+        self.assertEqual(default_shower(card, {'PY6'}), 'OFF')
+        self.assertEqual(default_shower(card, set()), 'Not Avail.')
+        self.assertEqual(selector(card, {'PY6', 'PY8'}).get_allowed_shower(),
+                         ['Pythia8', 'Pythia6', 'OFF'])
+
     def test_set_histograms_off_removes_them_all(self):
         obj = self.histogram_selector()
         self.assertTrue(obj.run_card['histograms'])
@@ -754,6 +819,17 @@ class MG7CmdTest(unittest.TestCase):
                          {'min': 0., 'max': 2000., 'bin_count': 50})
         self.generic_do_set.assert_not_called()
 
+    def test_set_madevent_gridpack_raises_train_batches(self):
+        """set gridpack true (madevent name of save_gridpack) acts like
+        set save_gridpack true"""
+        obj = self.cut_selector()
+        obj.do_set('gridpack true')
+        self.assertTrue(obj.run_card['gridpack.save_gridpack'])
+        self.assertEqual(obj.run_card['madnis.train_batches'], 10000)
+        obj.do_set('gridpack false')
+        self.assertEqual(obj.run_card['madnis.train_batches'], 1000)
+        self.generic_do_set.assert_not_called()
+
     def test_set_madevent_cut_name_rejects_non_numbers(self):
         obj = self.cut_selector()
         before = dict(obj.run_card['cuts'])
@@ -792,10 +868,13 @@ class MG7CmdTest(unittest.TestCase):
         self.assertEqual(obj.run_card['scale.dynamical_scale_choice'], 'mlm')
         self.assertEqual(beam['scale_scheme'], 'madevent')
         self.assertEqual(beam['clustering_history'], 'madevent')
+        self.assertEqual(beam['clustering_diagram_weight'], 'auto')
         self.assertEqual(obj.run_card['merging']['xqcut'], 30.0)
         obj.do_set('mlm mg7')
         self.assertEqual(beam['scale_scheme'], 'clustering_mean')
         self.assertEqual(beam['clustering_measure'], 'fxfx')
+        self.assertEqual(beam['clustering_history'], 'madevent')
+        self.assertEqual(beam['clustering_diagram_weight'], 'propagator')
         obj.do_set('d 0.7')
         self.assertEqual(obj.run_card['merging.jet_radius'], 0.7)
         self.assertIn('run', obj.modified_card)
@@ -1213,6 +1292,57 @@ class TestPostProcessingIsQuiet(unittest.TestCase):
 
 @unittest.skipUnless(mg7_bootstrap.madspace_is_installed(),
                      'madspace is not installed')
+class MG7StatusFileTest(unittest.TestCase):
+    """info.json is finished by the StatusFile destructor. It must run while
+    the run directory exists, and must never abort the process when the
+    directory is gone (an 'output' of the same session removed it)."""
+
+    def test_write_into_a_removed_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = os.path.join(tmp, 'run_02')
+            os.mkdir(run)
+            code = (
+                "import gc, json, os, shutil, sys\n"
+                "from madgraph.mg7.bootstrap import ensure_madspace\n"
+                "ensure_madspace(interactive=False)\n"
+                "import madspace as ms\n"
+                "run = sys.argv[1]\n"
+                "status = ms.StatusFile(os.path.join(run, 'info.json'))\n"
+                "status.write(json.dumps({'status': 'running'}), True)\n"
+                "assert os.path.exists(os.path.join(run, 'info.json'))\n"
+                "shutil.rmtree(run)\n"
+                "status.write(json.dumps({'step': 2}), True)\n"
+                "del status\n"
+                "gc.collect()\n"
+                "print('survived')\n")
+            result = subprocess.run(
+                [sys.executable, '-c', code, run], capture_output=True,
+                text=True, cwd=os.path.dirname(os.path.dirname(madgraph.__file__)))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('survived', result.stdout)
+
+    def test_a_failed_run_releases_its_status_file(self):
+        from madgraph.mg7 import driver
+        process = mock.Mock(status_file='STATUS', event_generator='GEN',
+                            auto_temp_path=False)
+        process.survey.side_effect = RuntimeError('survey failed')
+        with mock.patch.object(driver, 'compute_auto_widths'), \
+                mock.patch.object(driver, 'MadgraphProcess', lambda: process):
+            with self.assertRaisesRegex(RuntimeError, 'survey failed'):
+                driver.run_single()
+        self.assertIsNone(process.status_file)
+        self.assertIsNone(process.event_generator)
+
+    def test_release_drops_the_status_file(self):
+        from madgraph.mg7 import driver
+        process = types.SimpleNamespace(status_file='STATUS', event_generator='GEN',
+                                        phasespaces=[], auto_temp_path=False)
+        driver._release_channel_generators(process)
+        self.assertIsNone(process.status_file)
+
+
+@unittest.skipUnless(mg7_bootstrap.madspace_is_installed(),
+                     'madspace is not installed')
 class MG7ReweightingTest(unittest.TestCase):
     """Reweighting runs once per generation, after the systematics, by the
     backend prepare_reweighting() chose."""
@@ -1253,6 +1383,17 @@ class MG7ReweightingTest(unittest.TestCase):
         self.assertIsNone(self.prepare({'reweight': 'ON'}))  # no card
         self.write_card("# launch\n")
         self.assertIsNone(self.prepare({'reweight': 'ON'}))
+
+    def test_density_card_needs_no_launch(self):
+        import madgraph
+        template = os.path.join(madgraph.MG5DIR, 'Template', 'Common', 'Cards',
+                                'density_card_default.dat')
+        with open(template) as f:
+            self.write_card(f.read())
+        for value in ('density', 'ON'):
+            decision = self.prepare({'reweight': value})
+            self.assertEqual((decision.backend, decision.card_kind),
+                             ('classic', 'density'))
 
     def test_auto_prefers_madtrex(self):
         self.write_card(self.CARD)
@@ -1874,6 +2015,41 @@ class ReweightSwitchTest(unittest.TestCase):
         q = self.question(self.madevent, True, True, card="change backend classic\nlaunch\n")
         self.assertEqual(q.switch['reweight'], 'ON')
 
+    def test_commented_density_option_is_not_density_mode(self):
+        import madgraph
+        from madgraph.interface import common_run_interface as common_run
+        template = os.path.join(madgraph.MG5DIR, 'madgraph', 'iolibs',
+                                'template_files', 'mg7', 'reweight_card_default.dat')
+        with open(template) as f:
+            default = f.read()
+        # the default card documents the option in a comment
+        self.assertIn('change particle_in_density_matrix', default)
+        self.assertFalse(common_run.is_density_reweight_card(default))
+        self.assertFalse(common_run.is_density_reweight_card(
+            "launch # change particle_in_density_matrix 3\n"))
+        self.assertTrue(common_run.is_density_reweight_card(
+            "# comment\n  change  particle_in_density_matrix [6, -6] # tops\nlaunch\n"))
+
+        q = self.question(self.mg7, True, True, card=default)
+        self.assertEqual(q.switch['reweight'], 'ON')
+
+        cards = os.path.join(self.mg7, 'Cards')
+        with open(os.path.join(cards, 'reweight_card_default.dat'), 'w') as f:
+            f.write(default)
+        with open(os.path.join(cards, 'density_card_default.dat'), 'w') as f:
+            f.write("change particle_in_density_matrix [6, -6]\nlaunch\n")
+        edited = default + "\nlaunch\nset MT 175\n"
+        path = os.path.join(cards, 'reweight_card.dat')
+        with open(path, 'w') as f:
+            f.write(edited)
+        # ON keeps the user's card, density replaces it
+        q.get_cardcmd_for_reweight('ON')
+        with open(path) as f:
+            self.assertEqual(f.read(), edited)
+        q.get_cardcmd_for_reweight('density')
+        with open(path) as f:
+            self.assertTrue(common_run.is_density_reweight_card(f.read()))
+
     def test_a_backend_picked_in_the_question_survives_the_card_sync(self):
         q = self.question(self.mg7, True, True, card="launch\nset MT 175\n")
         self.assertEqual(q.switch['reweight'], 'ON')
@@ -2342,11 +2518,16 @@ class MG7ObservablePidsTest(unittest.TestCase):
         from madgraph.mg7 import launch as mg7_launch
         self.launch = mg7_launch
 
-    @staticmethod
-    def meta(outgoing, options):
+    MERGED = {'81': [1, 2, 3, 4], '82': [11, 13], '83': [12, 14, 16]}
+    # loop_sm: its ghost is 82
+    MERGED_LOOP = {'81': [1, 2, 3, 4], '92': [11, 13], '83': [12, 14, 16]}
+
+    @classmethod
+    def meta(cls, outgoing, options, merged=None):
         return {
             'incoming': [81, -81],
             'outgoing': outgoing,
+            'merged_particles': merged or cls.MERGED,
             'flavors': [{'index': i, 'options': [option], 'mirror': False}
                         for i, option in enumerate(options)],
         }
@@ -2361,6 +2542,26 @@ class MG7ObservablePidsTest(unittest.TestCase):
         self.assertEqual(
             self.launch.observable_pids(meta, self.kwargs('pair_mass')),
             [1, 1, 11, 11, 21, 21])
+
+    def test_the_group_ids_are_those_of_the_model(self):
+        # the merged leptons of loop_sm are 92, and 82 is a real particle there
+        meta = self.meta([-92, 92, 82], [[2, -2, -11, 11, 82],
+                                         [2, -2, -13, 13, 82]],
+                         merged=self.MERGED_LOOP)
+        self.assertEqual(self.launch.clean_pids(meta['outgoing'], meta),
+                         [11, 11, 82])
+        self.assertEqual(
+            self.launch.observable_pids(meta, self.kwargs('pair_mass'), strict=True),
+            [1, 1, 11, 11, 82])
+        electrons = self.kwargs('pt', ([11, -11],))
+        with self.assertRaises(ValueError):
+            self.launch.observable_pids(meta, electrons, strict=True)
+
+    def test_madspace_knows_the_merged_quark_as_81(self):
+        meta = {'merged_particles': {'94': [1, 2, 3, 4], '92': [11, 13]}}
+        self.assertEqual([self.launch.topology_pid(pid, meta)
+                          for pid in (94, -94, 92, 81, 23)],
+                         [81, -81, 92, 81, 23])
 
     def test_sfos_gets_the_signed_flavours(self):
         meta = self.meta([-82, 82, 21, 21], [[2, -2, -11, 11, 21, 21],
@@ -2381,6 +2582,7 @@ class MG7ObservablePidsTest(unittest.TestCase):
         member = self.meta([-82, 82, 81, -81], [[2, -2, -11, 11, 1, -1],
                                                  [2, -2, -13, 13, 3, -3]])
         merged = {'incoming': [81, -81], 'outgoing': [-82, 82, 81, -81],
+                  'merged_particles': self.MERGED,
                   'subprocesses': [0],
                   'flavors': [{'subprocess': 0, 'flavor': 0},
                               {'subprocess': 0, 'flavor': 1}]}
@@ -2535,6 +2737,26 @@ class MG7CkkwlMergingCutTest(unittest.TestCase):
         self.assertEqual(self.launch.mlm_clustering_history(card), 'diagram')
         card.set('scale.dynamical_scale_choice', 'ckkwl')
         self.assertEqual(self.launch.mlm_clustering_history(card), 'all_diagrams')
+
+    def test_the_history_diagram_weight(self):
+        """The propagators by default (set mlm mg7), for every matrix element;
+        auto (set mlm madevent): |A_i|^2 where the matrix element has
+        single-diagram weights (madmatrix), the propagators otherwise
+        ([amplicol]), which cannot be asked for |A_i|^2."""
+        card = bannermod.RunCardMG7()
+        weight = self.launch.mlm_diagram_weight
+        self.assertEqual(card['beam']['clustering_diagram_weight'], 'propagator')
+        self.assertEqual(weight(card), 'propagator')
+        self.assertEqual(weight(card, amplitudes=False), 'propagator')
+        card.set('beam.clustering_diagram_weight', 'auto')
+        self.assertEqual(weight(card), 'amplitude')
+        self.assertEqual(weight(card, amplitudes=False), 'propagator')
+        card.set('beam.clustering_diagram_weight', 'amplitude')
+        self.assertEqual(weight(card), 'amplitude')
+        with self.assertRaises(RuntimeError):
+            weight(card, amplitudes=False)
+        # a card without the key gets the card default
+        self.assertEqual(weight({'beam': {}}), 'propagator')
 
 
 @unittest.skipUnless(mg7_bootstrap.madspace_is_installed(),

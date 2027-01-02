@@ -6,7 +6,8 @@
 loop_sm take it when they name no declaration. Checked here:
 
 * coverage: every counterterm vertex (103; the source's 104th, ``V_R24G``,
-  is commented out) and every external-field factor of loop_sm resolves,
+  is commented out; the shipped copy's 107, with the R2 and UV counterterms
+  of c~ d G+ and t~ d G+) and every external-field factor of loop_sm resolves,
   under every shipped restriction, also through the checked scalar-arity
   view of the tests' compiled model; the four-gluon R2 by its whole-rule
   recipes (both loop groups), every other vertex by the identities;
@@ -51,22 +52,28 @@ RESTRICTIONS = (
 REFUSAL = "colour-declaration-coverage"
 
 
-@pytest.fixture(scope="module")
-def raw_models(loop_sm_ufo, tmp_path_factory):
-    """loop_sm's raw source per shipped restriction (compiled once each)."""
+@pytest.fixture(scope="module", params=["mg5", "shipped"])
+def raw_models(request, loop_sm_ufo, tmp_path_factory):
+    """loop_sm's raw source per shipped restriction (compiled once each), for
+    MG5_aMC's directory and the shipped copy (whose R2_GGGpGm vertex has its
+    own digest and entry, and whose c~ d G+ and t~ d G+ counterterm vertices
+    MG5_aMC's lacks); ``.source`` names which."""
 
+    from pyamplicol._internal.packaged_models import packaged_ufo_model
     from pyamplicol.models.loading import compile_model_source
 
+    source = loop_sm_ufo if request.param == "mg5" else packaged_ufo_model("loop_sm")
     cache = tmp_path_factory.mktemp("nc-declaration-models")
     found = {}
 
     def raw(restriction: str = "default"):
         if restriction not in found:
             found[restriction] = compile_model_source(
-                loop_sm_ufo, restriction=restriction, cache_dir=cache
+                source, restriction=restriction, cache_dir=cache
             ).raw_loop_model
         return found[restriction]
 
+    raw.source = request.param
     return raw
 
 
@@ -94,7 +101,7 @@ def test_shipped_data_covers_every_loop_sm_counterterm_vertex(raw_models, restri
 
     raw = raw_models(restriction)
     vertices = raw.collections["counterterm_vertices"]
-    assert len(vertices) == 103
+    assert len(vertices) == {"mg5": 103, "shipped": 107}[raw_models.source]
     (coverage,) = colour_coverage(raw)
     assert coverage.uncovered_vertices == () and coverage.uncovered_fields == ()
     declaration = resolve_loop_color_declaration(raw)
@@ -211,7 +218,7 @@ def test_the_shipped_data_needs_the_sources_own_loop_scheme(raw_models):
     model that shares vertex digests but states another scheme, or none (a
     changed vertex leaves the profile's digest), gets no declaration, so LC
     and NLC refuse it for want of colour data (e.g. loop_qcd_qed_sm, which
-    shares 3 of its 499 counterterm vertices with loop_sm)."""
+    shares 3 of its 502 counterterm vertices with loop_sm)."""
 
     from dataclasses import replace as replace_scheme
 
@@ -359,7 +366,7 @@ def test_every_shipped_coupling_carries_its_literature_colour_factor(raw_models)
             for text in texts:
                 assert check(text, data.factors[indices]), (data.label, indices, text)
             checked += 1
-    assert checked == 198
+    assert checked == {"mg5": 198, "shipped": 202}[raw_models.source]
     for factor in field_factors(raw):
         entry = coverage.fields[factor.key]
         particle = raw.collections["particles"][factor.key[0]]["fields"]

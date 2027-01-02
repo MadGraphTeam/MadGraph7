@@ -15,7 +15,9 @@ only samples the flavours with at most two quark lines and the second one
 switches events to the others, in proportion to the leading colour of all
 flavours at the event (the flavour switch of the ratio library).
 MLM and CKKW-L scales cluster each event along the planar diagrams of its
-leading-colour flow (amplicol_clustering).
+leading-colour flow (amplicol_clustering). A per-diagram MLM history
+(clustering_history diagram or madevent) draws one of them by its propagator
+denominators, as there are no single-diagram weights to draw it by.
 """
 
 from __future__ import annotations
@@ -31,7 +33,9 @@ from madgraph.mg7.amplicol_clustering import (
     madspace_lines,
     planar_diagrams,
 )
-from madgraph.mg7.common import lhe_helicities, logger, mlm_clustering_history, ms
+from madgraph.mg7.common import (
+    lhe_helicities, logger, mlm_clustering_history, mlm_diagram_weight, ms
+)
 from madgraph.mg7.observables import clean_pids
 from madgraph.mg7.subprocess_madmatrix import (
     Channel,
@@ -140,8 +144,8 @@ def channel_topology(
 
 def channel_topologies(meta: dict, process: MadgraphProcess) -> list[tuple]:
     """channel_topology of every phase-space channel of a subprocess."""
-    incoming_masses = [process.get_mass(pid) for pid in clean_pids(meta["incoming"])]
-    outgoing_masses = [process.get_mass(pid) for pid in clean_pids(meta["outgoing"])]
+    incoming_masses = [process.get_mass(pid) for pid in clean_pids(meta["incoming"], meta)]
+    outgoing_masses = [process.get_mass(pid) for pid in clean_pids(meta["outgoing"], meta)]
     return [
         channel_topology(
             incoming_masses,
@@ -161,7 +165,7 @@ def active_resonances(meta: dict, get_mass, get_width) -> dict:
     apart: each is the channel of a copy of the flavours, in this subprocess or
     another one, and its density counts once in the weights of every copy."""
     leg_masses = [
-        get_mass(pid) for pid in clean_pids(meta["incoming"] + meta["outgoing"])
+        get_mass(pid) for pid in clean_pids(meta["incoming"] + meta["outgoing"], meta)
     ]
 
     def active(resonance):
@@ -377,8 +381,8 @@ def amplicol_subproc_args(meta: dict, process: MadgraphProcess) -> ms.SubprocArg
     else:
         layout = dict(
             topologies=[chain_topology(
-                [process.get_mass(pid) for pid in clean_pids(meta["incoming"])],
-                [process.get_mass(pid) for pid in clean_pids(meta["outgoing"])],
+                [process.get_mass(pid) for pid in clean_pids(meta["incoming"], meta)],
+                [process.get_mass(pid) for pid in clean_pids(meta["outgoing"], meta)],
             )],
             permutations=[[]],
             diagram_indices=[[]],
@@ -445,11 +449,10 @@ class AmplicolSubprocess(MadgraphSubprocess):
     def __init__(self, process, meta, subproc_id, unmerged_meta=None):
         if process.mlm_clustering and \
                 mlm_clustering_history(process.run_card) != "all_diagrams":
-            # there is no single-diagram weight to pick a diagram by
-            raise RuntimeError(
-                "the MLM clustering of [amplicol] subprocesses needs "
-                "clustering_history = all_diagrams"
-            )
+            # there is no single-diagram weight to pick a diagram by: a
+            # per-diagram history draws it from the propagators (raises for
+            # an explicit clustering_diagram_weight = "amplitude")
+            mlm_diagram_weight(process.run_card, amplitudes=False)
         # before lc_flavors drops the flavours it switches to; the matrix
         # elements loaded by the base class need it
         self.switch = flavor_switch(meta, process)
@@ -479,12 +482,12 @@ class AmplicolSubprocess(MadgraphSubprocess):
         share a matrix element into one channel, so its cuts, built for the
         first flavour, must select the same particles for all of them."""
         options = [
-            clean_pids(pdgs) for flavor in self.meta["flavors"]
+            clean_pids(pdgs, self.meta) for flavor in self.meta["flavors"]
             for pdgs in flavor["options"]
         ]
         # the flavours the events can be switched to as well
         if self.switch is not None:
-            options += [clean_pids(pdgs) for pdgs in self.switch["targets"]]
+            options += [clean_pids(pdgs, self.meta) for pdgs in self.switch["targets"]]
         for item in self.process.cut_data:
             for group in item.observable_kwargs["select_pids"]:
                 if len({tuple(pid in group for pid in pdgs) for pdgs in options}) > 1:
@@ -556,8 +559,17 @@ class AmplicolSubprocess(MadgraphSubprocess):
             flavor_classes,
             self.incoming_masses + self.outgoing_masses,
             pdg_color_types=table.color_types(),
+            # a per-diagram history draws one planar diagram of the event's
+            # colour flow by its propagators (ClusteringDiagramWeight.propagator)
+            clustering_history=getattr(
+                ms.MLMClustering.ClusteringHistory,
+                mlm_clustering_history(self.process.run_card)),
             **options,
         )
+
+    def mlm_amplitude_history(self) -> bool:
+        """Never: [amplicol] has no single-diagram weights (mlm_diagram_weight)."""
+        return False
 
     def build_merging_cut(self):
         """As for madmatrix, but ptlund takes the flavours of the first flavour
@@ -654,17 +666,21 @@ class AmplicolSubprocess(MadgraphSubprocess):
             )
         flavors = self.meta["flavors"]
         particle_count = len(self.incoming_masses) + len(self.outgoing_masses)
+        phasespace_args = self.process.run_card["phasespace"]
         mappings = []
         for topology, color_order, _ in channel_topologies(self.meta, self.process):
             mappings.append(ms.PhaseSpaceMapping(
                 topology,
                 self.process.e_cm,
                 leptonic=self.process.leptonic,
-                invariant_power=self.process.run_card["phasespace"]["invariant_power"],
+                invariant_power=phasespace_args["invariant_power"],
                 t_channel_mode=ms.PhaseSpaceMapping.color_ordered,
                 cuts=self.cuts,
                 permutations=[list(range(particle_count))],
-                color_ordered=ms.ColorOrderedMapping.Options(color_order),
+                color_ordered=ms.ColorOrderedMapping.Options(
+                    color_order,
+                    mass_invariant_power=phasespace_args["color_ordered_mass_invariant_power"],
+                ),
                 beam_rapidity=self.process.beam_rapidity,
                 mirror_beams=self.mirror_beams,
             ))

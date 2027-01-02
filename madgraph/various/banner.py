@@ -240,7 +240,7 @@ class Banner(dict):
                 break
             pid = int(pid)
             
-            line = "   %+13.7e %+13.7e %+13.7e %i" % \
+            line = "   %+.10e %+.10e %+.10e %i" % \
                 (ratio*float(xsec), ratio* float(xerr), ratio*float(xmax), pid)
             new_data.append(line)
         self['init'] = '\n'.join(new_data)
@@ -388,7 +388,7 @@ class Banner(dict):
                 ratio = 0
             xerr = error[pid] if error is not None else ratio*float(xerr)
             xmax = xmaxup if xmaxup is not None else ratio*float(xmax)
-            line = "   %+13.7e %+13.7e %+13.7e %i" % \
+            line = "   %+.10e %+.10e %+.10e %i" % \
                 (float(cross[pid]), xerr, xmax, pid)
             new_data.append(line)
         self['init'] = '\n'.join(new_data)
@@ -2090,6 +2090,9 @@ class ProcCharacteristic(ConfigFile):
         self.add_param('nb_channel', 0)
         self.add_param('nexternal', 0)
         self.add_param('ninitial', 0)
+        # NLO: decay (1 > N) of a particle with colour. Its radiation is not in
+        # the MC counterterms: fixed order only.
+        self.add_param('colored_decay', False)
         self.add_param('grouped_matrix', True)
         self.add_param('has_loops', False)
         self.add_param('bias_module','None')
@@ -2276,6 +2279,11 @@ class PY8Card(ConfigFile):
         # installed main164 does not know it, MadGraph7 builds a patched copy
         # (misc.patch_pythia8_main164_djrs); off, the plots show their sum.
         self.add_param("InternalAnalysis:jetSamples", False, hidden=True,
+                                                 always_write_to_card=False)
+        # main164 (as patched by MadGraph7) fills those jet rates with the
+        # ones the MLM jet matching clustered, the event its veto looked at,
+        # rather than with every final hadron. On for an MLM sample.
+        self.add_param("InternalAnalysis:matchingDJR", False, hidden=True,
                                                  always_write_to_card=False)
         # for MLM merging
         # -1.0 means that it will be set automatically by MadGraph7
@@ -3119,6 +3127,11 @@ class RunCard(ConfigFile):
     def fill_post_set_from_blocks(cls):
         """set the post_set function for any parameter defined in a run_block"""
 
+        # one dictionary per class: the one of the base class is shared by all
+        # the subclasses, and filling it for one card type (e.g. RunCardNLO)
+        # would prevent the post_set of the blocks of another (e.g. RunCardLO)
+        if 'parameter_in_block' not in cls.__dict__:
+            cls.parameter_in_block = {}
         if not cls.parameter_in_block and cls.blocks:
             for block in cls.blocks:
                 for parameter in block.fields:
@@ -4724,6 +4737,16 @@ def get_model_flavour_scheme(proc_def):
     return None
 
 
+def conventional_pdg(proc, pdg):
+    """The pdg code of a leg of ``proc``, with the usual 81/82/83 for merged
+    light quarks/charged leptons/neutrinos: the model gives them other codes
+    when it has a particle with that one (the ghost of loop_sm is 82)."""
+    try:
+        return proc.get('model').get_conventional_merged_pdg(pdg)
+    except (AttributeError, KeyError, TypeError):
+        return pdg
+
+
 def default_max_jet_flavor(nflav, beam_ids):
     """The heaviest quark flavour that is a jet, as madevent sets maxjetflavor:
     the flavour scheme ``nflav`` of the model (4 when unknown), raised to the
@@ -4838,12 +4861,14 @@ def mlm_matching_needed(proc_def):
     # take one of the processes with min_particle
     for procmin in proc_def:
         if len(procmin[0]['legs']) == min_particle:
-            idsmin = [l['id'] for l in procmin[0]['legs']]
+            idsmin = [conventional_pdg(procmin[0], l['id'])
+                      for l in procmin[0]['legs']]
             break
     for procmax in proc_def:
         if len(procmax[0]['legs']) != max_particle:
             continue
-        idsmax = [l['id'] for l in procmax[0]['legs']]
+        idsmax = [conventional_pdg(procmax[0], l['id'])
+                  for l in procmax[0]['legs']]
         for i in idsmin:
             if i in idsmax:
                 idsmax.remove(i)
@@ -5152,6 +5177,7 @@ class RunCardLO(RunCard):
         self.add_param('max_overweight_truncation', -1.0, hidden=True, comment="refine: fraction of the cross-section carried by the events heavier than the maximum weight (they keep their weight), as [generation] max_overweight_truncation in mg7. Negative (default): the maximum weight is the 99% quantile of the event weights of the iteration that decides the last one.")
         self.add_param('enforce_overweight_limit', False, hidden=True, include=False, comment="refine: enforce max_overweight_truncation on all the events of the channels (see overweight_limit_mode), adding refine jobs to the channels whose maximum weight had to rise (needs max_overweight_truncation > 0)")
         self.add_param('overweight_limit_min_events', -1, hidden=True, include=False, comment="enforce_overweight_limit: a channel's overweight budget is max_overweight_truncation times max(its share of nevents, this value). Negative (default): the average share, nevents / number of channels")
+        self.add_param('overweight_limit_max_rounds', 4, hidden=True, include=False, comment="enforce_overweight_limit: rounds of additional refine jobs for the channels left below their share of events. 0: no additional job, the budget is met by raising the maximum weights only (unbiased for every observable, fewer events than requested when a maximum rose)")
         self.add_param('overweight_limit_mode', 'channel', hidden=True, include=False, allowed=['channel', 'process'], comment="enforce_overweight_limit: 'channel' applies the budget to each channel (as mg7), 'process' shares max_overweight_truncation of the cross-section among all channels (fewer additional refine jobs, no bound per channel)")
         self.add_param('small_width_treatment', 1e-6, hidden=True, comment="generation where the width is below VALUE times mass will be replace by VALUE times mass for the computation. The cross-section will be corrected assuming NWA. Not used for loop-induced process")
         #hel recycling
@@ -5554,8 +5580,9 @@ class RunCardLO(RunCard):
                 for oneproc in proc:
                     for i,leg in enumerate(oneproc['legs']):
                         if not leg['state']:
-                            beam_id_split[i].add(leg['id'])
-                            beam_id.add(leg['id'])
+                            pdg = conventional_pdg(oneproc, leg['id'])
+                            beam_id_split[i].add(pdg)
+                            beam_id.add(pdg)
 
             if beam_id_split[0] != beam_id_split[1]:
                 b1 = [abs(x) for x in beam_id_split[0]]
@@ -5748,7 +5775,8 @@ class RunCardLO(RunCard):
                 elif proc[0].get('orders')['QCD'] != 0:
                     no_qcd = False 
                 #misc.sprint(proc.get_order())
-                if any(abs(j.get('id')) not in [11,12,13,14,15,16,22,82] for j in proc[0]['legs'][2:]):
+                if any(abs(conventional_pdg(proc[0], j.get('id')))
+                       not in [11,12,13,14,15,16,22,82] for j in proc[0]['legs'][2:]):
                     pure_lepton = False
                 if any(abs(j.get('id')) not in jet_id for j in proc[0]['legs'][:2]):
                     proton_initial = False
@@ -5808,7 +5836,8 @@ class RunCardLO(RunCard):
         for proc in proc_def:
             for oneproc in proc:
                 one_proc_cut = collections.defaultdict(int)
-                ids = oneproc.get_final_ids_after_decay()
+                ids = [conventional_pdg(oneproc, pdg)
+                       for pdg in oneproc.get_final_ids_after_decay()]
                 if oneproc['decay_chains']:
                     cut_class['d']  = 1
                 for pdg in ids:
@@ -6362,6 +6391,22 @@ class RunCardNLO(RunCard):
         self.add_param('nevents', 10000)
         self.add_param('req_acc', -1.0, include=False)
         self.add_param('nevt_job', -1, include=False)
+        self.add_param('max_overweight_truncation', 0.01,
+            comment="MC@NLO event generation: largest fraction of the cross-section of a channel carried by the events above the upper bound of the unweighting. They keep their true weight. Smaller values give more uniform weights and a slower event generation (as [generation] max_overweight_truncation in mg7). 0 or negative: no limit.")
+        self.add_param(
+            'vector_size', 1, include=False, hidden=True,
+            comment='maximum independent native MINT draws per integration batch')
+        self.add_param(
+            'nlo_gen_vector_size', 0, include=False, hidden=True,
+            comment='maximum generation candidates per batch, capped by vector_size. '
+                    '0 chooses up to 8 CPU candidates or the integration capacity on GPU')
+        self.add_param(
+            'nlo_real_backend', 'fortran', include=False, hidden=True,
+            allowed=['fortran', 'scalar', 'simd_128', 'simd_256',
+                     'avx512y', 'simd_512', 'cuda', 'hip'],
+            comment='real-emission matrix-element backend of an output '
+                    'made with --me_exporter=mg7 (fortran: retained '
+                    'Fortran, no MadMatrix)')
         self.add_param("time_of_flight", -1.0, include=False)
         self.add_param('event_norm', 'average')
         #FO parameter
@@ -6876,7 +6921,7 @@ class RunCardNLO(RunCard):
         FKS momenta come in made the result depend on the subtraction
         partition: +9.5(4)% on p p > w+{0} j [QCD] and +11.3(4)% on
         p p > z{0} j [QCD] when only fks_b changes
-        (docs/nlo_polarisation_boost_plan.md, B13).
+        (dev/plans/nlo_polarisation_boost_plan.md, B13).
 
         Raises InvalidRunCard when the frame contains a leg that an infrared
         limit moves by a finite amount (me_frame_unsafe_legs): a massless
@@ -7046,9 +7091,20 @@ class RunCardNLO(RunCard):
         # check for beam_id
         beam_id = set()
         for proc in proc_def:
+            try:
+                merged = proc.get('model').get('merged_particles') or {}
+            except Exception:
+                merged = {}
             for leg in proc['legs']:
                 if not leg['state']:
-                    beam_id.add(leg['id'])
+                    # A flavour-grouped (merged) particle stands for its
+                    # physical flavours, e.g. the quarks of q q~ > e+ e-.
+                    physical = merged.get(abs(leg['id']))
+                    if physical:
+                        sign = 1 if leg['id'] > 0 else -1
+                        beam_id.update(sign * abs(pdg) for pdg in physical)
+                    else:
+                        beam_id.add(leg['id'])
         if any(i in beam_id for i in [1,-1,2,-2,3,-3,4,-4,5,-5,21,22]):
             # the default follows the flavour scheme of the model, the same
             # number that defines the default 'p'/'j' multiparticles
@@ -7132,7 +7188,8 @@ class RunCardNLO(RunCard):
             self['quarkphreco'] = False
 
         matching = False
-        if min_particle != max_particle:
+        # no FxFx merging for a decay
+        if min_particle != max_particle and proc_characteristic['ninitial'] != 1:
             #take one of the process with min_particle
             for procmin in proc_def:
                 if len(procmin['legs']) != min_particle:
@@ -7227,7 +7284,7 @@ DEFAULT_MERGING_PDGS = [21, 1, 2, 3, 4, 5, 6]
 
 
 # the FPTYPEs of [run] validation (madtrex_driver, madmatrix.mk SUPPORTED_FPTYPES)
-VALIDATION_FPTYPES = ('all64', 'all32', 'color32', 'denom64', 'd', 'f', 'm', 'e', 'v')
+VALIDATION_FPTYPES = ('all64', 'all32', 'color32', 'denom64', 'doubledouble', 'd', 'f', 'm', 'v', 'dd')
 
 
 def split_validation(value):
@@ -7408,6 +7465,65 @@ class RunCardMG7(RunCard):
             if internal not in self.hidden_param:
                 self.hidden_param.append(internal)
 
+    def bare_key_matches(self, key):
+        """The section.key names a bare `key` (as `set events 10` takes it)
+        stands for: one, several when it is ambiguous, none when unknown."""
+        key = key.lower()
+        return ['%s.%s' % (section, key)
+                for section, keys in self.toml_sections.items() if key in keys]
+
+    def do_help(self, name):
+        """Help on one parameter of the card: where it sits (its section, and
+        whether that part of the card is hidden), its current and default
+        values, the accepted values and what it does.  `name` is the
+        section.key name; RunCard.do_help answers for anything else."""
+
+        name = name.lower()
+        if name not in self.section_of:
+            return super(RunCardMG7, self).do_help(name)
+        section = self.section_of[name]
+        key = name[len(section) + 1:]
+        fmt = self.format_toml_value
+        value = self[name]
+        default = self.toml_defaults.get(name)
+        # the form `set` takes: the bare key unless another section has it
+        set_name = key if len(self.bare_key_matches(key)) == 1 else name
+
+        group = None
+        for group_name, (_sections, params) in self.option_groups.items():
+            if name in params:
+                group = group_name
+                break
+        # shown_groups: what the card writer itself shows (an enabled
+        # cluster mode, a merged sample, ...), not only `update` requests
+        if group and group not in self.shown_groups(self.option_groups):
+            where = ('hidden: `update %s` adds the [%s] options to the card'
+                     % (group, group))
+        elif name in self.hidden_param and \
+                not getattr(self, '_write_all_hidden', False):
+            where = ('hidden: written in the card only once changed, '
+                     '`update to_full` writes it')
+        else:
+            where = 'shown in the card'
+
+        out = ['%s  (section [%s], %s)' % (set_name, section, where),
+               '   current value: %s' % fmt(value)]
+        if default is not None:
+            changed = '' if value == default else '   <- changed'
+            out.append('   default value: %s%s' % (fmt(default), changed))
+        allowed = [str(v) for v in self.allowed_value.get(name, []) or []
+                   if v != '*']
+        if allowed:
+            kind = ('suggested' if '*' in self.allowed_value[name]
+                    else 'allowed')
+            out.append('   %s values: %s' % (kind, ', '.join(allowed)))
+        if self.comments.get(name):
+            out.append('   %s' % self.comments[name].replace('\n', '\n   '))
+        out.append('   to change it: set %s VALUE' % set_name)
+        text = '\n'.join(out)
+        logger.info(text)
+        return text
+
     def gzip_configuration(self):
         """The ``misc.configure_gzip`` settings given by the [run] section:
         'auto' lets misc pick pigz, and a positive thread pool size caps it."""
@@ -7449,8 +7565,8 @@ class RunCardMG7(RunCard):
             execution=True,
             comment="SIMD width of the phase-space sampling on cpu devices; simd_128 is ARM only")
         self.add_toml_param('run', 'precision', "denom64", gridpack=True,
-            allowed=['all64', 'all32', 'color32', 'denom64'],
-            comment="matrix element precision: all64, all32, color32 (FP32 color sum) or denom64 (FP64 momenta and propagator denominators)")
+            allowed=['all64', 'all32', 'color32', 'denom64', 'doubledouble'],
+            comment="matrix element precision: all64, all32, color32 (FP32 color sum), denom64 (FP64 momenta and propagator denominators) or doubledouble (double-double reference, cpu, cuda and hip)")
         # The precision check (madgraph/mg7/precision_check.py): a fraction of
         # the events evaluated again in all64, for a precision other than all64.
         # Off by default: it builds every subprocess a second time (in all64);
@@ -7492,7 +7608,7 @@ class RunCardMG7(RunCard):
             allowed=['auto', 'cpu'],
             execution=True,
             comment="where the lhe output is gzipped: auto uses a gpu device when madspace was built with nvCOMP, cpu always uses pigz/gzip")
-        self.add_toml_param('output', 'lhe_gzip_algorithm', 5, gridpack=True,
+        self.add_toml_param('output', 'lhe_gzip_algorithm', 2, gridpack=True,
             allowed=[0, 1, 2, 3, 4, 5],
             execution=True,
             comment="nvCOMP gzip algorithm for gpu compression of the lhe output: 0 fastest to 5 smallest output")
@@ -7524,6 +7640,10 @@ class RunCardMG7(RunCard):
             comment="include the installed madtrex package (MadtRex reweighting)")
         self.add_toml_param('gridpack', 'include_madtrex_source', False,
             comment="include the madtrex source code, built by bin/reweight if needed")
+        self.add_toml_param('gridpack', 'include_madspin', False, auto=True,
+            comment="ship MadSpin, prepared to decay the gridpack's events "
+                    "(auto: when the madspin switch of the launch is on, "
+                    "with Cards/madspin_card.dat)")
         self.add_toml_param('gridpack', 'compress', False,
             comment="compress the gridpack into a tarball")
         self.add_toml_param('gridpack', 'run_mode', "minimal",
@@ -7553,7 +7673,7 @@ class RunCardMG7(RunCard):
                     "local_parallel runs the jobs on this machine, or the name of a "
                     "plugin's batch system")
         self.add_toml_param('cluster', 'parallel_jobs', -1,
-            comment="jobs run at once with type local_parallel; -1 uses every core")
+            comment="jobs run at once with type local_parallel; -1 uses every available core")
         self.add_toml_param('cluster', 'train_queue', "",
             comment="queue of the training jobs; \"\" takes cluster_queue of the configuration")
         self.add_toml_param('cluster', 'train_walltime', "",
@@ -7686,8 +7806,15 @@ class RunCardMG7(RunCard):
         #   "madevent":        follow each beam's parton line and use
         #                      (s_jlast1 s_jcentral1 s_jlast2 s_jcentral2)^(1/4),
         #                      with a separate factorisation scale per beam.
-        # Left at "clustering_mean" by default because it moves the cross
-        # section, unlike jet_scale_scheme.
+        # The defaults are mg7's MLM clustering (set mlm mg7, _MLM_MG7): FxFx's
+        # scales (clustering_mean) and measure (fxfx), reclustered as madevent
+        # does (clustering_history "madevent") along a diagram drawn from its
+        # propagators (clustering_diagram_weight "propagator"), the same for
+        # madmatrix and [amplicol]. "set mlm madevent" switches to madevent's
+        # (_MLM_MADEVENT). Over all diagrams at once (clustering_history
+        # "all_diagrams"), the fxfx measure takes the q* > q W clustering for
+        # half of the q g > W q jets, which Pythia8 then leaves unmatched: the
+        # merged jet rates of W + jets dip by 15-20 % just above qCut.
         self.add_toml_param('beam', 'scale_scheme', "clustering_mean",
             allowed=['clustering_mean', 'madevent'],
             comment="how mu_R and mu_F are read off the MLM clustering history",
@@ -7760,22 +7887,46 @@ class RunCardMG7(RunCard):
         #   "all_diagrams": the smallest-measure history over every diagram at
         #                   once, each line's flavour taken from the first
         #                   diagram that has it.
-        #   "diagram":      pick one diagram per event with probability
-        #                   proportional to its |A_i|^2 and cluster along it
-        #                   alone, with its own line flavours. Tells a VBF
-        #                   diagram's W/Z lines from gluon fusion's gluons.
+        #   "diagram":      pick one diagram per event (clustering_diagram_weight)
+        #                   and cluster along it alone, with its own line
+        #                   flavours. Tells a VBF diagram's W/Z lines from
+        #                   gluon fusion's gluons.
         #   "madevent":     keep the all_diagrams history unless it calls a
         #                   different number of legs merging jets than the
         #                   picked diagram does, as setclscales reclusters
         #                   along the integration channel.
-        # Anything but "all_diagrams" evaluates the matrix element twice per
-        # event: once for the diagram weights, once at the scales of the chosen
-        # history. Only read when dynamical_scale_choice = "mlm", which also
-        # turns phasespace.merge_subprocesses off: the clustering is built
-        # from one flavour assignment per subprocess.
-        self.add_toml_param('beam', 'clustering_history', "all_diagrams",
+        # Only read when dynamical_scale_choice = "mlm", which also turns
+        # phasespace.merge_subprocesses off: the clustering is built from one
+        # flavour assignment per subprocess.
+        self.add_toml_param('beam', 'clustering_history', "madevent",
             allowed=['all_diagrams', 'diagram', 'madevent'],
             comment="which diagrams the MLM clustering history may follow",
+            hidden=True)
+        # How "diagram" and "madevent" pick the diagram of an event, as
+        # madevent's integration channel is drawn by its single-diagram
+        # enhancement:
+        #   "amplitude":  with probability proportional to |A_i|^2 (madevent's
+        #                 sde_strategy 1). Only the matrix element knows it:
+        #                 the history is chosen after a first evaluation, whose
+        #                 result is then rescaled to the scales of that history
+        #                 (or evaluated again for mixed powers of alpha_s).
+        #                 Needs Feynman diagrams (madmatrix).
+        #   "propagator": with probability proportional to a product over the
+        #                 diagram's propagators at the event of
+        #                 (|p^2| + m^2) / ((p^2 - m^2)^2 + m^2 Gamma^2): the
+        #                 Breit-Wigner of sde_strategy = "denominators" near a
+        #                 pole, 1/|p^2| for a massless line, as such a line
+        #                 contributes to |A_i|^2. The clustering draws it from
+        #                 the momenta, before the matrix element, which then
+        #                 needs no diagram weights: it works for [amplicol]
+        #                 (the planar diagrams of the event's colour flow) and
+        #                 costs no extra evaluation.
+        #   "auto":       "amplitude" for madmatrix, "propagator" for [amplicol]
+        #                 (set mlm madevent).
+        # "propagator" by default (set mlm mg7).
+        self.add_toml_param('beam', 'clustering_diagram_weight', "propagator",
+            allowed=['auto', 'amplitude', 'propagator'],
+            comment="how clustering_history diagram / madevent picks an event's diagram",
             hidden=True)
         # Floor on mu_R and mu_F. Below the lowest Q of a PDF grid the
         # densities are undefined, so the scales are raised to it, which is
@@ -7922,12 +8073,15 @@ class RunCardMG7(RunCard):
             comment="exponent of the 1/s^p sampling of propagator invariants")
         self.add_toml_param('phasespace', 'adaptive_symmetry_sampling', True,
             comment="sample symmetric channels adaptively")
+        # colour-ordered mapping of the [amplicol] subprocesses, for tests
+        self.add_toml_param('phasespace', 'color_ordered_mass_invariant_power', 0.5,
+            comment="[amplicol] colour-ordered mapping: exponent of the 1/s^p sampling of the composite and rest masses (0.5: flat in the mass)")
         self.hide_toml_params('phasespace', [
             'subprocess_selection', 'mode', 't_channel', 'flat_mode',
             'combine_channel_threshold', 'drop_qcd_s_channel',
             'ew_channel_reduction', 'ew_channel_reduction_mode',
             'channel_reduction_with_vegas', 'invariant_power',
-            'adaptive_symmetry_sampling'])
+            'adaptive_symmetry_sampling', 'color_ordered_mass_invariant_power'])
 
         # ---------------------------- [merging] -----------------------
         # MLM and CKKW-L merging: a section of its own, shown once the sample
@@ -8017,11 +8171,12 @@ class RunCardMG7(RunCard):
             gridpack=True, comment="freeze_max_weight_after of the leading-colour unweighting")
         self.add_toml_param('amplicol', 'prior_partner_share', True,
             comment="divide each flavour's sampling prior by its number of phase-space channels")
-        self.add_toml_param('amplicol', 'lc_flavors', "two_lines_resample",
+        self.add_toml_param('amplicol', 'lc_flavors', "all",
             allowed=["all", "two_lines_resample", "two_lines"],
             comment="flavours at leading colour: all; those with at most two quark "
                     "lines, the full-colour pass switching events to the others "
-                    "(two_lines_resample); or those alone (two_lines)")
+                    "(two_lines_resample, experimental and slow); or those alone "
+                    "(two_lines)")
 
         # ----------------------------- [madnis] -----------------------
         self.add_toml_param('madnis', 'enable', False, allowed=["auto", True, False], auto=True,
@@ -8918,19 +9073,22 @@ class RunCardMG7(RunCard):
             items.append((key, val))
         return items
 
-    MLM_MODE_HELP = ("the mode is 'madevent' (the MLM clustering as madevent "
-                     "does it) or 'mg7' (mg7's defaults)")
+    MLM_MODE_HELP = ("the mode is 'mg7' (FxFx's scales and measure, "
+                     "reclustered as madevent does along a diagram drawn from "
+                     "its propagators, the default) or 'madevent' (the MLM "
+                     "clustering as madevent does it)")
 
     def set_mlm_mode(self, mode, user=False):
         """MLM merging (dynamical_scale_choice "mlm") with the clustering
-        options of ``mode``: "madevent" as madevent does it
-        (``_MLM_MADEVENT``), "mg7" back to the card's defaults. The merging
-        cut is left to the caller. Returns the keys set, in order."""
+        options of ``mode``: "mg7", the card's defaults (``_MLM_MG7``), with
+        FxFx's scales and measure, reclustered as madevent does along a
+        diagram drawn from its propagators; "madevent" as madevent does it
+        (``_MLM_MADEVENT``). The merging cut is left to the caller. Returns
+        the keys set, in order."""
         if mode == 'madevent':
             values = self._MLM_MADEVENT
         elif mode == 'mg7':
-            values = collections.OrderedDict(
-                (key, self.toml_defaults[key]) for key in self._MLM_MODE_KEYS)
+            values = self._MLM_MG7
         else:
             raise InvalidCmd('set mlm %s: %s' % (mode, self.MLM_MODE_HELP))
         self.set('scale.dynamical_scale_choice', 'mlm', user=user)
@@ -9017,8 +9175,9 @@ class RunCardMG7(RunCard):
             put('cuts.max_jet_flavor', flavours)
 
         elif name == 'mlm':
-            # "set mlm madevent": MLM merging with every clustering option
-            # at madevent's choice; "set mlm mg7": with mg7's defaults
+            # "set mlm mg7": MLM merging with mg7's clustering (the
+            # defaults); "set mlm madevent": with every clustering option at
+            # madevent's choice
             for key in self.set_mlm_mode(text.lower(), user=True):
                 changes[key] = self[key]
             # no merging cut, no merged sample: take madevent's default
@@ -9633,9 +9792,12 @@ class RunCardMG7(RunCard):
 
     def shown_groups(self, groups):
         """The option groups the card shows: those revealed ("update <group>",
-        or shown in the card read), the cluster sections once in use and the
-        custom functions once they have parameters."""
+        or shown in the card read), the cluster sections once in use, the
+        gridpack section once save_gridpack is on and the custom functions
+        once they have parameters."""
         shown = set(self.display_block) & set(groups)
+        if 'gridpack' in groups and self['gridpack.save_gridpack']:
+            shown.add('gridpack')
         if 'cluster' in groups and self.show_cluster_sections():
             shown.add('cluster')
         if 'merging' in groups and self.show_merging_sections():
@@ -9772,7 +9934,7 @@ class RunCardMG7(RunCard):
                 for oneproc in proc:
                     for leg in oneproc['legs']:
                         if not leg['state']:
-                            beam_id.add(leg['id'])
+                            beam_id.add(conventional_pdg(oneproc, leg['id']))
         except (TypeError, KeyError, IndexError):
             beam_id = set()
 
@@ -9966,17 +10128,13 @@ class RunCardMG7(RunCard):
                     return complex(namespace[name])
         raise KeyError(name)
 
-    # MadGraph gives a leg whose flavours were merged one of these codes; the
-    # mg7 runtime resolves them to the same representatives (clean_pids /
-    # _MERGED_PID_REPRESENTATIVE in madgraph/mg7/launch.py), so the
-    # observables have to be written in terms of those.
-    merged_pid_representative = {81: 1, 82: 11, 83: 12}
-
-    @classmethod
-    def _final_states(cls, proc_def):
+    @staticmethod
+    def _final_states(proc_def):
         """([[|pdg|, ...], ...], {|pdg| that stands for merged flavours}): the
         final state of every process, decays resolved (`p p > t t~, t > b w+`
-        is histogrammed as b w+ b~ w-)."""
+        is histogrammed as b w+ b~ w-). A leg whose flavours were merged is
+        given by the member of its group the mg7 runtime builds the
+        observables with (clean_pids in madgraph/mg7/observables.py)."""
 
         out = []
         merged = set()
@@ -9984,13 +10142,15 @@ class RunCardMG7(RunCard):
             for proc in plist:
                 try:
                     legs = proc.get('legs_with_decays') or proc.get('legs')
+                    model = proc.get('model')
+                    members = model.get('merged_particles') if model else None
                     state = []
                     for leg in legs:
                         if not leg.get('state'):
                             continue
                         pdg = abs(leg.get('id'))
-                        if pdg in cls.merged_pid_representative:
-                            pdg = cls.merged_pid_representative[pdg]
+                        if members and pdg in members:
+                            pdg = members[pdg][0]
                             merged.add(pdg)
                         state.append(pdg)
                 except (AttributeError, KeyError, TypeError):
@@ -10255,18 +10415,37 @@ class RunCardMG7(RunCard):
     # setclscales' hard-coded 2 GeV floor. jet_radius, max_jet_flavor and
     # mlm_shower_start are not here: madevent has them as run_card
     # parameters too (d, maxjetflavor, mlm_shower_start).
+    # The diagram madevent reclusters along is its integration channel's,
+    # drawn with |A_i|^2 (sde_strategy 1): "auto" draws it with |A_i|^2 for
+    # madmatrix, from the propagators for [amplicol], which has no
+    # single-diagram weights.
     _MLM_MADEVENT = collections.OrderedDict([
         ('beam.scale_scheme', 'madevent'),
         ('beam.clustering_measure', 'madevent'),
         ('beam.clustering_history', 'madevent'),
+        ('beam.clustering_diagram_weight', 'auto'),
         ('beam.jet_scale_scheme', 'production'),
         ('beam.parton_line_scheme', 'goodjet'),
         ('beam.alphas_reweighting', 'per_vertex'),
         ('beam.pdf_reweighting', True),
         ('scale.min_scale', 2.0),
     ])
-    # what set_mlm_mode('mg7') puts back to the card's defaults
-    _MLM_MODE_KEYS = tuple(_MLM_MADEVENT) + ('beam.clustering_mean_pdf_ladder',)
+    # set_mlm_mode('mg7'), the card's defaults: FxFx's scales and measure,
+    # reclustered as madevent does along a diagram drawn from its propagators,
+    # with no matrix-element input (one evaluation per event, the same for
+    # madmatrix and [amplicol])
+    _MLM_MG7 = collections.OrderedDict([
+        ('beam.scale_scheme', 'clustering_mean'),
+        ('beam.clustering_measure', 'fxfx'),
+        ('beam.clustering_history', 'madevent'),
+        ('beam.clustering_diagram_weight', 'propagator'),
+        ('beam.jet_scale_scheme', 'production'),
+        ('beam.parton_line_scheme', 'goodjet'),
+        ('beam.alphas_reweighting', 'per_vertex'),
+        ('beam.pdf_reweighting', True),
+        ('beam.clustering_mean_pdf_ladder', True),
+        ('scale.min_scale', 2.0),
+    ])
     # LO dynamical_scale_choice (int) -> MG7 string
     _LO_DYNSCALE_MAP = {1: 'transverse_energy', 2: 'transverse_mass',
                         3: 'half_transverse_mass', 4: 'partonic_energy'}

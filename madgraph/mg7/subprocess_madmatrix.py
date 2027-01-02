@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import collections
 import math
 import os
 import re
@@ -9,9 +10,11 @@ from dataclasses import dataclass, field
 from typing import Literal, NamedTuple, TYPE_CHECKING
 
 from madgraph.mg7 import lepton_density as lepton_density_module
-from madgraph.mg7.common import logger, me_parameters, mlm_clustering_history, ms
+from madgraph.mg7.common import (
+    logger, me_parameters, mlm_clustering_history, mlm_diagram_weight, ms
+)
 from madgraph.iolibs.template_files.mg7.custom_function_loader import load_surrogate
-from madgraph.mg7.observables import _flavor_options, build_observable, clean_pids, decay_products, observable_pids, pid_is_qcd
+from madgraph.mg7.observables import _flavor_options, build_observable, clean_pids, decay_products, observable_pids, pid_is_qcd, topology_pid
 
 # madnis.enable = "auto" weighs the cost of training against the generation
 # time it saves (see madnis_cost_estimate). The constants were calibrated on an
@@ -68,6 +71,22 @@ class SurveyEstimate:
 if TYPE_CHECKING:
     from madgraph.mg7.madgraph_process import MadgraphProcess
 
+
+def check_unique_channel_names(names, where: str) -> None:
+    """Refuse channel names that occur more than once in ``names``: a channel's
+    name gives its event files and its entry in the channels.json of a
+    gridpack, so two channels with one name would overwrite each other."""
+    counts = collections.Counter(names)
+    shared = [name for name, count in counts.items() if count > 1]
+    if shared:
+        raise ValueError(
+            f"several channels {where} have the name "
+            + ", ".join(repr(name) for name in shared)
+            + ": they would write the same event files and overwrite each "
+            "other in a gridpack"
+        )
+
+
 @dataclass
 class Channel:
     phasespace_mapping: ms.PhaseSpaceMapping
@@ -75,6 +94,8 @@ class Channel:
     discrete_sym: ms.DiscreteSampler | ms.DiscreteFlow | None
     discrete_flavor: ms.DiscreteSampler | ms.DiscreteFlow | None
     channel_weight_indices: list[int] | None
+    # unique within the subprocess: it names the channel's event files and its
+    # entry in the channels.json of a gridpack
     name: str
     active_flavors: list[int]
     event_generator: ms.ChannelEventGenerator | None = None
@@ -96,6 +117,11 @@ class PhaseSpace:
     subchan_weights: ms.SubchannelWeights | None = None
     cwnet: ms.ChannelWeightNetwork | None = None
     mapping_chan_weights: ms.MappingChannelWeights | None = None
+
+    def __post_init__(self):
+        check_unique_channel_names(
+            (channel.name for channel in self.channels), "of one subprocess"
+        )
 
 
 class MultiChannelData(NamedTuple):
@@ -180,11 +206,12 @@ def build_topologies(
     incoming_masses: list[float],
     outgoing_masses: list[float],
     channel: dict,
-    process: MadgraphProcess
+    process: MadgraphProcess,
+    meta: dict
 ) -> list[ms.Topology]:
     propagators = []
     for i, (pid, signed_pid) in enumerate(zip(
-        clean_pids(channel["propagators"]), channel["propagators"]
+        clean_pids(channel["propagators"], meta), channel["propagators"]
     )):
         mass = process.get_mass(pid)
         width = process.get_width(pid)
@@ -208,7 +235,7 @@ def build_topologies(
             integration_order=0,
             e_min=e_min,
             e_max=e_max,
-            pdg_id=signed_pid,
+            pdg_id=topology_pid(signed_pid, meta),
             flat_window=flat_window,
         ))
     vertices = channel["vertices"]
@@ -222,10 +249,10 @@ def build_multi_channel_data(
     meta: dict, process: MadgraphProcess, unmerged_meta: dict | None = None
 ) -> MultiChannelData:
     incoming_masses = [
-        process.get_mass(pid) for pid in clean_pids(meta["incoming"])
+        process.get_mass(pid) for pid in clean_pids(meta["incoming"], meta)
     ]
     outgoing_masses = [
-        process.get_mass(pid) for pid in clean_pids(meta["outgoing"])
+        process.get_mass(pid) for pid in clean_pids(meta["outgoing"], meta)
     ]
 
     if unmerged_meta is None:
@@ -256,7 +283,7 @@ def build_multi_channel_data(
             topo_channel_index = channel["channel"]
             topo_channel = unmerged_meta[topo_subproc]["channels"][topo_channel_index]
         chan_topologies = build_topologies(
-            incoming_masses, outgoing_masses, topo_channel, process
+            incoming_masses, outgoing_masses, topo_channel, process, meta
         )
         topo_count = len(chan_topologies)
         if topo_count == 0:
@@ -267,7 +294,7 @@ def build_multi_channel_data(
         non_qcd = [False] * len(topo.decays)
         pdg_ids = [decay.pdg_id for decay in topo.decays]
         for i, pid in zip(topo.outgoing_indices, meta["outgoing"]):
-            pdg_ids[i] = pid
+            pdg_ids[i] = topology_pid(pid, meta)
         for decay in reversed(topo.decays):
             if len(decay.child_indices) == 0:
                 continue
@@ -376,10 +403,10 @@ class MadgraphSubprocess:
                 self.unmerged_meta = unmerged_meta
 
         self.incoming_masses = [
-            self.process.get_mass(pid) for pid in clean_pids(self.meta["incoming"])
+            self.process.get_mass(pid) for pid in clean_pids(self.meta["incoming"], self.meta)
         ]
         self.outgoing_masses = [
-            self.process.get_mass(pid) for pid in clean_pids(self.meta["outgoing"])
+            self.process.get_mass(pid) for pid in clean_pids(self.meta["outgoing"], self.meta)
         ]
         self.particle_count = len(self.incoming_masses) + len(self.outgoing_masses)
         # MadEvent's cut_decays = F: the decay products of on-shell propagators
@@ -518,8 +545,8 @@ class MadgraphSubprocess:
         """The ms.MLMClustering of the subprocess with the given run card
         options, along its Feynman diagrams."""
         mc_data = self.build_multi_channel_data()
-        all_pids = (clean_pids(self.meta["incoming"])
-                    + clean_pids(self.meta["outgoing"]))
+        all_pids = clean_pids(
+            self.meta["incoming"] + self.meta["outgoing"], self.meta)
         return ms.MLMClustering(
             topologies=[topo[0] for topo in mc_data.topologies],
             permutations=mc_data.permutations,
@@ -532,7 +559,22 @@ class MadgraphSubprocess:
             clustering_history=getattr(
                 ms.MLMClustering.ClusteringHistory,
                 mlm_clustering_history(self.process.run_card)),
+            diagram_weight=getattr(
+                ms.MLMClustering.ClusteringDiagramWeight,
+                mlm_diagram_weight(self.process.run_card)),
             **options,
+        )
+
+    def mlm_amplitude_history(self) -> bool:
+        """Whether the MLM history is picked per event from the matrix
+        element's single-diagram weights |A_i|^2, which puts the clustering
+        after a first matrix-element evaluation (clustering_history diagram or
+        madevent with clustering_diagram_weight amplitude)."""
+        run_card = self.process.run_card
+        return bool(
+            self.process.mlm_clustering
+            and mlm_clustering_history(run_card) != "all_diagrams"
+            and mlm_diagram_weight(run_card) == "amplitude"
         )
 
     def load_matrix_elements(self, api_path_formats, member_metas):
@@ -711,8 +753,10 @@ class MadgraphSubprocess:
                     mirror_beams=self.mirror_beams,
                 )
                 prefix = f"subproc{self.subproc_id}.channel{channel_id}"
+                name = f"{channel_id}"
                 if topo_count > 1:
                     prefix += f".subchan{topo_index}"
+                    name += f".{topo_index}"
                 discrete_sym, discrete_flavor = self.build_discrete(
                     len(chan_permutations), len(self.meta["flavors"]), prefix
                 )
@@ -722,7 +766,7 @@ class MadgraphSubprocess:
                     discrete_sym = discrete_sym,
                     discrete_flavor = discrete_flavor,
                     channel_weight_indices = indices,
-                    name = f"{channel_id}",
+                    name = name,
                     active_flavors = active_flavors,
                     resonances = tuple(sorted(resonances, key=repr)),
                 ))
@@ -1432,7 +1476,8 @@ class MadgraphSubprocess:
                 discrete_flavor = ms.DiscreteFlow(
                     option_counts=[len(self.meta["flavors"])],
                     prefix=f"{prefix}.discrete_flow_flavor",
-                    dims_with_prior=[0],
+                    # no PDF prior without PDFs, as in build_discrete
+                    dims_with_prior=[] if self.process.leptonic else [0],
                     condition_dim=cond_dim,
                     subnet_hidden_dim=self.madnis_settings["discrete_hidden_dim"],
                     subnet_layers=madnis_args["discrete_layers"],
@@ -1553,7 +1598,7 @@ class MadgraphSubprocess:
     def non_photon_incoming(self) -> list[int]:
         """The incoming partons of this subprocess, over all its flavours, that
         are not photons (which a gamma-UPC luminosity gives no flux)."""
-        n_in = len(clean_pids(self.meta["incoming"]))
+        n_in = len(self.meta["incoming"])
         return sorted({pid for option in _flavor_options(self.meta, self.unmerged_meta)
                        for pid in option[:n_in] if pid != 22})
 
@@ -1604,8 +1649,7 @@ class MadgraphSubprocess:
         the step_matrix_elements of the second pass of a [surrogate]."""
         matrix_elements = []
         self.step_matrix_elements = []
-        per_diagram_mlm = (self.process.mlm_clustering and
-                           self.process.run_card["beam"]["clustering_history"] != "all_diagrams")
+        per_diagram_mlm = self.mlm_amplitude_history()
         for me_index, matrix_element in enumerate(self.matrix_elements):
             if self.surrogates:
                 # the surrogate in the integrand, the full matrix element in

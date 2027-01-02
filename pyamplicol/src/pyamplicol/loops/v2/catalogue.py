@@ -435,11 +435,9 @@ def compile_tree_kernel_variant(
 ) -> CompiledModel:
     """Return ``compiled`` with its tree kernels in ``variant``.
 
-    The variant is recorded in the compiled IR (and so in its serialized form
-    and in every prepared catalog built from it). Switching variant recompiles
-    the UFO payload; only the eligible massless Yang-Mills kernels change.
-    Built-in sources lower only the transverse triple-gluon current, so any
-    other variant is refused rather than silently returned transverse.
+    The variant is recorded in the compiled IR. Every model lowers the full
+    kernels (``contracts.TreeKernelVariant`` has the one value ``"full"``), so
+    this returns ``compiled`` itself.
     """
 
     if compiled.ir.tree_kernel_variant == variant:

@@ -1964,6 +1964,28 @@ c
         with self.assertRaises(Exception):
             run_card.set('mlm_shower_start', 'softest_scale', user=True, raiseerror=True)
 
+    def test_blocks_of_each_run_card_class(self):
+        """The blocks of a run_card do not depend on the type of the run_card
+        which is built first."""
+
+        classes = [bannermod.RunCardLO, bannermod.RunCardNLO]
+        for order in (classes, classes[::-1]):
+            with self.subTest(first=order[0].__name__):
+                # as in a new session
+                for cls in order:
+                    if 'parameter_in_block' in cls.__dict__:
+                        self.addCleanup(setattr, cls, 'parameter_in_block',
+                                        cls.parameter_in_block)
+                        del cls.parameter_in_block
+                self.assertEqual(bannermod.RunCard.parameter_in_block, {})
+                for cls in order:
+                    card = cls()
+                    self.assertEqual(
+                        set(card.parameter_in_block),
+                        set(name for block in cls.blocks for name in block.fields))
+                self.assertIn('pdlabel', classes[0].parameter_in_block)
+                self.assertNotIn('pdlabel', classes[1].parameter_in_block)
+
     def test_fixed_fac_scale_block(self):
 
         run_card = bannermod.RunCardLO()
@@ -2319,7 +2341,7 @@ class TestRunCardMG7(unittest.TestCase):
         hidden = ['jet_radius', 'jet_scale_scheme', 'scale_scheme',
                   'parton_line_scheme', 'alphas_reweighting', 'pdf_reweighting',
                   'clustering_mean_pdf_ladder', 'clustering_measure',
-                  'clustering_history']
+                  'clustering_history', 'clustering_diagram_weight']
         rc = bannermod.RunCardMG7()
         out = io.StringIO()
         rc.write(out, template=self.template)
@@ -2328,11 +2350,13 @@ class TestRunCardMG7(unittest.TestCase):
         self.assertIn('max_jet_flavor', tomllib.loads(out.getvalue())['cuts'])
         rc.set('beam.scale_scheme', 'madevent')
         rc.set('beam.clustering_history', 'diagram', user=True)
+        rc.set('beam.clustering_diagram_weight', 'propagator', user=True)
         out = io.StringIO()
         rc.write(out, template=self.template)
         reread = bannermod.RunCardMG7(out.getvalue())
         self.assertEqual(reread['beam']['scale_scheme'], 'madevent')
         self.assertEqual(reread['beam']['clustering_history'], 'diagram')
+        self.assertEqual(reread['beam']['clustering_diagram_weight'], 'propagator')
         # and a second rewrite keeps them
         out2 = io.StringIO()
         reread.write(out2, template=self.template)
@@ -2758,6 +2782,12 @@ class TestRunCardMG7(unittest.TestCase):
         self.assertIn('cluster', tomllib.loads(written(rc4)))
         rc4.set('cluster.enable', False, user=True)
         self.assertNotIn('cluster', tomllib.loads(written(rc4)))
+        # the whole gridpack section once save_gridpack is on
+        rc4.set('gridpack.save_gridpack', True, user=True)
+        self.assertIn('run_mode', tomllib.loads(written(rc4))['gridpack'])
+        rc4.set('gridpack.save_gridpack', False, user=True)
+        self.assertEqual(tomllib.loads(written(rc4))['gridpack'],
+                         {'save_gridpack': False})
         # update to_full: every group and hidden parameter
         text = written(rc3, write_hidden=True)
         data = tomllib.loads(text)
@@ -3176,7 +3206,9 @@ class TestRunCardMG7(unittest.TestCase):
 
     def test_set_mlm_modes(self):
         """set mlm madevent: MLM merging with every clustering option at
-        madevent's choice; set mlm mg7: back to mg7's defaults"""
+        madevent's choice; set mlm mg7, the card's defaults: FxFx's scales
+        and measure, reclustered as madevent does along a diagram drawn from
+        its propagators"""
         default = bannermod.RunCardMG7()
         rc = bannermod.RunCardMG7()
         # options moved away from madevent's beforehand
@@ -3190,6 +3222,7 @@ class TestRunCardMG7(unittest.TestCase):
         expected = {'beam.scale_scheme': 'madevent',
                     'beam.clustering_measure': 'madevent',
                     'beam.clustering_history': 'madevent',
+                    'beam.clustering_diagram_weight': 'auto',
                     'beam.jet_scale_scheme': 'production',
                     'beam.parton_line_scheme': 'goodjet',
                     'beam.alphas_reweighting': 'per_vertex',
@@ -3198,14 +3231,23 @@ class TestRunCardMG7(unittest.TestCase):
         for key, val in expected.items():
             self.assertEqual(rc[key], val, key)
             self.assertEqual(changes[key], val, key)
-        # mg7 mode: every option the madevent mode sets goes back to the
-        # card's default
+        # mg7 mode, the card's defaults
         rc.set('merging.xqcut', 20.0)
         rc.set('beam.clustering_mean_pdf_ladder', False)
         rc.set_lo_param('mlm', 'mg7')
         self.assertEqual(rc['scale']['dynamical_scale_choice'], 'mlm')
-        for key in list(expected) + ['beam.clustering_mean_pdf_ladder']:
-            self.assertEqual(rc[key], default[key], key)
+        mg7 = dict(expected, **{'beam.scale_scheme': 'clustering_mean',
+                                'beam.clustering_measure': 'fxfx',
+                                'beam.clustering_history': 'madevent',
+                                'beam.clustering_diagram_weight': 'propagator',
+                                'beam.clustering_mean_pdf_ladder': True})
+        for key, val in mg7.items():
+            self.assertEqual(rc[key], val, key)
+            self.assertEqual(default[key], val, key)
+        # and back
+        rc.set_lo_param('mlm', 'madevent')
+        for key, val in expected.items():
+            self.assertEqual(rc[key], val, key)
         # a merging cut already set is kept
         self.assertEqual(rc['merging']['xqcut'], 20.0)
         self.assertRaises(bannermod.InvalidCmd, rc.set_lo_param, 'mlm', 'ckkw')
@@ -3599,6 +3641,19 @@ class TestPhotonPDFDefault(unittest.TestCase):
         rc.create_default_for_process(pc, '', [self.process(initial, nlo=True)])
         return rc
 
+    def test_no_fxfx_merging_for_a_decay(self):
+        """p p > z + 0,1 jet is merged by default, z > j j + 0,1 jet is not:
+        the event generation of a decay stops for FxFx"""
+        for initial, ickkw in ([2, -2], 3), ([23], 0):
+            rc = bannermod.RunCardNLO()
+            pc = bannermod.ProcCharacteristic()
+            pc['ninitial'] = len(initial)
+            pc['splitting_types'] = ['QCD']
+            rc.create_default_for_process(pc, '', [
+                self.process(initial, final, nlo=True)
+                for final in ((2, -2), (2, -2, 21))])
+            self.assertEqual(rc['ickkw'], ickkw)
+
     def test_lo(self):
         self.assertEqual(self.lo_card([2, -2])['lhaid'], 331900)
         self.assertEqual(self.lo_card([22, 22])['lhaid'], 335900)
@@ -3652,7 +3707,9 @@ class FakeModel(dict):
              22: 'a', 23: 'z', 24: 'w+', 25: 'h'}
 
     def __init__(self, masses=None):
-        super().__init__(parameter_dict=masses or {'MT': 173.0})
+        super().__init__(parameter_dict=masses or {'MT': 173.0},
+                         merged_particles={81: [1, 2, 3, 4], 82: [11, 13],
+                                           83: [12, 14, 16]})
 
     def get(self, key, default=None):
         return dict.get(self, key, default)
@@ -3931,6 +3988,28 @@ class TestRunCardMG7Histograms(unittest.TestCase):
         self.assertEqual([k for k in rc['histograms'] if k.endswith('-pt')],
                          ['lepton_1-pt', 'lepton_2-pt'])
         self.assertNotIn('e', rc['multiparticles'])
+
+    def test_merged_codes_of_the_model(self):
+        """the merged leptons of loop_sm are 92 (its ghost is 82): the card of
+        e+ e- > mu+ mu- is the one of the sm, for mg7 and madevent"""
+        import madgraph.core.base_objects as base_objects
+        mg7, madevent = [], []
+        for lepton in (82, 92):
+            model = base_objects.Model()
+            model.set('merged_particles', {81: [1, 2, 3, 4], lepton: [11, 13]})
+            for initial, final in (([-lepton, lepton], [-lepton, lepton]),
+                                   ([81, -81], [-lepton, lepton])):
+                rc = self.build([[mg7_proc(initial, final, model)]])
+                mg7.append((dict(rc['beam']), list(rc['cuts']),
+                            list(rc['histograms'])))
+            madevent.append([bannermod.conventional_pdg(
+                mg7_proc([], [], model), pdg) for pdg in (lepton, -lepton, 81, 23)])
+        self.assertEqual(mg7[:2], mg7[2:])
+        self.assertTrue(mg7[2][0]['leptonic'])
+        self.assertEqual(mg7[2][0]['ebeam1'], 500.)
+        self.assertIn('lepton-pt', mg7[3][1])
+        self.assertIn('lepton_2-pt', mg7[3][2])
+        self.assertEqual(madevent, [[82, -82, 81, 23]] * 2)
 
     def test_predefined_group_when_several_members(self):
         """p p > j j is one 'jet' group, not one group per flavour"""

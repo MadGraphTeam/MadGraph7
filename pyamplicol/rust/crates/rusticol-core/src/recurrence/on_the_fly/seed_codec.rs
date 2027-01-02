@@ -1035,4 +1035,113 @@ mod tests {
         assert!(error.to_string().contains("accounting overflows u64"));
         assert_eq!(writer.destination.bytes_written, 0);
     }
+
+    /// `q(10) q~(11) > g(12) g(13)`: one open line, two adjoint sources.
+    fn line_and_gluons_seed() -> OnTheFlyProcessSeedV1 {
+        let contracts = [digest(60), digest(61)];
+        let roles = [
+            OnTheFlyExternalColorRoleV1::Fundamental,
+            OnTheFlyExternalColorRoleV1::Antifundamental,
+            OnTheFlyExternalColorRoleV1::Adjoint,
+            OnTheFlyExternalColorRoleV1::Adjoint,
+        ];
+        let anchors = (0..4_u32)
+            .map(|source_slot| {
+                let fermion = source_slot < 2;
+                OnTheFlySourceAnchorV1::new(
+                    source_slot,
+                    10 + source_slot,
+                    source_slot < 2,
+                    roles[source_slot as usize],
+                    fermion,
+                    fermion.then(|| contracts[source_slot as usize]),
+                    vec![{
+                        let mut gluon_or_quark = state(source_slot, 0);
+                        if !fermion {
+                            gluon_or_quark.source_family =
+                                OnTheFlySourceWavefunctionFamilyV1::Vector;
+                            gluon_or_quark.source_orientation =
+                                OnTheFlySourceOrientationV1::SelfConjugate;
+                        }
+                        gluon_or_quark
+                    }],
+                )
+                .unwrap()
+            })
+            .collect::<Vec<_>>();
+        let pairing = OnTheFlyPairingClassV1::new(
+            "alpha",
+            digest(70),
+            vec![OnTheFlyPairingEndpointV1 {
+                source_slot: 0,
+                source_contract_digest: contracts[0],
+            }],
+            vec![OnTheFlyPairingEndpointV1 {
+                source_slot: 1,
+                source_contract_digest: contracts[1],
+            }],
+        )
+        .unwrap();
+        OnTheFlyProcessSeedV1::new(
+            digest(1),
+            digest(2),
+            digest(3),
+            digest(4),
+            digest(5),
+            digest(6),
+            "raw-amplitude-v1",
+            ExactComplexRational::ONE,
+            anchors,
+            vec![0, 1, 2, 3],
+            OnTheFlyCouplingOrderPolicyV1::Minimal,
+            vec![1, 2],
+            vec![None, None],
+            vec![pairing],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn closed_trace_partitions_bind_the_seed_identity_only_when_present() {
+        let base = line_and_gluons_seed();
+        let unchanged = base.clone().with_closed_trace_partitions(&[]).unwrap();
+        assert_eq!(unchanged.semantic_digest(), base.semantic_digest());
+        assert!(!unchanged.has_closed_trace_partitions());
+        assert!(!base.admits_closed_trace_grouping(&[&[2, 3]]));
+
+        let bound = base
+            .clone()
+            .with_closed_trace_partitions(&[vec![vec![12, 13]]])
+            .unwrap();
+        assert!(bound.has_closed_trace_partitions());
+        assert_ne!(bound.semantic_digest(), base.semantic_digest());
+        assert!(bound.admits_closed_trace_grouping(&[&[2, 3]]));
+        assert!(bound.admits_closed_trace_grouping(&[&[3, 2]]));
+        assert!(!bound.admits_closed_trace_grouping(&[&[2]]));
+        assert!(!bound.admits_closed_trace_grouping(&[]));
+        // The partitions are bound from the selector policy at load, never
+        // persisted: the encoded seed is the same.
+        assert_eq!(
+            encode_on_the_fly_process_seed_v1(&bound).unwrap(),
+            encode_on_the_fly_process_seed_v1(&base).unwrap()
+        );
+        for invalid in [
+            vec![vec![10, 12]],
+            vec![vec![12]],
+            vec![vec![12, 99]],
+            vec![vec![12, 13], vec![13, 12]],
+        ] {
+            assert!(
+                base.clone()
+                    .with_closed_trace_partitions(std::slice::from_ref(&invalid))
+                    .is_err(),
+                "{invalid:?}"
+            );
+        }
+        assert!(
+            ordinary_seed(false)
+                .with_closed_trace_partitions(&[vec![vec![10, 12]]])
+                .is_err()
+        );
+    }
 }

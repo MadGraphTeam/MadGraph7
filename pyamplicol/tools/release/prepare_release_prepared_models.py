@@ -178,6 +178,96 @@ def build_bootstrap_wheel(output_directory: Path) -> dict[str, object]:
     return audit_bootstrap_wheel(destination / filename)
 
 
+#: The two stores of the packaged prepared-model packs.
+PREPARED_MODEL_STORES = (
+    Path("src/pyamplicol/assets/prepared_models"),
+    Path("release_assets/prepared_models"),
+)
+
+
+def model_compiler_digest(root: Path = ROOT) -> str:
+    """The digest of the first-party sources that can change compiled model IR,
+    as ``pyamplicol.models.loading._model_compiler_digest`` computes it (that
+    rule, read here without importing the package): every module of
+    ``models``, of ``_internal/physics`` and ``processes/core_syntax.py``."""
+
+    import hashlib
+
+    package_root = root / "src" / "pyamplicol"
+    paths = sorted(
+        (
+            *(package_root / "models").glob("*.py"),
+            *(package_root / "_internal" / "physics").glob("*.py"),
+            package_root / "processes" / "core_syntax.py",
+        )
+    )
+    digest = hashlib.sha256()
+    for path in paths:
+        relative = path.relative_to(package_root).as_posix()
+        digest.update(relative.encode("utf-8") + b"\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def _embedded_model_compiler_digest(bundle: Path) -> object:
+    """The ``model_compiler_sha256`` recorded by the compiled model inside a
+    packaged prepared-model bundle (its producer record)."""
+
+    with zipfile.ZipFile(bundle) as archive:
+        compiled = json.loads(archive.read("model/model.pyAmplicol-model.json"))
+    producer = compiled.get("producer") if isinstance(compiled, dict) else None
+    return producer.get("model_compiler_sha256") if isinstance(producer, dict) else None
+
+
+def stale_packaged_prepared_models(root: Path = ROOT) -> list[str]:
+    """The packaged prepared-model packs, in both stores, not built from the
+    current model-compiler sources, each with the reason: the digest embedded
+    in the bundle's compiled model is another one, or the sidecar metadata
+    disagrees with its bundle (size, SHA-256 or compiler digest). Empty when
+    every pack is current."""
+
+    import hashlib
+
+    current = model_compiler_digest(root)
+    stale: list[str] = []
+    for store in PREPARED_MODEL_STORES:
+        directory = root / store
+        metadata_paths = sorted(directory.glob("*.metadata.json"))
+        if not metadata_paths:
+            stale.append(f"{store}: no packaged prepared-model metadata")
+        for path in metadata_paths:
+            name = store / path.name
+            metadata = json.loads(path.read_text(encoding="utf-8"))
+            bundle = directory / str(metadata.get("bundle"))
+            if not bundle.is_file():
+                stale.append(f"{name}: its bundle {bundle.name} is missing")
+                continue
+            payload = bundle.read_bytes()
+            embedded = _embedded_model_compiler_digest(bundle)
+            producer = metadata.get("producer")
+            recorded = (
+                producer.get("model_compiler_sha256")
+                if isinstance(producer, dict)
+                else None
+            )
+            if embedded != current:
+                stale.append(
+                    f"{store / bundle.name}: built by model compiler {embedded}, "
+                    f"the sources are {current}"
+                )
+            if recorded != embedded:
+                stale.append(
+                    f"{name}: records model compiler {recorded}, its bundle {embedded}"
+                )
+            if (
+                metadata.get("bundle_size") != len(payload)
+                or metadata.get("bundle_sha256") != hashlib.sha256(payload).hexdigest()
+            ):
+                stale.append(f"{name}: size or SHA-256 is not its bundle's")
+    return stale
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(

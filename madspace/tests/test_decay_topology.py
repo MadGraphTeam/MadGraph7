@@ -217,3 +217,88 @@ def test_forward_inverse_round_trip(outgoing, propagators, vertices):
     r_back, det_back = mapping.map_inverse([p_ext, x1, x2], [])
     assert_close(r_back, r, rtol=0.0, atol=1e-8)
     assert_close(det * det_back, 1.0, rtol=1e-8)
+
+
+# --------------------------------------------------------------------------
+# Channel weights: one incoming momentum, not two
+# --------------------------------------------------------------------------
+
+M_TAU = 1.777
+
+
+def nested_resonances(mass_1, width_1, mass_2, width_2, window=False):
+    """a > p1 f, p1 > p2 f, p2 > f f with a mass of M_TOP, as z > ta+ ta-,
+    ta- > w- vt. p2 can only be on shell if p1 is heavier. window: p1 is forced
+    on shell, as the parent of a decay chain is."""
+    e_min, e_max = (mass_1 - 15 * width_1, mass_1 + 15 * width_1) if window else (0, 0)
+    diagram = ms.Diagram(
+        [M_TOP],
+        [0.0] * 4,
+        [
+            ms.Propagator(mass=mass_2, width=width_2, pdg_id=24),
+            ms.Propagator(
+                mass=mass_1, width=width_1, e_min=e_min, e_max=e_max, pdg_id=15
+            ),
+        ],
+        [["i0", "o3", "p1"], ["p1", "o2", "p0"], ["p0", "o0", "o1"]],
+    )
+    return ms.Topology.topologies(diagram)
+
+
+def test_subchannel_weights_of_a_decay():
+    """The two subchannels with their weights cover the phase space once. The
+    weights expected two incoming momenta, and the run stopped with 'Invalid
+    shape'. Broad resonances, for a small error."""
+    topologies = nested_resonances(60.0, 60.0, 90.0, 90.0)
+    assert len(topologies) == 2
+    weights = ms.SubchannelWeights([topologies], [[[0, 1, 2, 3, 4]]], [[0]])
+    assert weights.channel_count() == 2
+    total, variance = 0.0, 0.0
+    for i, topology in enumerate(topologies):
+        _, p_ext, _, _, det = sample(ms.PhaseSpaceMapping(topology, M_TOP))
+        channel_in = torch.full((BATCH_SIZE, 1), 0.7, dtype=p_ext.dtype)
+        out = weights(p_ext, channel_in)
+        assert out.shape == (BATCH_SIZE, 2)
+        # a partition of the weight of the channel
+        assert (out >= 0).all()
+        assert_close(out.sum(dim=1), 0.7)
+        mean, err = volume(det * out[:, i] / 0.7)
+        total += mean
+        variance += err**2
+    err = math.sqrt(variance)
+    assert err < 0.01 * total
+    assert total == approx(massless_volume(4, M_TOP), abs=5 * err)
+
+
+def test_propagator_channel_weights_of_a_decay():
+    """sde_strategy = denominators"""
+    topologies = [
+        ms.Topology(
+            ms.Diagram(
+                [M_TOP],
+                [0.0, 0.0, 0.0],
+                [ms.Propagator(mass=M_W, width=W_W, pdg_id=24)],
+                [["i0", first, "p0"], ["p0", *others]],
+            )
+        )
+        for first, others in (("o0", ("o1", "o2")), ("o1", ("o0", "o2")))
+    ]
+    weights = ms.PropagatorChannelWeights(
+        topologies, [[[0, 1, 2, 3]], [[0, 1, 2, 3]]], [[0], [1]]
+    )
+    p_ext = sample(ms.PhaseSpaceMapping(topologies[0], M_TOP))[1]
+    out = weights(p_ext)
+    assert out.shape == (BATCH_SIZE, 2)
+    assert_close(out.sum(dim=1), 1.0)
+    # the points are sampled around the pole of the first one
+    assert out[:, 0].mean() > 0.9
+
+
+def test_no_on_shell_product_heavier_than_a_forced_parent():
+    """z > ta+ ta-, ta- > vt e- ve~: the tau is forced on shell, so its W is not.
+    The subchannel with an on-shell W and a tau of 80 GeV has no phase space."""
+    assert len(nested_resonances(M_TAU, 2e-12, M_W, W_W, window=True)) == 1
+    # without the window the on-shell W is a resonance of its own
+    assert len(nested_resonances(M_TAU, 2e-12, M_W, W_W)) == 2
+    # a parent that is heavy enough
+    assert len(nested_resonances(120.0, 1.0, M_W, W_W, window=True)) == 1

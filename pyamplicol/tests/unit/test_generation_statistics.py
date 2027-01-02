@@ -32,8 +32,8 @@ from pyamplicol.reporting.descriptions import field_descriptions
 from pyamplicol.reporting.resources import peak_memory
 
 ROOT = Path(__file__).resolve().parents[2]
-# Written before pyAmpliCol recorded generation statistics.
-OLD_ARTIFACT = ROOT / "src/pyamplicol/assets/selftest/portable-64le/artifact"
+# A shipped artifact of this build; ``_without_statistics`` removes its record.
+SHIPPED_ARTIFACT = ROOT / "src/pyamplicol/assets/selftest/portable-64le/artifact"
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 _LINUX = platform.system() == "Linux"
 
@@ -82,9 +82,30 @@ def _row(rendered: str, field: str) -> list[str]:
     return values
 
 
-def test_an_old_artifact_inspects_with_a_muted_dash(tmp_path: Path) -> None:
-    root = tmp_path / "artifact"
-    shutil.copytree(OLD_ARTIFACT, root)
+def _without_statistics(root: Path) -> Path:
+    """A copy of the shipped artifact without the generation statistics
+    record (its identity recomputed), as a generation that recorded none."""
+
+    from pyamplicol.artifacts.manifest import (
+        MANIFEST_NAME,
+        canonical_manifest_bytes,
+        compute_artifact_id,
+    )
+    from pyamplicol.generation.statistics import STATISTICS_KEY
+
+    shutil.copytree(SHIPPED_ARTIFACT, root)
+    path = root / MANIFEST_NAME
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    assert manifest["extensions"]["generation"].pop(STATISTICS_KEY, None) is not None
+    manifest["artifact_id"] = compute_artifact_id(manifest)
+    path.write_bytes(canonical_manifest_bytes(manifest))
+    return root
+
+
+def test_an_artifact_without_statistics_inspects_with_a_muted_dash(
+    tmp_path: Path,
+) -> None:
+    root = _without_statistics(tmp_path / "artifact")
     inspection = inspect_artifact(root)
 
     assert inspection.generation_statistics is None
@@ -98,8 +119,7 @@ def test_an_old_artifact_inspects_with_a_muted_dash(tmp_path: Path) -> None:
 
 
 def test_the_record_keeps_the_artifact_identity_and_inspects(tmp_path: Path) -> None:
-    root = tmp_path / "artifact"
-    shutil.copytree(OLD_ARTIFACT, root)
+    root = _without_statistics(tmp_path / "artifact")
     before = load_manifest(root, verify_payloads=True)
     statistics = _statistics()
 
@@ -422,8 +442,7 @@ def test_the_command_line_owns_its_process(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def test_the_inspect_descriptions_cover_the_artifact_table(tmp_path: Path) -> None:
-    root = tmp_path / "artifact"
-    shutil.copytree(OLD_ARTIFACT, root)
+    root = _without_statistics(tmp_path / "artifact")
     described = field_descriptions(inspect_artifact(root))
     for field in ("created", "generation time", "peak RAM", "integrity"):
         assert field in described

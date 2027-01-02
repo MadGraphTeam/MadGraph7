@@ -79,6 +79,28 @@ def set_build_parallelism(env: dict, jobs: int | None) -> dict:
     return env
 
 
+def ensure_pip() -> None:
+    """Stop with an explanation when this interpreter has no pip.
+
+    Every install mode drives ``python -m pip``, and without pip the only
+    trace would be ``No module named pip`` from deep inside the run (issue
+    #198; madspace/install.py has the same check).
+    """
+    import importlib.util
+
+    if importlib.util.find_spec("pip") is not None:
+        return
+    print(
+        f"\nERROR: pip is not available for {sys.executable}.\n"
+        "MadtRex is installed with pip. If you work in a virtual environment,\n"
+        "activate it before starting MadGraph; otherwise add pip to this\n"
+        "Python, for instance with\n"
+        f"    {sys.executable} -m ensurepip --upgrade\n"
+        "and run the installation again."
+    )
+    sys.exit(1)
+
+
 def run(cmd: list, env: dict | None = None, cwd: Path = SCRIPT_DIR) -> None:
     display = " ".join(str(c) for c in cmd)
     print(f"\n$ {display}\n")
@@ -262,6 +284,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
+    # before --clean and any question: every step is a pip command
+    ensure_pip()
 
     if args.clean:
         clean_install_dirs()
