@@ -748,11 +748,12 @@ jobs:
       # Template/Running (models with running parameters) is downloaded, not in
       # the repository: install it, then run the tests of the exporters that
       # copy it. test_installed_running_library skips without it, which
-      # fails the step.
+      # fails the step. Removed afterwards: the other steps run without it.
       - name: "unittest_running_library"
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
+            trap 'rm -rf Template/Running' EXIT
             echo "install RunningCoupling" > "$RUNNER_TEMP/install_running.cmd"
             ./bin/madgraph "$RUNNER_TEMP/install_running.cmd"
             test -f Template/Running/r8lib.f

@@ -114,14 +114,30 @@ def running_template_dir():
     """Template/Running, the library for models with running parameters
     (running.py): matrix exponential plus the LGPL r8lib/c8lib. It is not
     part of the repository (.gitignore): "install RunningCoupling" downloads
-    it. Raise a clear error when it is missing, rather than letting a copy
-    fail (files.cp would leave empty directories in its place)."""
+    it. Raise a clear error when it is missing or incomplete, rather than
+    letting a copy fail (files.cp would leave empty directories in its place)
+    or the compilation of the output."""
     path = pjoin(MG5DIR, 'Template', 'Running')
-    if not os.path.isdir(path):
+    missing = [name for name in UFO_model_to_mg4.running_sources + ['makefile']
+               if not os.path.isfile(pjoin(path, name))]
+    if missing:
+        if os.path.isdir(path):
+            status = 'is incomplete (no %s in %s)' % (', '.join(missing), path)
+        else:
+            status = 'is not installed'
         raise InvalidCmd('This model has running parameters (running.py), '
-                         'but the library for the running is not installed. '
-                         'To install it, please run "install RunningCoupling"')
+                         'but the library for the running %s. '
+                         'To install it, please run "install RunningCoupling"'
+                         % status)
     return path
+
+
+def check_running_library(model):
+    """Refuse the output of a model with running parameters when the library
+    it needs is not installed. To call before an output directory is created
+    or an existing one is removed."""
+    if model['running_elements']:
+        running_template_dir()
 
 
 def chunk_fortran_statements(lines, chunk_size, fixed_form=True):

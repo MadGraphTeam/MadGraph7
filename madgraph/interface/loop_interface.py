@@ -519,6 +519,8 @@ class LoopInterface(CheckLoop, CompleteLoop, HelpLoop, CommonLoopInterface):
         args = self.split_arg(line)
         # Check Argument validity
         self.check_output(args)
+        # before an existing directory is removed
+        export_v4.check_running_library(self._curr_model)
         
         noclean = '-noclean' in args
         force = '-f' in args 

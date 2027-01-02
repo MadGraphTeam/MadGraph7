@@ -11601,10 +11601,49 @@ class RunningModelLibraryTest(unittest.TestCase):
             with self.assertRaisesRegex(InvalidCmd,
                                         'install RunningCoupling'):
                 export_v4.running_template_dir()
-        os.makedirs(pjoin(empty, 'Template', 'Running'))
+        # an incomplete installation: same error, with the missing file
+        running_dir = pjoin(empty, 'Template', 'Running')
+        os.makedirs(running_dir)
+        names = export_v4.UFO_model_to_mg4.running_sources + ['makefile']
+        for name in names:
+            with mock.patch.object(export_v4, 'MG5DIR', empty):
+                with self.assertRaisesRegex(
+                        InvalidCmd,
+                        '%s.*install RunningCoupling' % re.escape(name)):
+                    export_v4.running_template_dir()
+            open(pjoin(running_dir, name), 'w').close()
         with mock.patch.object(export_v4, 'MG5DIR', empty):
-            self.assertEqual(export_v4.running_template_dir(),
-                             pjoin(empty, 'Template', 'Running'))
+            self.assertEqual(export_v4.running_template_dir(), running_dir)
+
+    def test_missing_running_library_keeps_directory(self):
+        """without Template/Running the output is refused before anything is
+        written, and before an existing output directory is removed"""
+        import madgraph.interface.master_interface as master_interface
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmpdir)
+        old = pjoin(tmpdir, 'old')
+        os.mkdir(old)
+        open(pjoin(old, 'keep'), 'w').close()
+        cmd = master_interface.MasterCmd()
+        cmd.no_notification()
+        cmd.exec_cmd('import model %s' % pjoin(
+            MG5DIR, 'tests', 'input_files', 'SMEFTatNLO_running-4f'))
+        for process, formats in [
+                ('u u~ > t t~', ['madevent', 'standalone_fortran',
+                                 'standalone_rw']),
+                ('u u~ > t t~ [virt=QCD]', ['standalone_fortran']),
+                ('u u~ > t t~ QCD=2 QED=0 NP=0 [real=QCD]', [''])]:
+            cmd.exec_cmd('generate %s' % process)
+            for export_format in formats:
+                for path in [old, pjoin(tmpdir, 'new')]:
+                    with mock.patch.object(export_v4, 'MG5DIR', tmpdir):
+                        with self.assertRaisesRegex(
+                                InvalidCmd, 'install RunningCoupling'):
+                            cmd.exec_cmd('output %s %s -f'
+                                         % (export_format, path),
+                                         errorhandling=False, precmd=True)
+                    self.assertEqual(os.listdir(tmpdir), ['old'])
+                    self.assertEqual(os.listdir(old), ['keep'])
 
     def test_running_in_shared_model_library(self):
         for export_format in ['standalone_rw', 'madloop']:

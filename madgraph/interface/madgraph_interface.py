@@ -14593,6 +14593,11 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                         % (format, ', '.join(
                                diagram_generation.TREE_INTERFERENCE_FORMATS)))
 
+        # Same for the library of the models with running parameters, which
+        # only the Fortran exporters use (warn_rge_not_supported for the others)
+        if 'v4' in (options['exporter'], options['me_exporter'].get('exporter')):
+            export_v4.check_running_library(self._curr_model)
+
         # check: never write into the current directory itself (e.g. 'output
         # matrix auto', for the formats without an automatic directory name),
         # but into a new PROC_<format>_<i> directory in it
