@@ -14042,7 +14042,7 @@ c           This is dummy particle used in multiparticle vertices
             # pass to ping-pong strategy for t-channel for 3 ore more T-channel
             #  this is directly related to change in genps.f
             tstrat = self.opt.get('t_strategy', 0)
-            if isinstance(self, madgraph.loop.loop_exporters.LoopInducedExporterMEGroup):
+            if isinstance(self, madgraph.loop.loop_exporters.LoopInducedExporterME):
                 tstrat = 2
             tchannels, tchannels_strategy = ProcessExporterFortranME.reorder_tchannels(tchannels, tstrat, self.model)
             
@@ -14282,7 +14282,7 @@ c           This is dummy particle used in multiparticle vertices
             # pass to ping-pong strategy for t-channel for 3 ore more T-channel
             #  this is directly related to change in genps.f
             tstrat = self.opt.get('t_strategy', 0)
-            if isinstance(self, madgraph.loop.loop_exporters.LoopInducedExporterMEGroup):
+            if isinstance(self, madgraph.loop.loop_exporters.LoopInducedExporterME):
                 tstrat = 2
             tchannels, tchannels_strategy = ProcessExporterFortranME.reorder_tchannels(tchannels, tstrat, self.model)
 

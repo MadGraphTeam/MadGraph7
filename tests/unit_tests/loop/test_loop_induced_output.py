@@ -514,6 +514,26 @@ class TestLoopInducedOutput(unittest.TestCase):
         self.assertEqual(self.channels_of_amplitudes(out_dir),
                          [1, 1, 0, 0, 0, 1, 1, 1, 1])
 
+    def test_ungrouped_long_t_channels(self):
+        """The t-channels of loop-induced processes keep their order, without
+        grouping too: the vertex of the loop cannot be reordered, and the
+        output stopped for chains of four vertices (2 > 4)."""
+
+        out_dir = pjoin(self.tmpdir, 'hudg')
+        get_interface('u d > h u d g QED=1 [noborn=QCD]',
+                      group_subprocesses=False).exec_cmd(
+            'output madevent %s -f' % out_dir, printcmd=False, precmd=True)
+        configs, flows, symfact = self.channels(out_dir)
+        self.assertEqual(len(configs), 44)
+        self.assertEqual(sorted(flows), sorted(configs))
+        self.assertEqual(symfact, [configs[i] for i in sorted(configs)])
+        pdir, = [name for name in os.listdir(pjoin(out_dir, 'SubProcesses'))
+                 if name.startswith('P0')]
+        with open(pjoin(out_dir, 'SubProcesses', pdir, 'configs.inc')) as stream:
+            strategies = re.findall(r'DATA TSTRATEGY\(\d+\)/\s*(-?\d+)/',
+                                    stream.read().upper())
+        self.assertEqual(strategies, ['2'] * 44)
+
     def channels_of_amplitudes(self, out_dir):
         """CONFIG_MAP, the channel to whose weight (AMP2) each amplitude goes:
         two R2, three trees and four loops for g g > h > t t~ [LIxtree=QCD].
