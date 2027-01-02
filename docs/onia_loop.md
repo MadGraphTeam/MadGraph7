@@ -896,8 +896,10 @@ Status:
   not the doubled-gluon pentagons of `g g > chic0 g`; TIRust 370b632 (in
   PR #56) serves those too (poles checked, finite part equal to QP).
 - When TIRust refuses an integral with a doubled line, its contribution is
-  missing: the point is reported unstable (`H=4`) in every mode
-  (`CTModeRun`), with a warning on the first such point.
+  missing: that evaluation is reported unstable (`H=4`) in every mode
+  (`CTModeRun`), with a warning on the first such point. In the default mode
+  the quadruple-precision rescue replaces it, and the point has the code 323 if
+  TIRust serves all integrals there.
 - The quadruple-precision path agrees with the double-precision one
   (1e-14 to 4e-13 away from threshold) and rescues points that fail the
   double-precision tests.

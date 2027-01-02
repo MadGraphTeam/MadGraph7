@@ -135,15 +135,20 @@ C     lines (ONIA_PW_DOUBLED, TIRust only) at any relative momentum.
         RET_CODE_U=SET_RET_CODE_U(LIB,.FALSE.,.FALSE.)
       ENDIF
       ENDIF
-C     An integral with a doubled line that TIRust does not provide (at
-C     threshold: those with a Coulomb exchange) is missing from the
-C      result,
-C     which is then reported unstable whatever the mode (CTModeRun).
-      IF (PW_REFUSED) THEN
+C     An integral with a doubled line that TIRust refuses is missing
+C      from
+C     the evaluation, which is then reported unstable whatever the mode
+C     (CTModeRun). Each refusal also sets the flags of a failed
+C      reduction,
+C     which MadLoop clears when it changes library or precision: a
+C      double
+C     precision refusal says nothing on a result from quadruple
+C      precision.
+      IF (PW_REFUSED.AND.(FPE_IN_DP_REDUCTION.OR.FPE_IN_QP_REDUCTION))
+     $  THEN
         IF (.NOT.PW_WARNED) THEN
-          WRITE(*,*) 'WARNING:: P-wave bound state: TIRust does not',
-     &     ' provide some integrals with a doubled line of this',
-     &     ' process (at threshold: with a Coulomb exchange). Their',
+          WRITE(*,*) 'WARNING:: P-wave bound state: TIRust refuses',
+     &     ' some integrals with a doubled line at this point. Their',
      &     ' contribution is missing; the result is reported unstable.'
           PW_WARNED=.TRUE.
         ENDIF
