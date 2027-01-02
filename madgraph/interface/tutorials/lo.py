@@ -396,7 +396,7 @@ Two minutes here saves an afternoon: a process with far more or far fewer
 diagrams than you expected usually means the process line said something other
 than what you meant.
 
-`tutorial checks` covers the heavier validation -- `check gauge`,
+The `check` command does the heavier validation -- `check gauge`,
 `check lorentz`, `check permutation` -- for when the diagrams look right but
 the number does not.
 

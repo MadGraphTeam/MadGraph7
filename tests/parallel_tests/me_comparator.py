@@ -900,7 +900,18 @@ class MEComparator(object):
 class MEComparatorGauge(MEComparator):
     """Base object to run comparison tests. Take standard MERunner objects and
     a list of proc as an input and return detailed comparison tables in various
-    formats."""
+    formats.
+
+    Order of the runners: cms unitary, cms Feynman, fixed-width Feynman,
+    fixed-width unitary and, optionally, FD gauge in either scheme."""
+
+    def _diff_FD(self, list_res):
+        """Relative difference between the FD gauge and the Feynman gauge in
+        the scheme of the FD runner (0 without FD runner)."""
+        if len(list_res) != 5:
+            return 0
+        feynman = list_res[1 if self.me_runners[4].cms == 'True' else 2]
+        return abs(feynman - list_res[4]) / (feynman + list_res[4] + 1e-99)
     
     def output_result(self, filename=None, tolerance=3e-06, skip_zero=True):
         """Output result as a nicely formatted table. If filename is provided,
@@ -936,11 +947,7 @@ class MEComparatorGauge(MEComparator):
                        (list_res[0] + list_res[1] + 1e-99)
             diff_fixw = abs(list_res[2] - list_res[3]) / \
                        (list_res[2] + list_res[3] + 1e-99)
-            if len(list_res) == 5:
-                diff_FD = abs(list_res[2] - list_res[4]) / \
-                       (list_res[2] + list_res[4] + 1e-99) 
-            else:
-                diff_FD = 0 
+            diff_FD = self._diff_FD(list_res)
             max_diff = max(diff_feyn, diff_unit, diff_cms, diff_fixw, diff_FD)
 
             res_str += '\n' + self._fixed_string_length(proc, proc_col_size)+ \
@@ -976,8 +983,13 @@ class MEComparatorGauge(MEComparator):
             file.write(str(failed_proc_list))
             file.close()
 
-    def assert_processes(self, test_object, tolerance = 1e-06):
-        """Run assert to check that all processes passed comparison""" 
+    def assert_processes(self, test_object, tolerance = 1e-06, allow_zero=False):
+        """Run assert to check that all processes passed comparison.
+
+        A process that is 0 for every runner fails: the runners also report 0
+        for a process that could not be generated or compiled, and then nothing
+        was compared. allow_zero is for the generated process lists, which
+        contain processes without any diagram.""" 
 
         col_size = 17
         fail_proc = 0
@@ -985,7 +997,8 @@ class MEComparatorGauge(MEComparator):
         for i, proc in enumerate(self.proc_list):
             list_res = [res[i][0][0] for res in self.results]
             if max(list_res) == 0.0 and min(list_res) == 0.0:
-                diff = 0.0           
+                if not allow_zero:
+                    fail_str += "%s (zero for every runner) " % proc
                 continue
             
             diff_feyn = abs(list_res[1] - list_res[2]) / \
@@ -996,11 +1009,7 @@ class MEComparatorGauge(MEComparator):
                        (list_res[0] + list_res[1] + 1e-99)
             diff_fixw = abs(list_res[2] - list_res[3]) / \
                        (list_res[2] + list_res[3] + 1e-99)
-            if len(list_res) == 5:
-                diff_FD = abs(list_res[2] - list_res[4]) / \
-                       (list_res[2] + list_res[4] + 1e-99) 
-            else:
-                diff_FD=0
+            diff_FD = self._diff_FD(list_res)
 
             if diff_feyn > 1e-2 or diff_cms > 1e-6 or diff_fixw > 1e-3 or \
                diff_unit > 1e-2 or diff_FD > 1e-4:          

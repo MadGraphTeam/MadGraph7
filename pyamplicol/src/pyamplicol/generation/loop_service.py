@@ -2570,71 +2570,87 @@ def check_loop_requests(
     from pyamplicol.loops.v2.checks import tolerating
 
     checked = []
-    with born_dag_scope(), targeting(target), tolerating(tolerance):
-        context = _prepare(
-            backend,
-            processes,
-            model or backend._configured_model_source(),
-            planning=False,
-            phase=PhaseHandle("loop-check", backend._progress, len(processes.requests)),
-        )
-        if stored is not None:
-            _require_stored(context, stored)
-        context, requests, _dags, _skipped = _born_members(backend, context, memo)
-        del _dags
-        native = load_loop_native()
-        compiled = context.resolved.compiled
-        pairs = list(zip(context.expanded, requests, strict=True))
-        for position, (entry, request) in enumerate(pairs):
-            name = entry.request.name
-            # The effective binding of the slice the check generates (the
-            # request's fixed parameters and its preparation's constants).
-            fixed, scale_parameter = request_binding(compiled, request, memo=memo)
-            momenta = _validation_momenta(
-                context,
-                entry,
-                seed=seed,
-                count=points,
-                unavailable=f"check momenta unavailable for {name}",
-                fixed=fixed,
-                scale_parameter=scale_parameter,
-                sqrt_s=sqrt_s,
-                cuts=cuts,
+    # The regeneration refuses as ``generate`` does: an engine error class
+    # with a listed key (``refusals``: internal and admission keys) is
+    # raised typed, with its key; any other error unchanged (Ctrl-C's
+    # CheckInterrupted is no Exception).
+    try:
+        with born_dag_scope(), targeting(target), tolerating(tolerance):
+            context = _prepare(
+                backend,
+                processes,
+                model or backend._configured_model_source(),
+                planning=False,
+                phase=PhaseHandle(
+                    "loop-check", backend._progress, len(processes.requests)
+                ),
             )
-            try:
-                checked.append(
-                    check_request(
-                        name,
-                        entry.request.expression,
-                        compiled,
-                        request,
-                        native,
-                        momenta,
-                        carriers,
-                        memo=memo,
-                        kinematics=kinematics,
-                        arbitrary=precision is None,
-                        digits=arbitrary_digits,
-                    )
+            if stored is not None:
+                _require_stored(context, stored)
+            context, requests, _dags, _skipped = _born_members(backend, context, memo)
+            del _dags
+            native = load_loop_native()
+            compiled = context.resolved.compiled
+            pairs = list(zip(context.expanded, requests, strict=True))
+            for position, (entry, request) in enumerate(pairs):
+                name = entry.request.name
+                # The effective binding of the slice the check generates (the
+                # request's fixed parameters and its preparation's constants).
+                fixed, scale_parameter = request_binding(compiled, request, memo=memo)
+                momenta = _validation_momenta(
+                    context,
+                    entry,
+                    seed=seed,
+                    count=points,
+                    unavailable=f"check momenta unavailable for {name}",
+                    fixed=fixed,
+                    scale_parameter=scale_parameter,
+                    sqrt_s=sqrt_s,
+                    cuts=cuts,
                 )
-            except CheckInterrupted as error:
-                # Ctrl-C: the processes checked, the interrupted one's rows
-                # so far, the others not run.
-                checked.append(error.partial)
-                checked.extend(
-                    ProcessCheck(
-                        rest.request.name,
-                        rest.request.expression,
-                        later.contribution,
-                        "-",
-                        (),
-                        "-",
-                        (interrupted_row(),),
-                        0.0,
+                try:
+                    checked.append(
+                        check_request(
+                            name,
+                            entry.request.expression,
+                            compiled,
+                            request,
+                            native,
+                            momenta,
+                            carriers,
+                            memo=memo,
+                            kinematics=kinematics,
+                            arbitrary=precision is None,
+                            digits=arbitrary_digits,
+                        )
                     )
-                    for rest, later in pairs[position + 1 :]
-                )
-                raise CheckInterrupted(checked) from None
+                except CheckInterrupted as error:
+                    # Ctrl-C: the processes checked, the interrupted one's rows
+                    # so far, the others not run.
+                    checked.append(error.partial)
+                    checked.extend(
+                        ProcessCheck(
+                            rest.request.name,
+                            rest.request.expression,
+                            later.contribution,
+                            "-",
+                            (),
+                            "-",
+                            (interrupted_row(),),
+                            0.0,
+                        )
+                        for rest, later in pairs[position + 1 :]
+                    )
+                    raise CheckInterrupted(checked) from None
+    except PyAmpliColError:
+        raise
+    except Exception as error:
+        from pyamplicol.loops.v2.refusals import keyed_error
+
+        keyed = keyed_error(error)
+        if keyed is error:
+            raise
+        raise keyed from error
     return checked
 
 

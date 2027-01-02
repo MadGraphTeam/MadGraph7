@@ -116,7 +116,7 @@ else:
 # merging on a small process anyway.
 # Off by default: several consumers read the diagram or amplitude structure
 # rather than the result, see "Why this is not the default" in
-# docs/gluon-quartic-plan.md.
+# dev/plans/gluon-quartic-plan.md.
 merge_quartic_vertices = False
 
 # External legs an 'auto' process needs before the seed rule is worth it.
@@ -127,6 +127,6 @@ merge_quartic_vertices = False
 # shrinking too. The amplitude merges alone, which is what is left below the
 # threshold, are +4% at g g > g g g and neutral at four and five legs
 # elsewhere, at the same slot count -- never a loss. See "Full sweep" in
-# docs/gluon-quartic-plan.md.
+# dev/plans/gluon-quartic-plan.md.
 merge_quartic_min_legs = 6
         

@@ -227,13 +227,16 @@ c   approximation
         orders_qcd(:) = orders_ew(:)
         ! we have two arrays of orders, one for the contributions
         ! of EW origin (from LO1) and one for those of QCD origin
-        ! (from LO2)
+        ! (from LO2). Each is added at the position of its own LO
+        ! only: elsewhere it vanishes, and its orders (e.g. those of
+        ! LO1 with two more powers of g) may not exist in amp_split,
+        ! as for [LOonly], in which case get_orders_tag stops
 
         !!!! first the contribution of EW origin
         ! increase the EW-coupling of 2, since until here
         ! the EW sudakov amp_split has the same positions of 
         ! those for the Born
-        if (has_lo1) then
+        if (has_lo1.and.iamp.eq.lo1_pos) then
           orders_ew(qed_pos)=orders_ew(qed_pos)+2
           QCD_power=orders_ew(qcd_pos)
           wgtcpower=0d0
@@ -250,7 +253,7 @@ c   approximation
         ! increase the QCD-coupling of 2, since until here
         ! the EW sudakov amp_split has the same positions of 
         ! those for the Born, and for QCD this is LO2
-        if (has_lo2) then
+        if (has_lo2.and.iamp.eq.lo2_pos) then
           orders_qcd(qcd_pos)=orders_qcd(qcd_pos)+2
           QCD_power=orders_qcd(qcd_pos)
           !!wgtcpower=0d0
@@ -1324,25 +1327,64 @@ c it only checks the 0th and 3rd components (energy and z-direction).
       implicit none
       include 'nexternal.inc'
       integer i,j
-      double precision p1(0:3,nexternal),p2(0:3,nexternal),vtiny
-      parameter (vtiny=1d-8)
+      double precision p1(0:3,nexternal),p2(0:3,nexternal)
+      logical momentum_component_equal
+      external momentum_component_equal
       momenta_equal=.true.
       do i=1,nexternal
          do j=0,3,3
-            if (p1(j,i).eq.0d0 .or. p2(j,i).eq.0d0) then
-               if (abs(p1(j,i)-p2(j,i)).gt.vtiny) then
-                  momenta_equal=.false.
-                  return
-               endif
-            else
-               if (abs((p1(j,i)-p2(j,i))/
-     $                    max(abs(p1(j,i)),abs(p2(j,i)))).gt.vtiny) then
-                  momenta_equal=.false.
-                  return
-               endif
+            if (.not.momentum_component_equal(p1(j,i),p2(j,i))) then
+               momenta_equal=.false.
+               return
             endif
          enddo
       enddo
+      end
+
+
+      logical function momenta_equal_all(p1,p2)
+c Returns .true. only if all four components of the momenta p1 and p2
+c are equal. For the momenta of the reweighting information: real
+c emissions can differ in px and py only (azimuthal folds of a 2->1
+c Born).
+      implicit none
+      include 'nexternal.inc'
+      integer i,j
+      double precision p1(0:3,nexternal),p2(0:3,nexternal)
+      logical momentum_component_equal
+      external momentum_component_equal
+      momenta_equal_all=.true.
+      do i=1,nexternal
+         do j=0,3
+            if (.not.momentum_component_equal(p1(j,i),p2(j,i))) then
+               momenta_equal_all=.false.
+               return
+            endif
+         enddo
+      enddo
+      end
+
+
+      logical function momentum_component_equal(x,y)
+c Equality of two components of momenta, relative to the larger one, or
+c absolute if one is zero. A component that is not finite only equals
+c another one that is not finite: such momenta never equal finite ones,
+c but they equal themselves (the groupings of the contributions compare
+c each one with itself). abs(x).le.huge(x) is false for NaN and
+c infinity; ieee_is_finite would cost a save and restore of the
+c floating-point environment on every call.
+      implicit none
+      double precision x,y,vtiny
+      parameter (vtiny=1d-8)
+      if (.not.(abs(x).le.huge(x) .and. abs(y).le.huge(y))) then
+         momentum_component_equal=.not.(abs(x).le.huge(x) .or.
+     $        abs(y).le.huge(y))
+      elseif (x.eq.0d0 .or. y.eq.0d0) then
+         momentum_component_equal=abs(x-y).le.vtiny
+      else
+         momentum_component_equal=
+     $        abs((x-y)/max(abs(x),abs(y))).le.vtiny
+      endif
       end
       
       logical function momenta_equal_uborn(p1,p2,jfks1,ifks1,jfks2
@@ -2202,7 +2244,7 @@ c terms (see compute_soft_collinear_counter_term)
 
       
       subroutine add_wgt(type,orders,wgt1,wgt2,wgt3)
-      use mc_born_types, only: born_is_finite
+      use mc_finite, only: is_finite
       use fks_phase_space_data,only: p_born,p_ev,ybst_til_tolab,p1_cnt
 c Adds a contribution to the list in weight_lines. 'type' sets the type
 c of the contribution and wgt1..wgt3 are the coefficients multiplying
@@ -2401,9 +2443,9 @@ C Secondly, the more advanced filter
       
 c Report invalid weights to the NLOPS driver, which rejects all folds
 c after restoring the native state. A partial subtraction is not valid.
-      if (.not.born_is_finite(wgt1).or.
-     $     .not.born_is_finite(wgt2).or.
-     $     .not.born_is_finite(wgt3)) then
+      if (.not.is_finite(wgt1).or.
+     $     .not.is_finite(wgt2).or.
+     $     .not.is_finite(wgt3)) then
          if (.not.nonfinite_contribution) then
             nonfinite_type=type
             nonfinite_sector=nFKSprocess
@@ -3933,7 +3975,7 @@ c instead.
 
 
       subroutine fill_mint_function_NLOPS(f,n1body_wgt)
-      use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+      use mc_finite, only: is_finite
 c Fills the function that is returned to the MINT integrator. Depending
 c on the imode we should or should not include the virtual corrections.
       use weight_lines
@@ -3971,7 +4013,7 @@ c on the imode we should or should not include the virtual corrections.
          enddo
 ! Check before the consistency test: overflow is a rejected numerical
 ! point, not evidence of an inconsistent subtraction prescription.
-         if (.not.all(ieee_is_finite([sigint,sigint1,sigint_ABS])))
+         if (.not.all(is_finite([sigint,sigint1,sigint_ABS])))
      $        goto 900
 c check the consistency of the results up to machine precision (10^-10 here)
          if (imode.ne.1 .or. only_virt) then
@@ -3990,7 +4032,7 @@ c check the consistency of the results up to machine precision (10^-10 here)
             endif
          else
             sigint1=sigint1+virt_wgt_mint(0)
-            if (.not.ieee_is_finite(sigint1)) goto 900
+            if (.not.is_finite(sigint1)) goto 900
             if (abs((sigint-sigint1)/max_weight).gt.1d-10) then
                write (*,*) 'ERROR: inconsistent integrals #1',sigint
      $              ,sigint1,max_weight,abs((sigint-sigint1)/max_weight)
@@ -4039,8 +4081,8 @@ c n1body_wgt is used for the importance sampling over FKS directories
          endif
       enddo
 ! Reject before the Born-spreading observations as well as before MINT.
-      if (.not.all(ieee_is_finite(f)).or.
-     $    .not.ieee_is_finite(n1body_wgt)) goto 900
+      if (.not.all(is_finite(f)).or.
+     $    .not.is_finite(n1body_wgt)) goto 900
       if (born_spread_phase.eq.1.or.born_spread_phase.eq.2) then
          found_s_sample=.false.
          do i=1,icontr
@@ -4221,11 +4263,11 @@ c momenta in the momenta_str() array.
       include 'nFKSconfigs.inc'
       include 'fks_info.inc'
       integer k,i,ii,j,jj,ict,ipro,momenta_conf(2)
-      logical momenta_equal,found
+      logical momenta_equal_all,found
       double precision conv
       double precision,allocatable :: temp3(:,:,:)
       character(len=1024),allocatable :: ctemp(:)
-      external momenta_equal
+      external momenta_equal_all
       character*512 procid,str_temp
       parameter (conv=389379660d0) ! conversion to picobarns
       integer iproc_save(fks_configs),eto(maxproc,fks_configs)
@@ -4242,17 +4284,30 @@ c Loop over all the contributions in the picked contribution (the latter
 c is chosen in the pick_unweight_contr() subroutine)
       do i=1,group_size(icontr_picked)
          ict=group_member(i,icontr_picked)
+c A contribution without valid Born-type momenta (no positive energy,
+c also NaN) has no kinematics to reweight with: only the negligible
+c artificial Born of special_check_SoftSing (weight 1d-199), when the
+c last phase-space point was rejected. It is left out, so that no reader
+c evaluates matrix elements or scales at invalid momenta.
+         if (.not.(momenta_m(0,1,1,ict).gt.0d0)) cycle
 c Check if the current set of momenta are already available in the
-c momenta_str array. If not, add it.
-         found=.false.
+c momenta_str array. If not, add it. Each slot (k=1: Born-type, k=2:
+c real-emission momenta) is looked up on its own, comparing all four
+c components. The real-emission slot of a contribution whose kinematics
+c is the real emission (real_kinematics_type) is always stored: the
+c readers take its momenta from this label (lhe_parser.py builds no
+c event for the label 0). For any other contribution, a real-emission
+c slot without valid momenta gets the label 0.
          do k=1,2
+            if (k.eq.2 .and. .not.real_kinematics_type(itype(ict))
+     $           .and. .not.(momenta_m(0,1,k,ict).gt.0d0)) then
+               momenta_conf(k)=0
+               cycle
+            endif
+            found=.false.
             do j=1,n_mom_conf
-               if (momenta_m(0,1,k,ict).le.0d0) then
-                  momenta_conf(k)=0
-                  cycle
-               endif
-               if (momenta_equal(momenta_str(0,1,j),
-     &                           momenta_m(0,1,k,ict))) then
+               if (momenta_equal_all(momenta_str(0,1,j),
+     &                               momenta_m(0,1,k,ict))) then
                   momenta_conf(k)=j
                   found=.true.
                   exit
@@ -8380,8 +8435,9 @@ c Map the Born descendants back to the real external numbering.
       include 'nexternal.inc'
       include 'run.inc'
       integer ic,dd,i,j
-      double precision c_mu2_r,c_mu2_f,muR,muF,pp(0:3,nexternal)
-      if (dd.eq.1) then
+      double precision c_mu2_r,c_mu2_f,muR,muF(2),pp(0:3,nexternal)
+c A contribution without valid momenta keeps its central scales.
+      if (dd.eq.1 .or. .not.(momenta(0,1,ic).gt.0d0)) then
          c_mu2_r=scales2(2,ic)
          c_mu2_f=scales2(3,ic)
       else
@@ -8395,7 +8451,7 @@ c need to recompute the scales using the momenta
          call set_ren_scale(pp,muR)
          c_mu2_r=muR**2
          call set_fac_scale(pp,muF)
-         c_mu2_f=muF**2
+         c_mu2_f=muF(1)**2
 c     reset the default dynamical_scale_choice
          dynamical_scale_choice=dyn_scale(1)
       endif
@@ -8579,7 +8635,7 @@ c     reset the default dynamical_scale_choice
       subroutine get_born_flow_weights(flow_weights,sumborn)
 ! Shared validation for sampled and explicitly summed Born flows.
 ! Return unnormalised weights; sumborn=0 rejects the entire point.
-      use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+      use mc_finite, only: is_finite
       use fks_phase_space_data, only: p_born
       use weight_lines, only: rejected_born_flow_points
       implicit none
@@ -8594,13 +8650,13 @@ c     reset the default dynamical_scale_choice
       do i=1,max_bcol
          if(is_leading_cflow(i))flow_weights(i)=mc_born_flow_weight(i)
       enddo
-      if(.not.all(ieee_is_finite(flow_weights)))goto 900
+      if(.not.all(is_finite(flow_weights)))goto 900
       if(any(flow_weights.lt.0d0))goto 900
       sumborn=0.d0
       do i=1,max_bcol
          if(is_leading_cflow(i)) sumborn=sumborn+flow_weights(i)
       enddo
-      if(.not.ieee_is_finite(sumborn))goto 900
+      if(.not.is_finite(sumborn))goto 900
       if(sumborn.le.0d0)goto 900
       return
  900  continue

@@ -9,7 +9,7 @@ description: "Build a pyAmpliCol artifact into a UMAMI matrix-element library fo
 
 Every tree-level artifact (the generated process directory) contains the
 sources of a shared library that implements the
-[Unified MAtrix eleMent Interface (UMAMI)](http://docs.madgraph.org/latest/madspace/umami-api.html).
+[Unified MAtrix eleMent Interface (UMAMI)](https://docs.madgraph.org/latest/madspace/umami-api.html).
 MadSpace loads it to integrate the process, and any C or C++ program can link
 it. The library evaluates through the same native runtime as the
 [C, C++, Fortran and Rust](native-apis.md) interfaces and needs neither Python
@@ -337,4 +337,4 @@ in the
 - [Process grouping](process-grouping.md): flavor classes and their warnings.
 - [Process artifacts and portability](artifacts-and-portability.md): moving
   artifacts between machines.
-- The [UMAMI specification](http://docs.madgraph.org/latest/madspace/umami-api.html).
+- The [UMAMI specification](https://docs.madgraph.org/latest/madspace/umami-api.html).

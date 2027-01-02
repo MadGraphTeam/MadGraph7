@@ -176,7 +176,7 @@ export SYMBOLICA_LICENSE='your-issued-key'
 ```
 
 Read Symbolica's
-[installation and licensing guide](https://symbolica.io/docs/get_started.html)
+[installation and licensing guide](https://symbolica.io/docs/installation/)
 before choosing the kind of license.
 
 ## Symbolica symbols in one process

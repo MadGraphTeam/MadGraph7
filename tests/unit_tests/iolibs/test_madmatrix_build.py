@@ -173,8 +173,10 @@ class TestHostBlasBuild(unittest.TestCase):
                 folder.mkdir(parents=True, exist_ok=True)
                 (folder/'fixture.h').write_text('// Dependency fixture\n')
             self.makefile(process)
-            sources = [process/'CPPProcess.cc', process/'CPPProcess.h',
-                       arithmetic/'Invariant.h']
+            (arithmetic/'CompleXDW/src').mkdir(parents=True)
+            headers = [arithmetic/'Invariant.h', arithmetic/'CompleXDW/XDW.h',
+                       arithmetic/'CompleXDW/src/XDWTraits.h']
+            sources = [process/'CPPProcess.cc', process/'CPPProcess.h'] + headers
             for source in sources:
                 source.write_text('// Dependency fixture\n')
             result = self.make(process)
@@ -191,6 +193,8 @@ class TestHostBlasBuild(unittest.TestCase):
             os.utime(target, (1600000010, 1600000010))
             fresh = self.make(process, 'build.scalar_d/CPPProcess.o', question=True)
             self.assertEqual(fresh.returncode, 0, fresh.stderr)
-            os.utime(arithmetic/'Invariant.h', (1600000020, 1600000020))
-            stale = self.make(process, 'build.scalar_d/CPPProcess.o', question=True)
-            self.assertEqual(stale.returncode, 1, stale.stderr)
+            for header in headers:
+                os.utime(header, (1600000020, 1600000020))
+                stale = self.make(process, 'build.scalar_d/CPPProcess.o', question=True)
+                self.assertEqual(stale.returncode, 1, (header, stale.stderr))
+                os.utime(header, (1600000000, 1600000000))

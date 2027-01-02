@@ -77,6 +77,7 @@ settings differs from its default, and ``[custom_functions]`` once a function ha
     single precision throughout. ``color32`` evaluates the color algebra in single precision
     and everything else in double precision. ``denom64``, the default, keeps the momenta and
     propagator denominators in double precision and uses single precision elsewhere.
+    ``doubledouble`` is a double-double reference, built for ``cpu``, ``cuda`` and ``hip`` devices.
 
 ``precision_check`` (``0``)
     Fraction of the events evaluated again with the matrix elements in ``all64``, to check
@@ -101,7 +102,8 @@ settings differs from its default, and ``[custom_functions]`` once a function ha
 
 ``cpu_thread_pool_size`` (``-1``), ``gpu_thread_pool_size`` (``1``), ``combine_thread_pool_size`` (``-1``)
     Number of threads for each ``cpu`` device, each GPU device and for combining the
-    channel results. ``-1`` chooses based on the number of CPUs.
+    channel results. ``-1`` uses the cores available to the run: those of the
+    allocation in a batch job, else those of the machine.
 
 
 ``verbosity`` (``"auto"``)
@@ -183,7 +185,8 @@ are a hidden option group, left out of the card until ``set cluster.enable true`
     the MadGraph configuration.
 
 ``parallel_jobs`` (``-1``)
-    Jobs running at once with ``local_parallel``. ``-1`` uses every core. The threads of
+    Jobs running at once with ``local_parallel``. ``-1`` uses every available core
+    (those of the allocation in a batch job, else those of the machine). The threads of
     each job are divided accordingly if ``cpu_thread_pool_size`` is ``-1``.
 
 ``train_queue`` (``""``), ``deploy_queue`` (``""``)

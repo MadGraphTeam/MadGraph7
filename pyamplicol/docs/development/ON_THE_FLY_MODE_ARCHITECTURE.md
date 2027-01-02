@@ -161,7 +161,7 @@ The Python facade and C/C++/Fortran/Rust SDKs expose the same operations and
 format. This is independent of explicit warm-up: an ordinary successful
 evaluation also leaves saveable state.
 Small usage examples are maintained in
-[Runtime and Selectors](../user/runtime-and-selectors.md#saving-an-otf-warm-cache)
+[Execution modes and backends](../user/generation-modes-and-evaluators.md#saving-an-otf-warm-cache)
 and [Native APIs](../user/native-apis.md#on-the-fly-warm-up-and-caches).
 
 The snapshot retains process preparation, grouped current rows, exact factors,

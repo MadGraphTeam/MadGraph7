@@ -8,8 +8,16 @@ description: "Run one-loop QCD corrections and loop-induced processes on the shi
 # One-loop QCD with loop_sm
 
 pyAmpliCol ships MadGraph's one-loop Standard Model `loop_sm` with all its
-restriction cards, unmodified. A one-loop QCD request runs on it with no
-`[loop.model]` table and no color setting. This page gives the recipe, what
+restriction cards, unmodified but for two corrections: the $$R_2$$
+counterterm of the $$g g G^+ G^-$$ vertex was four times too large, and the
+QCD counterterms of the charged-Goldstone vertices $$\bar c\, d\, G^+$$ and
+$$\bar t\, d\, G^+$$ were missing, while their partners
+$$\bar d\, c\, G^-$$ and $$\bar d\, t\, G^-$$ had them
+([Model asset provenance](../development/MODEL_ASSET_PROVENANCE.md#shipped-one-loop-models)).
+Both matter only in Feynman gauge: `loop_sm`'s QCD corrections are compiled
+in unitary gauge, so no value of a `loop_sm` request changes.
+A one-loop QCD request runs on it with no `[loop.model]` table and no color
+setting. This page gives the recipe, what
 the model brings, and the restriction cards for the usual flavor schemes; the
 MadLoop syntax in general is on
 [One-loop matrix elements](one-loop.md#madloop-process-syntax).
@@ -53,9 +61,11 @@ The widths are fixed to zero because the default mass scheme is real on-shell
   UV and $$R_2$$ counterterms, 't Hooft-Veltman, four-dimensional external
   states and $$\gamma_5$$, mass-dependent decoupling of heavy quarks, real
   on-shell masses. These are MadLoop's conventions. The declaration applies to
-  the shipped copy, to MadGraph's own `models/loop_sm` and to every
-  restriction of either; an explicit `[loop.model]` wins. The dry run shows
-  which declaration is used.
+  the shipped copy, to MG5_aMC 3.7.0's own `models/loop_sm` (which keeps
+  the uncorrected $$g g G^+ G^-$$ coupling and lacks the two Goldstone
+  counterterms) and to every restriction of either;
+  an explicit `[loop.model]` wins. The dry run shows which declaration is
+  used.
 - **Color.** A one-loop request is full color by default, as in MadLoop.
   Leading and next-to-leading color (`color.accuracy = "lc"` or `"nlc"`) work
   on `loop_sm` with no further setting: pyAmpliCol ships the $$N_c$$

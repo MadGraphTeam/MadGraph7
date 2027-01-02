@@ -41,13 +41,104 @@ upgrade.
 
 ## After 1.0.4
 
-The `main` branch differs from 1.0.4 in one point and is not published:
+The `main` branch differs from 1.0.4 in seven points and is not published:
 `pip install pyamplicol` installs 1.0.4.
 
 - **The run-card template.** The card written by `pyamplicol config template`
   no longer states `accuracy = "lc"`; the line is there, commented out. A
   one-loop card made from the template is full color, the one-loop default; a
   tree card made from it is leading color, as before.
+- **The $$g g G^+ G^-$$ coupling of loop_sm.** The shipped `loop_sm` has the
+  seven $$R_2$$ couplings `R2_GGGpGm_*` divided by 4: MG5_aMC 3.7.0's file
+  makes them four times too large
+  ([Model asset provenance](../development/MODEL_ASSET_PROVENANCE.md#shipped-one-loop-models)).
+  No value changes on loop_sm's default route: its QCD corrections are
+  compiled in unitary gauge, where the vertex cannot occur, and external
+  Goldstones are not admitted. The correction matters to Feynman-gauge uses
+  of the model. MG5_aMC 3.7.0's own `models/loop_sm` keeps the shipped
+  declaration, with its uncorrected coupling.
+- **Two charm-down Goldstone parameters of loop_qcd_qed_sm and
+  loop_qcd_qed_sm_Gmu.** In the shipped models the axial charm-down
+  Goldstone parameters `AxialGpUx2D1` and `AxialGmDx1U2` take the CKM element
+  $$V_{cd}$$ (`CKM21`), as their vector partners do; UFOmodeldb's files have
+  $$V_{ud}$$ (`CKM11`)
+  ([Model asset provenance](../development/MODEL_ASSET_PROVENANCE.md#shipped-one-loop-models)).
+  They enter only the $$R_2$$ counterterms of the $$c\,d\,G^\pm$$ and
+  $$g g G^- G^+$$ vertices, with the factor $$y_c + y_d$$. No value changes
+  on any shipped restriction card: all of them have massless charm and down
+  quarks. Values change with a massive charm or down quark, as on the
+  unrestricted model (`restriction = "none"`). The copies of UFOmodeldb and
+  of the MG5_aMC model database keep the shipped declaration, with their
+  uncorrected couplings. The tree-level $$c\,d\,G^\pm$$ couplings were
+  always right.
+- **The quark-Goldstone counterterms of loop_sm.** The shipped `loop_sm`
+  adds the missing QCD counterterms ($$R_2$$ and UV) of the
+  $$\bar c\, d\, G^+$$ and $$\bar t\, d\, G^+$$ vertices, as
+  $$\bar c\, s\, G^+$$ and $$\bar t\, s\, G^+$$ have them
+  ([Model asset provenance](../development/MODEL_ASSET_PROVENANCE.md#shipped-one-loop-models)).
+  No value changes on loop_sm's default route, whose QCD corrections are
+  compiled in unitary gauge. In Feynman gauge on the `ckm` restriction,
+  MadLoop with the corrected model gives `d~ b > t~ t [virt=QCD]` the
+  unitary-gauge value; without the correction its single pole was 21 % too
+  large.
+- **The quark-Goldstone counterterms of loop_qcd_qed_sm and
+  loop_qcd_qed_sm_Gmu.** The shipped models add the missing QCD UV
+  counterterms of the $$\bar c\, d\, G^+$$, $$\bar t\, d\, G^+$$ and
+  $$\bar c\, c\, H$$ vertices, put that of $$\bar b\, u\, G^-$$ on the
+  chirality of its tree coupling, and give the electroweak counterterms of
+  $$\bar t\, d\, G^+$$ and $$\bar t\, s\, G^+$$ the top-mass counterterm
+  that their partners have
+  ([One-loop QCD+QED](electroweak-and-madloop.md)). The Goldstone
+  counterterms change values only in electroweak and joint requests, and of
+  the restriction cards only on `ckm`; the model without a restriction card
+  (`restriction = "none"`), with its non-diagonal CKM matrix, changes too.
+  The $$\bar c\, c\, H$$ counterterm needs a massive charm, which only the
+  model without a restriction card has; there it also changes QCD requests
+  (`["QCD"]`) wherever the charm Yukawa enters (the finite part of
+  `c c~ > h` by about 20 %). On `ckm`, for
+  example, the finite part of the squared order `QCD^2, QED^4` with
+  `["QCD", "QED"]` changes by about 20 % for `d b~ > t t~` and by 0.7 %
+  for `u~ b > w- h`, and that of `QED^6` with `["QED"]` by about half for
+  `b d~ > t t~`; `d~ b > t t~`, refused before with an internal error, is
+  served. Every other restriction card
+  gives the values it gave before.
+- **A typed refusal for a vertex without its partner.** A model whose
+  counterterm vertex lacks its Hermitian partner, where the loop engine
+  needs to read the vertex through that partner, is refused with the key
+  `conjugate-vertex`, which names the vertex, instead of an untyped internal
+  error, by `generate` and by `check` alike. The key also covers the other
+  cases where such a vertex cannot be read through its partner
+  ([Refusals and errors](../reference/refusals-and-errors.md)), and `check`
+  now raises every listed internal refusal with its key, as `generate` does.
+- **Yukawa masses on three restriction cards of loop_qcd_qed_sm and
+  loop_qcd_qed_sm_Gmu.** The `ckm` cards of both models and the `no_widths`
+  card of `loop_qcd_qed_sm` now set the top and bottom Yukawa masses to the
+  pole masses, as every other card does; the published cards have a top
+  Yukawa mass of 164.5 GeV or a bottom Yukawa mass of 4.2 GeV there. The
+  models'
+  electroweak counterterms are written with the pole masses, and their
+  Feynman-gauge Goldstone couplings need $$y_f = \sqrt{2}\, m_f / v$$, so
+  with the published values the Born of an electroweak request was gauge
+  dependent and its UV poles did not cancel
+  ([One-loop QCD+QED](electroweak-and-madloop.md#limits-and-refusals)).
+  Values change on these three cards wherever a top or bottom Yukawa
+  coupling enters.
+
+Two limits of the shipped electroweak models are now documented
+([One-loop QCD+QED](electroweak-and-madloop.md#limits-and-refusals)). They
+renormalise the CKM matrix as the identity, so with a non-diagonal CKM
+matrix (the `ckm` restriction, or no restriction card) the electroweak
+corrections of processes whose Born carries $$V_{ub}$$, $$V_{cb}$$,
+$$V_{td}$$ or $$V_{ts}$$ keep an uncancelled UV pole of a few $$10^{-3}$$ of
+the Born and an unreliable finite part, as in MadLoop. Processes on
+$$V_{ud}$$, $$V_{us}$$, $$V_{cs}$$, $$V_{cd}$$ or $$V_{tb}$$ keep a residual
+growing with the top Yukawa coupling squared, at most about $$10^{-6}$$ of the Born in
+the cases measured, and $$2 \times 10^{-5}$$ in the order-$$\alpha_s$$
+sector of a joint request (`["QCD", "QED"]`); QCD corrections alone
+(`["QCD"]`) are not affected. And without a restriction card, whose
+defaults give the u, d, s and c quarks masses, the models lack the mass
+counterterms of these quarks, so UV poles proportional to their masses do
+not cancel.
 
 ## 1.0.4
 

@@ -902,7 +902,7 @@ VectorGpUx2D1 = Parameter(name = 'VectorGpUx2D1',
 AxialGpUx2D1 = Parameter(name = 'AxialGpUx2D1',
               nature = 'internal',                        
               type = 'complex',
-              value = '((-1.)/2.)*complexconjugate(CKM11)*(yc+ydo)',
+              value = '((-1.)/2.)*complexconjugate(CKM21)*(yc+ydo)',
               texname = 'AxialGpUx2D1')
 
 VectorGpUx2D2 = Parameter(name = 'VectorGpUx2D2',
@@ -1010,7 +1010,7 @@ VectorGmDx1U2 = Parameter(name = 'VectorGmDx1U2',
 AxialGmDx1U2 = Parameter(name = 'AxialGmDx1U2',
               nature = 'internal',                        
               type = 'complex',
-              value = '(-1./2.)*CKM11*(yc+ydo)',
+              value = '(-1./2.)*CKM21*(yc+ydo)',
               texname = 'AxialGmDx1U2')
 
 VectorGmDx2U2 = Parameter(name = 'VectorGmDx2U2',

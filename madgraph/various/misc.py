@@ -55,6 +55,52 @@ pjoin = os.path.join
 misc = locals
 
 #===============================================================================
+# number of cores
+#===============================================================================
+def _cgroup_cpu_limit():
+    """The CPU quota (cgroup v2 cpu.max, rounded up) of this process, the
+    smallest one of its cgroup and the parents of it; None if there is none."""
+
+    try:
+        with open('/proc/self/cgroup') as fsock:
+            paths = [line.rstrip('\n')[3:] for line in fsock
+                     if line.startswith('0::')]
+    except OSError:
+        return None # not Linux
+    if not paths:
+        return None
+    path = paths[-1]
+    limits = []
+    while True:
+        try:
+            with open('/sys/fs/cgroup%s/cpu.max' % path.rstrip('/')) as fsock:
+                quota, period = fsock.read().split()[:2]
+            if quota != 'max' and int(period) > 0:
+                limits.append(-(-int(quota) // int(period)))
+        except (OSError, ValueError):
+            pass # no such file for this cgroup (e.g. the root one)
+        if path in ('/', ''):
+            return max(1, min(limits)) if limits else None
+        path = os.path.dirname(path)
+
+def available_cores():
+    """The number of cores this process may use, at least 1: those of its
+    affinity mask, which is the allocation of the job on a cluster node (the
+    whole node in os.cpu_count()), at most the CPU quota of its cgroup (a
+    container). Where the platform has neither (macOS), those of the machine.
+    Same rule as madspace (available_cpu_count in thread_pool.cpp).
+    template_files/mg7/gridpack_setup.py has a copy, for the gridpacks."""
+
+    try:
+        count = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        count = os.cpu_count() or 1
+    limit = _cgroup_cpu_limit()
+    if limit:
+        count = min(count, limit)
+    return max(1, count)
+
+#===============================================================================
 # configuration file locations
 #===============================================================================
 CONFIG_NAME = 'mg7_configuration.txt'
@@ -390,16 +436,25 @@ def which(program):
     return None
 
 def default_f2py():
-    """The f2py to use when none is configured (f2py_compiler): the one
-    installed with this Python (next to sys.executable, e.g. in a virtual
-    environment), else f2pyX.Y, f2pyX or f2py on the PATH -- which may
-    belong to another Python, whose modules this one cannot import. None
-    when there is none."""
-    for name in ('f2py%d.%d' % sys.version_info[:2], 'f2py%d' % sys.version_info[0], 'f2py'):
-        path = os.path.join(os.path.dirname(sys.executable), name)
-        if os.path.isfile(path) and os.access(path, os.X_OK):
-            return path
-    for name in ('f2py%d.%d' % sys.version_info[:2], 'f2py%d' % sys.version_info[0], 'f2py'):
+    """The f2py command to use when none is configured (f2py_compiler).
+
+    The modules built by f2py are imported by the running Python, so use the
+    f2py of that Python: "<sys.executable> -m numpy.f2py". The f2py executables
+    in the PATH can belong to another Python (e.g. the f2py3 of the system).
+    They are only used, as f2pyX.Y, f2pyX or f2py, if this Python has no numpy.
+    Return None if no f2py is found."""
+
+    import importlib.util
+    import shlex
+    if sys.executable:
+        spec = importlib.util.find_spec('numpy')
+        if spec and spec.origin and \
+           os.path.isdir(os.path.join(os.path.dirname(spec.origin), 'f2py')):
+            return '%s -m numpy.f2py' % shlex.quote(sys.executable)
+
+    for name in ['f2py%d.%d' % sys.version_info[:2],
+                 'f2py%d' % sys.version_info[0],
+                 'f2py']:
         if which(name):
             return name
     return None
@@ -734,8 +789,7 @@ def compile(arg=[], cwd=None, mode='fortran', job_specs = True, nb_core=1 ,**opt
         error_text += 'The compilation fails with the following output message:\n'
         error_text += '    '+out.replace('\n','\n    ')+'\n'
         error_text += 'Please try to fix this compilations issue and retry.\n'
-        error_text += 'Help might be found at https://answers.launchpad.net/mg5amcnlo.\n'
-        error_text += 'If you think that this is a bug, you can report this at https://bugs.launchpad.net/mg5amcnlo'
+        error_text += 'For help, or if you think that this is a bug, open an issue at https://github.com/MadGraphTeam/MadGraph7/issues'
         raise MadGraph5Error(error_text)
     return p.returncode
 
@@ -1612,8 +1666,10 @@ def configure_gzip(configuration=None):
     # If we use the pigz binary, enable multithreading support
     if _gzip_tool and 'pigz' in _gzip_tool:
         _gzip_tool_supports_multithreading = True
-        if configuration['nb_core'] is not None:
-            _gzip_tool_max_cores = configuration['nb_core']
+        # without -p, pigz starts a thread per core of the machine
+        _gzip_tool_max_cores = configuration['nb_core']
+        if _gzip_tool_max_cores is None:
+            _gzip_tool_max_cores = available_cores()
 
 # Compression level for the in-process branch of gzip() below. The gzip module
 # defaults to 9, which is a poor trade here: on a 172 MB LHE, level 9 takes
@@ -3086,7 +3142,7 @@ class EasterEgg(object):
             return ""
         
         text= """
-*                CONTRIBUTOR OF THE DAY:                    *
+*                CONTRIBUTOR OF THE DAY:                   *
 """
         for author, year in to_add:
             one = "*  - %s (first contribution in %s)" % (author, year) 

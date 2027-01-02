@@ -16,9 +16,19 @@ using namespace std;
 
 struct FLV_COUPLING
 {
-     int partner[4] = {-1,-1,-1,-1};
-     int partner2[4] = {-1,-1,-1,-1};
-     std::complex<double>* val[4];
+     // number of flavors of the largest merged particle of the model
+     static const int max_flavor = %(max_flavor)d;
+     int partner[max_flavor];
+     int partner2[max_flavor];
+     std::complex<double>* val[max_flavor];
+
+     FLV_COUPLING() {
+          for (int i = 0; i < max_flavor; ++i) {
+               partner[i] = -1;
+               partner2[i] = -1;
+               val[i] = 0;
+          }
+     }
 };
 
 class Parameters_%(model_name)s

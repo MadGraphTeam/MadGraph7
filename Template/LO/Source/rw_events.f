@@ -146,10 +146,10 @@ c     sampled event left behind.
          xbs_beam(2)=1d0
       else
 c        List-directed rather than a fixed-column edit descriptor: this
-c        code writes the element with '(a,2e15.7,a)', but a file that has
-c        been through another LHEF writer need not keep those columns, and
-c        an unreadable element must degrade to "no beamstrahlung" rather
-c        than kill the run with an I/O error.  Both branches of the read
+c        code writes the element with '(a,1p,2e22.14,a)', but a file that
+c        has been through another LHEF writer need not keep those
+c        columns, and an unreadable element must degrade to "no
+c        beamstrahlung" rather than kill the run with an I/O error.  Both branches of the read
 c        are protected, like every other optional block in this routine.
          read(buftmp(16:),*,err=98,end=98) xbs_beam(1),xbs_beam(2)
          write_bstrahl=.true.
@@ -257,7 +257,7 @@ c      aqcd = g*g/4d0/pi
       enddo
 c     see write_event for what this is
       if (write_bstrahl) then
-         write(largeBuff,'(a,2e15.7,a)') '<beamstrahlung>',
+         write(largeBuff,'(a,1p,2e22.14,a)') '<beamstrahlung>',
      $        xbs_beam(1),xbs_beam(2),' </beamstrahlung>'
          evt_record=trim(evt_record)//CHAR(13)//CHAR(10)//trim(largeBuff)
       endif
@@ -350,7 +350,7 @@ c     Momentum fraction each beam retained after beamstrahlung.  The
 c     initial-state momenta above carry the full x = xbs*xisr, so a
 c     shower reading them cannot tell the two apart on its own.
       if (write_bstrahl) then
-         write(lun,'(a,2e15.7,a)') '<beamstrahlung>',
+         write(lun,'(a,1p,2e22.14,a)') '<beamstrahlung>',
      $        xbs_beam(1),xbs_beam(2),' </beamstrahlung>'
       endif
       write(lun,'(a)') '</event>'

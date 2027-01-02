@@ -7,7 +7,7 @@ c     frame, chosen by the user through me_frame in the run_card. This file
 c     provides the kinematics; the selection of which legs define the frame
 c     is resolved by the caller and passed in as the mask ids().
 c
-c     IMPORTANT (see docs/nlo_polarisation_boost_plan.md, D3): the frame must
+c     IMPORTANT (see dev/plans/nlo_polarisation_boost_plan.md, D3): the frame must
 c     be recomputed from the momenta of *each* kinematic configuration (Born,
 c     real, and every counter-event separately). Computing it once from the
 c     real and reusing it for the reduced Born breaks the cancellation of the

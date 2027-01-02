@@ -42,6 +42,7 @@ on:
       - 'pyamplicol/**'
       - '.github/actions/build_pyamplicol/**'
       - '.github/actions/install_pyamplicol/**'
+      - '.github/actions/pyamplicol_prepared_models/**'
       - 'madspace/**'
       - 'madtrex/**'
       - '.github/actions/build_madspace/**'
@@ -326,11 +327,21 @@ jobs:
           python -m pip download --dest "$RUNNER_TEMP/pyamplicol-wheels" -r "$RUNNER_TEMP/pyamplicol-reqs.txt"
 
       - name: Save the new pip cache generation
+        id: save-pip
         if: steps.cache-pip.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
         with:
           path: ~/.cache/pip
           key: pip-pyamplicol-${{ env.CACHE_KEY }}-py${{ matrix.python-version }}-${{ hashFiles('pyamplicol/pyproject.toml') }}
+
+      # One generation per Python: PRs restore the newest through restore-keys,
+      # older ones only count against the 10 GB quota (see the pyamplicol_cache job).
+      - name: Delete the older pip cache generations
+        if: steps.save-pip.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/prune_cache_generations.sh "pip-pyamplicol-${{ env.CACHE_KEY }}-py${{ matrix.python-version }}-${{ hashFiles('pyamplicol/pyproject.toml') }}"
+        shell: bash
 
   rebuild-numpy-cache:
     if: github.ref == 'refs/heads/main' && needs.delete-cache.outputs.scope == 'full'
@@ -415,6 +426,14 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-1.99.1-
 
+      # Before the build: on an install-cache miss build_pyamplicol reuses the
+      # archive this step leaves in pyamplicol/.artifacts/prepared-models/
+      # instead of regenerating it a second time, and on a hit this is the
+      # only place the archive is made for the save below.
+      - name: Prepared models (restore, fetch or regenerate)
+        id: prepared
+        uses: ./.github/actions/pyamplicol_prepared_models
+
       - name: Build pyamplicol (restore or build)
         id: pac
         uses: ./.github/actions/build_pyamplicol
@@ -429,25 +448,65 @@ jobs:
             ~/.cargo/git/db
           key: ${{ runner.os }}-cargo-1.99.1-${{ hashFiles('pyamplicol/Cargo.lock', 'pyamplicol/dependencies/contributor-lock.toml') }}
 
+      # Read by every pyamplicol_prepared_models call (pyamplicol.yml on PRs
+      # and main, build_pyamplicol): without it each of them regenerates the
+      # packs, ~95 min, whenever the latest release's archive is stale.
+      - name: Save the prepared-model archive
+        id: save-prepared
+        if: steps.prepared.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: pyamplicol/.artifacts/prepared-models/pyamplicol-prepared-models.tar.gz
+          key: ${{ steps.prepared.outputs.cache-key }}
+
       - name: Save the pyamplicol install
+        id: save-install
         if: steps.pac.outputs.install-hit != 'true'
         uses: actions/cache/save@v5
         with:
           path: pyamplicol/install
           key: ${{ steps.pac.outputs.install-key }}
 
-      # The du listing records what the Cargo entry holds, for whoever trims it next.
-      - name: Size of the Cargo build tree
+      # Keeps the compiled dependencies only (8.2 GB on disk, 2.7 GB cached,
+      # untrimmed); prints the du listing before and after.
+      - name: Trim the Cargo build tree before saving it
         if: steps.pac.outputs.install-hit != 'true' && steps.pac.outputs.cargo-hit != 'true'
-        run: du -h --max-depth=3 pyamplicol/build/cache | sort -h | tail -n 15
+        run: |
+          crates=$(python3 - <<'PY'
+          import pathlib, tomllib
+          root = pathlib.Path("pyamplicol")
+          for member in tomllib.loads((root / "Cargo.toml").read_text())["workspace"]["members"]:
+              print(tomllib.loads((root / member / "Cargo.toml").read_text())["package"]["name"])
+          PY
+          )
+          echo "workspace crates:" $crates
+          .github/scripts/trim_cargo_cache.sh pyamplicol/build/cache $crates
         shell: bash
 
       - name: Save the Cargo build tree
+        id: save-cargo
         if: steps.pac.outputs.install-hit != 'true' && steps.pac.outputs.cargo-hit != 'true'
         uses: actions/cache/save@v5
         with:
           path: pyamplicol/build/cache
           key: ${{ steps.pac.outputs.cargo-key }}
+
+      # Keep one generation of each: the keys are content-addressed, so every
+      # pyamplicol change used to leave the previous install, Cargo tree (~2.7
+      # GB each) and prepared-model archive behind, until LRU eviction over the
+      # 10 GB quota started picking caches, heptools among them.
+      - name: Delete the older generations of what was just saved
+        if: always() && (steps.save-prepared.outcome == 'success' || steps.save-install.outcome == 'success' || steps.save-cargo.outcome == 'success')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREPARED: ${{ steps.save-prepared.outcome == 'success' && steps.prepared.outputs.cache-key || '' }}
+          INSTALL: ${{ steps.save-install.outcome == 'success' && steps.pac.outputs.install-key || '' }}
+          CARGO: ${{ steps.save-cargo.outcome == 'success' && steps.pac.outputs.cargo-key || '' }}
+        run: |
+          keys=()
+          for k in "$PREPARED" "$INSTALL" "$CARGO"; do [ -n "$k" ] && keys+=("$k"); done
+          .github/scripts/prune_cache_generations.sh "${keys[@]}"
+        shell: bash
 
   # The madspace install (madspace/install), read by every mg7 test job through
   # install_madspace. Built and saved here only, on main; PR jobs restore it and,

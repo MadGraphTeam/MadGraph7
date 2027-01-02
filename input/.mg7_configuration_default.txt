@@ -36,6 +36,10 @@
 #! If None: try to find g77 or gfortran on the system
 #!
 # fortran_compiler = None
+
+#! f2py executable. If None: use the f2py of the Python running MG5aMC
+#! (python -m numpy.f2py) and, if that Python has no numpy, the f2py3/f2py in the PATH
+#!
 # f2py_compiler_py2 = None
 # f2py_compiler_py3 = None 
 
@@ -171,7 +175,8 @@
 #! How much time to wait for the output file before resubmission/crash (filesystem can be very slow)
 # cluster_retry_wait = 300
 
-#! Nb_core to use (None = all) This is use only for multicore run
+#! Nb_core to use (None = all those available: the allocation of the job on a
+#!  cluster node, else the full machine) This is use only for multicore run
 #!  This correspond also to the number core used for code compilation for cluster mode
 # nb_core = None
 

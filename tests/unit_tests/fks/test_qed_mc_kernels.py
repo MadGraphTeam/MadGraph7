@@ -72,6 +72,7 @@ end subroutine
         command = [shutil.which('gfortran'), '-O0', '-std=legacy',
                    '-ffixed-line-length-none', '-fcheck=all', '-finit-real=snan',
                    '-ffpe-trap=invalid,zero,overflow', '-I', str(work),
+                   str(TEMPLATE.parent / 'Source/BornSupport/mc_finite.f90'),
                    str(TEMPLATE / 'qed_shower_support.f90'),
                 str(TEMPLATE / 'process_module.f90'),
                    str(TEMPLATE / 'fks_phase_space_data.f'),

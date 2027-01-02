@@ -354,6 +354,7 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
           pjoin('various','misc.py'),
           pjoin('various','shower_card.py'),
           pjoin('various','mcatnlo_shower.py'),
+          pjoin('various','mcatnlo_weights.py'),
           pjoin('various','FO_analyse_card.py'),
           pjoin('various','histograms.py'),      
           pjoin('various','banner.py'),          
@@ -763,6 +764,11 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
                 amp_split_orders)
         self.proc_characteristic['ninitial'] = ninitial
         self.proc_characteristic['nexternal'] = max(self.proc_characteristic['nexternal'], nexternal)
+        if ninitial == 1:
+            born = matrix_element.born_me.get('processes')[0]
+            decaying = born.get('model').get_particle(born.get('legs')[0]['id'])
+            if decaying.get('color') != 1:
+                self.proc_characteristic['colored_decay'] = True
         
         filename = 'maxparticles.inc'
         self.write_maxparticles_file(writers.FortranWriter(filename),
@@ -3856,15 +3862,6 @@ Parameters              %(params)s\n\
                 ('pdglist_oth', 'integer pdglist_oth(nexternal-1)'),
                 ('comp_idfac', 'double precision comp_idfac'))
             if re.search(r'\b%s\b' % name, calls_to_me, re.IGNORECASE))
-
-        # FKS providers own their amplitude cache. Standalone Sudakov
-        # exports keep the original Born evaluator and its shared flag.
-        standalone_born = not hasattr(self, 'born_support_registry')
-        replace_dict['born_cache_declarations'] = (
-            'LOGICAL CALCULATEDBORN\nCOMMON/CCALCULATEDBORN/CALCULATEDBORN'
-            if standalone_born else '')
-        replace_dict['reset_born_cache'] = (
-            'CALCULATEDBORN=.FALSE.' if standalone_born else '')
 
         file = open(os.path.join(_file_path, \
                           'iolibs/template_files/ewsudakov_wrapper.inc')).read()

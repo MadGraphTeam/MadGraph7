@@ -63,7 +63,7 @@ namespace madmatrix
   {
     const cxtype_amp_sv ordinary = timelike_only ? virtuality_timelike( P, mass2( M, W ) )
                                                 : virtuality( P, mass2( M, W ) );
-#if defined(MADMATRIX_FPTYPE_DOUBLE) && !defined(MADMATRIX_SIMD_DENOM64)
+#if defined(MADMATRIX_FPTYPE_DOUBLE) && !defined(MADMATRIX_SIMD_DENOM64) && !defined(MADMATRIX_DOUBLEDOUBLE)
     const fptype_denom_sv real = fp_minkowski_sum2( P, a, b, static_cast<fptype_denom>( M ),
                                                   sign_a, sign_b, cxreal( ordinary ) );
     return cxmake( fpamp_of_mom( real ), cximag( ordinary ) );

@@ -5,6 +5,7 @@ c Computes all the info needed to write out the events including the
 c intermediate resonances. It also boosts the events to the lab frame
       use fks_phase_space, only: fks_phase_space_point,generate_born_event,
      $     generate_momenta
+      use fks_phase_space_helpers, only: boost_z_onshell
       use process_module
       use scale_module
       implicit none
@@ -92,8 +93,7 @@ c The FKS partons
       common/fks_indices/i_fks,j_fks
 
 c For the boost to the lab frame
-      double precision chy,shy,chymo,p1(0:3,nexternal),xdir(3)
-      data (xdir(i),i=1,3) /0,0,1/
+      double precision p1(0:3)
 
 c For (n+1)-body this is the configuration mapping
       integer            this_config
@@ -292,9 +292,16 @@ c and j_fks, because phase-space generation won't work in all cases).
          call put_on_MC_mshell(Hevents,jpart,xmi,xmj,xm1,xm2,emsum)
 c Prevents the code from crashing in the extremely rare case in which
 c the cm energy is smaller than sum of masses - keep massless partons
-         tmpecm=min(dot(pp(0,1),pp(0,2)),
-     #              dot(p_born(0,1),p_born(0,2)))
-         tmpecm=sqrt(2d0*tmpecm)
+         if(nincoming.eq.2)then
+            tmpecm=min(dot(pp(0,1),pp(0,2)),
+     #                 dot(p_born(0,1),p_born(0,2)))
+            tmpecm=sqrt(2d0*tmpecm)
+         else
+c decay: single incoming particle, the cm energy is its invariant mass
+            tmpecm=min(dot(pp(0,1),pp(0,1)),
+     #                 dot(p_born(0,1),p_born(0,1)))
+            tmpecm=sqrt(tmpecm)
+         endif
          if(tmpecm.lt.0.99*emsum)then
            write (*,*) 'Momenta generation for put_on_MC_mshell failed'
            mfail=1
@@ -307,8 +314,9 @@ c generate a phase-space point with the MC masses
             call set_cms_stuff(mohdr)
 c special treament here for i_fks and j_fks masses
             call put_on_MC_mshell_Hev(p,xmi,xmj,xm1,xm2,mfail)
-c include initial state masses
-            if(j_fks.gt.nincoming.and.mfail.eq.0)
+c include initial state masses (only for a genuine 2-beam collision: a
+c single colourless incoming particle has no initial-state reshuffling)
+            if(j_fks.gt.nincoming.and.mfail.eq.0.and.nincoming.eq.2)
      &           call put_on_MC_mshell_in(p,xm1,xm2,mfail)
          else
 c Regenerate only the Born when shifting an S event's masses.
@@ -319,7 +327,13 @@ c Regenerate only the Born when shifting an S event's masses.
             p_cms=phase_space%p_cms
 c include initial state masses
             call set_cms_stuff(izero)
-            call put_on_MC_mshell_in(p1_cnt(0,1,0),xm1,xm2,mfail)
+            if(nincoming.eq.2)then
+               call put_on_MC_mshell_in(p1_cnt(0,1,0),xm1,xm2,mfail)
+            else
+c decay: no initial-state reshuffling; Born kinematics are already valid.
+c The incoming momentum is rebuilt below from momentum conservation.
+               mfail=0
+            endif
          endif
  888     continue
 c restore the common block for the masses to the original MG masses
@@ -337,6 +351,32 @@ c all went fine and we can copy the new momenta onto the old ones.
                   endif
                enddo
             enddo
+c For a decay (single incoming particle) the phase-space generator does
+c not assign the incoming momentum (it is left at a sentinel value), and
+c put_on_MC_mshell_in -- which rebuilds the incoming momenta for a
+c collision -- is not called. Enforce momentum conservation explicitly:
+c the incoming momentum is the sum of the final-state momenta.
+            if(nincoming.eq.1)then
+               if(Hevents)then
+                  do j=0,3
+                     pp(j,1)=0d0
+                  enddo
+                  do i=2,nexternal
+                     do j=0,3
+                        pp(j,1)=pp(j,1)+pp(j,i)
+                     enddo
+                  enddo
+               else
+                  do j=0,3
+                     p_born(j,1)=0d0
+                  enddo
+                  do i=2,nexternal-1
+                     do j=0,3
+                        p_born(j,1)=p_born(j,1)+p_born(j,i)
+                     enddo
+                  enddo
+               endif
+            endif
          elseif(mfail.eq.1)then
 c Probably not needed, but just to make sure: fill the momenta common
 c blocks again using the original MG masses.
@@ -429,25 +469,26 @@ c
             endif
          enddo
       else
-         chy=cosh(ybst_til_tolab)
-         shy=sinh(ybst_til_tolab)
-         chymo=chy-1d0
+c The momenta are on the mass shells to be written. Use them in the boost:
+c cosh and sinh lose energy-momentum conservation in H events whose
+c radiation takes nearly all of the energy.
          do i=1,nexpart
-            if (Hevents) then
-               call boostwdir2(chy,shy,chymo,xdir,
-     &              pp(0,i),p1(0,i))
-            else
-               call boostwdir2(chy,shy,chymo,xdir,
-     &              p_born(0,i),p1(0,i))
-            endif
-            do j=0,3
-               pb(j,i)=p1(j,i)
-            enddo
             if (Hevents .or. i.lt.i_fks) then
                pb(4,i)=xmcmass(i)
             else
                pb(4,i)=xmcmass(i+1)
             endif
+            do j=0,3
+               if (Hevents) then
+                  p1(j)=pp(j,i)
+               else
+                  p1(j)=p_born(j,i)
+               endif
+            enddo
+            call boost_z_onshell(p1,ybst_til_tolab,pb(4,i)**2)
+            do j=0,3
+               pb(j,i)=p1(j)
+            enddo
          enddo
 c In some rare cases (due to numerical inaccuracies in the boost) the
 c energy of the incoming partons can be larger than the beam energy This
@@ -487,9 +528,10 @@ c     Loop over propagators to find mother-daughter information
 c     Daughters
          ida(1)=itree(1,i)
          ida(2)=itree(2,i)
-c Skip the t-channels
+c Skip the t-channels (leg 2 is a final-state particle in a decay)
          if ( itree(1,i) .eq. 1 .or. itree(2,i) .eq. 1 .or.
-     &        itree(1,i) .eq. 2 .or. itree(2,i) .eq. 2 ) exit
+     &        (nincoming .eq. 2 .and.
+     &        (itree(1,i) .eq. 2 .or. itree(2,i) .eq. 2)) ) exit
          jpart(1,i)=sprop_tree(i)
          ns=ns+1
 c     Set status codes for propagator
@@ -635,6 +677,15 @@ c
 c     Set the number of particles that needs to be written in event file
 c
       npart = nexpart+nres
+c
+c     In a decay particle 1 is the only mother: particle 2 is a resonance
+c     or a final-state particle.
+c
+      if (nincoming.eq.1) then
+         do i=1,npart
+            if (jpart(2,i).eq.1) jpart(3,i)=0
+         enddo
+      endif
          
       return
       end
@@ -768,9 +819,10 @@ c-----
 c
       do i=-1,-iloop,-1                      !Loop over propagators
          onbw(i) = .false.
-c Skip the t-channels
+c Skip the t-channels (leg 2 is a final-state particle in a decay)
          if ( itree(1,i) .eq. 1 .or. itree(2,i) .eq. 1 .or.
-     &        itree(1,i) .eq. 2 .or. itree(2,i) .eq. 2 ) exit
+     &        (nincoming .eq. 2 .and.
+     &        (itree(1,i) .eq. 2 .or. itree(2,i) .eq. 2)) ) exit
          do j=0,3
             xp(j,i) = xp(j,itree(1,i))+xp(j,itree(2,i))
          enddo
@@ -1327,6 +1379,14 @@ c One may use equivalently a condition on maxjetflavor
           endif
           if(i.gt.nincoming)then
             emass(i)=tmpmass
+          elseif(nincoming.eq.1)then
+c decay: the single incoming particle is the decaying resonance. Unlike a
+c beam parton (which one_tree treats as massless because it is reshuffled
+c by initial-state radiation), the resonance keeps its physical mass, so
+c that the phase-space generator builds a consistent 1->n kinematics
+c (pb(:,1) has invariant mass emass(1)).
+            emass(i)=tmpmass
+            xm1=tmpmass
           elseif(i.eq.1)then
             emass(i)=0.d0
             xm1=tmpmass
@@ -1342,6 +1402,12 @@ c
       do i=nincoming+1,nexternal
         emsum=emsum+emass(i)
       enddo
+c
+c For a decay (single incoming particle) there is no second beam, so the
+c second-beam mass xm2 is never assigned above. It is irrelevant for the
+c on-shell reshuffling (no initial-state radiation off a single colourless
+c incoming particle); set it to zero so the consistency check passes.
+      if(nincoming.lt.2.and.xm2.eq.-1.d0) xm2=0.d0
 c
       if( xmi.eq.-1.d0.or.xmj.eq.-1.d0 .or.
      #    xm1.eq.-1.d0.or.xm2.eq.-1.d0 )then
@@ -1708,12 +1774,13 @@ c
 
       subroutine put_on_MC_mshell_Hevin(p,xmi,xm1,xm2,mfail)
       use fks_phase_space_data, only: ybst_til_tolab,ybst_til_tocm,shat
+      use fks_phase_space_helpers, only: boost_z_onshell
       implicit none
       double precision p(0:3,99),xmi,xm1,xm2
       integer mfail
       include 'run.inc'
       include 'nexternal.inc'
-      double precision chy,shy,chymo,shatp,q0,stot,xm1_r,xm2_r,
+      double precision shatp,q0,stot,xm1_r,xm2_r,
      # ybst_cm_tolab
       double precision p1(0:3),p2(0:3),xk(0:3)
       integer i 
@@ -1725,9 +1792,6 @@ c
       double precision xmcmass(nexternal)
       common/cxmcmass/xmcmass
 
-      double precision zaxis(1:3)
-      data zaxis/0,0,1/
-
       double precision rho
       external rho
 c
@@ -1737,9 +1801,6 @@ c
       endif
 c
       stot=4d0*ebeam(1)*ebeam(2)
-      chy=cosh(ybst_til_tocm)
-      shy=sinh(ybst_til_tocm)
-      chymo=chy-1.d0
       do i=0,3
         p1(i)=p(i,1)
         p2(i)=p(i,2)
@@ -1748,10 +1809,13 @@ c
 c        write(*,*) 'p1:',(p1(i),i=0,3)
 c        write(*,*) 'p2:',(p2(i),i=0,3)
 c        write(*,*) 'xk:',(xk(i),i=0,3)
-      call boostwdir2(chy,shy,chymo,zaxis,p1,p1)
-      call boostwdir2(chy,shy,chymo,zaxis,p2,p2)
-      call boostwdir2(chy,shy,chymo,zaxis,xk,xk)
-      if(abs(p1(3)+p2(3)).gt.1.d-6)then
+c The incoming partons and i_fks are massless here. This boost has
+c exp(2*|y|)=1/(1-xi), which is huge when the radiation takes nearly all
+c of the energy: use the on-shell form, not cosh and sinh.
+      call boost_z_onshell(p1,ybst_til_tocm,0d0)
+      call boost_z_onshell(p2,ybst_til_tocm,0d0)
+      call boost_z_onshell(xk,ybst_til_tocm,0d0)
+      if(abs(p1(3)+p2(3)).gt.max(p1(0)+p2(0),1d0)*1.d-8)then
         write(*,*)'Error #1 in put_on_MC_mshell_Hevin',p1(3),p2(3)
         write(*,*) 'p1:',(p1(i),i=0,3)
         write(*,*) 'p2:',(p2(i),i=0,3)
@@ -1782,9 +1846,9 @@ c        write(*,*) 'xk:',(xk(i),i=0,3)
       p2(0)=sqrt(xm2_r**2+p2(3)**2)
       xmcmass(1)=xm1_r
       xmcmass(2)=xm2_r
-      call boostwdir2(chy,-shy,chymo,zaxis,p1,p1)
-      call boostwdir2(chy,-shy,chymo,zaxis,p2,p2)
-      call boostwdir2(chy,-shy,chymo,zaxis,xk,xk)
+      call boost_z_onshell(p1,-ybst_til_tocm,xm1_r**2)
+      call boost_z_onshell(p2,-ybst_til_tocm,xm2_r**2)
+      call boost_z_onshell(xk,-ybst_til_tocm,xmi**2)
       do i=0,3
         p(i,1)=p1(i)
         p(i,2)=p2(i)

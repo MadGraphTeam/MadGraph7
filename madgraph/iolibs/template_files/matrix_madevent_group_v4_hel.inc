@@ -119,7 +119,7 @@ C ----------
 
     TS(:) = 0d0
 
-    call MATRIX%(proc_id)s(%(hel_matrix_call_args)s)
+    call MATRIX%(proc_id)s(%(hel_matrix_call_args)s%(me_icross_arg)s)
 C   C-parity de-duplication: a dropped partner's HELAS calls
 C   were never generated, so its TS() is 0 here; copy the
 C   representative's identical |M|^2 back into it (the
@@ -163,7 +163,7 @@ c         Set right sign for ANS, based on sign of chosen helicity
 	      if (sde_strat.eq.1)then
 	         AMP2(J) = AMP2(J) * GET_CHANNEL_CUT(P, I)
                else
-	     	         AMP2(J) = GET_CHANNEL_CUT(P, I)
+	     	         AMP2(J) = GET_CHANNEL_CUT(P, I)%(me_channel_flavor_cut)s
 	       endif
              XTOT=XTOT+AMP2(J)
 
@@ -203,7 +203,7 @@ C     Returns the flavor array for a given flavor index IFLAV
       END
 
 
-Subroutine  MATRIX%(proc_id)s(P,%(hel_matrix_ic_param)sIFLAV, TS, AMP2, JAMP2, IVEC)
+Subroutine  MATRIX%(proc_id)s(P,%(hel_matrix_ic_param)sIFLAV, TS, AMP2, JAMP2, IVEC%(me_icross_param)s)
 C  
 %(info_lines)s
 C
@@ -245,7 +245,7 @@ C ARGUMENTS
 C
     REAL*8 P(0:3,NEXTERNAL)
     INTEGER IFLAV
-%(me_matrix_ic_decl)s
+%(me_matrix_ic_decl)s%(me_icross_decl)s
     INTEGER FLAVOR(NEXTERNAL)
     REAL*8 TS(NCOMB)
     INTEGER IVEC

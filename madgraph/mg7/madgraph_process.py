@@ -37,7 +37,7 @@ from madgraph.mg7.bootstrap import MADTREX_DIR as _MADTREX_DIR
 from madgraph.mg7.bootstrap import MADTREX_INSTALL_DIR as _MADTREX_INSTALL_DIR
 from madgraph.mg7.bootstrap import MG_ROOT as _MG_ROOT
 from madgraph.iolibs.template_files.mg7.custom_function_loader import load_custom_function
-from madgraph.mg7.observables import CutItem, HistItem, build_observable, clean_pids, observable_pids
+from madgraph.mg7.observables import CutItem, HistItem, build_observable, clean_pids, merged_members, observable_pids
 from madgraph.mg7.options import lhapdf_paths
 from madgraph.mg7.postprocess import _find_event_file
 from madgraph.mg7.model_widths import _proc_characteristic
@@ -45,7 +45,10 @@ from madgraph.mg7.subprocess_amplicol import (
     AmplicolSubprocess, amplicol_parameters, amplicol_subproc_args, event_flavors,
     is_amplicol, lc_flavor_mode, quark_lines,
 )
-from madgraph.mg7.subprocess_madmatrix import MadgraphSubprocess, PhaseSpace, SurveyEstimate, build_multi_channel_data
+from madgraph.mg7.subprocess_madmatrix import (
+    MadgraphSubprocess, PhaseSpace, SurveyEstimate, build_multi_channel_data,
+    check_unique_channel_names,
+)
 
 # From this many subprocess directories to compile, the standard headers are
 # precompiled once ('make PCH=1', see madmatrix.mk): each file of a small process
@@ -411,7 +414,7 @@ class MadgraphProcess:
         to the next without a word.
         """
         me_frame = list(self.run_card["beam"]["me_frame"])
-        pdgs = [clean_pids(meta["incoming"]) + clean_pids(meta["outgoing"])
+        pdgs = [clean_pids(meta["incoming"] + meta["outgoing"], meta)
                 for meta in self.subprocess_data]
         counts = sorted({len(pdg_list) for pdg_list in pdgs})
         for meta, pdg_list in zip(self.subprocess_data, pdgs):
@@ -456,7 +459,7 @@ class MadgraphProcess:
         then disagree. MadSpin generates its decay matrix elements this way.
         """
         incoming_counts = {
-            len(clean_pids(meta["incoming"])) for meta in self.subprocess_data
+            len(meta["incoming"]) for meta in self.subprocess_data
         }
         if incoming_counts - {1, 2}:
             raise ValueError(
@@ -471,7 +474,7 @@ class MadgraphProcess:
         if not self.is_decay:
             self.decaying_mass = None
             single = [meta["outgoing"] for meta in self.subprocess_data
-                      if len(clean_pids(meta["outgoing"])) == 1]
+                      if len(meta["outgoing"]) == 1]
             # a gamma-UPC luminosity samples s_hat whatever beam.leptonic says
             if single and self.run_card["beam"]["leptonic"] \
                     and not self.run_card["beam"]["upc_flux"]:
@@ -483,7 +486,7 @@ class MadgraphProcess:
             return
 
         masses = {
-            self.get_mass(clean_pids(meta["incoming"])[0])
+            self.get_mass(clean_pids(meta["incoming"], meta)[0])
             for meta in self.subprocess_data
         }
         if len(masses) > 1:
@@ -573,7 +576,7 @@ class MadgraphProcess:
         kept, dropped = [], []
         for meta in self.subprocess_data:
             total = sum(
-                self.get_mass(pid) for pid in clean_pids(meta["outgoing"])
+                self.get_mass(pid) for pid in clean_pids(meta["outgoing"], meta)
             )
             if total < self.decaying_mass:
                 kept.append(meta)
@@ -1644,7 +1647,7 @@ class MadgraphProcess:
                 # histogrammed): no observable runtime to build
                 observables.append(None)
                 continue
-            all_pids = clean_pids(meta["incoming"]) + clean_pids(meta["outgoing"])
+            all_pids = clean_pids(meta["incoming"] + meta["outgoing"], meta)
             values = ms.ObservableValues([
                 build_observable(
                     observable_pids(meta, item.observable_kwargs),
@@ -1982,13 +1985,13 @@ class MadgraphProcess:
 
         nb_core = self.run_card["run"]["cpu_thread_pool_size"]
         if not nb_core or nb_core < 0:
-            nb_core = os.cpu_count() or 1
+            nb_core = misc.available_cores()
 
         log_path = os.path.join(self.run_path, "compile_subprocesses.log")
         # --hel_recycling: the build of a recycled subprocess is for the good
         # helicities and vanishing amplitudes at the parameters of this run
-        # (a CPU build: a cuda/hip one ignores them, see below)
-        if any(not b.startswith(("cuda", "hip")) for b in resolved):
+        # (a CPU build: a cuda/hip one ignores them, see below; so does dd)
+        if fptype != "dd" and any(not b.startswith(("cuda", "hip")) for b in resolved):
             self.update_hel_recycling(madmatrix_data, nb_core)
         # --hel_recycling is a CPU build: on a cuda/hip device the same output
         # compiles the plain matrix element (see backend/gpu/SigmaKin.cc)
@@ -2059,9 +2062,10 @@ class MadgraphProcess:
     def precision_check_enabled(self, fptype: str) -> bool:
         """Whether this run checks the precision of its matrix elements on a
         fraction of its events (see precision_check.py). A card without the
-        entry checks nothing."""
+        entry checks nothing. dd is more precise than its all64 reference,
+        so it checks nothing either."""
         return (
-            fptype != "d"
+            fptype not in ("d", "dd")
             and float(self.run_card["run"].get("precision_check", 0)) > 0
             and not self.run_card["run"]["dummy_matrix_element"]
             and self.gridpack_run_mode == "regular"
@@ -2134,7 +2138,7 @@ class MadgraphProcess:
         # as for the madmatrix libraries (the sub-makes share the jobs)
         nb_core = self.run_card["run"]["cpu_thread_pool_size"]
         if not nb_core or nb_core < 0:
-            nb_core = os.cpu_count() or 1
+            nb_core = misc.available_cores()
         for path in paths:
             logger.info(f"Compiling the AmpliCol matrix elements in {path}, see {log_path}")
             self.make_subprocesses(path, [], nb_core, log_path)
@@ -2187,7 +2191,7 @@ class MadgraphProcess:
         """Whether a --hel_recycling subprocess was built for this backend and
         FPTYPE with other recycling settings than hr_flags (see .hrflags in
         madmatrix.mk)."""
-        if backend.startswith(("cuda", "hip")):
+        if backend.startswith(("cuda", "hip")) or fptype == "dd":
             return False
         if not os.path.isfile(os.path.join(proc_path, "HelRecycling.inc")):
             return False
@@ -2228,6 +2232,16 @@ class MadgraphProcess:
             )
 
     def build_event_generator(self, phasespaces: list[PhaseSpace]) -> ms.EventGenerator:
+        # the full names given to the channels below, over all subprocesses
+        # (a PhaseSpace only checks the names within its subprocess)
+        check_unique_channel_names(
+            (
+                f"{subproc.subproc_id}.{channel.name}"
+                for subproc, phasespace in zip(self.subprocesses, phasespaces)
+                for channel in phasespace.channels
+            ),
+            "of the process",
+        )
         channel_generators = []
         subprocess_channels = [[] for _ in self.subprocesses]
         for position, (subproc, phasespace) in enumerate(zip(self.subprocesses, phasespaces)):
@@ -2908,7 +2922,7 @@ class MadgraphProcess:
             # No beams. LHE has no way to say that, so report the decaying
             # particle at rest as a single "beam"; the second slot is empty.
             data = self.subprocess_data[0]
-            pdg = clean_pids(data["incoming"])[0]
+            pdg = clean_pids(data["incoming"], data)[0]
             return [pdg, 0], [float(self.e_cm), 0.0]
         if self.upc_flux:
             # the protons or ions emitting the photons, at their full energy
@@ -2921,12 +2935,8 @@ class MadgraphProcess:
         incoming = data["incoming"]
         flavor0 = event_flavors(data, self)[0]["options"][0]
         init_pdgs = flavor0[:len(incoming)]
-        merged = data.get(
-            "merged_incoming",
-            [abs(code) in (81, 82, 83) for code in incoming])
-        beam_pdgs = [pdg if is_merged else code
-                     for code, pdg, is_merged in zip(
-                         incoming, init_pdgs, merged)]
+        beam_pdgs = [pdg if merged_members(code, data) else code
+                     for code, pdg in zip(incoming, init_pdgs)]
         return beam_pdgs, list(self.beam_energies)
 
     def _lhapdf_id(self, beam=1):
@@ -3343,8 +3353,9 @@ class MadgraphProcess:
                     )
                     gz_command = [pigz, "-c"]
                     cpu_threads = run_card["run"]["cpu_thread_pool_size"]
-                    if cpu_threads > 0:
-                        gz_command += ["-p", str(cpu_threads)]
+                    if cpu_threads <= 0:
+                        cpu_threads = misc.available_cores()
+                    gz_command += ["-p", str(cpu_threads)]
                     gz = subprocess.run(gz_command, stdin=tar.stdout, stdout=f)
                     tar.stdout.close()
                     if tar.wait() != 0 or gz.returncode != 0:

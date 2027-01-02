@@ -4906,6 +4906,8 @@ PYBIND11_MODULE(_madspace_py, m) {
                         flat.insert(flat.end(), row.begin(), row.end());
                     }
                 }
+                // released so fills from Python threads overlap, as in combine
+                py::gil_scoped_release release;
                 hists.fill(buffer, flat, weight_count);
             },
             py::arg("event_weight"),
@@ -4916,6 +4918,7 @@ PYBIND11_MODULE(_madspace_py, m) {
         .def(
             "to_json",
             [](const EventHistograms& hists, const SystematicsCalculator* systematics) {
+                py::gil_scoped_release release;
                 return hists.to_json(systematics).dump();
             },
             py::arg("systematics") = nullptr,

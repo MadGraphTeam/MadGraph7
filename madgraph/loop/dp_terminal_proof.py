@@ -395,6 +395,11 @@ def _make_opts_variables(text, allowed):
     variables = {}
     for line in text:
         match = re.fullmatch(r'([A-Z0-9_]+)\s*=\s*([A-Za-z0-9_./:+ =-]*)', line)
+        if not match:
+            # The f2py command has the path of the Python running MadGraph
+            # (misc.default_f2py), in shell quotes if needed. No recipe of a
+            # loop unit reads it: any text that make takes as it is.
+            match = re.fullmatch(r'(DEFAULT_F2PY_COMPILER)\s*=\s*([^$#\\`\x00-\x1f\x7f]*)', line)
         _need(match and match[1] not in variables, 'Unknown compiler option assignment')
         variables[match[1]] = match[2].strip()
     _need(set(variables) == allowed, 'Unknown compiler option variable')

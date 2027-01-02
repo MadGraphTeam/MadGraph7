@@ -350,7 +350,7 @@ settings `arithmetic=`, `precision=`, `r2_strategy=`, `reduction=`,
 `stability=` (a `VirtualRescuePolicy`); its `evaluate*` calls return
 `VirtualEvaluation` / `ResolvedVirtualEvaluation` results (a loop-induced
 one with `contribution = "loop-induced"` and empty Born fields). See
-[Python API](../user/python-api.md#one-loop-virtuals-and-loop-induced-processes).
+[Python API](../user/python-api.md#evaluate-a-one-loop-process).
 
 ## Benchmarking
 

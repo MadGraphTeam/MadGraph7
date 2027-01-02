@@ -465,7 +465,7 @@ UV_4Gb = Coupling(name = 'UV_4Gb',
                  value = '2.0*complex(0,1)*G_UVb*(G**2)',
                  order = {'QCD':4})
 
-UV_4Gt = Coupling(name = 'UV_4Ggt',
+UV_4Ggt = Coupling(name = 'UV_4Ggt',
                  value = '2.0*complex(0,1)*G_UVt*(G**2)',
                  order = {'QCD':4})
 
@@ -522,31 +522,31 @@ UV_Hbb = Coupling(name = 'UV_Hbb',
 # ============================== #
 
 R2_GGGpGm_ub = Coupling(name = 'R2_GGGpGm_ub',
-                 value = 'complex(0,1)*R2_GGGpGm_factor*(Vector_ubGp*Vector_ubGm-Axial_ubGp*Axial_ubGm)',
+                 value = 'complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*(Vector_ubGp*Vector_ubGm-Axial_ubGp*Axial_ubGm)',
                  order = {'QED':2,'QCD':2})
 
 R2_GGGpGm_cd = Coupling(name = 'R2_GGGpGm_cd',
-                 value = 'complex(0,1)*R2_GGGpGm_factor*(Vector_cdGp*Vector_cdGm-Axial_cdGp*Axial_cdGm)',
+                 value = 'complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*(Vector_cdGp*Vector_cdGm-Axial_cdGp*Axial_cdGm)',
                  order = {'QED':2,'QCD':2})
 
 R2_GGGpGm_cs = Coupling(name = 'R2_GGGpGm_cs',
-                 value = 'complex(0,1)*R2_GGGpGm_factor*(Vector_csGp*Vector_csGm-Axial_csGp*Axial_csGm)',
+                 value = 'complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*(Vector_csGp*Vector_csGm-Axial_csGp*Axial_csGm)',
                  order = {'QED':2,'QCD':2})
 
 R2_GGGpGm_cb = Coupling(name = 'R2_GGGpGm_cb',
-                 value = 'complex(0,1)*R2_GGGpGm_factor*(Vector_cbGp*Vector_cbGm-Axial_cbGp*Axial_cbGm)',
+                 value = 'complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*(Vector_cbGp*Vector_cbGm-Axial_cbGp*Axial_cbGm)',
                  order = {'QED':2,'QCD':2})
 
 R2_GGGpGm_td = Coupling(name = 'R2_GGGpGm_td',
-                 value = 'complex(0,1)*R2_GGGpGm_factor*(Vector_tdGp*Vector_tdGm-Axial_tdGp*Axial_tdGm)',
+                 value = 'complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*(Vector_tdGp*Vector_tdGm-Axial_tdGp*Axial_tdGm)',
                  order = {'QED':2,'QCD':2})
 
 R2_GGGpGm_ts = Coupling(name = 'R2_GGGpGm_ts',
-                 value = 'complex(0,1)*R2_GGGpGm_factor*(Vector_tsGp*Vector_tsGm-Axial_tsGp*Axial_tsGm)',
+                 value = 'complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*(Vector_tsGp*Vector_tsGm-Axial_tsGp*Axial_tsGm)',
                  order = {'QED':2,'QCD':2})
 
 R2_GGGpGm_tb = Coupling(name = 'R2_GGGpGm_tb',
-                 value = 'complex(0,1)*R2_GGGpGm_factor*(Vector_tbGp*Vector_tbGm-Axial_tbGp*Axial_tbGm)',
+                 value = 'complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*(Vector_tbGp*Vector_tbGm-Axial_tbGp*Axial_tbGm)',
                  order = {'QED':2,'QCD':2})
 
 R2_GGG0G0_c = Coupling(name = 'R2_GGG0G0_c',
@@ -715,4 +715,22 @@ GC_UV_1025 = Coupling(name = 'GC_UV_1025',
 
 GC_UV_1026 = Coupling(name = 'GC_UV_1026',
                  value = '(I3x32)*(UV_yuk_t)',
+                 order = {'QED':1,'QCD':2})
+
+# QCD R2 and UV counterterms of c~ d G+ and t~ d G+ (as of c~ s G+ and t~ s G+)
+
+GC_R2_1016 = Coupling(name = 'GC_R2_1016',
+                 value = '(-I2x12)*(R2MixedFactor*2.0)',
+                 order = {'QED':1,'QCD':2})
+
+GC_R2_1017 = Coupling(name = 'GC_R2_1017',
+                 value = '(-I2x13)*(R2MixedFactor*2.0)',
+                 order = {'QED':1,'QCD':2})
+
+GC_UV_1016 = Coupling(name = 'GC_UV_1016',
+                 value = '(-I2x12)*(UV_yuk_c)',
+                 order = {'QED':1,'QCD':2})
+
+GC_UV_1017 = Coupling(name = 'GC_UV_1017',
+                 value = '(-I2x13)*(UV_yuk_t)',
                  order = {'QED':1,'QCD':2})

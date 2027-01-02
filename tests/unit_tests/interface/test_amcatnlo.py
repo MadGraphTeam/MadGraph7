@@ -26,7 +26,9 @@ import madgraph.interface.amcatnlo_interface as mecmd
 import madgraph.interface.amcatnlo_run_interface as run_interface
 import madgraph.interface.amcatnlo_run_interface as amcatnlo_run
 import madgraph.various.misc as misc
+import glob
 import os
+import sys
 import re
 import shutil
 import tempfile
@@ -187,6 +189,55 @@ class TestMadEventCmd(unittest.TestCase):
         self.assertFalse(check_message("p p > t t~ QED=99 QCD=1 [QCD]"))
 
 
+class record_writes(object):
+    """Record, with an audit hook, the paths (made real) opened for writing
+    while the context is active, also by the processes forked meanwhile (the
+    hook writes to a descriptor they inherit). The paths are read back as a
+    list, the value of the context."""
+
+    _fd = None
+    _installed = False
+
+    @classmethod
+    def install(cls):
+        # an audit hook can never be removed: install one, active only in
+        # the context
+        if not cls._installed:
+            sys.addaudithook(cls._hook)
+            cls._installed = True
+
+    @classmethod
+    def _hook(cls, event, args):
+        if event != 'open' or cls._fd is None:
+            return
+        path, mode, flags = args
+        if isinstance(mode, str):
+            writing = any(c in mode for c in 'wax+')
+        else:
+            writing = bool(flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT))
+        if writing and isinstance(path, (str, bytes, os.PathLike)):
+            path = os.path.abspath(os.fsdecode(path))
+            os.write(cls._fd, os.fsencode(path) + b'\n')
+
+    def __init__(self, logfile):
+        self.logfile = logfile
+        self.paths = []
+
+    def __enter__(self):
+        self.install()
+        type(self)._fd = os.open(self.logfile,
+                                 os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+        return self.paths
+
+    def __exit__(self, *exc):
+        fd, type(self)._fd = type(self)._fd, None
+        os.close(fd)
+        with open(self.logfile) as stream:
+            self.paths.extend(os.path.realpath(line.rstrip('\n'))
+                              for line in stream if line.strip())
+        return False
+
+
 class TestNoFileOutsideOutputDir(unittest.TestCase):
     """Running NLO from the prompt must not write in the directory MG was
     started from: only the output directory belongs to MG."""
@@ -274,6 +325,50 @@ class TestNoFileOutsideOutputDir(unittest.TestCase):
 
         self.assertEqual(os.listdir(self.startdir), [])
 
+    def test_mg7_nlo_output_leaves_no_file(self):
+        """An NLO output with --me_exporter=mg7 writes nothing in the
+        directory MG runs from. The low-memory mode primes the coupling order
+        of the reals with exporters that have no directory (their path is the
+        cwd when export_cpp was imported); priming wrote EvaluateDiagrams.inc
+        there, once per output."""
+        import inspect
+        import madgraph.iolibs.export_cpp as export_cpp
+        record_writes.install()
+        default_path = inspect.signature(
+            export_cpp.OneProcessExporterCPP.__init__).parameters['path'].default
+        # where a cwd-relative file lands: the cwd now, the cwd of the test
+        # runner, and the cwd export_cpp was imported from
+        cwds = set(os.path.realpath(path) for path in
+                   (self.startdir, self.old_cwd, default_path))
+        for low_mem in [True, False]:
+            with self.subTest(low_mem=low_mem):
+                outdir = pjoin(self.tmpdir, 'out_%s' % low_mem)
+                interface = master_cmd.MasterCmd()
+                interface.no_notification()
+                lines = ['set automatic_html_opening False --no_save',
+                         'set low_mem_multicore_nlo_generation %s --no_save' % low_mem,
+                         'import model sm',
+                         'generate u u~ > e+ e- [real=QCD]',
+                         'output %s --me_exporter=mg7 -nojpeg' % outdir]
+                with record_writes(pjoin(self.tmpdir, 'writes_%s' % low_mem)) as writes:
+                    try:
+                        for line in lines:
+                            interface.exec_cmd(line, errorhandling=False,
+                                               printcmd=False, precmd=True,
+                                               postcmd=True)
+                    finally:
+                        interface.exec_cmd(
+                            'set low_mem_multicore_nlo_generation False --no_save',
+                            errorhandling=False, printcmd=False)
+                # the output was written, and seen by the hook
+                self.assertTrue(glob.glob(pjoin(outdir, 'SubProcesses', 'PMM_*')))
+                self.assertTrue(any(path.startswith(os.path.realpath(outdir))
+                                    for path in writes))
+                self.assertEqual(os.listdir(self.startdir), [])
+                stray = [path for path in writes
+                         if os.path.dirname(path) in cwds]
+                self.assertEqual(stray, [])
+
 
 class TestGenerateInfoWithoutModel(unittest.TestCase):
     """The line of the first generate (_generate_info) goes in
@@ -296,6 +391,38 @@ class TestGenerateInfoWithoutModel(unittest.TestCase):
                 self.run_cmd(interface, 'generate %s' % process)
                 self.assertEqual(interface._generate_info, process)
 
+    def test_EWscheme_lost_when_the_model_is_loaded_again(self):
+        """`set EWscheme` stays in the history, i.e. in the proc card that the
+        reweighting reads, only if the model still has this scheme."""
+        scheme = 'set EWscheme external'
+        for lines, kept in [
+                (['generate e+ e- > mu+ mu-'], True),
+                (['set gauge unitary', 'generate e+ e- > mu+ mu-'], True),
+                (['set gauge Feynman'], False),
+                (['set complex_mass_scheme True --no_save'], False),
+                (['import model sm-no_b_mass'], False),
+                (['generate e+ e- > u u~ [LOonly=QCD]'], False),
+                (['import model not_existing'], True),
+                (['set gauge Feynman', scheme], True)]:
+            with self.subTest(lines=lines):
+                interface = master_cmd.MasterCmd()
+                interface.no_notification()
+                try:
+                    for line in ['set gauge unitary --no_save', 'import model sm',
+                                 scheme] + lines:
+                        if 'not_existing' in line:
+                            self.assertRaises(Exception, self.run_cmd, interface, line)
+                        else:
+                            self.run_cmd(interface, line)
+                    external = [p.name for p in interface._curr_model.get(
+                        'parameters')[('external',)]]
+                    history = list(interface.history)
+                finally:
+                    self.run_cmd(interface, 'set complex_mass_scheme False --no_save')
+                    self.run_cmd(interface, 'set gauge unitary --no_save')
+                self.assertEqual('mdl_sw2' in external, kept)
+                self.assertEqual(scheme in history, kept)
+
     def test_nlo_output_without_model_import(self):
         tmpdir = tempfile.mkdtemp('', 'TMPProcdefTest', None)
         self.addCleanup(shutil.rmtree, tmpdir, True)
@@ -311,6 +438,54 @@ class TestGenerateInfoWithoutModel(unittest.TestCase):
         # the page of the process, not the one of the template
         with open(pjoin(tmpdir, 'DY', 'index.html')) as stream:
             self.assertIn('Process Information', stream.read())
+
+
+class TestDecayAtNLO(unittest.TestCase):
+    """1 > N processes"""
+
+    run_cmd = staticmethod(TestGenerateInfoWithoutModel.run_cmd)
+
+    def test_orders_of_a_decay(self):
+        """The orders of a decay are the lowest ones with diagrams: the guess of
+        get_minimum_WEIGHTED (QCD=2 QED=0 for t > b u d~) can have none."""
+        interface = master_cmd.MasterCmd()
+        interface.no_notification()
+        self.run_cmd(interface, 'import model sm')
+        for process, qcd, qed, nborn in [('t > b u d~', 0, 2, 1),
+                                         ('t > b j j', 0, 2, 2),
+                                         ('t > w+ b', 0, 1, 1),
+                                         ('z > u u~ g', 1, 1, 1),
+                                         ('h > e+ e- u u~', 0, 3, 1),
+                                         # with several required s-channels,
+                                         # the guess can also be too high
+                                         ('h > w+ w- > e+ ve u~ d', 0, 3, 1),
+                                         ('h > w+ w- > e+ ve u~ d g', 1, 3, 1)]:
+            with self.subTest(process=process):
+                self.run_cmd(interface, 'generate %s [real=QCD]' % process)
+                definition = interface._curr_proc_defs[-1]
+                self.assertEqual(definition['born_sq_orders']['QCD'], 2 * qcd)
+                self.assertEqual(definition['born_sq_orders']['QED'], 2 * qed)
+                borns = interface._fks_multi_proc.get_born_amplitudes()
+                self.assertEqual(len(borns), nborn)
+                self.assertTrue(all(born['diagrams'] for born in borns))
+
+    def test_colored_decay_characteristic(self):
+        """the output tells whether the decaying particle has colour"""
+        from madgraph.various.banner import ProcCharacteristic
+        tmpdir = tempfile.mkdtemp('', 'TMPDecayTest', None)
+        self.addCleanup(shutil.rmtree, tmpdir, True)
+        interface = master_cmd.MasterCmd()
+        interface.no_notification()
+        self.run_cmd(interface, 'set automatic_html_opening False --no_save')
+        for name, process, colored in [('t', 't > w+ b', True),
+                                       ('z', 'z > u u~', False)]:
+            path = pjoin(tmpdir, name)
+            self.run_cmd(interface, 'generate %s [real=QCD]' % process)
+            self.run_cmd(interface, 'output %s -nojpeg' % path)
+            charac = ProcCharacteristic(
+                pjoin(path, 'SubProcesses', 'proc_characteristics'))
+            self.assertEqual(charac['ninitial'], 1)
+            self.assertEqual(charac['colored_decay'], colored)
 
 
 class TestLowMemModeOfAddProcess(unittest.TestCase):
@@ -402,6 +577,10 @@ class TestMergeProcCharacteristics(unittest.TestCase):
         self.assertEqual(proc_charac['single_color'], False)
         self.assertEqual(proc_charac['limitations'], ['MLM', 'fix_scale'])
         self.assertEqual(sorted(proc_charac['splitting_types']), ['QCD', 'QED'])
+        self.assertEqual(proc_charac['colored_decay'], False)
+        workers[1]['colored_decay'] = True
+        mecmd.merge_proc_characteristics(proc_charac, workers, [[], [], []])
+        self.assertEqual(proc_charac['colored_decay'], True)
         # any other value must be the same in all of them (the serial mode
         # keeps that of the last directory: a merge rule is needed)
         workers[1]['ninitial'] = 1

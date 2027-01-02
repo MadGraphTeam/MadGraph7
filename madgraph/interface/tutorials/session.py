@@ -767,7 +767,9 @@ class Tutorial(object):
                 pre-2026 names (MadGraph5 / aMCatNLO / MadLoop) working.
     order       'free' or 'sequence', see the module docstring.
     requires    prerequisites checked when the tutorial starts.
-    hidden      keep out of the menu (for tutorials still being written).
+    hidden      keep out of the menu, `help tutorial`, completion and
+                `tutorial NAME` (for tutorials still being written, and for
+                the AI-generated ones until the developers validate them).
     see_also    names of related tutorials, rendered as a "where to go next"
                 block.  Names that are not registered are dropped, so a
                 tutorial can point at one that has not been written yet
