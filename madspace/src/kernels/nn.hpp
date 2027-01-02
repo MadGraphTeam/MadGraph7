@@ -1001,14 +1001,24 @@ KERNELSPEC void backward_kernel_madnis_single_channel_variance(
     vars_grad += loss_grad / (abs_mean * abs_mean);
 }
 
+// Keeps the gradient of the square root of a variance finite. It is relative to the sum
+// of the means, so that the loss does not depend on the units of the integrand.
+template <typename T>
+KERNELSPEC FVal<T> madnis_variance_eps(FVal<T> abs_mean_sum) {
+    return 1e-15 * where(abs_mean_sum > 0., abs_mean_sum * abs_mean_sum, FVal<T>(1.));
+}
+
 template <typename T>
 KERNELSPEC void kernel_madnis_multi_channel_variance(
     FIn<T, 1> vars, FIn<T, 1> abs_means, FOut<T, 0> loss
 ) {
     FVal<T> std_sum(0.), abs_mean_sum(0.);
-    for (std::size_t i = 0; i < vars.size(); ++i) {
-        std_sum = std_sum + sqrt(vars[i] + 1e-15);
+    for (std::size_t i = 0; i < abs_means.size(); ++i) {
         abs_mean_sum = abs_mean_sum + abs_means[i];
+    }
+    auto eps = madnis_variance_eps<T>(abs_mean_sum);
+    for (std::size_t i = 0; i < vars.size(); ++i) {
+        std_sum = std_sum + sqrt(vars[i] + eps);
     }
     auto std_sum_norm = std_sum / abs_mean_sum;
     loss = std_sum_norm * std_sum_norm;
@@ -1023,14 +1033,17 @@ KERNELSPEC void backward_kernel_madnis_multi_channel_variance(
     FOut<T, 1> abs_means_grad
 ) {
     FVal<T> std_sum(0.), abs_mean_sum(0.);
-    for (std::size_t i = 0; i < vars.size(); ++i) {
-        std_sum = std_sum + sqrt(vars[i] + 1e-15);
+    for (std::size_t i = 0; i < abs_means.size(); ++i) {
         abs_mean_sum = abs_mean_sum + abs_means[i];
+    }
+    auto eps = madnis_variance_eps<T>(abs_mean_sum);
+    for (std::size_t i = 0; i < vars.size(); ++i) {
+        std_sum = std_sum + sqrt(vars[i] + eps);
     }
     auto std_sum_norm = std_sum / abs_mean_sum;
     auto std_sum_grad = 2. * loss_grad * std_sum_norm / abs_mean_sum;
     for (std::size_t i = 0; i < vars.size(); ++i) {
-        vars_grad[i] += 0.5 * std_sum_grad / sqrt(vars[i] + 1e-15);
+        vars_grad[i] += 0.5 * std_sum_grad / sqrt(vars[i] + eps);
     }
 }
 
