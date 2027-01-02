@@ -68,6 +68,10 @@ C
       CHARACTER*20 CHOSEN_BORN_SO_INDICES(NSQSO_BORN)
       LOGICAL CHOSEN_BORN_SO_CONFIGS(NSQSO_BORN)
       COMMON/ML5_0_CHOSEN_BORN_SQSO/CHOSEN_BORN_SO_CONFIGS
+C     Whether UPDATE_AS_PARAM also updates the parameters that
+C     only the loops use (UV counterterms)
+      LOGICAL UPDATELOOP
+      COMMON/TO_UPDATELOOP/UPDATELOOP
 
 C     
 C     SAVED VARIABLES
@@ -104,6 +108,9 @@ C        parameters are calculated
 C       in Source/MODEL/couplings.f. The values are stored in common
 C        blocks that are listed
 C       in coupl.inc .
+C       The loop parameters must follow MU_R below: not the default
+C       of the NLO (FKS) outputs. SETPARA keeps the flag.
+        UPDATELOOP=.TRUE.
 C       first call to set up the parameters
         CALL SETPARA('param_card.dat')
 C       set up masses

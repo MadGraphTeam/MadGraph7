@@ -21,8 +21,11 @@ import copy
 import math
 import os
 import sys
+import re
 import shutil
+import subprocess
 import tarfile
+import tempfile
 import datetime
 import glob
 
@@ -335,3 +338,71 @@ class IOTestMadLoopSquaredOrdersExport(IOTests.IOTestManager):
                         glob.glob(pjoin(self.IOpath,'loop_CT_calls*.f')):
                 base_name = '.'.join(file.split('.')[:-1])+'_%s.'+file.split('.')[-1]
                 shutil.move(file,base_name%name)
+
+
+#===============================================================================
+# TestLoopParametersFollowTheScale
+#===============================================================================
+class TestLoopParametersFollowTheScale(unittest.TestCase):
+    """check_sa.f and the python wrapper set MU_R after SETPARA. The parameters
+    that only the loops use (UV counterterms) follow it only if UPDATELOOP is
+    true. It was false in the V0_* directories of the NLO (FKS) outputs: there
+    the double-precision virtual of g g > t t~ at MU_R = 1 TeV had a finite part
+    of -0.46 instead of 0.72."""
+
+    templates = pjoin(_mgme_file_path, 'madgraph', 'iolibs', 'template_files')
+
+    def startup_code(self, driver):
+        """The initialisation of a driver, as in its template, as a program that
+        then updates the couplings."""
+        if driver == 'check_py.f.inc':
+            text = open(pjoin(self.templates, 'loop_optimized', driver)).read()
+            initialise = text[:text.index('SUBROUTINE %(prefix_routine)sGET_ME')]
+            return ("      PROGRAM DRIVER\n      CHARACTER(128) PATH\n"
+                    "      PATH='param_card.dat'\n      CALL INITIALISE(PATH)\n"
+                    "      CALL UPDATE_AS_PARAM()\n      END\n\n" +
+                    initialise % {'prefix_routine': ''})
+        text = open(pjoin(self.templates, 'loop', driver)).read()
+        start = text.index('C     INITIALIZATION CALLS')
+        block = text[start:text.index('C set up masses', start)]
+        block = re.sub(r'(?ms)^## if\(Onia\) \{$.*?^## \}$', '', block)
+        declarations = '\n'.join(line for line in text.split('\n')
+                                 if re.search(r'(?i)^\s+(logical|common\s*/to_updateloop/)\s*updateloop', line))
+        return ('      PROGRAM DRIVER\n      IMPLICIT NONE\n%s\n%s\n'
+                '      CALL UPDATE_AS_PARAM()\n      END\n' % (declarations, block))
+
+    def test_drivers_update_the_loop_parameters(self):
+        """UPDATELOOP is true at the scale update of both drivers, with the
+        default of the standalone outputs (true) and of the FKS ones (false)"""
+        if not shutil.which('gfortran'):
+            self.skipTest('requires gfortran')
+        setpara = open(pjoin(_mgme_file_path, 'madgraph', 'models', 'template_files',
+                             'fortran', 'rw_para.f')).read()
+        stubs = ("      MODULE MODEL_OBJECT\n      END MODULE\n" +
+                 "%s" +
+                 "      SUBROUTINE COUP()\n      END\n"
+                 "      SUBROUTINE PRINTOUT()\n      END\n"
+                 "      SUBROUTINE UPDATE_AS_PARAM()\n"
+                 "      LOGICAL UPDATELOOP\n"
+                 "      COMMON/TO_UPDATELOOP/UPDATELOOP\n"
+                 "      WRITE(*,*) 'UPDATELOOP=', UPDATELOOP\n"
+                 "      END\n")
+        for driver in ('check_sa.inc', 'check_py.f.inc'):
+            for default in ('.true.', '.false.'):
+                tmpdir = tempfile.mkdtemp(prefix='updateloop')
+                try:
+                    for name in ('coupl.inc', 'param_read.inc'):
+                        open(pjoin(tmpdir, name), 'w').close()
+                    with open(pjoin(tmpdir, 'driver.f'), 'w') as fsock:
+                        fsock.write(stubs % (setpara % {'includes': '', 'load_card': '',
+                                                        'updateloop_default': default}))
+                        fsock.write(self.startup_code(driver))
+                    built = subprocess.run(['gfortran', '-w', '-ffixed-line-length-132',
+                                            'driver.f', '-o', 'driver'], cwd=tmpdir,
+                                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                    self.assertEqual(built.returncode, 0, built.stdout.decode(errors='ignore'))
+                    out = subprocess.run([pjoin(tmpdir, 'driver')], cwd=tmpdir,
+                                         stdout=subprocess.PIPE).stdout.decode()
+                    self.assertEqual(out.split(), ['UPDATELOOP=', 'T'], (driver, default))
+                finally:
+                    shutil.rmtree(tmpdir)

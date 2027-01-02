@@ -5,6 +5,13 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   HS: Bug fix: check_sa.f and the python wrapper (f2py_wrapper.f, check_sa.py) of the V0_*
+       directories of an NLO output ([QCD]) gave a wrong double-precision virtual when the
+       scale was not that of the param_card: the parameters that only the loops use (UV
+       counterterms) kept their value at the param_card's scale, e.g. g g > t t~ at mu_R =
+       1 TeV: finite part -0.46 instead of 0.72, with correct poles. The NLO runs
+       (BinothLHA.f), the quadruple-precision results and the standalone outputs were right.
+       Found in the audit of the toponium q_T-slicing calculation.
    HS: Bug fix: a bare onium label (Bc+, Jpsi) expanded into its Fock states kept the
        restrictions of the line only in its last combination of Fock states: the others
        were re-added without '/', '$', '$$', the required s-channels and '@N', with squared
