@@ -1,6 +1,6 @@
       Subroutine %(prefix_routine)sInitialise(path)
 
-      CHARACTER(128) path
+      CHARACTER(512) path
 CF2PY intent(in)::path
  
 C     INCLUDE FILES

@@ -17,15 +17,18 @@ C++ runtime, and f2py only wraps it, through LDFLAGS and one -l.
 The recipes are read with ``make -n`` in a stub output, so neither a compiler
 nor numpy is needed.
 """
+import ast
 import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 from madgraph import MG5DIR
+from madgraph.loop import loop_exporters
 
 SUBPROCESSES = Path(MG5DIR) / 'Template/loop_material/StandAlone/SubProcesses'
 # numpy.f2py._backends._meson: "<lib with '.' replaced by '_'> = declare_dependency(...)"
@@ -200,6 +203,117 @@ class LoopF2PYMakefileTest(unittest.TestCase):
                     link = self.library_link(lines, library, dylibext)
                     for flag in libraries:
                         self.assertIn(flag, link)
+
+
+@unittest.skipUnless(shutil.which('make'), 'make is required')
+class LoopF2PYExampleScriptsTest(unittest.TestCase):
+    """The check_sa.py written next to these makefiles build their f2py module
+    and run, from the first call on. The module is a python stand-in that a
+    stub makefile puts in place, so neither a compiler nor numpy is needed."""
+
+    TEMPLATES = Path(MG5DIR) / 'madgraph/iolibs/template_files'
+    # like f2py, the recipe does not write the file its target is named after
+    MAKEFILE = '%2py.so:\n\tcp $*2py.stub $*2py.py\n'
+    MOMENTA = '500. 0. 0. 500.\n500. 0. 0. -500.\n'
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix='loop-f2py-scripts-')
+        self.addCleanup(tmp.cleanup)
+        self.directory = Path(tmp.name)
+        (self.directory / 'makefile').write_text(self.MAKEFILE)
+        (self.directory / 'f2py_wrapper.f').touch()
+
+    def write_all(self, stub):
+        """The script of SubProcesses, for all the processes (--prefix=int)"""
+        exporter = object.__new__(loop_exporters.LoopProcessOptimizedExporterFortranSA)
+        exporter.write_f2py_check_sa(None, str(self.directory / 'check_sa.py'))
+        (self.directory / 'all_matrix2py.stub').write_text(stub)
+
+    def run_script(self):
+        result = subprocess.run([sys.executable, 'check_sa.py'], cwd=self.directory,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                universal_newlines=True)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        return result.stdout
+
+    ALL_STUB = """
+def initialise(path): assert path.endswith('param_card.dat')
+def set_madloop_path(path): assert path.endswith('MadLoop5_resources')
+def get_pdg_order():
+    # filled up with zeros to the largest number of particles
+    return [[21, 21, 25, 0], [21, 21, 25, 0], [21, 21, 25, 21]], [4, 0, 2]
+def smatrixhel(pdgs, procid, p, alphas, scales2, nhel):
+    assert len(p) == 4 and all(len(x) == len(pdgs) for x in p), p
+    assert scales2 == 91.188**2
+    return 100. * len(pdgs) + procid, 213
+"""
+
+    def test_all_processes(self):
+        self.write_all(self.ALL_STUB)
+        final = {3: '1000. 0. 0. 0.\n', 4: '500. 0. 500. 0.\n500. 0. -500. 0.\n'}
+        (self.directory / 'PS.input').write_text(
+            'Process=[21,21,25]\n%s\nProcess=[21,21,25,21]\n%s'
+            % (self.MOMENTA + final[3], self.MOMENTA + final[4]))
+        output = self.run_script()
+        self.assertNotIn('ERROR', output)
+        for line in ('[21, 21, 25]: process id: 4', '[21, 21, 25]: process id: 0',
+                     '[21, 21, 25, 21]: process id: 2'):
+            self.assertIn(line, output)
+        # one result per process, also for those that differ only by their id
+        self.assertEqual([float(value) for value in
+                          re.findall(r'^\*       (\S+) +\*$', output, re.M)],
+                         [304., 300., 402.])
+
+    def test_all_processes_bad_input(self):
+        self.write_all(self.ALL_STUB)
+        self.assertIn('No kinematics defined', self.run_script())
+        for process, momenta in (('[1,-1,25]', 3), ('[21,21,25,21]', 3)):
+            (self.directory / 'PS.input').write_text(
+                'Process=%s\n%s' % (process, '1. 0. 0. 1.\n' * momenta))
+            output = self.run_script()
+            self.assertIn('ERROR: [%s]' % process[1:-1].replace(',', ', '), output)
+            self.assertNotIn('Finite part', output)
+
+    def test_all_processes_calls_the_wrapper(self):
+        """The routines called exist, with the arguments given, in the Fortran
+        wrapper of the module that is built (renamed f77_* in all_matrix.f)."""
+        script = (self.TEMPLATES / 'loop_optimized/check_sa_all.py.inc').read_text()
+        wrapper = (self.TEMPLATES / 'loop/f2py_wrapper_subproccesses.f').read_text()
+        wrapper = re.sub(r'\n     [^ 0]', '', wrapper).lower()
+        routines = {name: [arg.strip() for arg in args.split(',')] for name, args in
+                    re.findall(r'^ +subroutine (\w+)\(([^)]*)\)', wrapper, re.M)}
+        calls = {node.func.attr: [keyword.arg for keyword in node.keywords]
+                 for node in ast.walk(ast.parse(script)) if isinstance(node, ast.Call)
+                 and ast.unparse(node.func).startswith('all_matrix2py.')}
+        self.assertEqual(set(calls), {'initialise', 'set_madloop_path',
+                                      'get_pdg_order', 'smatrixhel'})
+        for name, keywords in calls.items():
+            self.assertIn(name, routines)
+            self.assertLessEqual(set(keywords), set(routines[name]))
+
+    def test_one_process(self):
+        script = (self.TEMPLATES / 'loop_optimized/check_sa.py.inc').read_text()
+        (self.directory / 'check_sa.py').write_text(
+            script.format('p= [[None,]*4]*3', 'g g > h', 'ml5_0_'))
+        (self.directory / 'PS.input').write_text(self.MOMENTA + '1000. 0. 0. 0.\n')
+        (self.directory / 'matrix2py.stub').write_text("""
+def ml5_0_initialise(path): assert path.endswith('param_card.dat')
+def ml5_0_get_me(p, alphas, scale2, nhel):
+    assert scale2 == 91.188**2
+    return 42., 213
+""")
+        for call in ('first', 'second'):
+            output = self.run_script()
+            self.assertEqual('Trying to' in output, call == 'first', output)
+            self.assertNotIn('ERROR', output)
+            self.assertIn('4.2000000000', output)
+
+    def test_failing_build_is_reported(self):
+        self.write_all(self.ALL_STUB)
+        (self.directory / 'all_matrix2py.stub').unlink()
+        output = self.run_script()
+        self.assertIn("ERROR: Failed to produce 'all_matrix2py'", output)
+        self.assertIn('all_matrix2py.stub', output)
 
 
 if __name__ == '__main__':
