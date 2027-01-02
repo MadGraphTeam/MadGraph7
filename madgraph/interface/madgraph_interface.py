@@ -14951,6 +14951,14 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                     raise self.InvalidCmd(
                         export_v4.loop_induced_not_supported_msg(
                             format, self._curr_amps[0].get('process')))
+            # the madevent exporters only write the optimised MadLoop output:
+            # with the other matrix elements they wrote a code without loops
+            if self._export_format.startswith('madevent') and \
+                    not self.options['loop_optimized_output']:
+                raise self.InvalidCmd(
+                    "'output %s' of loop-induced processes needs the optimized "
+                    "MadLoop output: 'set loop_optimized_output True', and "
+                    "generate the process again." % self._export_format)
 
         # A tree x tree interference ('left [treextree] right') needs the
         # selection of squared split orders in the generated code: other
