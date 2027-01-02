@@ -222,14 +222,14 @@ dependencies = []
 
 [[packages]]
 distribution = "ufo-model-loader"
-version = "1.0.0"
+version = "1.0.1"
 license = "MIT"
 direct = true
 dependencies = ["symbolica"]
 
   [[packages.artifacts]]
-  filename = "ufo_model_loader-1.0.0-py3-none-any.whl"
-  sha256 = "4e2e807d6a0d16034a525f80f2a80f4fe17689f7955b27b1118b7595bd56a8eb"
+  filename = "ufo_model_loader-1.0.1-py3-none-any.whl"
+  sha256 = "379a2ed96e2c4db9a753b7f7e5e9801c7837059479e7135b78cc35da5f747dea"
 
 [[packages]]
 distribution = "wcwidth"

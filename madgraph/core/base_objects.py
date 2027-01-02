@@ -1022,6 +1022,22 @@ class Interaction(PhysicsObject):
         the particles with the ids given in ids_to_merge. 
         Coupling will be passed to FLV_coupling """
 
+        # Keep physical vertices, including their original Lorentz structures
+        # and CT loop content, when successive merges combine flavour tables.
+        if not hasattr(self, 'physical_interactions'):
+            physical = copy.deepcopy(self)
+            physical.set('color', self.get('color'))
+            self.physical_interactions = (physical,)
+
+        # MadLoop associates R2/UVmass vertices with loop diagrams through
+        # ``loop_particles``.  Once physical particles are replaced by a
+        # merged particle, this key must describe the same merged loop content
+        # as the diagram canonical tag.  Within one entry the particles form a
+        # set (the matching code compares sets of particles); the number of
+        # entries is the number of times the counterterm contributes and is
+        # preserved.
+        self.merge_loop_particles(ids_to_merge, merged)
+
         particles = [p for p in self.get('particles') if abs(p.get('pdg_code')) in ids_to_merge]
         
         if ids_to_merge[0] != -ids_to_merge[1]: 
@@ -1067,8 +1083,57 @@ class Interaction(PhysicsObject):
                like for lepton-neutrino W interaction 
         """
 
-        assert isinstance(self.get('couplings')[(0,0)], FLV_Coupling)
-        #assert isinstance(other_flavor.get('couplings')[(0,0)], str)
+        # Flavor partners of a counterterm have the same loop content in
+        # merged-PDG space: the merge key contains it.  A union would change
+        # the number of times the counterterm contributes.
+        if ('loop_particles' in other_flavor and
+                other_flavor.get('loop_particles')):
+            other_loop_particles = self.merged_loop_particles(
+                other_flavor.get('loop_particles'), ids, new_part)
+            if other_loop_particles != (self.get('loop_particles') or [[]]):
+                raise self.PhysicsObjectError(
+                    'Cannot merge interactions with different loop content: '
+                    '%s and %s' % (self.get('loop_particles'),
+                                   other_loop_particles))
+
+        self.physical_interactions += getattr(
+            other_flavor, 'physical_interactions', (other_flavor,))
+
+        self_couplings = self.get('couplings')
+        other_couplings = other_flavor.get('couplings')
+        assert self_couplings and all(
+            isinstance(coupling, FLV_Coupling)
+            for coupling in self_couplings.values())
+        assert other_couplings
+
+        # Coupling keys contain positions in the interaction's color and
+        # Lorentz lists.  Two flavor partners can have different structures at
+        # the same numeric position (for example Z d d~ uses FFV3 where
+        # Z u u~ uses FFV5).  Build a union by structure identity and translate
+        # the incoming keys before merging their flavor dictionaries.
+        def merge_structure_list(name):
+            own = self.get(name)
+            other = other_flavor.get(name)
+            translated = {}
+            for other_index, structure in enumerate(other):
+                try:
+                    own_index = own.index(structure)
+                except ValueError:
+                    # Color lists can be shared with the preserved unmerged
+                    # interaction; detach before extending the merged one.
+                    own = list(own)
+                    own.append(structure)
+                    self.set(name, own)
+                    own_index = len(own) - 1
+                translated[other_index] = own_index
+            return translated
+
+        color_index = merge_structure_list('color')
+        lorentz_index = merge_structure_list('lorentz')
+
+        def translated_couplings():
+            for (color, lorentz), coupling in other_couplings.items():
+                yield ((color_index[color], lorentz_index[lorentz]), coupling)
 
         debug = False
         #if new_part is anti_part:
@@ -1087,31 +1152,72 @@ class Interaction(PhysicsObject):
         if debug: misc.sprint(self, other_flavor)
         if debug: misc.sprint(flav)
 
-        if isinstance(other_flavor.get('couplings')[(0,0)], str):        
-            for color, lor in other_flavor.get('couplings'):
-                if (color, lor) in self.get('couplings'):
+        if all(isinstance(coupling, str)
+               for coupling in other_couplings.values()):
+            for (color, lor), other_coupling in translated_couplings():
+                if (color, lor) in self_couplings:
                     # only need to update the flavor content of the existing Flavor coupling
-                    flav_dict = self.get('couplings')[color, lor].get('flavors')
-                    flav_dict[flav] = other_flavor.get('couplings')[color, lor]
+                    flav_dict = self_couplings[color, lor].get('flavors')
+                    flav_dict[flav] = other_coupling
                 else:
                     # need to create a new flavor coupling
                     coupling = FLV_Coupling()
-                    coupling.set('flavors', {flav: other_flavor.get('couplings')[color, lor]})
-                    self.get('couplings')[color, lor] = coupling
+                    coupling.set('flavors', {
+                        flav: other_coupling})
+                    self_couplings[color, lor] = coupling
+        elif all(isinstance(coupling, FLV_Coupling)
+                 for coupling in other_couplings.values()):
+            for (color, lor), other_coupling in translated_couplings():
+                other_flav_dict = other_coupling.get('flavors')
+                transformed = {}
+                for base_flav, base_coupling in other_flav_dict.items():
+                    new_flav = tuple(base_flav[i] + flav[i]
+                                     for i in range(len(flav)))
+                    transformed[new_flav] = base_coupling
+                if (color, lor) in self_couplings:
+                    flav_dict = self.get('couplings')[color, lor].get('flavors')
+                    # only need to update the flavor content of the existing Flavor coupling
+                    flav_dict.update(transformed)
+                else:
+                    # need to create a new flavor coupling
+                    coupling = FLV_Coupling()
+                    coupling.set('flavors', transformed)
+                    self_couplings[color, lor] = coupling
         else:
-            for color, lor in other_flavor.get('couplings'):
-                if (color, lor) in self.get('couplings'):
-                    flav_dict = self.get('couplings')[color, lor].get('flavors')
-                    # only need to update the flavor content of the existing Flavor coupling
-                    other_flav_dict = other_flavor.get('couplings')[color, lor].get('flavors') 
-                    for base_flav in other_flav_dict:
-                        new_flav =  [base_flav[i] + flav[i] for i in range(len(flav))]
-                        flav_dict[tuple(new_flav)] = other_flav_dict[base_flav]
-                else:
-                    # need to create a new flavor coupling
-                    coupling = FLV_Coupling()
-                    coupling.set('flavors', {flav: other_flavor.get('couplings')[color, lor].get('flavors').values()[0]})
-                    self.get('couplings')[color, lor] = coupling
+            raise self.PhysicsObjectError(
+                'Cannot merge interaction with mixed plain and flavor '
+                'couplings: %s' % other_couplings)
+
+    @staticmethod
+    def merged_loop_particles(loop_particles, ids, new_part):
+        """Return MadLoop loop-particle keys in merged-PDG space.
+
+        Each entry is the set of particles running in one loop and is
+        deduplicated.  Entries are never deduplicated against each other: an
+        entry is one contribution of the counterterm (for example one per
+        quark flavour running in the loop), so ``[[1], [3]]`` becomes
+        ``[[81], [81]]`` when d and s are merged into 81.
+        """
+
+        merged_pdg = abs(new_part.get('pdg_code'))
+        ids = set(abs(pdg) for pdg in ids)
+        output = []
+        for loop_content in loop_particles:
+            transformed = []
+            for pdg in loop_content:
+                pdg = merged_pdg if abs(pdg) in ids else pdg
+                if pdg not in transformed:
+                    transformed.append(pdg)
+            transformed.sort()
+            output.append(transformed)
+        return output
+
+    def merge_loop_particles(self, ids, new_part):
+        """Update this loop interaction after a physical-flavour merge."""
+
+        if 'loop_particles' in self and self.get('loop_particles'):
+            self.set('loop_particles', self.merged_loop_particles(
+                self.get('loop_particles'), ids, new_part))
 
     def check_flavor(self, map_flavor, model):
         """map is "original_pdg (so the merged one) -> flavor index (1 if particle is not merged)
@@ -1120,38 +1226,66 @@ class Interaction(PhysicsObject):
            WARNING: map_flavor is modified/destroy in the process!!
            """
         
-        pdgs = [p.get_pdg_code() for p in self.get('particles')]
+        flavor = self.get_flavor_assignment(map_flavor, model)
+        return any(coup is not None
+                   for coup in self.get_couplings_for_flavor(flavor))
+
+    def get_flavor_assignment(self, map_flavor, model):
+        """The key of FLV_Coupling 'flavors' for the flavors of map_flavor (see
+        check_flavor): the flavor index of each particle of this interaction,
+        in its order, 0 for the ones that are not merged.
+
+        WARNING: map_flavor is modified/destroy in the process!!
+        """
+
         # 'merged_particles' is keyed by the positive merged code only
-        # ({81: [1,2,3,4], 82: [11,13], ...}) while pdgs holds the *signed* code:
+        # ({81: [1,2,3,4], 82: [11,13], ...}) while the pdg is the *signed* code:
         # a leg that is an antiparticle instance reports -82, not 82. Membership
         # must therefore always be tested through abs() -- a bare `pdg in ...`
         # silently misses an interaction whose merged legs are all antiparticles
         # (e.g. the l+ pair of a lepton-number-violating H-- l+ l+ vertex).
-        positions = [i for i in range(len(pdgs)) if abs(pdgs[i]) in model.get('merged_particles')]
-        flavor = [map_flavor[pdg].pop() if abs(pdg) in model.get('merged_particles') else 0 for pdg in pdgs]
-        for coupling in self.get('couplings').values():
-            if isinstance(coupling, str):
-                # if no PDG in merge range -> return True
-                if positions:
-                    if len(positions) != 2:
-                        raise Exception
-                    elif flavor[positions[0]] == flavor[positions[1]]:
-                        return True
-                    # continue in case another coupling does define it
-                    #else:
-                    #    return False
-                elif flavor == [0]*len(pdgs):
-                    return True
-                else:
-                    raise Exception
-            else:
-                if tuple(flavor) in coupling.get('flavors'):
-                    return True
-                # continue in case another coupling does define it
-                #else:
-                #    return False  
-        return False       
+        merged = model.get('merged_particles')
+        pdgs = [p.get_pdg_code() for p in self.get('particles')]
+        return tuple([map_flavor[pdg].pop() if abs(pdg) in merged else 0
+                      for pdg in pdgs])
 
+    def get_couplings_for_flavor(self, flavor):
+        """The coupling name of each (color, lorentz) structure of this
+        interaction (in the order of 'couplings') for one flavor assignment:
+        a flavor index per particle, 0 for a particle that is not merged.
+        None for a structure that does not couple to these flavors.
+
+        A plain coupling between merged particles is the same for all the
+        flavors and diagonal (see Model.merge_flavor)."""
+
+        flavor = tuple(flavor)
+        couplings = list(self.get('couplings').values())
+        indices = [f for f in flavor if f]
+        if len(indices) not in (0, 2) and \
+                any(isinstance(coup, str) for coup in couplings):
+            raise self.PhysicsObjectError(
+                'plain coupling for the flavors %s of %s' % (flavor,
+                [p.get_name() for p in self.get('particles')]))
+        diagonal = len(set(indices)) < 2
+        return tuple([(coup if diagonal else None) if isinstance(coup, str)
+                      else coup.get('flavors').get(flavor)
+                      for coup in couplings])
+
+    def get_flavor_keys(self):
+        """The flavor assignments (see get_couplings_for_flavor) that the
+        flavored couplings of this interaction list, all structures together:
+        two structures need not have the same flavors (e.g. a vector boson
+        coupling left-handed to u only and right-handed to d only)."""
+
+        return list(dict.fromkeys(key for coup in self.get('couplings').values()
+                                  if isinstance(coup, FLV_Coupling)
+                                  for key in coup.get('flavors')))
+
+    def is_flavor_universal(self):
+        """True when no coupling of this interaction depends on the flavor."""
+
+        return all(isinstance(coup, str)
+                   for coup in self.get('couplings').values())
 
 
 #===============================================================================
@@ -1355,6 +1489,25 @@ class Model(PhysicsObject):
 
         return True
 
+    def get_flavor_grouping_unsupported_reason(self):
+        """Return why this model cannot use merged flavor generation.
+
+        Perturbative/NLO couplings are not themselves a limitation: the same
+        merged-particle, flavor-coupling, and HELAS validity machinery applies
+        to loop-capable models.  Four-fermion Lorentz structures remain outside
+        the supported grouping contract because merging their independent
+        fermion lines is ambiguous.
+
+        ``None`` means that the model passes the currently defined capability
+        checks.  Keeping the diagnostic on ``Model`` gives import and NLO
+        validation one shared policy.
+        """
+        lorentz = self.get('lorentz') or []
+        if any(lor.spins.count(2) > 2 for lor in lorentz):
+            return ('models with Lorentz structures containing more than two '
+                    'fermions are not supported')
+        return None
+
     def get(self, name):
         """Get the value of the property name."""
 
@@ -1403,6 +1556,8 @@ class Model(PhysicsObject):
         if (name == 'interaction_dict') and not self[name]:
             if self['interactions']:
                 self['interaction_dict'] = self['interactions'].generate_dict()
+            self['interaction_dict'].update(
+                getattr(self, '_loop_interactions', {}))
 
         elif (name == 'got_majoranas') and self[name] == None:
             if self['particles']:
@@ -1506,7 +1661,54 @@ class Model(PhysicsObject):
                     return self.name2part[id]
                 except:
                     return None
+
+    def get_merged_particle_kind(self, pdg):
+        """Return the conventional kind represented by a merged pseudo-PDG.
+
+        The preferred pseudo-PDGs 81--83 are not always available in loop
+        models.  Classification must therefore follow ``merged_particles``
+        rather than the numeric fallback selected by
+        :meth:`define_merge_particle_for`.
+        """
+        members = self.get('merged_particles').get(abs(pdg))
+        if not members:
+            return None
+        particles = [self.get_particle(abs(member)) for member in members]
+        if not particles or any(particle is None for particle in particles):
+            return 'generic'
+        if all(particle.is_fermion() and particle.get_color() != 1
+               for particle in particles):
+            return 'quark'
+        if all(particle.is_fermion() and particle.get_color() == 1
+               for particle in particles):
+            if all(particle.get_charge() == 0 for particle in particles):
+                return 'neutrino'
+            return 'lepton'
+        return 'generic'
+
+    def get_merged_particle_label(self, pdg):
+        """Return the stable process-string label for a merged pseudo-PDG."""
+        kind = self.get_merged_particle_kind(pdg)
+        labels = {'quark': 'Q', 'lepton': 'L', 'neutrino': 'N'}
+        if kind is None:
+            return None
+        label = labels.get(kind, 'm%s' % abs(pdg))
+        return label + ('x' if pdg < 0 else '')
     
+
+    # a member of the usual merged groups, and the pseudo-PDG preferred for it
+    conventional_merged_pdg = {1: 81, 11: 82, 12: 83}
+
+    def get_conventional_merged_pdg(self, pdg):
+        """The (signed) 81/82/83 a merged pseudo-PDG stands for, whatever code
+        define_merge_particle_for had to give it in this model (92 for the
+        charged leptons of loop_sm, whose ghost is 82). Any other code is
+        returned as it is."""
+        members = self.get('merged_particles').get(abs(pdg), ())
+        for member, code in self.conventional_merged_pdg.items():
+            if member in members:
+                return code if pdg > 0 else -code
+        return pdg
 
     def define_merge_particle_for(self, ids):
         """ this is an helper function for the merge_flavor function. It will
@@ -1522,16 +1724,28 @@ class Model(PhysicsObject):
         new_part = Particle()
         if 1 in ids:
             name = '_quark'
-            pdg_code = 81
+            pdg_code = self.conventional_merged_pdg[1]
         elif 11 in ids:
             name = '_lepton'
-            pdg_code = 82
+            pdg_code = self.conventional_merged_pdg[11]
         elif 12 in ids:
             name = '_neutrino'
-            pdg_code = 83
+            pdg_code = self.conventional_merged_pdg[12]
         else:
             name = '_merged%d' % nb_merged
             pdg_code = 90 + nb_merged
+
+        # Loop-capable UFO models can already use the conventional 81--83
+        # range (notably loop_sm's color-octet ghost at PDG 82).  Never
+        # overwrite a physical/model particle in particle_dict: choose a
+        # deterministic generic pseudo-PDG when the preferred code is occupied.
+        used_pdgs = set(abs(particle.get('pdg_code'))
+                        for particle in self.get('particles'))
+        used_pdgs.update(abs(pdg) for pdg in self['merged_particles'])
+        if abs(pdg_code) in used_pdgs:
+            pdg_code = 90 + nb_merged
+            while abs(pdg_code) in used_pdgs:
+                pdg_code += 1
 
         new_part['name'] = name
         new_part['pdg_code'] = pdg_code
@@ -1628,7 +1842,188 @@ class Model(PhysicsObject):
         
         key = tuple(inter_id), str(inter.get('orders')), delta
 
+        # Loop models contain several R2/UV counterterm interactions with the
+        # same particles and orders (for example R2_GQQ and the UV_GQQ* terms
+        # of each quark flavour).  Only flavor partners of the same
+        # counterterm may be merged: they share the interaction type and the
+        # loop content in merged-PDG space.
+        if inter.get('type') != 'base':
+            loop_content = Interaction.merged_loop_particles(
+                inter.get('loop_particles'), ids, new_part)
+            key += (inter.get('type'),
+                    tuple(tuple(entry) for entry in loop_content))
+
         return key
+
+    def get_merged_flavor_key(self, inter, ids):
+        """The flavor key (one flavor index per particle, 0 for an unmerged
+        one) that merge_flavor(ids) gives to the single FLV_Coupling entry of
+        this interaction, or None when the interaction does not map to one
+        key (a merged leg of an earlier merge whose couplings went back to
+        plain strings, several keys already, the W+/W- merge)."""
+
+        if ids[0] == -ids[1]:
+            return None
+        previous = None
+        has_plain = False
+        for coup in inter.get('couplings').values():
+            if isinstance(coup, FLV_Coupling):
+                keys = set(coup.get('flavors'))
+                if len(keys) != 1 or (previous is not None and keys != {previous}):
+                    return None
+                previous = keys.pop()
+            else:
+                has_plain = True
+        merged = self.get('merged_particles')
+        flav = []
+        for i, p in enumerate(inter.get('particles')):
+            pdg = p.get('pdg_code')
+            if pdg in ids:
+                flav.append(ids.index(pdg) + 1)
+            elif pdg in merged:
+                if previous is None or has_plain or not previous[i]:
+                    return None
+                flav.append(previous[i])
+            else:
+                flav.append(0)
+        return tuple(flav)
+
+    @staticmethod
+    def bipartite_edge_colouring(edges):
+        """Colour the edges (left, right) of a bipartite graph so that no two
+        edges sharing a vertex have the same colour, with as many colours as
+        the largest vertex degree (Konig's theorem). Returns the colour of
+        each edge, 0, 1, ...; deterministic in the edge order.
+
+        Each edge is coloured with a colour a free at its left end; if a is
+        taken at the right end, the path alternating a and b (a colour free
+        at the right end) that starts there is swapped, which frees a at the
+        right end without reaching the left one."""
+
+        at = {}
+        colour = [None] * len(edges)
+        ends = lambda e: (('L', edges[e][0]), ('R', edges[e][1]))
+        for e in range(len(edges)):
+            u, v = ends(e)
+            cu = at.setdefault(u, {})
+            cv = at.setdefault(v, {})
+            a = next(c for c in itertools.count() if c not in cu)
+            if a in cv:
+                b = next(c for c in itertools.count() if c not in cv)
+                path, x, col = [], v, a
+                while col in at.get(x, {}):
+                    f = at[x][col]
+                    path.append(f)
+                    fu, fv = ends(f)
+                    x = fv if x == fu else fu
+                    col = b if col == a else a
+                for f in path:
+                    for end in ends(f):
+                        del at[end][colour[f]]
+                for f in path:
+                    colour[f] = b if colour[f] == a else a
+                    for end in ends(f):
+                        at[end][colour[f]] = f
+            colour[e] = a
+            cu[a] = e
+            cv[a] = e
+        return colour
+
+    @staticmethod
+    def flavor_tables_conflict(flavor_keys):
+        """True when two of these flavor keys need the same row (flavor of
+        the first fermion) or the same column (flavor of the second) of one
+        table: a merged vertex holds one partner per flavor on each side
+        (FLV_Coupling.get_shared_partner_slot)."""
+
+        pairs = set(FLV_Coupling.get_partner_indices(k) for k in flavor_keys)
+        return len(set(p[0] for p in pairs)) != len(pairs) or \
+               len(set(p[1] for p in pairs)) != len(pairs)
+
+    def get_flavor_mixing_merge_keys(self, interactions, ids, new_part):
+        """The merge key (get_get_merge_key) of each interaction for
+        merge_flavor(ids), with the flavor pairs of a mixing vertex spread
+        over the fewest tables.
+
+        The "delta" of get_get_merge_key splits a vertex with two merged
+        fermions into the three cyclic diagonals of a 3x3 mixing matrix. That
+        is the minimum for three merged generations, but not for fewer: with
+        d, u, s, c merged it puts V_cd and V_us into two vertices of their
+        own while they share neither a row nor a column (one table holds one
+        partner per flavor on each side). Here the vertices that share the
+        particles and orders of the key are regrouped:
+
+          * the tables holding a same-generation pair (u d, c s, ve e, ...),
+            the ones that remain with a diagonal mixing matrix, are kept
+            as they are, so a diagonal model is not changed at all;
+          * the other flavor pairs are spread over the fewest tables, a
+            colouring of the edges of the bipartite graph rows x columns
+            (bipartite_edge_colouring); for d, u, s, c this gives one table
+            {u s, c d} next to {u d, c s}, for three generations the two
+            off-diagonal cyclic diagonals again.
+
+        The new grouping is used only when it has fewer tables than the
+        delta one (or the delta one cannot be written). The vertices are
+        regrouped only when they all have two merged fermion legs, one
+        flavor key and the same type, loop particles, Lorentz and colour
+        structures. A vertex with one merged fermion and an unmerged one (t
+        or b next to the merged light quarks) keeps one vertex per flavor:
+        the current that builds the merged fermion from the unmerged one has
+        no merged flavor to follow, so it needs one flavor per vertex
+        (HelasWavefunction.AmbiguousFlavorError)."""
+
+        keys = [self.get_get_merge_key(inter, ids, new_part) for inter in interactions]
+        groups = collections.OrderedDict()
+        for i, key in enumerate(keys):
+            groups.setdefault(key[:2], []).append(i)
+
+        merged = self.get('merged_particles')
+        def origin(inter, flav, pos):
+            pdg = inter.get('particles')[pos].get('pdg_code')
+            return pdg if pdg in ids else merged[pdg][flav[pos] - 1]
+
+        for base, members in groups.items():
+            if len(set(keys[i][2] for i in members)) < 2:
+                continue
+            flavors = {}
+            for i in members:
+                flav = self.get_merged_flavor_key(interactions[i], ids)
+                if flav is None or len([f for f in flav if f]) != 2:
+                    break
+                flavors[i] = flav
+            else:
+                signature = set((inter.get('type'),
+                                 str(inter.get('loop_particles')),
+                                 tuple(inter.get('lorentz')),
+                                 tuple(str(c) for c in inter.get('color')))
+                                for inter in (interactions[i] for i in members))
+                if len(signature) != 1:
+                    continue
+                classes = collections.OrderedDict()
+                diagonal = set()
+                for i in members:
+                    classes.setdefault(keys[i][2], []).append(flavors[i])
+                    a, b = sorted(origin(interactions[i], flavors[i], pos)
+                                  for pos, f in enumerate(flavors[i]) if f)
+                    if a % 2 == 1 and b == a + 1:
+                        diagonal.add(keys[i][2])
+                others = [i for i in members if keys[i][2] not in diagonal]
+                edges = []
+                for i in others:
+                    edge = FLV_Coupling.get_partner_indices(flavors[i])
+                    if edge not in edges:
+                        edges.append(edge)
+                colours = self.bipartite_edge_colouring(edges)
+                old = set(keys[i][2] for i in others)
+                old_ok = not any(self.flavor_tables_conflict(classes[d]) for d in old)
+                if len(set(colours)) < len(old) or not old_ok:
+                    for i in others:
+                        edge = FLV_Coupling.get_partner_indices(flavors[i])
+                        # keep the loop-type suffix of get_get_merge_key
+                        keys[i] = (base[0], base[1],
+                                   ('mixing', colours[edges.index(edge)])) \
+                                  + keys[i][3:]
+        return keys
 
     def merge_flavor(self, ids):
         """Merge leptons/or quarks into a single particle 
@@ -1638,6 +2033,7 @@ class Model(PhysicsObject):
         The ids is the list of index of the particles to merge, 
         the associated flavor index will start at one"""
 
+        self.clear_loop_interactions()
         if not hasattr(self, 'unmerged_interactions'):
             self['unmerged_interactions'] = InteractionList()
         
@@ -1656,39 +2052,51 @@ class Model(PhysicsObject):
         # need to track if such interaction already exist and update if it does
         # Note that we need to support both the case where the interaction did not have any flavor index before
         # and the case where it had one from a previous merge (think lepto-quark)
-        new_interactions = {} #key is the tuple of the particle 
-        for inter in self.get('interactions')[:]:
-            if any(p.get('pdg_code') in ids for p in inter.get('particles')):
-                key = self.get_get_merge_key(inter, ids, new_part)
-                if key in new_interactions:
-                    new_interactions[key].update_flavor(inter, ids, new_part, anti_part)
-                    self.get('interactions').remove(inter)
-                    if not any(p.get('pdg_code') in self['merged_particles'] for p in inter.get('particles')):
-                        self['unmerged_interactions'].append(inter)
-                else:
-                    #inter.pass_interaction_to_flavor_mode(ids, new_part, anti_part)
-                    self.get('interactions').remove(inter)
-                    newinter = copy.deepcopy(inter)
-                    newinter.set('color', inter.get('color')) # avoid deepcopy issue with color objects
-                    new_interactions[key] = newinter
-                    newinter.pass_interaction_to_flavor_mode(ids, new_part, anti_part)
-                    self.get('interactions').append(newinter)
-                    if not any(p.get('pdg_code') in self['merged_particles'] for p in inter.get('particles')):
-                        self['unmerged_interactions'].append(inter)
-                
-                        
+        new_interactions = {} #key is the tuple of the particle
+        ct_occurrences = {}
+        to_merge = [inter for inter in self.get('interactions')
+                    if any(p.get('pdg_code') in ids for p in inter.get('particles'))]
+        merge_keys = self.get_flavor_mixing_merge_keys(to_merge, ids, new_part)
+        for inter, key in zip(to_merge, merge_keys):
+            if inter.get('type') != 'base':
+                # Several internal-flavour contributions can have the
+                # same merged loop content for one external flavour.
+                # They are additive even when their couplings coincide.
+                # Pair occurrences across external flavours, never two
+                # contributions of the same external flavour.
+                external_pdgs = tuple(p.get_pdg_code()
+                                      for p in inter.get('particles'))
+                occurrence_key = key, external_pdgs
+                occurrence = ct_occurrences.get(occurrence_key, 0)
+                ct_occurrences[occurrence_key] = occurrence + 1
+                key += (occurrence,)
+            if key in new_interactions:
+                new_interactions[key].update_flavor(inter, ids, new_part, anti_part)
+                self.get('interactions').remove(inter)
+                if not any(p.get('pdg_code') in self['merged_particles'] for p in inter.get('particles')):
+                    self['unmerged_interactions'].append(inter)
+            else:
+                #inter.pass_interaction_to_flavor_mode(ids, new_part, anti_part)
+                self.get('interactions').remove(inter)
+                newinter = copy.deepcopy(inter)
+                newinter.set('color', inter.get('color')) # avoid deepcopy issue with color objects
+                if hasattr(inter, 'physical_interactions'):
+                    newinter.physical_interactions = inter.physical_interactions
+                new_interactions[key] = newinter
+                newinter.pass_interaction_to_flavor_mode(ids, new_part, anti_part)
+                self.get('interactions').append(newinter)
+                if not any(p.get('pdg_code') in self['merged_particles'] for p in inter.get('particles')):
+                    self['unmerged_interactions'].append(inter)
+
         # for vertex which preserve flavor and has identical couplings. Move it back
         # to previous mode
         for inter in new_interactions.values():
-            coups = list(inter.get('couplings').values())
-            if all([len(set(fc.get('flavors').values()))==1 for fc in coups]):
-                for key in inter.get('couplings'):
-                    old_coup = inter.get('couplings')[key]
-                    if len(old_coup.get('flavors')) == len(ids):
-                        for fkey, new_coup in old_coup.get('flavors').items():
-                            if len([k for k in fkey if k]) == 2:
-                                inter.get('couplings')[key] = new_coup
-                            break
+            # all the structures or none: one HELAS call takes them all, and
+            # either flavored or plain couplings
+            coups = inter.get('couplings')
+            if all(fc.is_universal(len(ids)) for fc in coups.values()):
+                for key, fc in coups.items():
+                    coups[key] = fc.get_one_coupling()
 
     def unmerge_flavors(self):
         """Unmerge a previously merged flavor particle.
@@ -1697,6 +2105,8 @@ class Model(PhysicsObject):
         """
         if not self['merged_particles']:
             return #nothing to unmerge
+
+        self.clear_loop_interactions()
 
         for inter in self.get('interactions')[:]:
             #misc.sprint("check inter", [p.get('pdg_code') for p in inter.get('particles')])
@@ -1725,6 +2135,7 @@ class Model(PhysicsObject):
         the associated flavor index will start at one
         """
 
+        self.clear_loop_interactions()
         new_part = self.define_merged_part_antipart(id)
 
         # Update the model
@@ -1841,6 +2252,41 @@ class Model(PhysicsObject):
             return self.get("interaction_dict")[id]
         except Exception:
             return None
+
+    def clear_loop_interactions(self):
+        """Invalidate physical loop lookup variants when grouping changes."""
+
+        if hasattr(self, '_loop_interactions'):
+            del self._loop_interactions
+            del self._loop_interaction_ids
+            self['interaction_dict'] = {}
+
+    def register_loop_interaction(self, physical, source_key=None):
+        """Expose a physical vertex to loop reconstruction, not tree generation.
+
+        Original and merged interaction IDs can coincide. Give preserved
+        physical vertices fresh IDs and retain them across dictionary resets,
+        without adding them to the model's generating interaction list.
+        """
+
+        if self.get_interaction(physical['id']) is physical:
+            return physical['id']
+        if not hasattr(self, '_loop_interactions'):
+            self._loop_interactions = {}
+            self._loop_interaction_ids = {}
+        source_id = physical['id'] if source_key is None else source_key
+        if source_id not in self._loop_interaction_ids:
+            ids = list(self.get('interaction_dict'))
+            ids.extend(inter['id'] for inter in
+                       getattr(self, 'unmerged_interactions', ()))
+            new_id = max(ids, default=0) + 1
+            variant = copy.deepcopy(physical)
+            variant.set('color', physical.get('color'))
+            variant.set('id', new_id)
+            self._loop_interaction_ids[source_id] = new_id
+            self._loop_interactions[new_id] = variant
+            self.get('interaction_dict')[new_id] = variant
+        return self._loop_interaction_ids[source_id]
 
     def get_parameter(self, name):
         """Return the parameter associated to the name NAME"""
@@ -2562,6 +3008,22 @@ class Model(PhysicsObject):
                 self.add_param(New_param, (mass, width))
                 to_change[mass.name] = New_param.name
         
+        # Some UFOs give Faddeev-Popov ghosts width ZERO although they share
+        # the vector's mass parameter. In CMS their propagator must share its
+        # complex pole too; HELAS selects CMASS from the particle's width.
+        vector_widths = {particle['mass']: particle['width']
+                         for particle in self['particles']
+                         if particle['spin'] == 3 and particle['mass'] in to_change}
+        for particle in self['particles']:
+            if particle['type'] == 'ghost' and particle['width'] == 'ZERO' \
+                    and particle['mass'] in vector_widths:
+                particle.set('width', vector_widths[particle['mass']])
+        # Antiparticles in this cache are copies of the model particles.
+        self['particle_dict'] = {}
+        if hasattr(self, 'name2part'):
+            del self.name2part
+        self.get('particle_dict')
+
         # Remove the Yukawa and fix those accordingly to the mass/complex mass
         yukawas = [p for p in self.get('parameters')[('external',)] 
                                               if p.lhablock.lower() == 'yukawa']
@@ -2719,6 +3181,15 @@ class FLV_Coupling(PhysicsObject):
     def get_sorted_keys(self):
         return self.sorted_keys
     
+    def is_universal(self, nflavor):
+        """True for one coupling, diagonal and the same for all the nflavor
+        flavors: a plain coupling name can replace it."""
+
+        flavors = self.get('flavors')
+        pairs = [[f for f in key if f] for key in flavors]
+        return len(flavors) == nflavor and len(set(flavors.values())) == 1 \
+            and all(len(pair) == 2 and pair[0] == pair[1] for pair in pairs)
+
     def get_one_coupling(self):
         """return one coupling"""
         return next(iter(self['flavors'].values()))
@@ -2726,6 +3197,20 @@ class FLV_Coupling(PhysicsObject):
     def get_all_couplings(self):
         """return all couplings"""
         return misc.make_unique(list(self['flavors'].values()))
+
+    def get_canonical_key(self):
+        """Return immutable physical content suitable for identity tags.
+
+        ``FLV_Coupling`` inherits from ``dict`` and is intentionally mutable
+        while merged interactions are assembled, so the object itself cannot
+        be hashed.  Loop-diagram identification nevertheless needs coupling
+        information in a dictionary key.  The generated ``name`` is not part
+        of the physics and can depend on construction order; the complete,
+        sorted flavor-to-coupling table is the canonical identity.
+        """
+        return ('FLV_Coupling', tuple(sorted(
+            (tuple(flavor), coupling)
+            for flavor, coupling in self['flavors'].items())))
 
     @staticmethod
     def get_partner_indices(key):
@@ -3578,12 +4063,17 @@ class Diagram(PhysicsObject):
         return external_legs
         
     def renumber_legs(self, perm_map, leg_list):
-        """Renumber legs in all vertices according to perm_map"""
+        """Renumber legs in all vertices according to perm_map. leg_list: the
+        external legs with their new numbers, which give the state and the
+        polarization (w+{0} w-{T} and w-{0} w+{T} have the same diagrams)."""
 
         vertices = VertexList()
         min_dict = copy.copy(perm_map)
         # Dictionary from leg number to state
         state_dict = dict([(l.get('number'), l.get('state')) for l in leg_list])
+        # and to polarization, for those not used in a vertex yet
+        pol_dict = dict([(l.get('number'), l.get('polarization'))
+                         for l in leg_list])
         # First renumber all legs in the n-1->1 vertices
         for vertex in self.get('vertices')[:-1]:
             vertex = copy.copy(vertex)
@@ -3591,6 +4081,8 @@ class Diagram(PhysicsObject):
             for leg in leg_list[:-1]:
                 leg.set('number', min_dict[leg.get('number')])
                 leg.set('state', state_dict[leg.get('number')])
+                if leg.get('number') in pol_dict:
+                    leg.set('polarization', pol_dict.pop(leg.get('number')))
             min_number = min([leg.get('number') for leg in leg_list[:-1]])
             leg = leg_list[-1]
             min_dict[leg.get('number')] = min_number
@@ -3608,6 +4100,8 @@ class Diagram(PhysicsObject):
         for leg in leg_list:
             leg.set('number', min_dict[leg.get('number')])
             leg.set('state', state_dict[leg.get('number')])
+            if leg.get('number') in pol_dict:
+                leg.set('polarization', pol_dict.pop(leg.get('number')))
         vertex.set('legs', leg_list)
         vertices.append(vertex)
         # Finally create new diagram
@@ -3662,6 +4156,29 @@ class Diagram(PhysicsObject):
             return 1
         else:
             return 2**num_props
+
+    @staticmethod
+    def get_charge_flow_difference(final_charge, initial_charge):
+        """Return the charge-flow identity used by FKS matrix-element tags.
+
+        The historical scalar case remains the numerical difference.  A merged
+        charge is a set of possible physical values, so subtracting tuples is
+        undefined and flattening either endpoint would merge physically
+        different channels.  Keep both immutable endpoints instead.  This is
+        deliberately conservative: it may identify fewer matrix elements, but
+        cannot equate two different merged charge flows.
+        """
+        if not isinstance(final_charge, tuple) and \
+                not isinstance(initial_charge, tuple):
+            return final_charge - initial_charge
+
+        def canonical(charge):
+            if isinstance(charge, tuple):
+                return ('merged', tuple(charge))
+            return ('scalar', charge)
+
+        return ('merged_charge_flow',
+                canonical(initial_charge), canonical(final_charge))
         
     def get_flow_charge_diff(self, model):
         """return the difference of total diff of charge occurring on the
@@ -3699,7 +4216,8 @@ class Diagram(PhysicsObject):
             if vcurrent in drawdiag.initial_vertex:
                 return [None, None]
             
-            out.append(model.get_particle(l_last.id).get('charge') - init_charge)    
+            out.append(self.get_charge_flow_difference(
+                model.get_particle(l_last.id).get('charge'), init_charge))
         return out
                 
 
@@ -3812,6 +4330,162 @@ class DiagramList(PhysicsObjectList):
                 values.add(0)  
 
         return list(values)
+
+#===============================================================================
+# LegSymmetry
+#===============================================================================
+class LegSymmetry(object):
+    """The exchanges of external legs that only rename the legs of a process
+    whose merged particles (flavour grouping) have a flavour each.
+
+    Two legs can be exchanged alone if they have the same id and polarization,
+    are both initial or both final, and are products of the same decay: the q
+    of the core process and the q of the decay in 'z q q~, z > q q~' can not.
+    Two decaying particles with the same id, polarization and products are
+    exchanged with all their products. Legs are read by position, from 0, in
+    the order of Process.get_legs_with_decays."""
+
+    class Node(object):
+        """The legs of one state, or the products of one decay (tree: see
+        Process.get_final_state_tree, positions: iterator on those left)"""
+
+        def __init__(self, tree, positions):
+            legs, decays = {}, {}
+            for leg, products in tree:
+                label = (leg.get('id'), tuple(sorted(leg.get('polarization'))))
+                if products is None:
+                    legs.setdefault(label, []).append(next(positions))
+                else:
+                    decays.setdefault(label, []).append(
+                                  LegSymmetry.Node(products, positions))
+            # [(label, positions of the stable legs)]
+            self.legs = sorted(legs.items())
+            # [(label, Nodes of the decaying ones)], equal ones side by side
+            self.decays = [(label, sorted(nodes, key=LegSymmetry.Node.shape))
+                           for label, nodes in sorted(decays.items())]
+
+        def shape(self):
+            """Equal for two decays with the same products"""
+            return ([(label, len(legs)) for label, legs in self.legs],
+                    [(label, [node.shape() for node in nodes])
+                     for label, nodes in self.decays])
+
+        def signature(self, values):
+            return (tuple((label, tuple(sorted([values[i] for i in legs])))
+                          for label, legs in self.legs),
+                    tuple((label, tuple(sorted([node.signature(values)
+                                                for node in nodes])))
+                          for label, nodes in self.decays))
+
+        def nodes(self):
+            """This node and those of the decays, in the order of leg_groups"""
+            return [self] + [inner for _, nodes in self.decays
+                             for node in nodes for inner in node.nodes()]
+
+        def leg_groups(self):
+            """The positions of the legs, those with one label in one decay
+            together. Two nodes of one shape give the same list of lengths."""
+            return [legs for _, legs in self.legs] + [
+                legs for _, nodes in self.decays for node in nodes
+                for legs in node.leg_groups()]
+
+        def block_exchanges(self):
+            """The exchanges of decays with all their products, inside this
+            node: {slot: leg that goes there}"""
+            res = [{}]
+            for _, nodes in self.decays:
+                shapes = [node.shape() for node in nodes]
+                blocks = [sum(node.leg_groups(), []) for node in nodes]
+                exchanges = []
+                for order in itertools.permutations(range(len(nodes))):
+                    if [shapes[i] for i in order] != shapes:
+                        continue
+                    moved = dict(item for i, j in enumerate(order)
+                                 for item in zip(blocks[i], blocks[j]))
+                    # the exchanges inside a block act on what it receives
+                    for inner in itertools.product(*[node.block_exchanges()
+                                                     for node in nodes]):
+                        inner = dict(item for exchange in inner
+                                     for item in exchange.items())
+                        exchanges.append(dict((slot, moved[inner.get(slot, slot)])
+                                              for slot in moved))
+                res = [dict(list(done.items()) + list(new.items()))
+                       for done in res for new in exchanges]
+            return res
+
+    def __init__(self, process, mirror_beams=True):
+        """mirror_beams=False: for an output without mirror processes, u d and
+        d u never have the same signature."""
+        self.nexternal = len(process.get_legs_with_decays())
+        positions = iter(range(self.nexternal))
+        self.initial = self.Node([(leg, None) for leg in process.get('legs')
+                                  if not leg.get('state')], positions)
+        self.final = self.Node(process.get_final_state_tree(), positions)
+        self.mirror_beams = mirror_beams and \
+                                    process.has_same_initial_multiparticle()
+
+    def signature(self, values):
+        """Hashable, equal for two lists of flavours of the external legs if an
+        exchange of legs turns one into the other.
+
+        The beams are not only names: u d and d u are two contributions. They
+        have one signature if the output adds the second from the first
+        (mirror_beams, and Process.has_same_initial_multiparticle), as for
+        'q q', and not for 'q u' with a q that can be a u."""
+        if self.mirror_beams:
+            initial = self.initial.signature(values)
+        else:
+            initial = tuple(values[i] for _, legs in self.initial.legs
+                            for i in legs)
+        return (initial, self.final.signature(values))
+
+    def leg_order(self, other):
+        """The leg of this process in each slot of another one that has the
+        same legs (and decays) in another order, None if it has other legs."""
+
+        order = {}
+        for mine, theirs in ((self.initial, other.initial),
+                             (self.final, other.final)):
+            if mine.shape() != theirs.shape():
+                return None
+            order.update(zip(sum(theirs.leg_groups(), []),
+                             sum(mine.leg_groups(), [])))
+        return [order[slot] for slot in range(self.nexternal)]
+
+    def leg_classes(self, crossing=None, anti=None, signed=True):
+        """For each leg a number, from 1, equal for those that can be exchanged
+        alone.
+
+        With signed False, q and q~ have the same number: for a caller that
+        compares the signed flavors itself, and can hold the legs of a process
+        in another order than here (u~ u instead of u u~).
+
+        With crossing, those of the crossed process that has in its slot k the
+        leg crossing[k] of this one (the decays stay in the final state); anti
+        gives the code of the antiparticle."""
+        if crossing is None:
+            crossing, anti = range(self.nexternal), lambda pdg: pdg
+        code = (lambda pdg: pdg) if signed else abs
+        # the legs of the core process (node 0), read as outgoing
+        labels = dict((i, (0, pol, code(anti(pdg))))
+                      for (pdg, pol), legs in self.initial.legs for i in legs)
+        labels.update((i, (number, pol, code(pdg)))
+                      for number, node in enumerate(self.final.nodes())
+                      for (pdg, pol), legs in node.legs for i in legs)
+        ninitial = sum(len(legs) for _, legs in self.initial.legs)
+        numbers = {}
+        return [numbers.setdefault((k < ninitial, labels[i]), len(numbers) + 1)
+                for k, i in enumerate(crossing)]
+
+    def block_exchanges(self, crossing=None):
+        """The exchanges of decays with all their products, as lists giving
+        the leg that goes to each slot. The first one is the identity.
+        crossing: see leg_classes."""
+        if crossing is None:
+            crossing = range(self.nexternal)
+        slot = dict((i, k) for k, i in enumerate(crossing))
+        return [[slot[exchange.get(i, i)] for i in crossing]
+                for exchange in self.final.block_exchanges()]
 
 #===============================================================================
 # Process
@@ -4040,6 +4714,86 @@ class Process(PhysicsObject):
                 value = [value]
 
         return super(Process, self).set(name, value) # call the mother routine
+
+    # Number of this process among those with the same name (see shell_string)
+    # and other flavors of the merged particles, set by
+    # MultiProcess.set_flavor_parts
+    flavor_part = 1
+
+    def get_flavor_suffix(self):
+        """What tells the directory of this process (with its decays) from the
+        one of a process with the same particles and other flavors"""
+
+        suffix = '_f%d' % self.flavor_part if self.flavor_part > 1 else ''
+        return suffix + ''.join(decay.get_flavor_suffix() for decay in
+                                self.get('decay_chains'))
+
+    # Restrictions on the propagators, compared with the ids of the diagrams
+    propagator_restrictions = ('forbidden_particles', 'forbidden_s_channels',
+                               'required_s_channels')
+
+    def _merged_members(self):
+        """{signed merged code: [signed member codes]} of the model"""
+
+        merged = self.get('model').get('merged_particles') or {}
+        return dict((sign * code, [sign * pdg for pdg in members])
+                    for code, members in merged.items() for sign in (1, -1))
+
+    def get_physical_restriction(self, name):
+        """The ids of a restriction ('forbidden_particles',
+        'forbidden_s_channels' or 'required_s_channels') as real particles:
+        a merged particle (flavour grouping) is replaced by its members."""
+
+        members = self._merged_members()
+        if name == 'required_s_channels':
+            return [list(ids) for id_list in self.get(name) for ids in
+                    itertools.product(*[members.get(i, [i]) for i in id_list])]
+        return [pdg for i in self.get(name) for pdg in members.get(i, [i])]
+
+    def get_diagram_restriction(self, name):
+        """The ids of a restriction as the diagrams carry them. With flavour
+        grouping a u propagator has the code of the merged quark, never 2. A
+        merged particle is forbidden when all its members are; when only some
+        are, the restriction depends on the flavours of the external legs (see
+        Amplitude.split_by_flavor_restrictions). A required member is replaced
+        by its merged particle, the flavour being checked there as well."""
+
+        members = self._merged_members()
+        if not members:
+            return self.get(name)
+        if name == 'required_s_channels':
+            codes = dict((pdg, code) for code, pdgs in members.items()
+                         for pdg in pdgs)
+            res = []
+            for id_list in self.get(name):
+                ids = [codes.get(i, i) for i in id_list]
+                if ids not in res:
+                    res.append(ids)
+            return res
+        physical = self.get_physical_restriction(name)
+        return physical + [code for code, pdgs in members.items()
+                           if all(pdg in physical for pdg in pdgs)]
+
+    def get_split_merged_particles(self):
+        """The (positive) codes of the merged particles of which a restriction
+        on the propagators names some members only: the diagrams then depend on
+        the flavours of the external legs. Empty without flavour grouping."""
+
+        # flavour grouping is refused for the loops
+        if self.get('perturbation_couplings'):
+            return frozenset()
+        res = []
+        members = self._merged_members()
+        for name in self.propagator_restrictions if members else ():
+            if name == 'required_s_channels':
+                physical = sum(self.get_physical_restriction(name), [])
+                res.extend(abs(code) for code, pdgs in members.items()
+                           if any(pdg in physical for pdg in pdgs))
+            else:
+                physical = self.get_physical_restriction(name)
+                res.extend(abs(code) for code, pdgs in members.items()
+                           if 0 < sum(pdg in physical for pdg in pdgs) < len(pdgs))
+        return frozenset(res)
 
     def get_squared_order_type(self, order):
         """ Return what kind of squared order constraint was specified for the
@@ -4409,12 +5163,9 @@ class Process(PhysicsObject):
                     pdg = abs(leg['flavor'][0]) * leg.get('id')/abs(leg.get('id'))
                     onepart = self['model'].get_particle(pdg)
                     mystr += onepart.get_name()
-                elif leg.get('id') in [81,82,83, -81, -82, -83]:
-                    mystr += {81:'Q', -81:'Qx', 82:'L', -82:'Lx', 83:'N', -83:'Nx'}[leg.get('id')]    
-                elif leg.get('id')>0:
-                    mystr += 'm%s'% leg.get('id')
                 else:
-                    mystr += 'm%sx'% abs(leg.get('id'))
+                    mystr += self['model'].get_merged_particle_label(
+                        leg.get('id'))
             else:
                 mystr = mystr + mypart.get_name() 
                 
@@ -4480,12 +5231,9 @@ class Process(PhysicsObject):
                     single_pdg = abs(leg['flavor'][0]) * leg.get('id')/abs(leg.get('id'))
                     onepart = self['model'].get_particle(single_pdg)
                     mystr += onepart.get_name()
-                elif leg.get('id') in [81,82,83, -81, -82, -83]:
-                    mystr += {81:'Q', -81:'Qx', 82:'L', -82:'Lx', 83:'N', -83:'Nx'}[leg.get('id')]    
-                elif leg.get('id')>0:
-                    mystr += 'm%s'% leg.get('id')
                 else:
-                    mystr += 'm%sx'% abs(leg.get('id'))
+                    mystr += self['model'].get_merged_particle_label(
+                        leg.get('id'))
             elif mypart['is_part']:
                 mystr = mystr + mypart['name']
             else:
@@ -4509,6 +5257,10 @@ class Process(PhysicsObject):
         mystr = mystr.replace('-', 'm')
         # Just to be safe, remove all spaces
         mystr = mystr.replace(' ', '')
+
+        # Same particles as another process, for other flavors
+        if self.flavor_part > 1:
+            mystr += '_f%d' % self.flavor_part
 
         for decay in self.get('decay_chains'):
             mystr = mystr + "_" + decay.shell_string(schannel,forbid, main=False,
@@ -4628,7 +5380,8 @@ class Process(PhysicsObject):
         
     def get_initial_leg_signature(self, number):
         """Return a flavor signature for one initial leg: the (sorted) content of
-        its multiparticle definition when it has one, else its concrete pdg.
+        its multiparticle definition when it has one, else its concrete pdg,
+        followed by its polarization (q{L} and q{R} are two different beams).
 
         The pdgs are kept *signed*. A beam that can only be an e+ does not span
         the same flavors as one that can only be an e-, so "e+ e- > e+ e-" must
@@ -4636,13 +5389,16 @@ class Process(PhysicsObject):
         both beams look like "an electron", the e+ e- flavor got mirrored and the
         cross-section came out twice too large."""
 
+        polarization = tuple(tuple(sorted(leg.get('polarization'))) for leg in
+                             self.get('legs') if not leg.get('state') and
+                             leg.get('number') == number)
         flavor = self.get_initial_flavor(number)
         if flavor:
-            return tuple(sorted(flavor))
+            return tuple(sorted(flavor)) + polarization
         pdg = self.get_initial_pdg(number)
         if pdg is None:
             return tuple()
-        return (pdg,)
+        return (pdg,) + polarization
 
     def has_same_initial_multiparticle(self):
         """True when both initial legs range over the *same* set of flavors.
@@ -4711,6 +5467,82 @@ class Process(PhysicsObject):
 
         return [leg for leg in self.get('legs') if leg.get('state') == True]
     
+    def get_final_state_tree(self):
+        """The final state with its decays: a list of (leg, products) with
+        products None for a stable leg, and the list of the decay otherwise.
+        Read depth first, the stable legs are those of get_legs_with_decays."""
+
+        decays = list(self.get('decay_chains'))
+        tree = []
+        for leg in self.get_final_legs():
+            ids = [decay.get('legs')[0].get('id') for decay in decays]
+            products = None
+            if leg.get('id') in ids:
+                products = decays.pop(ids.index(leg.get('id'))).\
+                                                         get_final_state_tree()
+            tree.append((leg, products))
+        return tree
+
+    def get_decay_legs(self):
+        """[(id of the decaying particle, (position, ...))] for each decay, the
+        ones inside another decay included: the positions of its products in
+        get_legs_with_decays, starting at 0."""
+
+        decays = []
+
+        def walk(tree, position):
+            for leg, products in tree:
+                if products is None:
+                    position += 1
+                    continue
+                index = len(decays)
+                decays.append(None)
+                first, position = position, walk(products, position)
+                decays[index] = (leg.get('id'), tuple(range(first, position)))
+            return position
+
+        walk(self.get_final_state_tree(), self.get_ninitial())
+        return decays
+
+    def get_decay_polarizations(self):
+        """For each leg of get_legs_with_decays, the polarizations of the
+        decaying particles it comes from, the first one first"""
+
+        def walk(tree, mothers):
+            for leg, products in tree:
+                if products is None:
+                    polarizations.append(mothers)
+                else:
+                    walk(products, mothers + (canonical_polarization(
+                                                 leg.get('polarization')),))
+
+        polarizations = [()] * self.get_ninitial()
+        walk(self.get_final_state_tree(), ())
+        return polarizations
+
+    def get_leg_symmetry(self, mirror_beams=True):
+        """See LegSymmetry"""
+
+        return LegSymmetry(self, mirror_beams)
+
+    def get_beam_key(self, mirror=False):
+        """What tells apart two processes of one definition when the outputs
+        call one of them with the beams exchanged (has_mirror_process): the
+        ids, flavor restrictions and polarizations of the legs, in order. With
+        mirror, those of the process with the two beams exchanged, or None if
+        there is no second beam. The ids alone are not enough with flavour
+        grouping: with bb = b b~, the mirror of _quark _quark~[b~] is
+        _quark~[b~] _quark, not _quark~ _quark[b]."""
+
+        key = [(leg.get('id'), tuple(sorted(leg.get('flavor'))),
+                tuple(sorted(leg.get('polarization'))))
+               for leg in self.get('legs')]
+        if mirror:
+            if self.get_ninitial() != 2:
+                return None
+            key[:2] = key[1::-1]
+        return tuple(key)
+
     def get_final_ids(self):
         """Gives the pdg codes for final state particles"""
 
@@ -4839,6 +5671,40 @@ class Process(PhysicsObject):
 
         return sorted_list
 
+    def flavors_for_sort(self):
+        """The flavor restrictions of the legs (flavour grouping), decays
+        included, in an order that does not depend on the one of the legs.
+        list_for_sort, hence ==, only has the ids: the decays z > u u~ g and
+        z > d d~ g are both z > _quark _quark~ g there."""
+
+        res = [sorted((leg.get('id'), sorted(leg.get('flavor')))
+                      for leg in self.get('legs') if leg.get('state') == state)
+               for state in (False, True)]
+        res.extend(sorted(decay.flavors_for_sort()
+                          for decay in self.get('decay_chains')))
+        return res
+
+    def restrictions_for_sort(self):
+        """What decides the diagrams and the helicities of the process for given
+        ids and flavors (list_for_sort, flavors_for_sort): the orders, the
+        s-channels and particles asked for or forbidden, the polarizations;
+        decays included, in an order that does not depend on the one of the
+        legs."""
+
+        res = [sorted(self.get(name).items()) for name in
+               ('orders', 'overall_orders', 'squared_orders', 'sqorders_types',
+                'constrained_orders')]
+        res.extend(sorted(self.get(name)) for name in
+                   ('required_s_channels', 'forbidden_onsh_s_channels',
+                    'forbidden_s_channels', 'forbidden_particles'))
+        res.append(sorted((leg.get('id'), leg.get('state'),
+                           sorted(leg.get('polarization')))
+                          for leg in self.get('legs')))
+        res.append([decay.restrictions_for_sort() for decay in
+                    sorted(self.get('decay_chains'),
+                           key=lambda decay: decay.list_for_sort())])
+        return res
+
     def compare_for_sort(self, other):
         """Sorting routine which allows to sort processes for
         comparison. Compare only process id and legs."""
@@ -4945,6 +5811,10 @@ class ProcessDefinition(Process):
                           model
                           process id
     """
+
+    # Quarks (absolute pdg codes) of the option ignore_six_quark_processes when
+    # the processes of this definition were generated
+    ignored_six_quarks = ()
 
     def default_setup(self):
         """Default values for all properties"""
@@ -5070,7 +5940,7 @@ class ProcessDefinition(Process):
 
         # Find s-channel propagators corresponding to the different orders
         max_order_prop = []
-        for idlist in self.get('required_s_channels'):
+        for idlist in self.get_diagram_restriction('required_s_channels'):
             max_order_prop.append([0,0])
             for id in idlist:
                 for parts, value in zip(particles, hierarchy):
@@ -5148,9 +6018,18 @@ class ProcessDefinition(Process):
             mystr=""
         prevleg = None
         for leg in self['legs']:
-            myparts = \
-                   "/".join([self['model'].get('particle_dict')[id].get_name() \
-                             for id in leg.get('ids')])
+            # A merged leg can be restricted to physical members (for
+            # example u rather than the complete merged light-quark group).
+            # Print those members so parsing the definition preserves them.
+            display_ids = []
+            merged = self['model'].get('merged_particles') or {}
+            for pid in leg.get('ids'):
+                sign = 1 if pid > 0 else -1
+                members = {sign * pdg for pdg in merged.get(abs(pid), [])}
+                selected = [pdg for pdg in leg.get('flavor') or [] if pdg in members]
+                display_ids.extend(selected or [pid])
+            myparts = "/".join(self['model'].get_particle(pid).get_name()
+                               for pid in display_ids)
             if prevleg and prevleg['state'] == False \
                    and leg['state'] == True:
                 # Separate initial and final legs by ">"

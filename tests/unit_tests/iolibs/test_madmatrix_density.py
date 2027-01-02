@@ -24,6 +24,8 @@ from unittest import skipIf
 
 import tests.unit_tests as unittest
 
+import madgraph.core.base_objects as base_objects
+import madgraph.iolibs.export_v4 as export_v4
 import madmatrix.density as density
 
 # importing madmatrix.density works without numpy (most CI runners have none);
@@ -32,8 +34,29 @@ needs_numpy = skipIf(density.np is None, 'madmatrix.density needs numpy')
 
 
 class _Sub(object):
-    def __init__(self, index, legs, ninitial):
-        self.index, self.legs, self.ninitial = index, tuple(legs), ninitial
+    """The process core (ids, ninitial), its legs of an id in decays ({id: [ids
+    of the products of a leg, ...]}) decayed, legs being (id, polarization) or
+    an id. crossed: {row: base leg in each slot}"""
+
+    nmaxflavor = 5
+
+    def __init__(self, index, core, ninitial, decays={}, crossed={}):
+        self.index, self.path = index, 'P%i' % index
+        self.leg_exchanges = export_v4.ProcessExporterFortranSA.\
+            get_leg_exchanges(self.process(core, ninitial, decays), crossed,
+                              signed=False)
+
+    @staticmethod
+    def process(core, ninitial, decays={}):
+        legs = [leg if isinstance(leg, tuple) else (leg, []) for leg in core]
+        return base_objects.Process({
+            'legs': base_objects.LegList([
+                base_objects.Leg({'id': pdg, 'polarization': pol,
+                                  'number': i + 1, 'state': i >= ninitial})
+                for i, (pdg, pol) in enumerate(legs)]),
+            'decay_chains': base_objects.ProcessList([
+                _Sub.process([pdg] + products, 1)
+                for pdg, chains in decays.items() for products in chains])})
 
 
 def _library(table):
@@ -42,10 +65,6 @@ def _library(table):
     lib = density.MadDensityLibrary.__new__(density.MadDensityLibrary)
     lib._by_pdgs = dict(table)
     lib._dispatch_cache = {}
-    lib._merged = {}
-    for pdgs, (sub, _) in lib._by_pdgs.items():
-        for leg, pdg in zip(sub.legs, pdgs):
-            lib._merged[abs(pdg)] = abs(leg)
     return lib
 
 
@@ -53,8 +72,9 @@ def _library(table):
 class TestMadMatrixDensityDispatch(unittest.TestCase):
 
     def setUp(self):
-        # q q' > z q q', the quarks merged as 81: one leg ordering per flavor
-        self.sub = _Sub(0, [81, 81, 23, 81, 81], 2)
+        # q q' > z q q', the quarks merged as 81: one leg ordering per flavor;
+        # q q~ > z q q~ is its crossing 1
+        self.sub = _Sub(0, [81, 81, 23, 81, 81], 2, crossed={1: (0, 4, 2, 3, 1)})
         self.lib = _library({(1, 2, 23, 1, 2): (self.sub, 0),
                              (2, 2, 23, 2, 2): (self.sub, 1)})
 
@@ -93,6 +113,56 @@ class TestMadMatrixDensityDispatch(unittest.TestCase):
 
     def test_unknown_process(self):
         self.assertRaises(density.MadDensityError, self.lib.dispatch, [3, 3, 23, 3, 3])
+
+    def test_legs_of_the_core_and_of_a_decay(self):
+        """h > z q q~, z > q q~ q q~ (the decay comes first): the momenta of
+        the core quarks are not given to those of the decay, although the
+        flavors tabulated first have the same quarks"""
+        sub = _Sub(0, [25, 23, 81, -81], 1, {23: [[81, -81, 81, -81]]})
+        lib = _library({(25, 1, -1, 1, -1, 2, -2): (sub, 0),
+                        (25, 1, -1, 2, -2, 1, -1): (sub, 1)})
+        self.assertEqual(lib.dispatch([25, 2, -2, 1, -1, 1, -1]),
+                         (sub, 1, [0, 3, 4, 1, 2, 5, 6]))
+        self.assertEqual(lib.dispatch([25, 2, -1, 1, -2, 1, -1]),
+                         (sub, 1, [0, 3, 2, 1, 4, 5, 6]))
+        # not a process of the table
+        self.assertRaises(density.MadDensityError, lib.dispatch,
+                          [25, 1, -1, 1, -2, 2, -1])
+
+    def test_equal_decays_move_together(self):
+        """z z, z > q q~: a z with its two quarks, or nothing"""
+        sub = _Sub(0, [-11, 11, 23, 23], 2, {23: [[81, -81], [81, -81]]})
+        lib = _library({(-11, 11, 1, -1, 2, -2): (sub, 0)})
+        self.assertEqual(lib.dispatch([-11, 11, 2, -2, 1, -1]),
+                         (sub, 0, [0, 1, 4, 5, 2, 3]))
+        # z > u d~, z > d u~
+        self.assertRaises(density.MadDensityError, lib.dispatch,
+                          [-11, 11, 2, -1, 1, -2])
+        # the first z has an open helicity
+        self.assertRaises(density.MadDensityError, lib.dispatch,
+                          [-11, 11, 2, -2, 1, -1], (3,))
+
+    def test_polarized_legs(self):
+        """e+ e- > q{L} q~ q{R} q~: only the q~ are exchanged"""
+        sub = _Sub(0, [-11, 11, (81, [-1]), -81, (81, [1]), -81], 2)
+        lib = _library({(-11, 11, 1, -1, 2, -2): (sub, 0),
+                        (-11, 11, 2, -2, 1, -1): (sub, 1)})
+        self.assertEqual(lib.dispatch([-11, 11, 2, -1, 1, -2]),
+                         (sub, 1, [0, 1, 2, 5, 4, 3]))
+
+    def test_other_order_of_the_particles(self):
+        """u~ u > z u u~ when the process is written with u u~: the caller can
+        have the order of another process of the output"""
+        sub = _Sub(0, [81, -81, 23, 81, -81], 2)
+        lib = _library({(2, -2, 23, 2, -2): (sub, 0)})
+        self.assertEqual(lib.dispatch([-2, 2, 23, 2, -2]), (sub, 0, [1, 0, 2, 3, 4]))
+
+    def test_output_without_exchanges(self):
+        """a table written before leg_exchanges: only the listed orders"""
+        self.sub.leg_exchanges = {}
+        self.assertEqual(self.lib.dispatch([1, 2, 23, 1, 2]), (self.sub, 0, None))
+        self.assertRaisesRegex(density.MadDensityError, 'write the output again',
+                               self.lib.dispatch, [2, 1, 23, 2, 1])
 
 
 @needs_numpy

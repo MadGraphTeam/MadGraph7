@@ -165,18 +165,17 @@ impl OnTheFlyPublicMetadataV1 {
                             Ok(ColorComponent::LcFlow(LcColorFlow {
                                 id: record.id.clone(),
                                 index: record.index,
-                                word: record
-                                    .word
-                                    .iter()
-                                    .copied()
-                                    .map(|label| {
-                                        usize::try_from(label).map_err(|_| {
-                                            RusticolError::artifact(
-                                                "on-the-fly public color label exceeds usize",
-                                            )
-                                        })
+                                word: super::on_the_fly_selectors::flattened_color_word(
+                                    &record.word,
+                                )
+                                .map(|label| {
+                                    usize::try_from(label).map_err(|_| {
+                                        RusticolError::artifact(
+                                            "on-the-fly public color label exceeds usize",
+                                        )
                                     })
-                                    .collect::<RusticolResult<Vec<_>>>()?,
+                                })
+                                .collect::<RusticolResult<Vec<_>>>()?,
                                 computed: true,
                                 representative_id: record.id.clone(),
                                 coefficient: 1.0,

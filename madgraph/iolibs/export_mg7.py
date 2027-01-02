@@ -583,6 +583,12 @@ class OneProcessExporterMG7(export_cpp.OneProcessExporterCPP):
             {
                 "incoming": self.incoming,
                 "outgoing": self.outgoing,
+                # the particles of each flavor-merged id of the model, for the
+                # runtime to resolve the ids of the legs and propagators
+                "merged_particles": {
+                    str(pdg): list(members) for pdg, members
+                    in self.model.get("merged_particles").items()
+                },
                 "channels": self.channels,
                 "me_path": lib_me_path,
                 "path": proc_dir,
@@ -801,7 +807,8 @@ class OneProcessExporterMG7(export_cpp.OneProcessExporterCPP):
 
         inputs = ProcessExporterFortran.crossing_table_inputs(self, me)
         table_records = []
-        for r, (proc, dep, seed) in enumerate(inputs['records']):
+        for r, record in enumerate(inputs['records']):
+            proc, dep, seed = record[:3]
             targets = [] if r in skipped else \
                 [tuple(option) for flavor in crossed[r]['xinfo']['flavors']
                  for option in flavor['options']]

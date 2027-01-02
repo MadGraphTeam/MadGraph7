@@ -9,11 +9,13 @@ from typing import get_args
 import pytest
 
 import pyamplicol.generation.artifact_writer as artifact_writer
+from pyamplicol._internal import versions as _floor
 from pyamplicol._internal.versions import (
     EAGER_DAG_F64_RUNTIME_CAPABILITY,
     EAGER_LC_TOPOLOGY_REPLAY_RUNTIME_CAPABILITY,
     EVALUATOR_RUNTIME_CAPABILITIES,
     KNOWN_EVALUATOR_RUNTIME_CAPABILITIES,
+    RUNTIME_PHYSICS_SCHEMA_VERSION,
 )
 from pyamplicol.api.requests import ModelSource
 from pyamplicol.artifacts import ArtifactBuilder, load_manifest
@@ -182,7 +184,7 @@ def _prepared_model(
     pack = PreparedKernelPack(
         backend="jit",
         optimization_settings=settings,
-        producer={"distribution": "pyamplicol", "version": "test"},
+        producer={"distribution": "pyamplicol", "version": _floor.package_version()},
         dependency_abis={
             "symjit_application": artifact_writer.SYMJIT_APPLICATION_ABI,
             "symjit_plane_application": "pyamplicol-symjit-plane-application-v2",
@@ -219,18 +221,20 @@ def _v3_process(
     *,
     process_id: str,
     kernel_ids: frozenset[int],
+    expression: str = "d d~ > z",
+    external_pdgs: tuple[int, ...] = (1, -1, 23),
 ) -> EagerPlanV3ProcessArtifact:
     runtime = tmp_path / f"{process_id}.pacbin"
     runtime_bytes = f"native-eager-runtime:{process_id}".encode()
     runtime.write_bytes(runtime_bytes)
     return EagerPlanV3ProcessArtifact(
         process_id=process_id,
-        expression="d d~ > z",
+        expression=expression,
         color_accuracy="full",
-        external_pdgs=(1, -1, 23),
+        external_pdgs=external_pdgs,
         aliases=(),
         physics={
-            "schema_version": 1,
+            "schema_version": RUNTIME_PHYSICS_SCHEMA_VERSION,
             "kind": "pyamplicol-resolved-physics",
             "process_id": process_id,
         },
@@ -488,6 +492,9 @@ def test_plan_v3_writer_filters_pack_and_appends_atomically(
     second = _v3_process(
         tmp_path,
         process_id="u_ubar_to_z",
+        # An append adds another process than the artifact's.
+        expression="u u~ > z",
+        external_pdgs=(2, -2, 23),
         kernel_ids=frozenset({20}),
     )
     write_schema_v3_artifact(
@@ -611,15 +618,15 @@ def test_append_rejects_legacy_eager_plan_v2_before_pack_rewrite(
             kind="pyamplicol-process",
             producer={
                 "distribution": "pyamplicol",
-                "version": "test",
+                "version": _floor.package_version(),
                 "versions": {
-                    "python_api": 1,
-                    "toml": 1,
-                    "compiled_model": 9,
-                    "process_artifact": 3,
-                    "runtime_physics": 1,
+                    "python_api": _floor.PYTHON_API_VERSION,
+                    "toml": _floor.TOML_SCHEMA_VERSION,
+                    "compiled_model": _floor.COMPILED_MODEL_SCHEMA_VERSION,
+                    "process_artifact": _floor.PROCESS_ARTIFACT_SCHEMA_VERSION,
+                    "runtime_physics": RUNTIME_PHYSICS_SCHEMA_VERSION,
                     "symbolica_serialization": "test",
-                    "c_abi": 1,
+                    "c_abi": _floor.C_ABI_VERSION,
                 },
                 "target": {"triple": "aarch64-apple-darwin", "cpu_features": []},
             },
@@ -650,7 +657,7 @@ def test_append_rejects_legacy_eager_plan_v2_before_pack_rewrite(
             default_process_id="legacy",
             runtime={
                 "engine": "rusticol",
-                "engine_version": "test",
+                "engine_version": _floor.package_version(),
                 "evaluator_manifest_path": "runtime/evaluators.json",
                 "api_bundle_path": None,
                 "required_runtime_capabilities": [legacy_capability],

@@ -14,6 +14,7 @@ use super::contact_orbit_owner::{
     PreparedContactOrbitTransition, prepare_contact_orbit_transition,
     selected_contact_orbit_owner_tokens,
 };
+use super::direct_plan::DirectLineTraceSectorDescriptor;
 use super::fermion_ordering::{
     FermionOrderingContext, U1_SUBTRACTION_AUXILIARY_KIND,
     authenticated_source_requires_exterior_sign, fermion_ordering_factor, open_line_closure_factor,
@@ -30,7 +31,7 @@ use super::template::{
     ClosureRow, ColorContractionRow, CurrentOrientation, EvaluatorCallableKind,
     EvaluatorContractKind, LCColorTransitionWitnessRow, OutputFactorSource,
     OwnedRecurrenceTemplateInput, ParticleStatistics, QuantumFlowRow, RuntimeHelicityContractRow,
-    RuntimeHelicityVariantRow, SourceRow, TransitionRow,
+    RuntimeHelicityVariantRow, SourceRow, TransitionExecution, TransitionRow,
 };
 use super::{
     AuthenticatedRecurrenceBuilderInput, CanonicalMomentumLinearForm, CheckedTableRange,
@@ -1870,9 +1871,34 @@ struct PreparedTransitionCatalog {
 }
 
 impl PreparedTransitionCatalog {
+    #[cfg(test)]
     fn new(
         template: &OwnedRecurrenceTemplateInput,
         catalog: &TemplateCatalog<'_>,
+    ) -> RusticolResult<Self> {
+        Self::with_executions(template, catalog, |_| true)
+    }
+
+    /// The transitions `strategy` runs (`TransitionExecution`): the Weyl
+    /// projections of full inputs where currents carry Weyl states, their
+    /// full-state counterparts in the all-flow union.
+    fn for_strategy(
+        template: &OwnedRecurrenceTemplateInput,
+        catalog: &TemplateCatalog<'_>,
+        strategy: RecurrenceStrategy,
+    ) -> RusticolResult<Self> {
+        Self::with_executions(template, catalog, |execution| match strategy {
+            RecurrenceStrategy::AllFlowUnion => execution.runs_with_full_states(),
+            RecurrenceStrategy::TopologyReplay | RecurrenceStrategy::ContractedColorUnion => {
+                execution.runs_with_weyl_states()
+            }
+        })
+    }
+
+    fn with_executions(
+        template: &OwnedRecurrenceTemplateInput,
+        catalog: &TemplateCatalog<'_>,
+        runs: impl Fn(TransitionExecution) -> bool,
     ) -> RusticolResult<Self> {
         let mut rows_by_state_pair = BTreeMap::<(u32, u32), Vec<PreparedTransition>>::new();
         let mut transition_locations = Vec::new();
@@ -1884,6 +1910,13 @@ impl PreparedTransitionCatalog {
         let mut decoded_transition_count = 0usize;
         let mut decoded_witness_count = 0usize;
         for row in template.transitions.iter().copied() {
+            let execution = TransitionExecution::of_output_projection(catalog.string(
+                row.output_projection_string_id,
+                "transition output projection",
+            )?);
+            if !runs(execution) {
+                continue;
+            }
             let prepared = PreparedTransition::new(row, template, catalog)?;
             decoded_transition_count += 1;
             decoded_witness_count += prepared.witnesses.len();
@@ -1925,7 +1958,11 @@ impl PreparedTransitionCatalog {
         };
         debug_assert_eq!(
             result.decoded_transition_count(),
-            template.transitions.len()
+            result
+                .rows_by_state_pair
+                .values()
+                .map(Vec::len)
+                .sum::<usize>()
         );
         debug_assert_eq!(
             result.decoded_witness_count(),
@@ -2435,6 +2472,9 @@ impl PreparedClosureCatalog {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct PreparedClosureSector {
     row: ProcessPhysicalLCSectorRow,
+    /// Whether an exhaustive closure enumeration that closes nothing proves
+    /// a zero colour flow (`closes_to_zero_flow`).
+    zero_flow_admitted: bool,
     expected_components: Box<[LCColorComponent]>,
     contracted_color_canonical_owner: bool,
     anchor_support: Box<[u32]>,
@@ -2461,6 +2501,14 @@ impl PreparedClosureSectorCatalog {
         let mut sectors = BTreeMap::new();
         let mut v4_trace_sector_by_anchored_word = BTreeMap::new();
         let mut contracted_open_forests = HashSet::<Box<[LCColorComponent]>>::new();
+        // Beside traces-only lines-and-traces sectors (a colour singlet
+        // exchanged between gluon groups), a single-trace flow may have no
+        // tree at the requested orders.
+        let mut traces_only_sectors_present = false;
+        for row in &process.physical_lc_sectors {
+            traces_only_sectors_present |= row.kind()? == ProcessLCSectorKind::LinesAndTraces
+                && row.open_string_range.count == 0;
+        }
         for row in process.physical_lc_sectors.iter().copied() {
             if !materialized_sector_ids.contains(&row.sector_id)
                 && strategy != RecurrenceStrategy::ContractedColorUnion
@@ -2470,7 +2518,7 @@ impl PreparedClosureSectorCatalog {
             let expected_components = expected_sector_components(row, process, catalog)?;
             let contracted_color_canonical_owner = if strategy
                 == RecurrenceStrategy::ContractedColorUnion
-                && row.kind()? == ProcessLCSectorKind::OpenLines
+                && row.kind()?.has_open_strings()
             {
                 let mut canonical = expected_components.clone();
                 canonical.sort_unstable();
@@ -2489,6 +2537,9 @@ impl PreparedClosureSectorCatalog {
                 .into_boxed_slice();
             let prepared = PreparedClosureSector {
                 row,
+                zero_flow_admitted: row.kind()?.has_open_strings()
+                    || (row.kind()? == ProcessLCSectorKind::SingleTrace
+                        && traces_only_sectors_present),
                 expected_components: expected_components.into_boxed_slice(),
                 contracted_color_canonical_owner,
                 anchor_support: vec![row.closure_source_slot].into_boxed_slice(),
@@ -2555,7 +2606,7 @@ fn closure_domain_sector_owners(
     for sector_id in physical_sector_ids.iter().copied() {
         let sector = prepared_sectors.get(sector_id)?;
         let owner_id = if strategy == RecurrenceStrategy::ContractedColorUnion
-            && sector.row.kind()? == ProcessLCSectorKind::OpenLines
+            && sector.row.kind()?.has_open_strings()
         {
             let mut canonical = sector.expected_components.to_vec();
             canonical.sort_unstable();
@@ -4391,12 +4442,15 @@ impl StructuralFeasibilityIndex {
 /// Fail-closed guard for the Dirac-Weyl closure class (m-qcd MQ-5F; HANDOFF
 /// §9.1). A fermion current whose line passed a massive fermion is a Dirac
 /// (chirality-0) current, while a massless external fermion is a Weyl
-/// (chirality +-1) source. Where a chiral vertex takes a line between massive
-/// and massless fermions (a massless b and the top through a W), the
-/// complement of a Weyl closure anchor can be a Dirac current of a particle
-/// pair that closes in other chirality states. Templates carry no Dirac-Weyl
-/// closure, so that complement would close on nothing and its diagrams (the
-/// top t channel of b b~ > w+ w-) would be dropped without an error: the
+/// (chirality +-1) source. A vertex with a single chiral projector (every W
+/// vertex) that takes such a line to a massless fermion has a Weyl result in
+/// the template (the model's quantum flows), so the line is Weyl again at its
+/// massless end. Where a vertex with both chiral projections (left- and
+/// right-handed couplings) takes a line between massive and massless
+/// fermions, the complement of a Weyl closure anchor can be a Dirac current
+/// of a particle pair that closes in other chirality states. Templates carry
+/// no Dirac-Weyl closure, so that complement would close on nothing and its
+/// diagrams would be dropped without an error: the
 /// recurrence (here, in its structural-demand pass, at each LC sector's
 /// closure anchor, for a complement reached within the request's
 /// coupling-order limits, `StructuralOrderReachability`) and the on-the-fly
@@ -4526,12 +4580,13 @@ impl DiracWeylClosureGuard {
             "dirac-weyl-closure: {context} would close a Dirac (chirality-0) \
              current of particle {} on a Weyl (chirality {}) current of \
              particle {}; a fermion line that joins massive and massless \
-             fermions through a chiral vertex (a massive internal or external \
-             fermion on a line with a massless sink) has no Dirac-Weyl closure \
-             contraction in the tree recurrence, which would drop that line's \
-             diagrams. Keep the light fermion massive in the tree model (the \
-             default restriction with its mass fixed to zero) or use the loop \
-             engine, whose Born closes at a vertex",
+             fermions through a vertex with both chiral projections (left- and \
+             right-handed couplings; a single chiral projector makes the line a \
+             Weyl state again) has no Dirac-Weyl closure contraction in the \
+             tree recurrence, which would drop that line's diagrams. Keep the \
+             light fermion massive in the tree model (the default restriction \
+             with its mass fixed to zero) or use the loop engine, whose Born \
+             closes at a vertex",
             dirac.particle_id, weyl.chirality, weyl.particle_id,
         )))
     }
@@ -5175,7 +5230,8 @@ fn build_recurrence_program_impl(
         0,
     ))?;
     let transition_catalog_started = telemetry_timer(collect_telemetry);
-    let prepared_transitions = PreparedTransitionCatalog::new(template_input, &template_catalog)?;
+    let prepared_transitions =
+        PreparedTransitionCatalog::for_strategy(template_input, &template_catalog, strategy)?;
     let prepared_closures = PreparedClosureCatalog::new(template_input, &template_catalog)?;
     let prepared_closure_sectors = PreparedClosureSectorCatalog::new(
         strategy,
@@ -5435,6 +5491,11 @@ fn build_recurrence_program_impl(
             closure_processing_started,
         );
         stage_diagnostics.extend(lane_stage_diagnostics);
+    }
+    if isolate_replay_lanes && closures.is_empty() {
+        return Err(invalid(
+            "recurrence builder found no exact closure for any physical LC sector of the isolated replay lanes",
+        ));
     }
     if pending_contribution_entry_count(&currents)? != resident_contribution_count {
         return Err(invalid(
@@ -7527,9 +7588,22 @@ fn three_line_traversal_certificate(
     catalog: &ProcessCatalog<'_>,
     pairing_rule_id: Option<u32>,
 ) -> RusticolResult<Option<PendingThreeLineTraversalCertificate>> {
-    if sector.kind()? != ProcessLCSectorKind::OpenLines || sector.open_string_range.count != 3 {
+    if !sector.kind()?.has_open_strings() || sector.open_string_range.count != 3 {
         return Ok(None);
     }
+    // The traversal obligation concerns the open lines only; the closed
+    // traces of a lines-and-traces sector are complete cyclic components and
+    // take no part in the line-block order.
+    let open_strings = |components: &[LCColorComponent]| {
+        components
+            .iter()
+            .filter(|component| component.kind() == LCColorComponentKind::OpenString)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let closed = open_strings(closed);
+    let expected = open_strings(expected);
+    let (closed, expected) = (closed.as_slice(), expected.as_slice());
     let pairing_rule_id = pairing_rule_id
         .ok_or_else(|| invalid("three-line traversal lacks a physical fermion pairing rule"))?;
     if expected.len() != 3 || closed.len() != 3 {
@@ -8094,7 +8168,7 @@ impl ContractedClosureSupportBucket {
                     .or_default()
                     .push(sector.row.sector_id);
             }
-            ProcessLCSectorKind::OpenLines
+            ProcessLCSectorKind::OpenLines | ProcessLCSectorKind::LinesAndTraces
                 if strategy == RecurrenceStrategy::AllFlowUnion
                     || sector.contracted_color_canonical_owner =>
             {
@@ -8105,7 +8179,7 @@ impl ContractedClosureSupportBucket {
                     .or_default()
                     .push(sector.row.sector_id);
             }
-            ProcessLCSectorKind::OpenLines => {}
+            ProcessLCSectorKind::OpenLines | ProcessLCSectorKind::LinesAndTraces => {}
         }
         Ok(())
     }
@@ -8476,10 +8550,8 @@ fn build_bulk_color_union_closures(
             .keys()
             .map(|key| key.target_sector_id)
             .collect::<BTreeSet<_>>();
-        if let Some(sector_id) = materialized_sectors
-            .iter()
-            .copied()
-            .find(|sector_id| !covered_sector_ids.contains(sector_id))
+        if let Some(sector_id) =
+            uncovered_nonzero_sector(prepared_sectors, materialized_sectors, &covered_sector_ids)?
         {
             return Err(invalid(format!(
                 "recurrence builder found no exact closure for physical LC sector {sector_id} after bulk all-flow closure routing"
@@ -8677,7 +8749,8 @@ fn build_closures_per_sector(
             }
         }
         if result.len() == sector_result_start && strategy != RecurrenceStrategy::AllFlowUnion {
-            if strategy == RecurrenceStrategy::ContractedColorUnion {
+            if strategy == RecurrenceStrategy::ContractedColorUnion || closes_to_zero_flow(sector)?
+            {
                 continue;
             }
             let closure_color_attempts = collect_closure_color_attempts(
@@ -8723,12 +8796,23 @@ fn build_closures_per_sector(
     // before its partner; only the authenticated certificate establishes that
     // relationship.  Coverage is recorded exclusively after the corresponding
     // exact row (and optional phase-bearing partner row) was inserted above.
-    if strategy == RecurrenceStrategy::AllFlowUnion
-        && let Some(sector_id) = materialized_sectors
-            .iter()
-            .copied()
-            .find(|sector_id| !covered_sector_ids.contains(sector_id))
-    {
+    // Zero colour flows (`closes_to_zero_flow`) are skipped above; a process
+    // none of whose sectors closes is refused with its first sector's
+    // diagnostics.
+    let refused_sector_id = match strategy {
+        RecurrenceStrategy::AllFlowUnion => {
+            uncovered_nonzero_sector(prepared_sectors, materialized_sectors, &covered_sector_ids)?
+        }
+        // Isolated topology-replay lanes each build one sector group; the
+        // caller refuses a process none of whose lanes closes.
+        RecurrenceStrategy::TopologyReplay
+            if result.is_empty() && construction_domain.is_none() =>
+        {
+            materialized_sectors.first().copied()
+        }
+        RecurrenceStrategy::TopologyReplay | RecurrenceStrategy::ContractedColorUnion => None,
+    };
+    if let Some(sector_id) = refused_sector_id {
         let sector = prepared_sectors.get(sector_id)?;
         let anchor_ids = support_index
             .current_ids(&sector.anchor_support)
@@ -8812,6 +8896,43 @@ fn build_closures_per_sector(
         materialized_sectors,
         closure_domain_sector_owners(strategy, prepared_sectors, materialized_sectors)?,
     )
+}
+
+/// Whether a physical sector whose closure enumeration closed nothing is a
+/// zero colour flow rather than a construction failure. An open-lines sector
+/// is covered only by its own closures (reflection certificates relate
+/// single-trace sectors, `closure_reflection_projection`), and the enumeration
+/// over every anchor current, complement current and closure row of the sector
+/// is exhaustive: no tree diagram has that colour flow at the requested
+/// orders. Pure electroweak four-quark amplitudes are the case, where only the
+/// pairing of the lines a W joins has diagrams (c d > u s, u d~ > t b~). The
+/// Dirac-Weyl closures the enumeration cannot build are refused before, by the
+/// structural-demand pass (`DiracWeylClosureGuard`). A process none of whose
+/// sectors closes stays refused. Beside traces-only lines-and-traces sectors
+/// a single-trace sector may be a zero flow too (`g g > g g` through a Higgs
+/// alone has only double-trace colour).
+fn closes_to_zero_flow(sector: &PreparedClosureSector) -> RusticolResult<bool> {
+    Ok(sector.zero_flow_admitted)
+}
+
+/// The first materialized sector an all-flow union left uncovered that is not
+/// a zero colour flow (`closes_to_zero_flow`): every sector when none is
+/// covered.
+fn uncovered_nonzero_sector(
+    prepared_sectors: &PreparedClosureSectorCatalog,
+    materialized_sectors: &BTreeSet<u32>,
+    covered_sector_ids: &BTreeSet<u32>,
+) -> RusticolResult<Option<u32>> {
+    for sector_id in materialized_sectors.iter().copied() {
+        if covered_sector_ids.contains(&sector_id) {
+            continue;
+        }
+        if covered_sector_ids.is_empty() || !closes_to_zero_flow(prepared_sectors.get(sector_id)?)?
+        {
+            return Ok(Some(sector_id));
+        }
+    }
+    Ok(None)
 }
 
 fn collect_closure_color_attempts(
@@ -8908,7 +9029,7 @@ fn validate_pending_closure_obligations(
                 )));
             }
         }
-        if sector.kind()? == ProcessLCSectorKind::OpenLines && sector.open_string_range.count == 3 {
+        if sector.kind()?.has_open_strings() && sector.open_string_range.count == 3 {
             for pairing_id in realized_pairings.iter().copied() {
                 let matching_rows = rows
                     .iter()
@@ -8956,8 +9077,13 @@ fn validate_pending_closure_obligations(
                 }
             }
         }
-        if prepared_sector.expected_components.len() != sector.open_string_range.count as usize
-            && sector.kind()? == ProcessLCSectorKind::OpenLines
+        if prepared_sector
+            .expected_components
+            .iter()
+            .filter(|component| component.kind() == LCColorComponentKind::OpenString)
+            .count()
+            != sector.open_string_range.count as usize
+            && sector.kind()?.has_open_strings()
         {
             return Err(invalid(
                 "closure obligation open-line component count is inconsistent",
@@ -10534,6 +10660,74 @@ fn complete_closure_target_domain_certificate(
     .map(Some)
 }
 
+/// The structural-zero physical-sector certificate of a topology-replay or
+/// all-flow program with zero colour flows (`closes_to_zero_flow`): the
+/// physical sectors that no amplitude destination with closure terms targets,
+/// through their replay representative. `None` when every sector has a destination, so a
+/// program without a zero flow is unchanged; contracted programs certify
+/// their complete domain in `complete_closure_target_domain_certificate`.
+fn zero_flow_sector_certificate(
+    strategy: RecurrenceStrategy,
+    sector_count: usize,
+    replay_targets: &[RecurrenceReplayTarget],
+    amplitude_destinations: &[RecurrenceAmplitudeDestination],
+    resolved_helicity_count: usize,
+) -> RusticolResult<Option<ClosureTargetDomainCertificateV1>> {
+    if strategy == RecurrenceStrategy::ContractedColorUnion {
+        return Ok(None);
+    }
+    let physical_sector_count = u32::try_from(sector_count)
+        .map_err(|_| invalid("zero-flow certificate physical-sector count exceeds u32"))?;
+    let resolved_helicity_count = u32::try_from(resolved_helicity_count)
+        .map_err(|_| invalid("zero-flow certificate resolved-helicity count exceeds u32"))?;
+    let mut destination_counts = BTreeMap::<u32, u64>::new();
+    for destination in amplitude_destinations
+        .iter()
+        .filter(|destination| destination.closure_range().count != 0)
+    {
+        *destination_counts
+            .entry(destination.target_sector_id())
+            .or_default() += 1;
+    }
+    let mut hash = Sha256::new();
+    hash.update(b"pyamplicol-recurrence-zero-flow-sector-domain-v1\0");
+    hash.update(strategy.as_u32().to_le_bytes());
+    hash.update(physical_sector_count.to_le_bytes());
+    hash.update(resolved_helicity_count.to_le_bytes());
+    let mut zero_sector_ids = Vec::new();
+    for sector_id in 0..physical_sector_count {
+        let source_sector_id = if replay_targets.is_empty() {
+            sector_id
+        } else {
+            replay_targets
+                .get(sector_id as usize)
+                .filter(|target| target.id() == sector_id && target.target_sector_id() == sector_id)
+                .ok_or_else(|| invalid("zero-flow certificate replay targets are not canonical"))?
+                .materialized_sector_id()
+        };
+        let destination_count = destination_counts
+            .get(&source_sector_id)
+            .copied()
+            .unwrap_or(0);
+        hash.update(sector_id.to_le_bytes());
+        hash.update(source_sector_id.to_le_bytes());
+        hash.update(destination_count.to_le_bytes());
+        if destination_count == 0 {
+            zero_sector_ids.push(sector_id);
+        }
+    }
+    if zero_sector_ids.is_empty() {
+        return Ok(None);
+    }
+    ClosureTargetDomainCertificateV1::new_zero_flow(
+        physical_sector_count,
+        resolved_helicity_count,
+        zero_sector_ids,
+        SemanticDigest::new(hash.finalize().into())?,
+    )
+    .map(Some)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn finish_program(
     strategy: RecurrenceStrategy,
@@ -10648,11 +10842,50 @@ fn finish_program(
         finalizations,
     } = materialized;
 
-    let destination_keys = pending_closures
+    let mut destination_keys = pending_closures
         .iter()
         .filter(|(_, group)| !group.exact_factor.is_zero())
         .map(|(key, _)| (key.target_sector_id, key.complete_source_states.clone()))
         .collect::<BTreeSet<_>>();
+    // A topology-replay or all-flow sector that closes to a zero colour flow
+    // (`closes_to_zero_flow`) keeps one destination without closure terms
+    // (topology replay: at the first resolved helicity), so that its public
+    // flow and replay targets resolve at runtime and evaluate to an exact
+    // zero; the zero-flow certificate names it. Programs without a zero flow
+    // are unchanged.
+    let zero_flow_destination_keys = if strategy == RecurrenceStrategy::ContractedColorUnion {
+        BTreeSet::new()
+    } else {
+        let destination_sector_ids = destination_keys
+            .iter()
+            .map(|(sector_id, _)| *sector_id)
+            .collect::<BTreeSet<_>>();
+        let zero_flow_sector_ids = exhaustive_closure_sector_ids
+            .iter()
+            .copied()
+            .filter(|sector_id| !destination_sector_ids.contains(sector_id))
+            .collect::<Vec<_>>();
+        if zero_flow_sector_ids.is_empty() {
+            BTreeSet::new()
+        } else {
+            let source_states: Box<[SourceStateAssignment]> =
+                if strategy == RecurrenceStrategy::TopologyReplay {
+                    helicity_ids
+                        .iter()
+                        .find(|(_, helicity_id)| **helicity_id == 0)
+                        .map(|(source_states, _)| source_states.clone())
+                        .ok_or_else(|| invalid("a zero colour flow needs a resolved helicity"))?
+                } else {
+                    // All-flow destinations select source helicities at runtime.
+                    Box::default()
+                };
+            zero_flow_sector_ids
+                .into_iter()
+                .map(|sector_id| (sector_id, source_states.clone()))
+                .collect::<BTreeSet<_>>()
+        }
+    };
+    destination_keys.extend(zero_flow_destination_keys.iter().cloned());
     let mut closure_terms = Vec::new();
     let mut closure_proof_contributions = Vec::new();
     let mut closure_proof_groups = Vec::new();
@@ -10864,6 +11097,20 @@ fn finish_program(
                 },
             )?;
         }
+        if zero_flow_destination_keys.contains(&(sector_id, source_states.clone())) {
+            if closure_terms.len() as u64 != start {
+                return Err(invalid(
+                    "a zero colour-flow destination received closure terms",
+                ));
+            }
+            amplitude_destinations.push(RecurrenceAmplitudeDestination::zero_flow(
+                destination_id,
+                sector_id,
+                target_helicity_id,
+                start,
+            ));
+            continue;
+        }
         amplitude_destinations.push(RecurrenceAmplitudeDestination::new(
             destination_id,
             sector_id,
@@ -10910,7 +11157,14 @@ fn finish_program(
             materialize_three_line_certificates(&three_line_certificate_ids)?,
             candidate_domain_certificate,
         )?;
-    let mut program = RecurrenceProgram::new_with_closure_proofs(
+    let zero_flow_certificate = zero_flow_sector_certificate(
+        strategy,
+        sector_count,
+        &replay_targets,
+        &amplitude_destinations,
+        resolved_helicities.len(),
+    )?;
+    let mut program = RecurrenceProgram::new_with_closure_proofs_and_zero_flows(
         strategy,
         u32::try_from(sector_count).map_err(|_| invalid("physical sector count exceeds u32"))?,
         retained_helicity_count,
@@ -10923,10 +11177,12 @@ fn finish_program(
         amplitude_destinations,
         closure_terms,
         closure_proofs,
+        zero_flow_certificate,
     )?;
     if let Some(certificate) = closure_target_domain_certificate {
         program = program.with_closure_target_domain_certificate(certificate)?;
     }
+    program = program.with_line_trace_sectors(line_trace_sector_descriptors(process_catalog)?)?;
     if let Some(projection) = color_projection.as_ref() {
         let body = encode_color_projection_certificate_body(
             &pending,
@@ -11409,7 +11665,7 @@ fn expected_sector_components(
                 .u32_sequence(sector.trace_sequence_id, "physical LC trace")?
                 .to_vec(),
         )?),
-        ProcessLCSectorKind::OpenLines => {
+        ProcessLCSectorKind::OpenLines | ProcessLCSectorKind::LinesAndTraces => {
             let range = sector
                 .open_string_range
                 .as_usize_range(process.lc_open_strings.len(), "physical LC open strings")?;
@@ -11427,7 +11683,60 @@ fn expected_sector_components(
                     word,
                 )?);
             }
+            // A lines-and-traces closure completes every closed trace of
+            // its sector exactly once: the traces are part of the expected
+            // forest, so a closure matches the sector only when its closed
+            // components hold each of them (and nothing else) once.
+            for row in process
+                .lc_closed_traces
+                .iter()
+                .filter(|row| row.sector_id == sector.sector_id)
+            {
+                result.push(LCColorComponent::new(
+                    LCColorComponentKind::Trace,
+                    catalog
+                        .u32_sequence(row.adjoint_sequence_id, "physical LC closed trace")?
+                        .to_vec(),
+                )?);
+            }
         }
+    }
+    Ok(result)
+}
+
+/// Colour descriptors of the process's lines-and-traces sectors, persisted
+/// in the plan (empty, and absent from the plan, for every other process).
+fn line_trace_sector_descriptors(
+    catalog: &ProcessCatalog<'_>,
+) -> RusticolResult<Vec<DirectLineTraceSectorDescriptor>> {
+    let process = catalog.input;
+    let mut result = Vec::new();
+    for sector in &process.physical_lc_sectors {
+        if sector.kind()? != ProcessLCSectorKind::LinesAndTraces {
+            continue;
+        }
+        let mut open_words = Vec::new();
+        let mut trace_words = Vec::new();
+        for component in expected_sector_components(*sector, process, catalog)? {
+            match component.kind() {
+                LCColorComponentKind::OpenString => {
+                    open_words.push(component.source_slots().to_vec());
+                }
+                LCColorComponentKind::Trace => {
+                    trace_words.push(component.source_slots().to_vec());
+                }
+                LCColorComponentKind::AdjointSegment => {
+                    return Err(invalid(
+                        "a lines-and-traces sector holds an open adjoint segment",
+                    ));
+                }
+            }
+        }
+        result.push(DirectLineTraceSectorDescriptor {
+            physical_sector_id: sector.sector_id,
+            open_words,
+            trace_words,
+        });
     }
     Ok(result)
 }
@@ -11437,7 +11746,7 @@ fn closed_components_match_prepared_sector(
     closed: &[LCColorComponent],
     sector: &PreparedClosureSector,
 ) -> RusticolResult<bool> {
-    if sector.row.kind()? != ProcessLCSectorKind::OpenLines {
+    if !sector.row.kind()?.has_open_strings() {
         return Ok(closed == sector.expected_components.as_ref());
     }
     if !unordered_color_components_match(closed, &sector.expected_components) {
@@ -12051,7 +12360,7 @@ mod tests {
         prepared_contact_orbit_transition_for_test,
     };
     use super::super::process::{
-        ProcessExternalLegRow, ProcessHeaderRow, ProcessLCOpenStringRow,
+        ProcessExternalLegRow, ProcessHeaderRow, ProcessLCClosedTraceRow, ProcessLCOpenStringRow,
         ProcessPhysicalLCSectorRow, ProcessPublicLCFlowRow, ProcessSourceStateRow,
     };
     use super::super::template::{
@@ -14079,6 +14388,7 @@ mod tests {
                 .collect(),
             header: vec![],
             header_digests: vec![],
+            lc_closed_traces: vec![],
             lc_open_strings: vec![],
             normalization: vec![],
             parameter_projection: vec![],
@@ -14653,6 +14963,118 @@ mod tests {
             all_flow_bucket.matching_sector_ids(&first.expected_components),
             [0, 1]
         );
+    }
+
+    /// Closure certificate of a lines-and-traces sector: a closure matches
+    /// the sector iff its closed forest holds the open line and every closed
+    /// trace of the sector exactly once, in any component order.
+    #[test]
+    fn lines_and_traces_closure_requires_every_trace_completed_once() {
+        // g(0) g(1) g(2) g(3) > t(4) t~(5): open line [4, 5], traces [0, 1]
+        // and [2, 3].
+        let mut process = scalar_reference_process(6);
+        process.lc_open_strings = vec![ProcessLCOpenStringRow {
+            sector_id: 0,
+            ordinal: 0,
+            fundamental_source_slot: 4,
+            antifundamental_source_slot: 5,
+            adjoint_sequence_id: 0,
+            singlet_sequence_id: 0,
+        }];
+        process.u32_sequence_ranges = vec![
+            CheckedTableRange::new(0, 0),
+            CheckedTableRange::new(0, 2),
+            CheckedTableRange::new(2, 2),
+            CheckedTableRange::new(4, 2),
+        ];
+        process.u32_sequence_values = vec![4, 5, 0, 1, 2, 3];
+        process.lc_closed_traces = vec![
+            ProcessLCClosedTraceRow {
+                sector_id: 0,
+                ordinal: 0,
+                adjoint_sequence_id: 2,
+            },
+            ProcessLCClosedTraceRow {
+                sector_id: 0,
+                ordinal: 1,
+                adjoint_sequence_id: 3,
+            },
+        ];
+        process.physical_lc_sectors[0] = ProcessPhysicalLCSectorRow {
+            kind: ProcessLCSectorKind::LinesAndTraces as u8,
+            closure_source_slot: 5,
+            open_string_range: CheckedTableRange::new(0, 1),
+            word_sequence_id: 1,
+            ..process.physical_lc_sectors[0]
+        };
+        let catalog = ProcessCatalog::new(&process).unwrap();
+        let line = LCColorComponent::new(LCColorComponentKind::OpenString, vec![4, 5]).unwrap();
+        let trace =
+            |slots: Vec<u32>| LCColorComponent::new(LCColorComponentKind::Trace, slots).unwrap();
+        assert_eq!(
+            expected_sector_components(process.physical_lc_sectors[0], &process, &catalog).unwrap(),
+            vec![line.clone(), trace(vec![0, 1]), trace(vec![2, 3])]
+        );
+        for strategy in [
+            RecurrenceStrategy::TopologyReplay,
+            RecurrenceStrategy::AllFlowUnion,
+            RecurrenceStrategy::ContractedColorUnion,
+        ] {
+            let prepared = PreparedClosureSectorCatalog::new(
+                strategy,
+                &process,
+                &catalog,
+                &BTreeSet::from([0]),
+            )
+            .unwrap();
+            let sector = prepared.get(0).unwrap();
+            assert!(sector.contracted_color_canonical_owner);
+            let matches = |closed: Vec<LCColorComponent>| {
+                closed_components_match_prepared_sector(strategy, &closed, sector).unwrap()
+            };
+            // Every trace completed once, in any component order; a trace
+            // closed from any rotation is the same canonical trace.
+            assert!(matches(vec![
+                line.clone(),
+                trace(vec![0, 1]),
+                trace(vec![2, 3])
+            ]));
+            assert!(matches(vec![
+                trace(vec![3, 2]),
+                line.clone(),
+                trace(vec![1, 0])
+            ]));
+            // A trace left open, missing, merged with another, or foreign.
+            assert!(!matches(vec![line.clone(), trace(vec![0, 1])]));
+            assert!(!matches(vec![line.clone(), trace(vec![0, 1, 2, 3])]));
+            assert!(!matches(vec![
+                line.clone(),
+                trace(vec![0, 2]),
+                trace(vec![1, 3])
+            ]));
+            assert!(!matches(vec![
+                line.clone(),
+                trace(vec![0, 1]),
+                LCColorComponent::new(LCColorComponentKind::AdjointSegment, vec![2, 3]).unwrap(),
+            ]));
+            assert!(!matches(vec![
+                LCColorComponent::new(LCColorComponentKind::OpenString, vec![4, 0, 1, 5]).unwrap(),
+                trace(vec![2, 3]),
+            ]));
+            assert!(closes_to_zero_flow(sector).unwrap());
+        }
+        // The partial-current target index admits every fragment of the
+        // product: line segments, trace segments and complete traces.
+        let targets =
+            MaterializedColorTargets::new(&BTreeSet::from([0]), &process, &catalog).unwrap();
+        let state = |components: Vec<LCColorComponent>| {
+            DynamicLCColorState::new(0, None, components).unwrap()
+        };
+        assert!(targets.accepts(&state(vec![trace(vec![0, 1])])));
+        assert!(targets.accepts(&state(vec![trace(vec![0, 1]), trace(vec![2, 3])])));
+        assert!(targets.accepts(&state(vec![line.clone(), trace(vec![2, 3])])));
+        assert!(!targets.accepts(&state(vec![trace(vec![0, 2])])));
+        assert!(!targets.accepts(&state(vec![trace(vec![0, 1, 2])])));
     }
 
     #[test]

@@ -39,6 +39,10 @@ pub(crate) const VECTOR_WEDGE_VECTOR_TO_ANTISYMMETRIC_TENSOR_TEMPLATE: &str =
     "rusticol.recurrence-intrinsic.vector-wedge-vector.v1";
 pub(crate) const COLOR_ORDERED_THREE_VECTOR_TEMPLATE: &str =
     "rusticol.recurrence-intrinsic.color-ordered-three-vector.v1";
+/// The full Yang-Mills three-vector current: the transverse form plus the
+/// parent self-contraction terms `(J0.p0) J1 - (J1.p1) J0` it omits.
+pub(crate) const COLOR_ORDERED_THREE_VECTOR_FULL_TEMPLATE: &str =
+    "rusticol.recurrence-intrinsic.color-ordered-three-vector-full.v1";
 pub(crate) const WEYL_PROPAGATOR_POSITIVE_TEMPLATE: &str =
     "rusticol.recurrence-intrinsic.weyl-propagator-a.v1";
 pub(crate) const WEYL_PROPAGATOR_NEGATIVE_TEMPLATE: &str =
@@ -54,6 +58,7 @@ pub(crate) enum RecurrenceContributionIntrinsicKind {
     AntisymmetricTensorVectorToVector,
     VectorWedgeVectorToAntisymmetricTensor,
     ColorOrderedThreeVector,
+    ColorOrderedThreeVectorFull,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -89,6 +94,7 @@ impl RecurrenceContributionIntrinsicKind {
                 VECTOR_WEDGE_VECTOR_TO_ANTISYMMETRIC_TENSOR_TEMPLATE
             }
             Self::ColorOrderedThreeVector => COLOR_ORDERED_THREE_VECTOR_TEMPLATE,
+            Self::ColorOrderedThreeVectorFull => COLOR_ORDERED_THREE_VECTOR_FULL_TEMPLATE,
         }
     }
 
@@ -103,6 +109,7 @@ impl RecurrenceContributionIntrinsicKind {
                 Ok(Self::VectorWedgeVectorToAntisymmetricTensor)
             }
             COLOR_ORDERED_THREE_VECTOR_TEMPLATE => Ok(Self::ColorOrderedThreeVector),
+            COLOR_ORDERED_THREE_VECTOR_FULL_TEMPLATE => Ok(Self::ColorOrderedThreeVectorFull),
             other => Err(RusticolError::compatibility(format!(
                 "unsupported Direct-Arena recurrence contribution intrinsic {other:?}"
             ))),
@@ -204,7 +211,10 @@ impl LoadedRecurrenceIntrinsicDirectExecutor {
                 execute_vector_wedge_vector_to_antisymmetric_tensor_rows
             }
             RecurrenceContributionIntrinsicKind::ColorOrderedThreeVector => {
-                execute_color_ordered_three_vector_rows
+                execute_color_ordered_three_vector_rows::<false>
+            }
+            RecurrenceContributionIntrinsicKind::ColorOrderedThreeVectorFull => {
+                execute_color_ordered_three_vector_rows::<true>
             }
         };
         ContextDirectContributionExecutorHandle {
@@ -459,7 +469,16 @@ struct WeylVectorToWeylPositive;
 struct WeylVectorToWeylNegative;
 struct AntisymmetricTensorVectorToVector;
 struct VectorWedgeVectorToAntisymmetricTensor;
-struct ColorOrderedThreeVector;
+/// The colour-ordered three-vector current of a massless octet vector.
+///
+/// `FULL = false` is the transverse Berends-Giele form: it omits the terms
+/// proportional to each parent's self-contraction `J_i . p_i`, which is exact
+/// only when both parent currents are conserved. `FULL = true` is the
+/// complete Yang-Mills current, for parents that are not proven conserved.
+struct ColorOrderedThreeVectorForm<const FULL: bool>;
+type ColorOrderedThreeVector = ColorOrderedThreeVectorForm<false>;
+#[cfg(test)]
+type ColorOrderedThreeVectorFull = ColorOrderedThreeVectorForm<true>;
 
 trait DirectContributionFanoutFormula<const N: usize> {
     const BASE_SCALE: ComplexValue;
@@ -519,7 +538,7 @@ impl SimdComplex2 {
     }
 }
 
-impl ColorOrderedThreeVector {
+impl<const FULL: bool> ColorOrderedThreeVectorForm<FULL> {
     const PARENT_COMPONENTS: u32 = 4;
     const DESTINATION_COMPONENTS: u32 = 4;
     const BASE_SCALE: ComplexValue = ComplexValue::new(1.0, 0.0);
@@ -575,16 +594,32 @@ impl ColorOrderedThreeVector {
         }
 
         let vector_dot = minkowski_simd_complex_dot(left, right);
-        let left_dot_parent1 = minkowski_simd_complex_real_dot(left, parent1_momentum);
-        let right_dot_parent0 = minkowski_simd_complex_real_dot(right, parent0_momentum);
         let two = f64x2::new([2.0, 2.0]);
+        // The full form regrouped into three dot products, as many as the
+        // transverse one: l.(p0 + 2 p1) r - r.(2 p0 + p1) l.
+        let (left_weight, right_weight) = if FULL {
+            (
+                core::array::from_fn(|component| {
+                    parent0_momentum[component] + two * parent1_momentum[component]
+                }),
+                core::array::from_fn(|component| {
+                    two * parent0_momentum[component] + parent1_momentum[component]
+                }),
+            )
+        } else {
+            (parent1_momentum, parent0_momentum)
+        };
+        let left_dot_weight = minkowski_simd_complex_real_dot(left, left_weight);
+        let right_dot_weight = minkowski_simd_complex_real_dot(right, right_weight);
         for component in 0..4 {
             let momentum_term =
                 vector_dot.mul_real(parent0_momentum[component] - parent1_momentum[component]);
-            let current_term = left_dot_parent1
+            let mut current_term = left_dot_weight
                 .mul(right[component])
-                .sub(right_dot_parent0.mul(left[component]))
-                .mul_real(two);
+                .sub(right_dot_weight.mul(left[component]));
+            if !FULL {
+                current_term = current_term.mul_real(two);
+            }
             unsafe {
                 add_scaled_current_pair(
                     arena,
@@ -634,27 +669,43 @@ impl ColorOrderedThreeVector {
 }
 
 #[inline(always)]
-fn color_ordered_three_vector_loaded(
+fn color_ordered_three_vector_loaded<const FULL: bool>(
     left: [ComplexValue; 4],
     right: [ComplexValue; 4],
     parent0_momentum: [f64; 4],
     parent1_momentum: [f64; 4],
 ) -> [ComplexValue; 4] {
     let vector_dot = minkowski_complex_dot(left, right);
-    let left_dot_parent1 = minkowski_complex_real_dot(left, parent1_momentum);
-    let right_dot_parent0 = minkowski_complex_real_dot(right, parent0_momentum);
+    // The full form regrouped into three dot products, as many as the
+    // transverse one: l.(p0 + 2 p1) r - r.(2 p0 + p1) l.
+    let (left_weight, right_weight) = if FULL {
+        (
+            core::array::from_fn(|component| {
+                parent0_momentum[component] + 2.0 * parent1_momentum[component]
+            }),
+            core::array::from_fn(|component| {
+                2.0 * parent0_momentum[component] + parent1_momentum[component]
+            }),
+        )
+    } else {
+        (parent1_momentum, parent0_momentum)
+    };
+    let left_dot_weight = minkowski_complex_real_dot(left, left_weight);
+    let right_dot_weight = minkowski_complex_real_dot(right, right_weight);
     core::array::from_fn(|component| {
         let momentum_term =
             vector_dot.mul_real(parent0_momentum[component] - parent1_momentum[component]);
-        let current_term = left_dot_parent1
+        let mut current_term = left_dot_weight
             .mul(right[component])
-            .sub(right_dot_parent0.mul(left[component]))
-            .mul_real(2.0);
+            .sub(right_dot_weight.mul(left[component]));
+        if !FULL {
+            current_term = current_term.mul_real(2.0);
+        }
         momentum_term.add(current_term)
     })
 }
 
-impl DirectContributionFanoutFormula<4> for ColorOrderedThreeVector {
+impl<const FULL: bool> DirectContributionFanoutFormula<4> for ColorOrderedThreeVectorForm<FULL> {
     const BASE_SCALE: ComplexValue = Self::BASE_SCALE;
 
     #[inline(always)]
@@ -707,7 +758,7 @@ impl DirectContributionFanoutFormula<4> for ColorOrderedThreeVector {
             };
         }
 
-        color_ordered_three_vector_loaded(left, right, parent0_momentum, parent1_momentum)
+        color_ordered_three_vector_loaded::<FULL>(left, right, parent0_momentum, parent1_momentum)
     }
 }
 
@@ -1586,9 +1637,13 @@ unsafe fn execute_interaction_bundle(
                 )
             };
         }
-        let color_output =
-            color_ordered_three_vector_loaded(left, right, parent0_momentum, parent1_momentum)
-                .map(|value| value.mul(color_context_scale));
+        let color_output = color_ordered_three_vector_loaded::<false>(
+            left,
+            right,
+            parent0_momentum,
+            parent1_momentum,
+        )
+        .map(|value| value.mul(color_context_scale));
         let wedge_output = wedge_context_scale
             .map(|scale| vector_wedge_vector_loaded(left, right).map(|value| value.mul(scale)));
 
@@ -1795,9 +1850,13 @@ unsafe fn execute_vector_interaction_bundle(
                 )
             };
         }
-        let color_output =
-            color_ordered_three_vector_loaded(left, right, parent0_momentum, parent1_momentum)
-                .map(|value| value.mul(color_context_scale));
+        let color_output = color_ordered_three_vector_loaded::<false>(
+            left,
+            right,
+            parent0_momentum,
+            parent1_momentum,
+        )
+        .map(|value| value.mul(color_context_scale));
         let mut atv_outputs = [[ComplexValue::ZERO; 4]; 2];
         let atv_count = match anchor.operands {
             DirectInteractionOperands::None => 0,
@@ -2127,7 +2186,7 @@ unsafe extern "C" fn execute_vector_wedge_vector_to_antisymmetric_tensor_rows(
     }
 }
 
-unsafe extern "C" fn execute_color_ordered_three_vector_rows(
+unsafe extern "C" fn execute_color_ordered_three_vector_rows<const FULL: bool>(
     context: *const c_void,
     arena: DirectArenaView,
     momenta: DirectMomentumView,
@@ -2158,7 +2217,7 @@ unsafe extern "C" fn execute_color_ordered_three_vector_rows(
     }
     let context = unsafe { &*context.cast::<RecurrenceIntrinsicScale>() };
     let context_scale = match effective_context_scale(*context, parameters) {
-        Ok(scale) => scale.mul(ColorOrderedThreeVector::BASE_SCALE),
+        Ok(scale) => scale.mul(ColorOrderedThreeVectorForm::<FULL>::BASE_SCALE),
         Err(status) => return status,
     };
     let stride = arena.point_stride as usize;
@@ -2175,21 +2234,21 @@ unsafe extern "C" fn execute_color_ordered_three_vector_rows(
         if row.exact_factor_id >= factors.value_count
             || !component_range_in_bounds(
                 row.parent0_component_base,
-                ColorOrderedThreeVector::PARENT_COMPONENTS,
+                ColorOrderedThreeVectorForm::<FULL>::PARENT_COMPONENTS,
                 arena.current_scalar_len,
                 arena.point_stride,
                 point_count,
             )
             || !component_range_in_bounds(
                 row.parent1_component_base_or_sentinel,
-                ColorOrderedThreeVector::PARENT_COMPONENTS,
+                ColorOrderedThreeVectorForm::<FULL>::PARENT_COMPONENTS,
                 arena.current_scalar_len,
                 arena.point_stride,
                 point_count,
             )
             || !component_range_in_bounds(
                 row.destination_component_base,
-                ColorOrderedThreeVector::DESTINATION_COMPONENTS,
+                ColorOrderedThreeVectorForm::<FULL>::DESTINATION_COMPONENTS,
                 arena.current_scalar_len,
                 arena.point_stride,
                 point_count,
@@ -2211,13 +2270,17 @@ unsafe extern "C" fn execute_color_ordered_three_vector_rows(
         let mut point = 0usize;
         while point + 1 < points {
             unsafe {
-                ColorOrderedThreeVector::evaluate_pair(arena, momenta, row, stride, point, scale);
+                ColorOrderedThreeVectorForm::<FULL>::evaluate_pair(
+                    arena, momenta, row, stride, point, scale,
+                );
             }
             point += 2;
         }
         if point < points {
             unsafe {
-                ColorOrderedThreeVector::evaluate_point(arena, momenta, row, stride, point, scale);
+                ColorOrderedThreeVectorForm::<FULL>::evaluate_point(
+                    arena, momenta, row, stride, point, scale,
+                );
             }
         }
     }
@@ -2771,6 +2834,24 @@ pub(crate) unsafe fn execute_exported_vertex_for_test(
                 };
             }
         }
+        RecurrenceContributionIntrinsicKind::ColorOrderedThreeVectorFull => {
+            let mut point = 0;
+            while point + 1 < points {
+                unsafe {
+                    ColorOrderedThreeVectorFull::evaluate_pair(
+                        arena, momenta, row, stride, point, scale,
+                    )
+                };
+                point += 2;
+            }
+            if point < points {
+                unsafe {
+                    ColorOrderedThreeVectorFull::evaluate_point(
+                        arena, momenta, row, stride, point, scale,
+                    )
+                };
+            }
+        }
     }
 }
 
@@ -3154,6 +3235,7 @@ mod tests {
             RecurrenceContributionIntrinsicKind::AntisymmetricTensorVectorToVector,
             RecurrenceContributionIntrinsicKind::VectorWedgeVectorToAntisymmetricTensor,
             RecurrenceContributionIntrinsicKind::ColorOrderedThreeVector,
+            RecurrenceContributionIntrinsicKind::ColorOrderedThreeVectorFull,
         ];
         for kind in kinds {
             assert_eq!(
@@ -4747,6 +4829,257 @@ mod tests {
                 read_component(&current_re, &current_im, stride, component, point),
                 expected[index],
             );
+        }
+    }
+
+    fn complex_dot(left: [ComplexValue; 4], right: [ComplexValue; 4]) -> ComplexValue {
+        minkowski_complex_dot(left, right)
+    }
+
+    fn assert_complex_close(actual: ComplexValue, expected: ComplexValue, scale: f64) {
+        let tolerance = 1.0e-13 * scale.max(1.0);
+        assert!(
+            (actual.re - expected.re).abs() <= tolerance
+                && (actual.im - expected.im).abs() <= tolerance,
+            "mismatch: actual ({}, {}), expected ({}, {})",
+            actual.re,
+            actual.im,
+            expected.re,
+            expected.im
+        );
+    }
+
+    fn test_vector(seed: f64) -> [ComplexValue; 4] {
+        std::array::from_fn(|component| {
+            ComplexValue::new(
+                seed + 0.37 * component as f64,
+                0.21 - 0.29 * seed * component as f64,
+            )
+        })
+    }
+
+    fn test_momentum(seed: f64) -> [f64; 4] {
+        [2.3 + seed, 0.4 - seed, -0.7 + 0.5 * seed, 1.1 * seed]
+    }
+
+    /// Remove the component along `momentum`: `J - (J.p / p.p) p`.
+    fn conserved(current: [ComplexValue; 4], momentum: [f64; 4]) -> [ComplexValue; 4] {
+        let along = minkowski_complex_real_dot(current, momentum);
+        let norm = momentum[0] * momentum[0]
+            - momentum[1] * momentum[1]
+            - momentum[2] * momentum[2]
+            - momentum[3] * momentum[3];
+        std::array::from_fn(|component| {
+            current[component].sub(along.mul_real(momentum[component] / norm))
+        })
+    }
+
+    #[test]
+    fn color_ordered_three_vector_full_equals_the_transverse_form_on_conserved_parents() {
+        for seed in [0.1, -0.6, 1.3] {
+            let parent0_momentum = test_momentum(seed);
+            let parent1_momentum = test_momentum(-0.8 * seed + 0.2);
+            let left = conserved(test_vector(seed), parent0_momentum);
+            let right = conserved(test_vector(0.5 - seed), parent1_momentum);
+            let transverse = color_ordered_three_vector_loaded::<false>(
+                left,
+                right,
+                parent0_momentum,
+                parent1_momentum,
+            );
+            let full = color_ordered_three_vector_loaded::<true>(
+                left,
+                right,
+                parent0_momentum,
+                parent1_momentum,
+            );
+            for component in 0..4 {
+                assert_complex_close(full[component], transverse[component], 10.0);
+            }
+        }
+    }
+
+    #[test]
+    fn color_ordered_three_vector_full_adds_the_parent_self_contractions() {
+        for seed in [0.1, -0.6, 1.3] {
+            let parent0_momentum = test_momentum(seed);
+            let parent1_momentum = test_momentum(-0.8 * seed + 0.2);
+            let left = test_vector(seed);
+            let right = test_vector(0.5 - seed);
+            let transverse = color_ordered_three_vector_loaded::<false>(
+                left,
+                right,
+                parent0_momentum,
+                parent1_momentum,
+            );
+            let full = color_ordered_three_vector_loaded::<true>(
+                left,
+                right,
+                parent0_momentum,
+                parent1_momentum,
+            );
+            let left_dot_parent0 = minkowski_complex_real_dot(left, parent0_momentum);
+            let right_dot_parent1 = minkowski_complex_real_dot(right, parent1_momentum);
+            // The full Yang-Mills current with all momenta incoming:
+            // (J0.J1)(p0 - p1) + J1 (J0.(2 p1 + p0)) - J0 (J1.(2 p0 + p1)).
+            let vector_dot = complex_dot(left, right);
+            let twice_parent1_plus_parent0: [f64; 4] = std::array::from_fn(|component| {
+                2.0 * parent1_momentum[component] + parent0_momentum[component]
+            });
+            let twice_parent0_plus_parent1: [f64; 4] = std::array::from_fn(|component| {
+                2.0 * parent0_momentum[component] + parent1_momentum[component]
+            });
+            let left_tmp = minkowski_complex_real_dot(left, twice_parent1_plus_parent0);
+            let right_tmp = minkowski_complex_real_dot(right, twice_parent0_plus_parent1);
+            for component in 0..4 {
+                let dropped = left_dot_parent0
+                    .mul(right[component])
+                    .sub(right_dot_parent1.mul(left[component]));
+                assert_complex_close(full[component], transverse[component].add(dropped), 10.0);
+                let yang_mills = vector_dot
+                    .mul_real(parent0_momentum[component] - parent1_momentum[component])
+                    .add(left_tmp.mul(right[component]))
+                    .sub(right_tmp.mul(left[component]));
+                assert_complex_close(full[component], yang_mills, 10.0);
+                // The intrinsic computes exactly this three-dot-product
+                // expression (the built-in and UFO kernels' form), in this
+                // association: bit for bit.
+                let regrouped = vector_dot
+                    .mul_real(parent0_momentum[component] - parent1_momentum[component])
+                    .add(
+                        left_tmp
+                            .mul(right[component])
+                            .sub(right_tmp.mul(left[component])),
+                    );
+                assert_eq!(
+                    (full[component].re.to_bits(), full[component].im.to_bits()),
+                    (regrouped.re.to_bits(), regrouped.im.to_bits())
+                );
+            }
+            assert!(
+                (left_dot_parent0.re.abs() + left_dot_parent0.im.abs()) > 1.0e-3,
+                "the test parents must not be conserved"
+            );
+        }
+    }
+
+    #[test]
+    fn color_ordered_three_vector_full_rows_match_the_full_formula_on_every_point_path() {
+        // Five points: two SIMD pairs and one scalar point.
+        let stride = 5usize;
+        let point_count = 5usize;
+        let mut current_re = vec![0.0; 12 * stride];
+        let mut current_im = vec![0.0; 12 * stride];
+        for component in 0..12 {
+            fill_component(
+                &mut current_re,
+                &mut current_im,
+                stride,
+                component,
+                -0.9 + component as f64 * 0.37,
+            );
+        }
+        let before_re = current_re.clone();
+        let before_im = current_im.clone();
+        let mut momentum_values = vec![0.0; 2 * 4 * stride];
+        for form in 0..2 {
+            for component in 0..4 {
+                for point in 0..stride {
+                    momentum_values[(form * 4 + component) * stride + point] =
+                        0.23 + form as f64 * 1.7 - component as f64 * 0.41 + point as f64 * 0.19;
+                }
+            }
+        }
+        let parameters_re = [-0.35];
+        let parameters_im = [0.8];
+        let factors_re = [1.2];
+        let factors_im = [0.25];
+        let (arena, _, parameters, factors) = views(
+            &mut current_re,
+            &mut current_im,
+            stride as u32,
+            &parameters_re,
+            &parameters_im,
+            &factors_re,
+            &factors_im,
+        );
+        let momenta = DirectMomentumView {
+            values: momentum_values.as_ptr(),
+            scalar_len: momentum_values.len() as u64,
+            form_count: 2,
+            lorentz_component_count: 4,
+            point_stride: stride as u32,
+        };
+        let literal = ReferenceComplex::new(0.45, -0.7);
+        let executor = LoadedRecurrenceIntrinsicDirectExecutor::load_runtime_template(
+            COLOR_ORDERED_THREE_VECTOR_FULL_TEMPLATE,
+            RecurrenceIntrinsicScale::new(literal.re, literal.im, Some(0)).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            executor.contribution_fanout_handle().is_none(),
+            "the full form is served by its row executor"
+        );
+        let handle = executor.contribution_handle();
+        let row = DirectContributionRow {
+            parent0_component_base: 0,
+            parent1_component_base_or_sentinel: 4,
+            parent0_momentum_form_id: 0,
+            parent1_momentum_form_id_or_sentinel: 1,
+            destination_component_base: 8,
+            exact_factor_id: 0,
+            selector_domain_id: 0,
+            flags: 0,
+        };
+        assert_eq!(
+            unsafe {
+                (handle.call)(
+                    handle.context,
+                    arena,
+                    momenta,
+                    parameters,
+                    factors,
+                    ptr::from_ref(&row),
+                    1,
+                    point_count as u32,
+                )
+            },
+            DIRECT_STATUS_OK
+        );
+        let alpha = effective_test_scale(
+            literal,
+            ReferenceComplex::new(parameters_re[0], parameters_im[0]),
+            ReferenceComplex::new(factors_re[0], factors_im[0]),
+        );
+        for point in 0..point_count {
+            let left = std::array::from_fn::<_, 4, _>(|component| {
+                let value = read_component(&before_re, &before_im, stride, component, point);
+                ComplexValue::new(value.re, value.im)
+            });
+            let right = std::array::from_fn::<_, 4, _>(|component| {
+                let value = read_component(&before_re, &before_im, stride, 4 + component, point);
+                ComplexValue::new(value.re, value.im)
+            });
+            let parent0_momentum = std::array::from_fn::<_, 4, _>(|component| {
+                momentum_values[component * stride + point]
+            });
+            let parent1_momentum = std::array::from_fn::<_, 4, _>(|component| {
+                momentum_values[(4 + component) * stride + point]
+            });
+            let reference = color_ordered_three_vector_loaded::<true>(
+                left,
+                right,
+                parent0_momentum,
+                parent1_momentum,
+            );
+            for (component, value) in reference.into_iter().enumerate() {
+                let initial = read_component(&before_re, &before_im, stride, 8 + component, point);
+                let actual = read_component(&current_re, &current_im, stride, 8 + component, point);
+                assert_close(
+                    actual,
+                    initial.add(ReferenceComplex::new(value.re, value.im).mul(alpha)),
+                );
+            }
         }
     }
 

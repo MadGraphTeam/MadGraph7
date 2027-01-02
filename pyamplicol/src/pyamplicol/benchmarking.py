@@ -31,6 +31,7 @@ from pyamplicol.api.results import (
     ProcessPhysics,
 )
 from pyamplicol.config import BenchmarkConfig, RunConfig
+from pyamplicol.config.errors import SymbolTableError
 from pyamplicol.reporting import (
     ProgressEnd,
     ProgressSink,
@@ -707,6 +708,8 @@ class BenchmarkBackend:
                 self._progress.emit(
                     ProgressEnd(active_task_id, success=False, message=str(exc))
                 )
+            if isinstance(exc, SymbolTableError):
+                raise
             if isinstance(exc, EvaluationError):
                 raise
             if exc is chunk_guard_failure:
@@ -2956,6 +2959,67 @@ def _initial_invariant(point: Sequence[Sequence[object]], initial: int) -> str:
     return repr(initial_invariant(point, initial, exact=False))
 
 
+def require_artifact_parameters(config: object) -> None:
+    """Refuse a profile or benchmark whose configuration sets
+    ``evaluation.model_parameters``: they load the artifact at its own model
+    parameters (their timed calls and their flat points alike), so the file
+    would be ignored. The one check of every entry point: the lowest shared
+    functions of the profiles (``_profile_runtime``, which loads a profiled
+    runtime, and ``_PointBatches``, through which every profiled call and
+    every drawn point of ``profile_virtual`` and ``profile_points`` passes),
+    and, before their own work, the CLI's ``profile`` / ``benchmark``,
+    ``BenchmarkRunner.run`` and ``loop_profile.profile_loop``."""
+
+    from pyamplicol.config import ConfigurationError
+
+    evaluation = getattr(config, "evaluation", None)
+    if getattr(evaluation, "model_parameters", None) is not None:
+        raise ConfigurationError(
+            "profile and benchmark evaluate at the artifact's own model "
+            "parameters; remove evaluation.model_parameters, or evaluate "
+            "at other parameters with `pyamplicol evaluate --model-parameters`"
+        )
+
+
+def _profile_runtime(
+    artifact: os.PathLike[str] | str,
+    config: RunConfig | BenchmarkConfig | None,
+    *,
+    process: str | None = None,
+) -> Any:
+    """The runtime a profile loads from ``artifact``: ``evaluation.
+    process`` (``process`` overrides it), ``reduction``,
+    ``reduction_target``, ``reduction_unchecked``, ``lane_rescue`` and
+    ``threads``, at
+    the artifact's own model parameters (a configuration setting
+    ``evaluation.model_parameters`` is refused, ``require_artifact_
+    parameters``)."""
+
+    from pyamplicol.api import Runtime
+
+    require_artifact_parameters(config)
+    evaluation = config.evaluation if isinstance(config, RunConfig) else None
+    options: dict[str, Any] = {}
+    if evaluation is not None:
+        if evaluation.reduction is not None:
+            options["reduction"] = str(evaluation.reduction)
+        if evaluation.reduction_target is not None:
+            options["reduction_target"] = evaluation.reduction_target
+        if evaluation.reduction_unchecked:
+            options["reduction_unchecked"] = True
+        if not evaluation.lane_rescue:
+            options["lane_rescue"] = False
+        if evaluation.threads is not None:
+            options["threads"] = evaluation.threads
+    if process is None and evaluation is not None:
+        process = evaluation.process
+    return Runtime.load(
+        Path(os.fspath(artifact)).expanduser().resolve(strict=False),
+        process=process,
+        **options,
+    )
+
+
 def profile_points(
     artifact: Path,
     process_id: str,
@@ -2967,15 +3031,21 @@ def profile_points(
     ``batch_size x (warmup_runs + max(minimum_samples, 1))`` of them, drawn
     by ``cli.flat_points`` with ``evaluation.phase_space``'s seed and energy
     (point i from seed + i; without a RunConfig: its defaults, seed 1 at the
-    validation point's energy). A profile drawing its own points continues
-    the sequence for its further calls (``_PointBatches``)."""
+    generation's default energy on the bound masses). ``process_id`` selects
+    the process (any selector ``Runtime.load`` accepts); the points are drawn
+    in its leg order on the masses its loaded runtime binds
+    (``_PointBatches``). A configuration setting
+    ``evaluation.model_parameters`` is refused. A profile drawing its own
+    points continues the sequence for its further calls (``_PointBatches``)."""
 
     if isinstance(config, RunConfig):
         bench = config.benchmark
     else:
         bench = config or BenchmarkConfig()
     calls = bench.warmup_runs + max(bench.minimum_samples, 1)
-    batches = _PointBatches(bench.batch_size, flat=(artifact, process_id, config))
+    batches = _PointBatches(
+        bench.batch_size, flat=(artifact, process_id, config), config=config
+    )
     return tuple(point for k in range(calls) for point in batches(k))
 
 
@@ -2984,17 +3054,27 @@ class _PointBatches:
     the ``batch_size`` points from k x ``batch_size`` on (``size``: the first
     ``size`` of them), of ``points`` cycled, or of the distinct flat points
     drawn as ``profile_points`` draws them (``flat``: the artifact, the
-    process id and the configuration; point i from seed + i, drawn in
+    process id and the configuration, and the loaded runtime's binding,
+    ``flat_points.runtime_binding``; without one, the runtime is loaded
+    once for it, ``_profile_runtime``; point i from seed + i, drawn in
     growing blocks as the calls need them, so every call index has the same
-    points in every profile of the same seed)."""
+    points in every profile of the same seed).
+
+    The lowest shared function of the profiled calls and of the drawn
+    points: a ``config`` setting ``evaluation.model_parameters`` is refused
+    here (``require_artifact_parameters``)."""
 
     def __init__(
         self,
         batch_size: int,
         points: Momenta | None = None,
         *,
-        flat: tuple[Path, str, RunConfig | BenchmarkConfig | None] | None = None,
+        flat: tuple[Any, ...] | None = None,
+        config: RunConfig | BenchmarkConfig | None = None,
     ) -> None:
+        require_artifact_parameters(config)
+        if flat is not None:
+            require_artifact_parameters(flat[2])
         self.batch_size = batch_size
         self.source: list[Any] = list(points or ())
         self.flat = flat
@@ -3006,7 +3086,17 @@ class _PointBatches:
         from pyamplicol.config import EvaluationPhaseSpaceConfig
 
         assert self.flat is not None
-        artifact, process_id, config = self.flat
+        artifact, process_id, config, *rest = self.flat
+        if not rest:
+            # The masses the selected process binds, in its leg order: its
+            # runtime loaded once (and released), as a profile's own.
+            from pyamplicol.cli.flat_points import runtime_binding
+
+            rest = [
+                runtime_binding(_profile_runtime(artifact, config, process=process_id))
+            ]
+            self.flat = (artifact, process_id, config, *rest)
+        binding = rest[0]
         space = (
             config.evaluation.phase_space
             if isinstance(config, RunConfig)
@@ -3021,6 +3111,8 @@ class _PointBatches:
             points=count,
             seed=space.seed + len(self.source),
             sqrt_s=space.sqrt_s,
+            cuts=space.cuts,
+            binding=binding,
         ).as_inputs(exact=False)
 
     def __call__(self, k: int, size: int | None = None) -> Momenta:
@@ -3047,6 +3139,7 @@ def profile_virtual(
     optimistic: bool = False,
     monitor: Callable[[str, Mapping[str, Any]], None] | None = None,
     warm_entry: bool = False,
+    precision: Mapping[str, Any] | None = None,
 ) -> VirtualProfileResult:
     """Profile a loop artifact path or a loaded virtual :class:`Runtime`
     (``VirtualProfileResult``) on ``points`` (default: the distinct flat
@@ -3078,13 +3171,15 @@ def profile_virtual(
 
     from pyamplicol.api import Runtime
 
-    run = config if isinstance(config, RunConfig) else None
+    # Model parameters are not applied by a profile: refused before any
+    # load (``_profile_runtime`` and ``_PointBatches`` check it too).
+    require_artifact_parameters(config)
     bench = (
         config.benchmark
         if isinstance(config, RunConfig)
         else config or BenchmarkConfig()
     )
-    evaluation = run.evaluation if run is not None else None
+    evaluation = config.evaluation if isinstance(config, RunConfig) else None
     if isinstance(target, Runtime):
         runtime = target
         source = (
@@ -3094,21 +3189,9 @@ def profile_virtual(
         )
     else:
         source = Path(os.fspath(target)).expanduser().resolve(strict=False)
-        options: dict[str, Any] = {}
-        if evaluation is not None:
-            if evaluation.reduction is not None:
-                options["reduction"] = str(evaluation.reduction)
-            if evaluation.reduction_target is not None:
-                options["reduction_target"] = evaluation.reduction_target
-            if evaluation.reduction_unchecked:
-                options["reduction_unchecked"] = True
-            if not evaluation.lane_rescue:
-                options["lane_rescue"] = False
-        runtime = Runtime.load(
-            source,
-            process=None if evaluation is None else evaluation.process,
-            **options,
-        )
+        runtime = _profile_runtime(source, config)
+    from pyamplicol.cli.flat_points import runtime_binding
+
     physics = runtime.physics
     if points is None and source is None:
         raise EvaluationError(
@@ -3126,10 +3209,19 @@ def profile_virtual(
             source,
             physics.process_id,
             config,
+            runtime_binding(runtime),
         ),
+        config=config,
     )
     initial = sum(1 for leg in physics.external_particles if leg.state == "incoming")
     options = {"poles": "none", "on_failure": on_failure}
+    # A measured precision other than binary64 (``loop_profile.
+    # MeasuredPrecision.options``): the same calls in its arithmetic, its
+    # batch fitted to its cost (``_fitted_calls``) unless ``fit`` is false
+    # (a --batch-size given).
+    carrier = dict(precision or {})
+    fit = bool(carrier.pop("fit", True)) and bool(carrier)
+    options.update(carrier)
     if reduction is not None:
         options["reduction"] = reduction
     if optimistic:
@@ -3186,6 +3278,9 @@ def profile_virtual(
             if prepared is None
             else replace(bench, warmup_runs=bench.warmup_runs - 1)
         )
+        if fit:
+            calls = _fitted_calls(runtime, batches, calls, options, scales)
+            size = calls.batch_size
         profile = _profile_virtual_calls(
             runtime, batches, calls, options, scales, report
         )
@@ -3228,6 +3323,35 @@ def profile_virtual(
         reference_skipped=skipped,
         reference_point_seconds=point_seconds,
     )
+
+
+def _fitted_calls(
+    runtime: Any,
+    batches: Any,
+    bench: BenchmarkConfig,
+    options: Mapping[str, Any],
+    scales: Callable[[Momenta], Any],
+) -> BenchmarkConfig:
+    """A measured precision's calls (``profile_virtual(precision=)``): its
+    one-point warm-up call measures its cost per point (untimed; after the
+    warm entry the same call, a first measured point), and the batch falls
+    to what ``target_runtime`` affords for ``minimum_samples`` calls, a
+    power of two of at most ``batch_size`` points, at least one; the
+    measuring call is its warm-up (no other: a carrier's first call at a
+    new batch size costs no more than its next, measured on gg_ggg in
+    double-double). A cheap precision keeps the batch given."""
+
+    batch = batches(0, 1)
+    begin = time.perf_counter()
+    runtime.evaluate(batch, mu_r2=scales(batch), **options)
+    per_point = time.perf_counter() - begin
+    calls = max(int(bench.minimum_samples), 1)
+    affordable = float(bench.target_runtime) / max(calls * per_point, 1e-12)
+    size = 1
+    while size * 2 <= min(int(bench.batch_size), affordable):
+        size *= 2
+    size = max(min(size, int(bench.batch_size)), 1)
+    return replace(bench, batch_size=size, warmup_runs=0)
 
 
 def _scope_drops(
@@ -3727,7 +3851,10 @@ def _profile_virtual_calls(
 
     def call(k: int) -> float:
         nonlocal failed, served, rescued
-        batch = batches(k)
+        # The first ``batch_size`` points of call k's batch: a measured
+        # precision's fitted batch (``_fitted_calls``) is smaller than the
+        # batches' own, which ``batches(k)`` alone would return whole.
+        batch = batches(k, bench.batch_size)
         mu_r2 = scales(batch)
         if k < warmup:
             # One point first: when a full call would cost more than
@@ -3823,6 +3950,19 @@ def lane_rescue_reason(diagnostic: Any) -> str | None:
     if rescue is None:
         return None
     return f"reduction lanes rescued in {rescue.carrier}"
+
+
+def reduction_rescue(diagnostic: Any) -> tuple[int, str] | None:
+    """A point's rescue within the reduction backend from its
+    ``VirtualLaneDiagnostic`` (``reduction_rescue``: NinjaRS's cancellation
+    rescue in the checked mode): the lanes it re-reduced in a higher
+    precision over the point's evaluations, and the highest such precision;
+    None without one."""
+
+    rescue = getattr(diagnostic, "reduction_rescue", None)
+    if rescue is None:
+        return None
+    return int(rescue.count), str(rescue.precision)
 
 
 def failure_reason(diagnostic: Any) -> str:

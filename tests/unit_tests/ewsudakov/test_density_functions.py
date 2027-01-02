@@ -35,6 +35,16 @@ def _upper_triangle(matrix):
     ]
 
 
+def _linear_correction(born, delta):
+    """dB[h,h'] = B[h,h'] (delta_h + delta*_h') of the amplitudes M_h (1 + delta_h)."""
+    return born * (delta[:, None] + np.conj(delta)[None, :])
+
+
+def _weight(prod, decay, delta):
+    return fx.compute_density_interference_weight(
+        prod, decay, _linear_correction(prod.matrix, delta))
+
+
 @unittest.skipIf(np is None, "NumPy is required for density matrix checks")
 class TestFortranTriangleConvention(unittest.TestCase):
     def test_upper_triangle_is_not_conjugated(self):
@@ -68,7 +78,7 @@ class TestFortranTriangleConvention(unittest.TestCase):
         def weight(b_matrix, c_matrix, correction):
             b = fx.DensityMatrix.from_full_matrix(b_matrix, [24, -24])
             c = fx.DensityMatrix.from_full_matrix(c_matrix, [24, -24])
-            return b.apply_sudakov(correction).contract(c) / b.contract(c)
+            return _weight(b, c, correction)
 
         factor = 1.0 + delta[:, None] + np.conj(delta)[None, :]
         expected = (
@@ -95,9 +105,9 @@ class TestFortranTriangleConvention(unittest.TestCase):
             conjugated_matrices_real_delta_result, real_delta_result, places=13
         )
 
-    def test_square_matrix_is_transpose_of_unpacked_triangle(self):
-        """DensityMatrixObservables.square_matrix is the transpose of the
-        unpacked triangle, and its elementwise conjugate for a Hermitian line."""
+    def test_square_matrix_is_unpacked_triangle(self):
+        """DensityMatrixObservables.square_matrix is the unpacked triangle,
+        B[h,h'] = M_h conj(M_h') (until 2026-12-15 it was its transpose)."""
         rng = np.random.default_rng(29)
         for dim in (2, 3, 4, 6, 9):
             amplitudes = rng.normal(size=dim) + 1j * rng.normal(size=dim)
@@ -108,9 +118,9 @@ class TestFortranTriangleConvention(unittest.TestCase):
             observables = density_functions.DensityMatrixObservables(line)
             square = np.asarray(observables.square_matrix())
 
-            np.testing.assert_array_equal(square, unpacked.T)
-            np.testing.assert_array_equal(square, np.conj(unpacked))
-            self.assertGreater(np.max(np.abs(square - unpacked)), 1.0e-6)
+            np.testing.assert_array_equal(square, unpacked)
+            np.testing.assert_allclose(square, hermitian, rtol=0, atol=1e-14)
+            self.assertGreater(np.max(np.abs(square - unpacked.T)), 1.0e-6)
 
     def test_unpacked_triangle_keeps_stored_entries_up_to_len_tri(self):
         """The upper triangle, diagonal included, is the stored line, the
@@ -176,7 +186,7 @@ class TestDensityContraction(unittest.TestCase):
             prod_amp = rng.normal(size=9) + 1j * rng.normal(size=9)
             decay_amp = rng.normal(size=9) + 1j * rng.normal(size=9)
             delta = 1.0e-4 * (rng.normal(size=9) + 1j * rng.normal(size=9))
-            weight = fx.compute_density_weight(
+            weight = _weight(
                 _density(prod_amp, [24, -24]), _density(decay_amp, [24, -24]), delta
             )
             born = abs(np.sum(prod_amp * decay_amp)) ** 2
@@ -202,7 +212,7 @@ class TestDensityContraction(unittest.TestCase):
         delta = np.array([0.02 - 0.03j, 0.01 + 0.04j, -0.02 + 0.01j])
         prod = _density(prod_amp, [24])
         for amp in (decay_amp, np.conj(decay_amp)):
-            weight = fx.compute_density_weight(prod, _density(amp, [24]), delta)
+            weight = _weight(prod, _density(amp, [24]), delta)
             linear = np.sum(
                 np.outer(prod_amp, np.conj(prod_amp))
                 * (1.0 + delta[:, None] + np.conj(delta)[None, :])
@@ -211,9 +221,9 @@ class TestDensityContraction(unittest.TestCase):
             np.testing.assert_allclose(
                 weight, linear / abs(np.sum(prod_amp * amp)) ** 2, rtol=1e-12
             )
-        mirror_difference = fx.compute_density_weight(
+        mirror_difference = _weight(
             prod, _density(decay_amp, [24]), delta
-        ) - fx.compute_density_weight(prod, _density(np.conj(decay_amp), [24]), delta)
+        ) - _weight(prod, _density(np.conj(decay_amp), [24]), delta)
         self.assertGreater(abs(mirror_difference), 1.0e-4)
 
 

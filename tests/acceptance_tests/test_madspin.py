@@ -553,7 +553,8 @@ decay w+ > all all
             msg='Expected electron/muon counts to be comparable, got %s' % counts)
                
 
-    def _run_one_mode(self, mode, particle_to_decay, name_input_file, name_scipt_file):
+    def _run_one_mode(self, mode, particle_to_decay, name_input_file, name_scipt_file,
+                      options='', w_decay='all all'):
         cwd = os.getcwd()
         index = name_input_file.find(".lhe")
         name_file_decayed = name_input_file[:index] + "_decayed" + name_input_file[index:]
@@ -574,8 +575,9 @@ decay w+ > all all
             text = f"""
             import {pjoin(self.path, name_input_file)}
             set spinmode {mode}
-            decay t > w+ b, w+ > all all
-            decay t~ > w- b~, w- > all all
+            {options}
+            decay t > w+ b, w+ > {w_decay}
+            decay t~ > w- b~, w- > {w_decay}
             launch
             """
         fsock.write(text)
@@ -614,7 +616,13 @@ decay w+ > all all
         # we just check that there 8 particles in each event and that the w+- have a status of 2.
         for event in lhe:
             self.assertEqual(event.nexternal, len(event))
+            if 'loop_induced' in name_input_file:
+                self.assertTrue(math.isfinite(event.wgt))
+                self.assertGreater(event.wgt, 0.)
             for particle in event:
+                if 'loop_induced' in name_input_file:
+                    self.assertNotIn(abs(particle.pid), (81, 82, 83, 92),
+                                     'internal grouped flavour in decayed LHE')
                 if particle.pid in particle_to_decay:
                     self.assertEqual(particle.status, 2,
                                      'pdg %s not marked as decayed for %s'
@@ -633,8 +641,16 @@ decay w+ > all all
     def test_madspin_tree_level(self):
         """ Tests that the different modes of MadSpin work for tree-level processes.
             It checks that there is no crash and that the decayed particles have a status of 2.
+            With density_debug, MadSpin also stops if the density matrices do not give the
+            matrix element of the production with its decays.
         """ 
 
+        # j j: with all all, this matrix element has 198 subprocesses to compile
+        for mode in ("onshell", "madspin"):
+            self._run_one_mode(mode, [6, -6], 'test_madspin_tree_level.lhe.gz',
+                               'test_tree_level_%s_debug' % mode,
+                               options='set density_debug True\n            set unweighting joint',
+                               w_decay='j j')
         self._run_one_mode("PA", [6, -6], 'test_madspin_tree_level.lhe.gz', 'test_tree_level_PA')
         self._run_one_mode("full", [6, -6], 'test_madspin_tree_level.lhe.gz', 'test_tree_level_full')
         self._run_one_mode("onshell", [6, -6], 'test_madspin_tree_level.lhe.gz', 'test_tree_level_onshell')

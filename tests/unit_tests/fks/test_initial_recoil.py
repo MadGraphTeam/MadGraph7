@@ -50,7 +50,8 @@ class TestInitialRecoil(unittest.TestCase):
         (work / "fks_phase_space.f").write_text(fks_test_module())
         routines = []
         for name in ("rotate_invar", "trp_rotate_invar", "compute_prefactors_n1body",
-                     "phspncheck_nocms", "xlen4", "xmom_compare", "xmcompare", "xprintout"):
+                     "phspncheck_nocms", "xlen4", "xmom_compare", "xmcompare", "xprintout",
+                     "isr_bw_active", "isr_bw_factors", "isr_cdilog"):
             routines.append(fortran_routine(TEMPLATE / "fks_singular.f", name))
         for name in ("dot", "rho", "threedot"):
             routines.append(fortran_routine(ROOT / "Template/NLO/Source/kin_functions.f", name))
@@ -59,7 +60,7 @@ class TestInitialRecoil(unittest.TestCase):
         (work / "spin_check.f90").write_text(SPIN_CHECK)
         executable = work / "check_initial_recoil"
         result = subprocess.run([
-            shutil.which("gfortran"), str(TEMPLATE.parent / 'Source/timing.f'), "-O2", "-std=legacy", "-fcheck=all",
+            shutil.which("gfortran"), str(TEMPLATE.parent / 'Source/timing.f'), str(TEMPLATE.parent / 'Source/BornSupport/mc_finite.f90'), "-O2", "-std=legacy", "-fcheck=all",
             "-ffixed-line-length-none", "-ffunction-sections", "-fdata-sections",
             "-Wl,-dead_strip" if sys.platform == "darwin" else "-Wl,--gc-sections",
             "-I", str(work),

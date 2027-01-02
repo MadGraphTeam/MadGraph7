@@ -12,6 +12,7 @@ from .contraction_factors import (
     _coloured_word,
     _common_helicity_weight,
     _is_open_line_pair,
+    _line_trace_color_factors,
     _multi_open_line_color_factors,
     _one_open_line_color_factors,
     _pure_adjoint_color_factor,
@@ -564,6 +565,8 @@ def color_contraction_factors(
                 color_plan, left, right, full_col_acc=full_col_acc
             )
         )
+    if left.kind == "lines-and-traces" or right.kind == "lines-and-traces":
+        return _line_trace_color_factors(color_plan, left, right)
     open_line_count = color_plan.process.color_endpoints.pair_count
     n_ord = len(_coloured_word(left))
     if len(_coloured_word(right)) != n_ord:
@@ -597,9 +600,10 @@ def color_contraction_factor(
         )
     open_line_count = color_plan.process.color_endpoints.pair_count
     n_ord = len(_coloured_word(left))
-    if len(_coloured_word(right)) != n_ord:
+    closed_traces = left.kind == "lines-and-traces" or right.kind == "lines-and-traces"
+    if not closed_traces and len(_coloured_word(right)) != n_ord:
         return 0.0
-    if open_line_count == 0:
+    if open_line_count == 0 and not closed_traces:
         return _pure_adjoint_color_factor(
             left,
             right,

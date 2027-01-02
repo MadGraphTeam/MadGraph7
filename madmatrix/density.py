@@ -43,8 +43,9 @@ except ImportError:
 
 PROCESSES_FILE = 'madmatrix_processes.json'
 
-# The FPTYPE of the libraries this module builds and loads: the default of
-# madmatrix.mk, made explicit since it is part of the library names
+# The FPTYPE of the libraries this module builds and loads, explicit since it
+# is part of the library names: color32, the precision the density matrices
+# were validated in (madmatrix.mk itself defaults to v, denom64, since then)
 FPTYPE = 'm'
 
 
@@ -156,6 +157,10 @@ class _Subprocess(object):
         # the legs whose two states are not helicity states (absent from the
         # tables written before it was introduced)
         self.spin_reference = frozenset(entry.get('spin_reference', ()))
+        # crossing row -> (class of each leg, exchanges of whole decays): the
+        # exchanges that only rename the legs, see _repair
+        self.leg_exchanges = dict((int(row), exchanges) for row, exchanges
+                                  in entry.get('leg_exchanges', {}).items())
         # RTLD_LOCAL: every library exports the same symbol names
         lib = _load(lib_path)
         ptr, size_t, cint = ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int
@@ -327,14 +332,6 @@ class MadDensityLibrary(object):
                                           % (sub.path, flavor_id, pdgs, sub.ncross,
                                              sub.nmaxflavor))
                 self._by_pdgs.setdefault(tuple(pdgs), (sub, flavor_id))
-        # raw |pdg| -> merged code of its leg: the legs of a subprocess carry the
-        # merged codes, its flavor combinations the raw ones
-        self._merged = {}
-        for entry, sub in zip(entries, self.subprocesses):
-            for combinations in entry['flavors']:
-                for pdgs in combinations:
-                    for leg, pdg in zip(sub.legs, pdgs):
-                        self._merged[abs(pdg)] = abs(leg)
         self._card_alphas = 0.118
         self._beampol = None
 
@@ -409,11 +406,11 @@ class MadDensityLibrary(object):
 
         The table holds one leg ordering per flavor combination, as the Fortran
         FLAV_TABLE does: `u d > z u d` may be tabulated as `d u > z d u` only.
-        Exchanging two legs of the same merged pdg inside the initial or inside
-        the final state is a renaming of external lines, which leaves |M|^2 and
-        the density unchanged, so such an ordering is looked for (as
-        FLAVOR_ORDER_REPAIR does), keeping the legs in `frozen` -- the open
-        helicities of the density -- in place.
+        Exchanging two legs of the initial state, of the final state or of one
+        decay, or two equal decays with all their products, is a renaming of
+        external lines, which leaves |M|^2 and the density unchanged, so such
+        an ordering is looked for (as FLAVOR_ORDER_REPAIR does), keeping the
+        legs in `frozen` -- the open helicities of the density -- in place.
         """
         key = (tuple(pdgs), frozen)
         try:
@@ -433,37 +430,37 @@ class MadDensityLibrary(object):
         return out
 
     def _repair(self, pdgs, frozen):
-        merged = [self._merged.get(abs(p), abs(p)) for p in pdgs]
         for candidate, (sub, iflavor) in self._by_pdgs.items():
-            if len(candidate) != len(pdgs):
+            if sorted(candidate) != sorted(pdgs):
                 continue
-            perm = [None] * len(pdgs)
-            taken = set()
-            for j, (p, c) in enumerate(zip(pdgs, candidate)):
-                if p == c:
-                    perm[j] = j
-                    taken.add(j)
-            ok = True
-            for j in range(len(pdgs)):
-                if perm[j] is not None:
-                    continue
-                if j in frozen:
-                    ok = False
-                    break
-                block = range(sub.ninitial) if j < sub.ninitial \
-                    else range(sub.ninitial, len(pdgs))
-                for i in block:
-                    if i not in taken and i not in frozen and pdgs[i] == candidate[j] \
-                            and merged[i] == merged[j]:
-                        perm[j] = i
-                        taken.add(i)
-                        break
-                else:
-                    ok = False
-                    break
-            if ok:
-                return (sub, iflavor, perm)
+            if not sub.leg_exchanges:
+                raise MadDensityError('%s: %s does not list the legs that can be '
+                                      'exchanged: write the output again'
+                                      % (sub.path, PROCESSES_FILE))
+            classes, blocks = sub.leg_exchanges[iflavor // sub.nmaxflavor]
+            for block in blocks:
+                perm = self._match(pdgs, candidate, classes, block)
+                if perm is not None and all(perm[j] == j for j in frozen):
+                    return (sub, iflavor, perm)
         return None
+
+    @staticmethod
+    def _match(pdgs, candidate, classes, block):
+        """The permutation that gives the legs pdgs the order of candidate:
+        those of the decays exchanged by block, then legs of one class. None
+        if there is none. As FLAVOR_ORDER_MATCH (f2py_flavor_order_match.inc):
+        the legs in place first, so that only those that have to move do."""
+        perm = [i if pdgs[i] == pdg else None for i, pdg in zip(block, candidate)]
+        free = [j for j, i in enumerate(perm) if i is None]
+        for j in list(free):
+            for k in free:
+                if classes[k] == classes[j] and pdgs[block[k]] == candidate[j]:
+                    perm[j] = block[k]
+                    free.remove(k)
+                    break
+            else:
+                return None
+        return perm
 
     def _helicities(self, pos, allow_hel):
         key = (tuple(pos), tuple(allow_hel))

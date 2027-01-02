@@ -113,6 +113,7 @@ def _open_output_stream(
     prefer_pigz: bool = True,
     gzip_level: int = 6,
     verbose: bool = False,
+    pigz_threads: Optional[int] = None,
 ):
     gzip_level = max(0, min(9, int(gzip_level)))
 
@@ -124,6 +125,8 @@ def _open_output_stream(
     pigz_path = shutil.which("pigz") if prefer_pigz else None
     if pigz_path:
         cmd = [pigz_path, "-c", "-n", f"-{gzip_level}"]
+        if pigz_threads:
+            cmd += ["-p", str(pigz_threads)]
         if verbose:
             print(f"      output compression: pigz ({' '.join(cmd[1:])})")
         with open(output_path, "wb") as raw_out:
@@ -678,6 +681,7 @@ def write_randomized_events_memory(
     prefer_pigz: bool,
     gzip_level: int,
     verbose: bool,
+    pigz_threads: Optional[int] = None,
 ) -> None:
     shuffled = list(refs)
     rng = random.Random(seed)
@@ -690,7 +694,8 @@ def write_randomized_events_memory(
     if workers <= 1 or len(shuffled) == 0:
         reader = open_fd_reader(str_paths, threadsafe=False)
         with reader:
-            with _open_output_stream(output_path, prefer_pigz=prefer_pigz, gzip_level=gzip_level, verbose=verbose) as fout:
+            with _open_output_stream(output_path, prefer_pigz=prefer_pigz, gzip_level=gzip_level, verbose=verbose,
+                                     pigz_threads=pigz_threads) as fout:
                 fout.write(open_tag)
                 fout.write(header_block)
                 fout.write(init_block)
@@ -715,7 +720,8 @@ def write_randomized_events_memory(
                 for future in futures:
                     future.result()
 
-        with _open_output_stream(output_path, prefer_pigz=prefer_pigz, gzip_level=gzip_level, verbose=verbose) as fout:
+        with _open_output_stream(output_path, prefer_pigz=prefer_pigz, gzip_level=gzip_level, verbose=verbose,
+                                 pigz_threads=pigz_threads) as fout:
             fout.write(open_tag)
             fout.write(header_block)
             fout.write(init_block)
@@ -912,6 +918,7 @@ def write_randomized_events_external(
     verbose: bool,
     prefer_pigz: bool,
     gzip_level: int,
+    pigz_threads: Optional[int] = None,
 ) -> int:
     if workers > 1 and verbose:
         print("      note: workers>1 is ignored in external mode; using a single writer")
@@ -934,7 +941,8 @@ def write_randomized_events_external(
                   f"{capacity} of {len(input_paths)} input file(s) held open")
         run_paths = _reduce_run_paths(run_paths, temp_dir, fan_in=fan_in, verbose=verbose)
         records_iter = _iter_merged_run_records(run_paths) if run_paths else iter(())
-        with _open_output_stream(output_path, prefer_pigz=prefer_pigz, gzip_level=gzip_level, verbose=verbose) as fout:
+        with _open_output_stream(output_path, prefer_pigz=prefer_pigz, gzip_level=gzip_level, verbose=verbose,
+                                 pigz_threads=pigz_threads) as fout:
             fout.write(open_tag)
             fout.write(header_block)
             fout.write(init_block)
@@ -975,6 +983,7 @@ def collect_events(
     prefer_pigz: bool = True,
     gzip_level: int = 6,
     template_header_keep_tags: Optional[Sequence[str]] = None,
+    pigz_threads: Optional[int] = None,
 ) -> Path:
     """
     Collect LHE events from multiple files, shuffle them, and write a new LHE file.
@@ -1009,6 +1018,9 @@ def collect_events(
         If given, keep only these XML blocks from the template header content.
         Non-XML text outside those blocks is preserved. Tag matching ignores
         namespaces and uses local tag names.
+    pigz_threads:
+        Number of compression threads of pigz, in both modes. If None, the
+        default of pigz: one per core of the machine.
 
     Returns
     -------
@@ -1087,6 +1099,7 @@ def collect_events(
             prefer_pigz=prefer_pigz,
             gzip_level=gzip_level,
             verbose=verbose,
+            pigz_threads=pigz_threads,
         )
     else:
         if verbose:
@@ -1104,6 +1117,7 @@ def collect_events(
             verbose=verbose,
             prefer_pigz=prefer_pigz,
             gzip_level=gzip_level,
+            pigz_threads=pigz_threads,
         )
         n_target = total_events if subset is None else min(subset, total_events)
         if verbose:
@@ -1140,6 +1154,12 @@ def parse_args(argv: Optional[Iterable[str]] = None) -> argparse.Namespace:
         help="Do not use pigz for .gz output; use Python gzip instead.",
     )
     ap.add_argument(
+        "--pigz-threads",
+        type=int,
+        default=None,
+        help="Compression threads of pigz (default: one per core of the machine).",
+    )
+    ap.add_argument(
         "--gzip-level",
         type=int,
         default=6,
@@ -1173,6 +1193,7 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         prefer_pigz=not ns.no_pigz,
         gzip_level=ns.gzip_level,
         template_header_keep_tags=ns.template_header_tag,
+        pigz_threads=ns.pigz_threads,
     )
     return 0
 

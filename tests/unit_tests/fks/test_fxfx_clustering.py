@@ -13,7 +13,7 @@ CLUSTER_ROUTINES = (
     'cluster_and_reweight', 'get_step_mother_pdg', 'iforest_to_list',
     'cluster', 'Reweighting', 'set_particle_type', 'reset_valid_confs',
     'limit_cluster_iconfig', 'IsBreitWigner', 'remove_confs_BW',
-    'cluster_one_step', 'update_valid_confs', 'update_momenta',
+    'cluster_one_step', 'mixed_cluster_scale', 'line_type', 'update_valid_confs', 'update_momenta',
     'make_cluster_config_masks',
     'update_imap', 'set_cluster_conf', 'link_clustering_to_iforest',
     'set_cluster_pdg_2_1_process', 'update_cluster_scales',
@@ -108,3 +108,23 @@ class TestFxFxClustering(unittest.TestCase):
 
     def test_single_top_coloured_core_mother(self):
         self.check_clustering('quark_core_branch')
+
+    def test_mixed_orders_massive_pair(self):
+        """q qbar > t tbar through a gluon or a photon/Z has a unique scale"""
+        self.check_clustering('mixed_heavy')
+
+    def test_mixed_orders_massless_pair_without_recoil(self):
+        """The kT-measure of q qbar > Q Qbar is the invariant mass"""
+        self.check_clustering('mixed_light')
+
+    def test_mixed_orders_types_follow_the_diagram(self):
+        """Types of an earlier clustering are taken from the valid diagrams"""
+        self.check_clustering('mixed_history')
+
+    def test_mixed_orders_recoiling_massless_pair_is_refused(self):
+        """kT-measure (gluon) and invariant mass (photon) differ with recoil"""
+        result = subprocess.run([str(self.executable), 'mixed_ambiguous'],
+                                capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('the clustering scale is ambiguous', result.stdout)
+        self.assertNotIn('PASS', result.stdout)

@@ -692,9 +692,13 @@ in presence of majorana particle/flow violation"""
                 numerator =  "VFM(1,id)*VFMC(2,id)"
             denominator = "(2*Tnorm(id)*TnormZ(id))*(P(-1,id)*P(-1,id) - Mass(id) * Mass(id) + complex(0,1) * Mass(id) * Width(id))"
         elif propa == "1PS":
-            # This is for the photon/gluon phase-space gauge of Kentarou/Hagiwara
-            numerator = "(-1*(P(-1,id)*PBar(-1,id)) * Metric(1, 2) + P(1,id)*PBar(2,id) + PBar(1,id)*P(2,id))"
-            denominator = "(P(-3,id)*PBar(-3,id))*P(-2,id)**2"
+            # Parton-shower gauge of a massless photon/gluon (Hagiwara:2020tbx,
+            # `set gauge axial`):
+            #   [-g + (n q + q n)/(n.q)] / q^2,  n = (sgn(q0), -vec q/|vec q|),
+            # n light-like for any q (no n^2 q q term), the gauge direction of
+            # the FD gauge. PSN = n/(n.q) is computed by the writers.
+            numerator = "(-1*Metric(1, 2) + P(1,id)*PSN(2,id) + PSN(1,id)*P(2,id))"
+            denominator = "P(-1,id)*P(-1,id)"
         elif propa == "1N":
             if spin == 3:
                 numerator = '-1*IdentityL(1,2)'

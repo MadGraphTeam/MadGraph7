@@ -46,21 +46,23 @@ digits of a value v against a reference r is -log10(|v - r| / |r|).
 Both are read on the finite part of the total (the sum over the
 squared-order sectors; the poles are not computed) and capped to binary64's
 range [0, -log10(2^-53)] (``stable_digits``). The MEASURED points are those
-whose reference exists and those that failed in binary64 (no
-value, whatever the reference); a binary64 value without a reference leaves
-the truth unknown and is counted apart. They are sorted by true digits from
-worst to best; at each percentile p of ``PERCENTILES`` the true digits of
-the point of rank floor(p N) (1-based, N measured points; 50 %: the lower
-middle point) are reported, with the deviation |estimated - true| (min,
-median, max) and the signed median (estimated - true: positive when the
-estimate is optimistic) over the points with an estimate in the class of the
-points of rank floor(p' N) < rank <= floor(p N), p' the previous percentile
-(0 for the first). A class may be empty at small N (``needed_points``). The
-default checks flag a point unstable when its estimate exceeds the default
-target (the relative metric of the rescue, per sector) or when it failed in
-binary64 (a failure is reported, so detected); a point is truly inaccurate
-when its true relative error exceeds the same target or it has no binary64
-value.
+whose reference exists and those that failed in binary64 (no value, whatever
+the reference); a binary64 value without a reference leaves the truth
+unknown and is counted apart. They are sorted by true digits from worst to
+best; at each percentile p of ``PERCENTILES`` the true digits of the point
+of rank floor(p N) (1-based, N measured points; 50 %: the lower middle
+point; 100 %: the best point) are reported, with the deviation |estimated -
+true| (min, median, max) and the signed median (estimated - true: positive
+when the estimate is optimistic) over the points with an estimate in the
+class of the points of rank floor(p' N) < rank <= floor(p N), p' the
+previous percentile (0 for the first); the classes add up to N. The
+--measured-precisions other than binary64 are read the same way at their own
+precision (``MeasuredPrecision``). A class may be empty at small N
+(``needed_points``). The default checks flag a point unstable when its
+estimate exceeds the default target (the relative metric of the rescue, per
+sector) or when it failed in binary64 (a failure is reported, so detected);
+a point is truly inaccurate when its true relative error exceeds the same
+target or it has no binary64 value.
 
 Every evaluation goes through the public ``Runtime.evaluate`` with explicit
 ``reduction=``; a backend that refuses the process (``ReductionUnavailable``)
@@ -77,7 +79,7 @@ import os
 import re
 import statistics
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Container, Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from fractions import Fraction
@@ -87,13 +89,21 @@ from typing import TYPE_CHECKING, Any, cast
 if TYPE_CHECKING:
     from pyamplicol.benchmarking import VirtualProfileResult
     from pyamplicol.config import RunConfig
+    from pyamplicol.generation.phase_space_cuts import PhaseSpaceCuts
 
 # The stability points of a run whose plan has none (never used: a plan
 # with the stability run asked for sets its points).
 STABILITY_FALLBACK = 5
 # The percentiles of the sorted true digits (worst first): 1 per mil, 1 %,
-# 10 % and 50 % (the median).
-PERCENTILES = (Fraction(1, 1000), Fraction(1, 100), Fraction(1, 10), Fraction(1, 2))
+# 10 %, 50 % (the median) and 100 % (the best point); their classes add up
+# to every measured point.
+PERCENTILES = (
+    Fraction(1, 1000),
+    Fraction(1, 100),
+    Fraction(1, 10),
+    Fraction(1, 2),
+    Fraction(1, 1),
+)
 # binary64's range of stable digits: -log10 of its unit roundoff.
 BINARY64_DIGITS = 53 * math.log10(2.0)
 
@@ -178,19 +188,153 @@ def ground_truth(text: str) -> GroundTruth:
     return GroundTruth("arbitrary", default_arbitrary_digits())
 
 
-def stable_digits(relative_error: float) -> float:
-    """-log10(relative error), capped to [0, ``BINARY64_DIGITS``]: an exact
-    agreement (or one below binary64's roundoff) counts all of binary64's
-    digits, an error of 100 % or more (or a non-finite one) none."""
+# The stream key prefix of a measured precision other than binary64
+# (``MeasuredPrecision.stream``): "measured:<label>".
+_MEASURED = "measured:"
+
+
+def precision_digits(arithmetic: str, digits: int | None = None) -> float:
+    """The decimal digits a carrier resolves: binary64 -log10(2^-53)
+    (``BINARY64_DIGITS``), double-double twice binary64's mantissa
+    (-log10(2^-106)), arbitrary precision its ``digits``."""
+
+    if arithmetic == "binary64":
+        return BINARY64_DIGITS
+    if arithmetic == "double-double":
+        return 2 * BINARY64_DIGITS
+    return float(digits or 0)
+
+
+@dataclass(frozen=True, slots=True)
+class MeasuredPrecision:
+    """One entry of ``benchmark.measured_precisions``: the stability of its
+    evaluations with the default checks (``arithmetic`` and ``digits`` as
+    ``GroundTruth``'s, or "binary64"), against the ground truth below it,
+    or its estimates only (``estimates_only``: the ground truth's own
+    precision, or --ground-truth none). ``cap``: the digits a true or
+    estimated reading can claim, the carrier's own range
+    (``precision_digits``) and, against a truth, at most what the truth
+    certifies (``truth_cap``: its range, and its cross-check's resolution
+    ``_AGREEMENT``); ``capped_by_truth`` when that is below the carrier's
+    range."""
+
+    arithmetic: str
+    digits: int | None
+    estimates_only: bool
+    cap: float
+    capped_by_truth: bool = False
+
+    @property
+    def label(self) -> str:
+        if self.arithmetic == "binary64":
+            return "b64"
+        return GroundTruth(self.arithmetic, self.digits).label
+
+    @property
+    def name(self) -> str:
+        if self.arithmetic == "binary64":
+            return "binary64"
+        return GroundTruth(self.arithmetic, self.digits).name
+
+    @property
+    def stream(self) -> str:
+        """The stability run's stream of this precision: "binary64" (today's
+        binary64 stream), else ``_MEASURED`` + its label."""
+
+        return "binary64" if self.arithmetic == "binary64" else _MEASURED + self.label
+
+    @property
+    def options(self) -> dict[str, Any]:
+        """The ``Runtime.evaluate`` options of this precision."""
+
+        if self.arithmetic == "binary64":
+            return {}
+        return GroundTruth(self.arithmetic, self.digits).options
+
+    def record(self) -> dict[str, object]:
+        return {
+            "precision": self.name,
+            "arithmetic": self.arithmetic,
+            "digits": self.digits,
+            "label": self.label,
+            "estimates_only": self.estimates_only,
+            "digits_cap": self.cap,
+            "capped_by_truth": self.capped_by_truth,
+        }
+
+
+def truth_cap(truth: GroundTruth) -> float:
+    """The digits a ground truth certifies: its carrier's range, and for an
+    arbitrary-precision one at most its cross-check's resolution
+    (``_AGREEMENT``: two backends agreeing to it certify the reference)."""
+
+    digits = precision_digits(truth.arithmetic, truth.digits)
+    if _reference_checks(truth) is not None:
+        digits = min(digits, -math.log10(float(_AGREEMENT)))
+    return digits
+
+
+def measured_precisions(
+    values: Sequence[str], truth: GroundTruth
+) -> tuple[MeasuredPrecision, ...]:
+    """The ``MeasuredPrecision`` of every ``benchmark.measured_precisions``
+    entry (canonical, ``config.models._measured_precisions``), in order; a
+    ``ConfigurationError`` naming the option and the ground truth for an
+    entry above the ground truth (or the same one twice once "arbitrary"
+    takes its default digits), before any work."""
+
+    from pyamplicol.config.errors import ConfigurationError
+
+    out: list[MeasuredPrecision] = []
+    top = precision_digits(truth.arithmetic, truth.digits) if truth.present else None
+    for value in values:
+        if value == "binary64":
+            arithmetic, digits = "binary64", None
+        else:
+            resolved = ground_truth(value)
+            arithmetic, digits = resolved.arithmetic, resolved.digits
+        own = precision_digits(arithmetic, digits)
+        same = truth.present and (arithmetic, digits) == (
+            truth.arithmetic,
+            truth.digits,
+        )
+        if top is not None and not same and own >= top:
+            raise ConfigurationError(
+                f"--measured-precisions {value} is not below the --ground-truth "
+                f"{truth.name} ({own:.2f} digits against its {top:.2f}): measure "
+                "precisions below the ground truth, or the ground truth itself "
+                "(its estimates only), or raise --ground-truth"
+            )
+        if any((m.arithmetic, m.digits) == (arithmetic, digits) for m in out):
+            raise ConfigurationError(
+                f"--measured-precisions lists {value} twice (with "
+                f"--ground-truth {truth.name})"
+            )
+        estimates_only = not truth.present or same
+        cap = own if estimates_only else min(own, truth_cap(truth))
+        out.append(
+            MeasuredPrecision(arithmetic, digits, estimates_only, cap, cap < own)
+        )
+    return tuple(out)
+
+
+def stable_digits(relative_error: float, cap: float = BINARY64_DIGITS) -> float:
+    """-log10(relative error), capped to [0, ``cap``] (default binary64's
+    range, ``BINARY64_DIGITS``; a measured precision's own,
+    ``MeasuredPrecision.cap``): an exact agreement (or one below 10^-cap)
+    counts all of them, an error of 100 % or more (or a non-finite one)
+    none."""
 
     if math.isnan(relative_error) or relative_error >= 1.0:
         return 0.0
-    if relative_error <= 2.0**-53:
-        return BINARY64_DIGITS
-    return min(max(-math.log10(relative_error), 0.0), BINARY64_DIGITS)
+    if relative_error <= 10.0**-cap:
+        return cap
+    return min(max(-math.log10(relative_error), 0.0), cap)
 
 
-def relative_error(value: float, reference: Decimal | Fraction | float) -> float:
+def relative_error(
+    value: float | Fraction, reference: Decimal | Fraction | float
+) -> float:
     """|value - reference| / |reference|, formed exactly (rational
     arithmetic: whatever the reference's precision, nothing is rounded
     before the final float); 0 for two exact zeros, inf for a nonzero value
@@ -324,6 +468,23 @@ class StabilityPoint:
     # The point's lane rescue (``benchmarking.lane_rescue_reason``:
     # "reduction lanes rescued in <carrier>"), None without one.
     lane_rescue: str | None = None
+    # The reduction's own rescue of the point (NinjaRS's cancellation
+    # rescue in the checked mode, ``VirtualLaneRescue.local``): the lanes it
+    # re-reduced in a higher precision, over the point's evaluations (the
+    # reference and its rotated evaluations), and the highest such
+    # precision ("double-double", "arbitrary"; None: no lane).
+    reduction_rescue_lanes: int = 0
+    reduction_rescue_carrier: str | None = None
+    # Why lanes of the point were served without accuracy evidence
+    # (``VirtualLaneDiagnostic.uncertified``, joined by "; "): its value is
+    # returned, its accuracy is not established. None otherwise.
+    uncertified: str | None = None
+    # Why lanes of the point's REFERENCE were served without accuracy
+    # evidence (the reference evaluation's ``VirtualLaneDiagnostic.
+    # uncertified``, joined by "; "): the reference is not certified, the
+    # true digits are measured against it all the same (flagged here). None
+    # otherwise.
+    reference_uncertified: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -362,6 +523,19 @@ class BackendStability:
     # Measured points served with a lane rescue (``StabilityPoint.
     # lane_rescue``).
     lane_rescued: int = 0
+    # The reduction's own rescue (``StabilityPoint.reduction_rescue_lanes``):
+    # the points with a lane it re-reduced, those lanes, and per precision
+    # its lanes (``_with_reduction_rescues``).
+    reduction_rescued_points: int = 0
+    reduction_rescued_lanes: int = 0
+    reduction_rescue_carriers: tuple[tuple[str, int], ...] = ()
+    # The points served with lanes without accuracy evidence
+    # (``StabilityPoint.uncertified``).
+    uncertified_points: int = 0
+    # The measured points whose reference was served with lanes without
+    # accuracy evidence (``StabilityPoint.reference_uncertified``): measured
+    # against a reference that is not certified.
+    uncertified_reference_points: int = 0
     # The evaluations of the run per precision: "binary64" (the checked call
     # with its stability estimate) and the reference's arithmetic
     # ("double-double", or "arbitrary" with its "digits"), each
@@ -402,6 +576,10 @@ class BackendStability:
                         point.reason,
                         _rounded(point.uncertainty_digits, 3),
                         point.lane_rescue,
+                        point.reduction_rescue_lanes,
+                        point.reduction_rescue_carrier,
+                        point.uncertified,
+                        point.reference_uncertified,
                     ]
                     for point in self.per_point
                 ),
@@ -420,6 +598,10 @@ PER_POINT_FIELDS = (
     "reason",
     "uncertainty_digits",
     "lane_rescue",
+    "reduction_rescue_lanes",
+    "reduction_rescue_carrier",
+    "uncertified",
+    "reference_uncertified",
 )
 # The columns of a backend's per-sample records (``_sample_records``).
 SAMPLE_FIELDS = (
@@ -446,6 +628,19 @@ SAMPLE_FIELDS = (
     "reference_task",
     "reference_checked_task",
     "lane_rescue",
+    # The digits as measured, not capped to the precision's range (an
+    # exact agreement: "inf").
+    "estimate_digits_uncapped",
+    "true_digits_uncapped",
+    # The reduction's own rescue of the point (``StabilityPoint``).
+    "reduction_rescue_lanes",
+    "reduction_rescue_carrier",
+    # Lanes served without accuracy evidence (``StabilityPoint``).
+    "uncertified",
+    # The reference's lanes served without accuracy evidence: its reasons
+    # (``StabilityPoint.reference_uncertified``); such a reference has
+    # ``reference_certified`` false.
+    "reference_uncertified",
 )
 # The columns of the points' inputs (``stability_setup.samples``).
 INPUT_FIELDS = ("index", "momenta", "mu_r2")
@@ -583,6 +778,21 @@ class LoopProfileReport:
     # profile's wall seconds.
     plan: Mapping[str, object] | None = None
     seconds: float | None = None
+    # Every other measured precision's runtime rows (``--measured-
+    # precisions`` with --runtime): {"precision": record, "runtime": rows};
+    # left out of the JSON when empty (``cli_json``).
+    runtime_measured: tuple[Mapping[str, Any], ...] = ()
+
+    def cli_json(self) -> dict[str, object]:
+        """The JSON form (``cli.main``): every field, ``runtime_measured``
+        only when a precision other than binary64 was timed."""
+
+        from dataclasses import fields
+
+        out = {item.name: getattr(self, item.name) for item in fields(self)}
+        if not self.runtime_measured:
+            out.pop("runtime_measured")
+        return out
 
     def json_notice(self) -> str | None:
         """The line ``--json`` prints on stderr before a large dump (its
@@ -674,15 +884,16 @@ def _runtime_setup(
     rows: Sequence[Any] = (),
     truth: GroundTruth | None = None,
     lane_rescue: bool = True,
+    cuts: PhaseSpaceCuts | None = None,
 ) -> str:
     """The runtime setup line; ``checked``: the checked mode
     (``benchmark.checked``), else the optimistic pass; ``lane_rescue``: the
     timed calls rescue refused reduction lanes (``evaluation.lane_rescue``,
     in both modes); ``seed``: of the flat
-    points (None: the caller's points); ``threads``: the native threads each
-    backend's timed calls report (one: one core, ``one_core``; another count
-    is named); ``rows``: the backends' runtimes (their calls, points per
-    call, warm-ups and reference points)."""
+    points (None: the caller's points), drawn within ``cuts``;
+    ``threads``: the native threads each backend's timed calls report (one:
+    one core, ``one_core``; another count is named); ``rows``: the backends'
+    runtimes (their calls, points per call, warm-ups and reference points)."""
 
     from pyamplicol.loops.v2.reduction import NAMES
 
@@ -695,7 +906,11 @@ def _runtime_setup(
         reduction += ", refused lanes rescued"
 
     points = (
-        "points of --momenta" if seed is None else f"distinct flat points (seed {seed})"
+        "points of --momenta"
+        if seed is None
+        else f"distinct flat points (seed {seed}"
+        + ("" if cuts is None else "".join(f", {cut}" for cut in cuts.described()))
+        + ")"
     )
     counts = sorted(set(threads) - {1})
     core = (
@@ -789,7 +1004,13 @@ def profile_loop(
     stability statistics of each reduction backend, as ``config.benchmark``
     selects (neither ``runtime`` nor ``stability``: the runtime only), on
     ``config.evaluation.reduction`` alone when it is set. The runtime times
-    ``points`` (default: ``benchmarking.profile_points``)."""
+    ``points`` (default: ``benchmarking.profile_points``). A configuration
+    with ``evaluation.model_parameters`` is refused (``benchmarking.
+    require_artifact_parameters``)."""
+
+    from pyamplicol.benchmarking import require_artifact_parameters
+
+    require_artifact_parameters(config)
 
     from pyamplicol.api import Runtime
     from pyamplicol.api.errors import ReductionUnavailable
@@ -845,6 +1066,56 @@ def profile_loop(
         if getattr(evaluation, name) is not None:
             options[name] = getattr(evaluation, name)
     truth = ground_truth(bench.ground_truth)
+    # The measured precisions other than binary64 (``--measured-precisions``;
+    # an entry above the ground truth refused here, before any work): the
+    # stability plan counts their streams at their lower bounds
+    # (``measured_prior``) until the run measures them.
+    listed = measured_precisions(bench.measured_precisions, truth)
+    extra_precisions = [m for m in listed if m.stream != "binary64"]
+    binary64_listed = len(extra_precisions) < len(listed)
+    # The ground truth listed: its own stream is its evaluation (one, not
+    # two: the runtime's multiplier pass, the stability run's reference).
+    truth_listed = next(
+        (
+            m
+            for m in extra_precisions
+            if truth.present
+            and (m.arithmetic, m.digits) == (truth.arithmetic, truth.digits)
+        ),
+        None,
+    )
+    # binary64's runtime calls run when listed, or for the ground truth's
+    # multiplier pass (in its worker) that another listed precision's table
+    # shows when the truth is not listed itself.
+    binary64_timed = binary64_listed or (
+        truth.present and truth_listed is None and bool(extra_precisions)
+    )
+
+    def with_measured(cost: Any) -> Any:
+        """``cost`` with the stability run's measured precisions: binary64's
+        checked point only when listed, every other precision at its lower
+        bound, the ground truth's own as its reference (counted once)."""
+
+        if not extra_precisions:
+            return cost
+        evaluations = checked_evaluations(evaluation.stability_checks.to_checks())
+        return replace(
+            cost,
+            stability=(cost.stability if binary64_listed else 0.0)
+            + sum(
+                measured_prior(cost, m, evaluations)
+                for m in extra_precisions
+                if m is not truth_listed
+            )
+            # A listed truth's stream is its reference (``stability_reference``,
+            # one plain point): its checks' further evaluations on top.
+            + (
+                (evaluations - 1) * (cost.stability_reference or 0.0)
+                if truth_listed is not None
+                else 0.0
+            ),
+        )
+
     checked = bench.checked
     if checked and evaluation.reduction_unchecked:
         from pyamplicol.config.errors import ConfigurationError
@@ -957,7 +1228,11 @@ def profile_loop(
     def planning(costs_map: Mapping[str, Any], elapsed: float) -> tuple[Any, float]:
         """The plan from ``costs_map`` with ``elapsed`` seconds spent, and a
         stability worker's start: the load and its warm-up (one point per
-        stream; none for a stream dearer than MEASURE_REPEAT_SECONDS)."""
+        stream; none for a stream dearer than MEASURE_REPEAT_SECONDS); the
+        measured precisions' streams in the stability costs
+        (``with_measured``)."""
+
+        costs_map = {b: with_measured(c) for b, c in costs_map.items()}
 
         start = (
             load_seconds
@@ -1011,6 +1286,32 @@ def profile_loop(
                         float(bench.target_runtime), c.reference
                     )
                 future[f"runtime:{b}"] = seconds
+        if want_runtime and not binary64_timed:
+            # Not timed: binary64's counts only start the others'.
+            for b in list(future):
+                if b.startswith("runtime:"):
+                    future.pop(b)
+        if want_runtime:
+            # Every other measured precision's calls: its measuring point
+            # and its budget (binary64's for that backend), at its lower
+            # bound of a point (the ground truth's reference cost, else
+            # binary64's) until it runs.
+            for b, c in costs_map.items():
+                counts = planned.runtime.get(b)
+                budget = (
+                    float(counts.budget)
+                    if counts is not None
+                    else float(bench.target_runtime)
+                )
+                for m in extra_precisions:
+                    point = (
+                        c.reference
+                        if m is truth_listed and c.reference is not None
+                        else c.binary64
+                    )
+                    future[f"runtime:{b}:{m.label}"] = (
+                        c.start + point + max(budget, point)
+                    )
         if want_stability:
             future["stability"] = planned.stability_seconds
         return future
@@ -1113,7 +1414,14 @@ def profile_loop(
     # alone, whatever the path (measured, without a measurement phase, with
     # or without history: a previous profile's costs set ETAs only); (iv)
     # the record and the counts row are re-planned from what ran.
-    rule_b = timing_alone and truth.present and not is_default_truth_forced
+    # A ground truth listed in --measured-precisions is a precision given:
+    # rule B never leaves its timing out.
+    rule_b = (
+        timing_alone
+        and truth.present
+        and not is_default_truth_forced
+        and truth_listed is None
+    )
     a_reference = truth.present and not rule_b
     known: dict[str, Known] = {b: Known(start=load_seconds + 1.0) for b in serving}
 
@@ -1146,12 +1454,24 @@ def profile_loop(
 
         return {b: k for b, k in known.items() if b not in early and b not in omitted}
 
+    # The measured precisions in the scope rules' lower bounds: binary64's
+    # calls when listed, every other precision's stream but a listed ground
+    # truth's (its cost is the reference's, counted as such).
+    streams = {
+        "binary64": binary64_listed,
+        "extra": sum(1 for m in extra_precisions if m is not truth_listed),
+    }
+
     def b_drops() -> bool:
         """Rule B on what is known now: every running serving backend's
         lower bound (one not measured yet: 0) summed."""
 
         return rule_b and rule_b_drops(
-            running(), budget_bound, lanes=DEFAULT_LANES, start=completion is not None
+            running(),
+            budget_bound,
+            lanes=DEFAULT_LANES,
+            start=completion is not None,
+            **streams,
         )
 
     def a_drops() -> bool:
@@ -1169,6 +1489,7 @@ def profile_loop(
                 stability_workers=workers if want_stability else None,
                 start=completion is not None,
                 runtime=want_runtime,
+                **streams,
             )
         )
 
@@ -1496,6 +1817,12 @@ def profile_loop(
     in_process = want_stability and (
         workers == 1 or (stability_given is not None and completion is None)
     )
+    # The flat points' binding (``flat_points.runtime_binding``: the masses
+    # the loaded runtime binds, its leg map), taken before the runtime can
+    # be released: the stability run draws its points with it.
+    from pyamplicol.cli.flat_points import runtime_binding
+
+    binding = runtime_binding(runtime) if want_stability else None
     if not in_process:
         # Nothing evaluates in this process any more (the runtime timings and
         # the stability workers load their own): its runtime is released and
@@ -1515,11 +1842,16 @@ def profile_loop(
     monitor.remaining = remaining
 
     runtime_rows = None
+    # Every other measured precision's runtime rows (``--measured-precisions``).
+    runtime_measured: list[dict[str, Any]] = []
     if want_runtime:
         # The caller's points, cycled; else the worker draws distinct flat
         # points as its calls need them (the same per call on every backend).
         timed = list(points) if points else None
         rows = []
+        # Each backend's binary64 calls (its counts and budget): a measured
+        # precision's calls start from them (``_measured_runtime``).
+        benches: dict[str, Any] = {}
         default = DEFAULTS.get(contribution)
         for position, backend in enumerate(backends):
             if backend in omitted:
@@ -1537,8 +1869,18 @@ def profile_loop(
             counts = planned.runtime.get(backend)
             if completion is not None and backend in costs and planned.feasible:
                 # Re-planned from what is left: the backends to come share the
-                # runtime's part of it.
-                left = completion - monitor.elapsed() - future.get("stability", 0.0)
+                # runtime's part of it (the measured precisions' calls after
+                # them kept at their estimates).
+                left = (
+                    completion
+                    - monitor.elapsed()
+                    - future.get("stability", 0.0)
+                    - sum(
+                        seconds
+                        for key, seconds in future.items()
+                        if key.count(":") == 2
+                    )
+                )
                 share = left / max(len(backends) - position, 1)
                 if threads > 1:
                     # The one-thread timing's reload, warm-up and minimum
@@ -1572,7 +1914,12 @@ def profile_loop(
                         float(backend_bench.target_runtime) - one_thread, 1e-9
                     ),
                 )
+            benches[backend] = backend_bench
             future.pop(f"runtime:{backend}", None)
+            if not binary64_timed:
+                # binary64 not listed and not needed: its counts only (the
+                # measured precisions start from them).
+                continue
             # The planned seconds of this backend's phases after its
             # start-up: the root ETA counts them until they run.
             later: dict[str, float] = {}
@@ -1617,7 +1964,7 @@ def profile_loop(
             current[0] = run
             reference = (
                 None
-                if not timed_reference
+                if not timed_reference or truth_listed is not None
                 else {
                     **truth.options,
                     "reduction": backend,
@@ -1635,6 +1982,7 @@ def profile_loop(
                                     budget_bound,
                                     lanes=DEFAULT_LANES,
                                     start=completion is not None,
+                                    **streams,
                                 ),
                                 "known": {
                                     name: getattr(known[backend], name)
@@ -1790,6 +2138,116 @@ def profile_loop(
             )
             for row in rows
         )
+        # Every other measured precision's runtime timing, after binary64's
+        # (``--measured-precisions``): the same optimistic pass per backend
+        # in its arithmetic, on binary64's counts and budget (its batch
+        # fitted to its cost, ``benchmarking._fitted_calls``, unless a
+        # --batch-size is given), the ground truth's multiplier against it
+        # (none for the ground truth's own precision).
+        if not interrupted:
+            # The ground truth's own stream first: its timing is the truth's
+            # (the multiplier of binary64's rows and of the others).
+            truths = {
+                row.backend: row.profile.reference
+                for row in runtime_rows
+                if row.profile is not None
+            }
+            timed_rows: dict[str, tuple[BackendRuntime, ...]] = {}
+
+            def measured_bench(backend: str, bench_p: Any, label: str) -> Any:
+                """A measured precision's calls of ``backend``: binary64's,
+                with --completion-time what is left of it shared by the
+                measured precisions' calls still to run (the stability
+                run's planned seconds kept); its ETA entry leaves."""
+
+                future.pop(f"runtime:{backend}:{label}", None)
+                if completion is None:
+                    return bench_p
+                rest = [k for k in future if k.startswith("runtime:")]
+                left = (
+                    completion
+                    - monitor.elapsed()
+                    - future.get("stability", 0.0)
+                    - sum(future[k] for k in rest)
+                )
+                start = costs[backend].start if backend in costs else 0.0
+                return replace(bench_p, target_runtime=max(left - start, 1e-9))
+
+            for measured in sorted(
+                extra_precisions, key=lambda m: m is not truth_listed
+            ):
+
+                def timed_profile(
+                    backend: str,
+                    bench_p: Any,
+                    precision: Mapping[str, Any],
+                    measured: MeasuredPrecision = measured,
+                ) -> Any:
+                    label, name = measured.label, measured.name
+                    return _isolated_profile(
+                        path,
+                        evaluation.process,
+                        options,
+                        replace(
+                            config,
+                            benchmark=measured_bench(backend, bench_p, label),
+                        ),
+                        timed,
+                        backend,
+                        _BackendRun(
+                            monitor,
+                            backend,
+                            truth,
+                            None if backend not in costs else costs[backend].start,
+                            None,
+                            bench_p.batch_size,
+                            {},
+                            threads,
+                            precision=name,
+                        ),
+                        precision=precision,
+                        warm_entry=warms_through_entry(backend, "binary64", None),
+                    )
+
+                measured_rows = _measured_runtime(
+                    measured,
+                    [b for b in backends if b not in omitted and b in benches],
+                    benches,
+                    truths,
+                    truth,
+                    timed_profile,
+                    fit=is_default(bench.batch_size),
+                )
+                timed_rows[measured.stream] = measured_rows
+                if measured is truth_listed:
+                    truths = {
+                        row.backend: _as_reference(row.profile, measured)
+                        for row in measured_rows
+                        if row.profile is not None
+                    }
+                    # binary64's multiplier from it (timed once).
+                    runtime_rows = tuple(
+                        row
+                        if row.profile is None or row.backend not in truths
+                        else replace(
+                            row,
+                            profile=replace(row.profile, reference=truths[row.backend]),
+                        )
+                        for row in runtime_rows
+                    )
+            # In the order given, binary64's rows in ``runtime`` (its entry
+            # without rows); none with the default.
+            if extra_precisions:
+                runtime_measured.extend(
+                    {
+                        "precision": m.record(),
+                        "runtime": None
+                        if m.stream == "binary64"
+                        else timed_rows[m.stream],
+                    }
+                    for m in listed
+                    if m.stream == "binary64" or m.stream in timed_rows
+                )
         # A reference cost the measurement left estimated: the runtime
         # timing's measured one from now on (the stability run's priors and
         # plan, the history).
@@ -1871,7 +2329,7 @@ def profile_loop(
             left = completion - monitor.elapsed()
             deadline = time.perf_counter() + max(left, 0.0)
             count = stability_points(
-                list(costs.values()),
+                [with_measured(c) for c in costs.values()],
                 max(left - stability_start, 0.0),
                 workers,
                 lanes=DEFAULT_LANES,
@@ -1898,6 +2356,7 @@ def profile_loop(
             deadline=deadline if given_points is None else None,
             costs=costs,
             current=current,
+            binding=binding,
             worker_bytes=_worker_memory(
                 load_peak,
                 _own_peak_bytes() if costs and not blind else None,
@@ -1917,56 +2376,36 @@ def profile_loop(
                 stability_setup,
                 monitor,
                 physics.process_id,
+                selector=physics.process_id
+                if evaluation.process is None
+                else str(evaluation.process),
+                legs=tuple(leg.pdg_id for leg in physics.external_particles),
             )
-    causes: list[tuple[str, str, str, str]] = []
-    totals: dict[tuple[str, ...], int] = {}
-    for row in runtime_rows or ():
-        profile = row.profile
-        if profile is None:
-            continue
-        totals[(row.backend, "runtime")] = profile.batch * profile.samples
-        for kind, status, reasons in (
-            ("best-effort", "best-effort", profile.best_effort_reasons),
-            ("no value", "failed", profile.failure_reasons),
-            ("lane rescue", "success", profile.lane_rescue_reasons),
-        ):
-            for reason, count in reasons:
-                text = _strip_status(reason, status)
-                causes += [(row.backend, "runtime", kind, text)] * count
-        # The reference timing's points without a value (among its own
-        # timed points).
-        timing = profile.reference
-        if timing is None:
-            continue
-        for reason, count in timing.failure_reasons:
-            status = "best-effort" if reason.startswith("best-effort") else "failed"
-            outcome = "best-effort" if status == "best-effort" else "no value"
-            totals[(row.backend, "runtime", f"{outcome} in {truth.name}")] = (
-                timing.points
+    causes, totals = _runtime_causes(runtime_rows or (), truth)
+    more, more_totals = _stability_causes(stability_rows or ())
+    causes += more
+    totals.update(more_totals)
+    # Every other measured precision's own causes, under its own tables.
+    for entry in runtime_measured:
+        if entry["runtime"] is not None:
+            entry["failure_causes"] = failure_causes(
+                *_runtime_causes(entry["runtime"], truth)
             )
-            text = _strip_status(reason, status)
-            causes += [
-                (row.backend, "runtime", f"{outcome} in {truth.name}", text)
-            ] * count
-    for stability_row in stability_rows or ():
-        totals[(stability_row.backend, "stability")] = len(stability_row.per_point)
-        for point in stability_row.per_point:
-            if point.lane_rescue is not None:
-                causes.append(
-                    (
-                        stability_row.backend,
-                        "stability",
-                        "lane rescue",
-                        point.lane_rescue,
-                    )
-                )
-            kind = _CAUSE_KINDS.get(point.status)
-            if kind is not None:
-                text = _strip_status(
-                    point.reason or kind,
-                    "best-effort" if kind == "best-effort" else "failed",
-                )
-                causes.append((stability_row.backend, "stability", kind, text))
+    if stability_setup is not None and stability_setup.get("measured_precisions"):
+        stability_setup = {
+            **stability_setup,
+            "measured_precisions": [
+                entry
+                if entry.get("stability") is None
+                else {
+                    **entry,
+                    "failure_causes": failure_causes(
+                        *_stability_causes(entry["stability"])
+                    ),
+                }
+                for entry in stability_setup["measured_precisions"]
+            ],
+        }
     complete = not (
         interrupted
         or bool(stability_setup is not None and stability_setup.get("interrupted"))
@@ -2004,6 +2443,7 @@ def profile_loop(
             runtime_rows or (),
             truth,
             evaluation.lane_rescue,
+            evaluation.phase_space.cuts,
         )
         if want_runtime
         else None,
@@ -2059,6 +2499,7 @@ def profile_loop(
             },
         },
         monitor.elapsed(),
+        tuple(runtime_measured),
     )
 
 
@@ -2409,10 +2850,13 @@ class _BackendRun:
         batch: int = 1,
         later: Mapping[str, float] | None = None,
         threads: int = 1,
+        precision: str = "binary64",
     ) -> None:
         from pyamplicol.loops.v2.reduction import NAMES
 
         self.monitor = monitor
+        # The precision of its timed calls (a measured precision's name).
+        self.precision = precision
         # The native threads of the timed calls (``--runtime-threads``) and
         # the one-thread timing's time per point (None: not measured).
         self.threads = threads
@@ -2563,7 +3007,7 @@ class _BackendRun:
                 )
             self.phase.end(summary)
         label = {
-            "binary64": "binary64 calls",
+            "binary64": f"{self.precision} calls",
             "one-thread": "one-thread calls (the gain)",
         }.get(kind, f"{self.truth.name} reference calls")
         self.kind = kind
@@ -2749,7 +3193,7 @@ def _measure(
 
     from pyamplicol.api.errors import ReductionUnavailable
     from pyamplicol.benchmarking import REFERENCE_PRIOR, _initial_invariant
-    from pyamplicol.cli.flat_points import draw_flat_points
+    from pyamplicol.cli.flat_points import draw_flat_points, runtime_binding
     from pyamplicol.loops.v2.plan_export import DEFAULT_LANES
     from pyamplicol.loops.v2.reduction import NAMES
     from pyamplicol.profile_plan import (
@@ -2766,6 +3210,9 @@ def _measure(
         points=DEFAULT_LANES,
         seed=space.seed,
         sqrt_s=space.sqrt_s,
+        cuts=space.cuts,
+        # The masses the loaded runtime binds, in its leg order.
+        binding=runtime_binding(runtime),
     ).as_inputs(exact=False)
     initial = sum(1 for leg in physics.external_particles if leg.state == "incoming")
     scales = (
@@ -3158,6 +3605,7 @@ def _isolated_profile(
     reference: Mapping[str, Any] | None = None,
     one_thread: float | None = None,
     warm_entry: bool = False,
+    precision: Mapping[str, Any] | None = None,
 ) -> VirtualProfileResult:
     """``benchmarking.profile_virtual`` of one backend (``request``) on
     ``points`` (None: the artifact's distinct flat points) in a fresh
@@ -3197,6 +3645,7 @@ def _isolated_profile(
             None if reference is None else dict(reference),
             one_thread,
             warm_entry,
+            None if precision is None else dict(precision),
         ),
         name="pyamplicol-loop-runtime-profile",
         daemon=True,
@@ -3260,6 +3709,7 @@ def _runtime_worker(
     reference: Mapping[str, Any] | None = None,
     one_thread: float | None = None,
     warm_entry: bool = False,
+    precision: Mapping[str, Any] | None = None,
 ) -> None:
     """The worker process of ``_isolated_profile``: Ctrl-C left to the
     parent, every thread pool at ``benchmark.runtime_threads`` threads
@@ -3310,6 +3760,7 @@ def _runtime_worker(
             optimistic=not benchmark.checked,
             monitor=lambda kind, payload: sender.send(("monitor", kind, payload)),
             warm_entry=warm_entry,
+            precision=precision,
         )
         if threads > 1 and one_thread is not None:
             # The gain: the same calls on one thread, after the N-thread
@@ -3408,6 +3859,8 @@ def _stability_worker(
     truth: GroundTruth | None = None,
     cold: Sequence[tuple[str, str]] = (),
     defaulted: bool = False,
+    measured: Mapping[str, Mapping[str, Any]] | None = None,
+    streams: Sequence[str] | None = None,
 ) -> None:
     """Initialise a stability worker process: one thread per pool, Ctrl-C
     left to the parent (which collects what finished and stops the
@@ -3430,6 +3883,8 @@ def _stability_worker(
         defaulted=defaulted,
         truth=truth or GroundTruth("double-double"),
         cold=tuple(cold),
+        measured=dict(measured or {}),
+        streams=None if streams is None else tuple(streams),
     )
     _warm_up(backends, cold)
 
@@ -3479,7 +3934,12 @@ def _warm_up(backends: Sequence[str], cold: Sequence[tuple[str, str]] = ()) -> N
         return
     point, scale = warm
     for backend in backends:
-        for precision in _precisions(_WORKER.get("truth")):
+        # The run's streams (``_stability``), else every one of the truth.
+        streams = _WORKER.get("streams") or (
+            *_precisions(_WORKER.get("truth")),
+            *_WORKER.get("measured", {}),
+        )
+        for precision in streams:
             if (backend, precision) in cold:
                 continue
             with contextlib.suppress(Exception):
@@ -3550,7 +4010,10 @@ def _stability_records(
 
     state = _WORKER
     common = {"mu_r2": scales, "poles": "none", "reduction": backend}
-    if precision == "binary64":
+    # A measured precision other than binary64 (``MeasuredPrecision``): its
+    # stream evaluates as binary64's, in its arithmetic, its total exact.
+    measured = precision.startswith(_MEASURED)
+    if precision == "binary64" or measured:
         from pyamplicol.loops.v2.reduction import default_checks
 
         # A point the backend refuses keeps its best-effort value (the
@@ -3563,10 +4026,11 @@ def _stability_records(
                 list(batch),
                 stability_checks=state["checks"],
                 on_failure="best-effort",
+                **(state["measured"][precision] if measured else {}),
                 **common,
             )
         records: list[tuple[Any, ...]] = []
-        from pyamplicol.benchmarking import lane_rescue_reason
+        from pyamplicol.benchmarking import lane_rescue_reason, reduction_rescue
 
         for index, value, estimate, reason, status, uncertainty, lane in zip(
             indices,
@@ -3578,7 +4042,13 @@ def _stability_records(
             result.diagnostics,
             strict=True,
         ):
-            total = None if value is None else _total_finite(value)
+            total = (
+                None
+                if value is None
+                else _exact_total(value)
+                if measured
+                else _total_finite(value)
+            )
             summary = (
                 None
                 if estimate is None or total is None
@@ -3598,8 +4068,19 @@ def _stability_records(
                     reason,
                     status,
                     uncertainty,
-                    None if value is None else [float(sector[0]) for sector in value],
+                    None
+                    if value is None
+                    else [
+                        str(Decimal(sector[0])) if measured else float(sector[0])
+                        for sector in value
+                    ],
                     lane_rescue_reason(lane),
+                    # A wider precision's total as its exact decimal text.
+                    None if value is None or not measured else _exact_text(value),
+                    # The reduction's own rescue: (lanes, precision) or None.
+                    reduction_rescue(lane),
+                    # Lanes served without accuracy evidence: the reasons.
+                    "; ".join(getattr(lane, "uncertified", ()) or ()) or None,
                 )
             )
     else:
@@ -3616,11 +4097,12 @@ def _stability_records(
             **common,
         )
         records = []
-        for index, value, reason, estimate in zip(
+        for index, value, reason, estimate, lane in zip(
             indices,
             result.values,
             _reasons(result),
             result.stability if checks is not None else [None] * len(indices),
+            result.diagnostics,
             strict=True,
         ):
             if (
@@ -3640,15 +4122,79 @@ def _stability_records(
                     f"binary64's unit roundoff {float(_UNIT_ROUNDOFF):.1e}"
                 )
             exact = None if value is None else _exact_total(value)
+            # The reference's lanes served without accuracy evidence: the
+            # reference is then not certified (``harvest``).
+            unsure = "; ".join(getattr(lane, "uncertified", ()) or ()) or None
             records.append(
                 (
                     index,
                     None if exact is None else [[exact]],
                     reason,
                     None if value is None else _exact_text(value),
+                    # A checked reference's own estimate (what it certifies:
+                    # ``_point_caps``).
+                    *(() if estimate is None else (float(estimate.relative),)),
+                    *(
+                        ()
+                        if unsure is None or value is None
+                        else (_ReferenceUncertified(unsure),)
+                    ),
                 )
             )
     return records
+
+
+def _agreement_dispositions(
+    totals: Mapping[str, Any], flagged: Container[str]
+) -> tuple[dict[str, str], Fraction | None]:
+    """How the backends' plain references of one point are certified
+    (``decide``): per backend "none" (no value), "agreement" (it agrees with
+    another backend's reference that is NOT flagged: a reference served
+    with lanes without accuracy evidence is never certification evidence
+    for anything) or "check" (its checked re-run decides); and the spread
+    of the agreeing clean references (``agreed``: the agreement's
+    resolution), None unless at least two references, none of them
+    flagged, all agree."""
+
+    valued = [b for b, total in totals.items() if total is not None]
+    clean = [b for b in valued if b not in flagged]
+    out: dict[str, str] = {}
+    for backend, total in totals.items():
+        if total is None:
+            out[backend] = "none"
+        elif any(
+            _references_agree(total, totals[other])
+            for other in clean
+            if other != backend
+        ):
+            out[backend] = "agreement"
+        else:
+            out[backend] = "check"
+    spread = None
+    values = [totals[b] for b in valued]
+    if (
+        len(values) > 1
+        and len(clean) == len(valued)
+        and all(
+            _references_agree(a, b)
+            for k, a in enumerate(values)
+            for b in values[k + 1 :]
+        )
+    ):
+        spread = max(
+            abs(a - b) / max(abs(a), abs(b)) if a or b else Fraction(0)
+            for k, a in enumerate(values)
+            for b in values[k + 1 :]
+        )
+    return out, spread
+
+
+class _ReferenceUncertified(str):
+    """The reasons of a reference point's lanes served without accuracy
+    evidence, appended to its worker record (``_stability_records``) and
+    taken off it on arrival (``harvest``)."""
+
+    __slots__ = ()
 
 
 # The task kind of a reference evaluated with its checks (``_stability_records``):
@@ -3950,8 +4496,9 @@ class _StabilityProgress:
             if not count:
                 continue
             rate = self.checked_rate(backend)
-            if rate is None:
-                rate = self.rate((backend, "reference")) or fallback
+            if rate is None and (backend, "reference") in self.timed:
+                rate = self.rate((backend, "reference"))
+            rate = rate or fallback
             remaining += count * rate
         return remaining / max(self.workers, 1)
 
@@ -3995,11 +4542,14 @@ class _StabilityProgress:
         parts = []
         for backend in self.backends:
             name = NAMES.get(backend, backend)
-            b64 = self.done[(backend, "binary64")]
-            part = f"{name} b64 {b64}/{self.points}"
-            if "reference" in self.precisions:
-                reference = self.done[(backend, "reference")]
-                part += f" {self.reference} {reference}/{self.points}"
+            # Every stream's points (binary64 "b64", the reference by its
+            # label, a measured precision by its own).
+            done = [self.done[(backend, p)] for p in self.precisions]
+            b64 = done[0] if done else 0
+            part = name + "".join(
+                f" {_stream_label(p, self.reference)} {count}/{self.points}"
+                for p, count in zip(self.precisions, done, strict=True)
+            )
             parts.append(part)
             if self.monitor is not None:
                 self.monitor.set_reading(
@@ -4009,7 +4559,9 @@ class _StabilityProgress:
                 )
         elapsed = time.perf_counter() - self.begin
         done = sum(self.done.values())
-        rate = sum(self.done[(b, "binary64")] for b in self.backends) / max(
+        # The first stream's points (binary64's, when it runs).
+        first = self.precisions[0] if self.precisions else "binary64"
+        rate = sum(self.done.get((b, first), 0) for b in self.backends) / max(
             elapsed, 1e-9
         )
         eta = self.shown_eta()
@@ -4036,7 +4588,10 @@ class _StabilityProgress:
         from pyamplicol.reporting.progress import ProgressEnd
 
         if self.sink is not None:
-            points = min((self.done[(b, "binary64")] for b in self.backends), default=0)
+            first = self.precisions[0] if self.precisions else "binary64"
+            points = min(
+                (self.done.get((b, first), 0) for b in self.backends), default=0
+            )
             summary = f"{points} points" + "".join(
                 f", {NAMES.get(b, b)} {self.flagged.get(b, 0)} flagged"
                 for b in self.backends
@@ -4066,6 +4621,17 @@ DEFAULT_ESTIMATE = (
 )
 
 
+def _stream_label(stream: str, reference: str) -> str:
+    """A stability stream's label in the progress line: "b64", the
+    reference's (``GroundTruth.label``), a measured precision's own."""
+
+    if stream == "binary64":
+        return "b64"
+    if stream == "reference":
+        return reference
+    return stream.removeprefix(_MEASURED)
+
+
 def _stability(
     runtime: Any,
     artifact: Path,
@@ -4083,6 +4649,7 @@ def _stability(
     records: bool = True,
     tail_seconds: float = 0.0,
     worker_bytes: float | None = None,
+    binding: Any = None,
 ) -> tuple[tuple[BackendStability, ...], Mapping[str, object]]:
     """The stability statistics of every backend (module docstring) over
     flat points, evaluated on ``benchmark.n_core`` worker processes (capped
@@ -4108,6 +4675,7 @@ def _stability(
     from pyamplicol.api.errors import ReductionUnavailable
     from pyamplicol.api.virtual_results import VirtualStabilityChecks
     from pyamplicol.cli.flat_points import draw_flat_points
+    from pyamplicol.config.models import DEFAULT_MEASURED_PRECISIONS
     from pyamplicol.loops.v2.plan_export import DEFAULT_LANES
     from pyamplicol.loops.v2.reduction import default_target
     from pyamplicol.profile_plan import (
@@ -4121,17 +4689,59 @@ def _stability(
     evaluation = config.evaluation
     space = evaluation.phase_space
     configured = evaluation.stability_checks.to_checks()
-    checks = configured if configured is not None else VirtualStabilityChecks(1)
     # The default set follows the serving backend (``reduction.default_checks``:
-    # TIRust's points add the rescaled reduction-direction check).
-    defaulted = configured is None
+    # TIRust's points add the rescaled reduction-direction check); a floor
+    # weight configured without checks weighs that default set's estimates.
+    defaulted = configured is None or not configured.enabled
+    checks = (
+        VirtualStabilityChecks(
+            1, floor_weight=None if configured is None else configured.floor_weight
+        )
+        if defaulted
+        else configured
+    )
     target = (
         evaluation.reduction_target
         if evaluation.reduction_target is not None
         else default_target()
     )
     truth = ground_truth(bench.ground_truth)
-    precisions = _precisions(truth)
+    # The measured precisions (``--measured-precisions``): binary64's stream
+    # always runs (its tables only when listed); each other one is a stream
+    # of its own (``MeasuredPrecision.stream``).
+    listed = measured_precisions(bench.measured_precisions, truth)
+    extras = [m for m in listed if m.stream != "binary64"]
+    # binary64 not listed: not evaluated (the first listed precision's
+    # points are the evaluated ones).
+    binary64_listed = len(extras) < len(listed)
+    cross = _reference_checks(truth) is not None
+    # The ground truth listed: its stream (the default checks) is also its
+    # reference evaluation, accepted values only, as the plain one keeps
+    # them (the same value bit for bit: verified on g g > g g g); the
+    # certification of an arbitrary-precision truth as before. One backend
+    # with a cross-checked truth keeps its checked references.
+    unified = next(
+        (
+            m
+            for m in extras
+            if m.estimates_only and truth.present and not (cross and len(backends) == 1)
+        ),
+        None,
+    )
+
+    def stream_of(precision: str) -> str:
+        # The reference evaluated as the ground truth's own stream.
+        if precision == "reference" and unified is not None:
+            return unified.stream
+        return precision
+
+    own_streams = tuple(
+        p
+        for p in _precisions(truth)
+        if (p != "binary64" or binary64_listed)
+        and (p != "reference" or unified is None)
+    )
+    precisions = own_streams + tuple(m.stream for m in extras)
     count = int(
         planned_points if planned_points is not None else bench.stability_points
     )
@@ -4207,6 +4817,14 @@ def _stability(
     # every point's inputs (the per-point record).
     inputs: dict[int, tuple[Any, Any]] = {}
     sqrt_s: list[float] = []
+    cut_legs: list[tuple[int, ...]] = []
+
+    from pyamplicol.cli.flat_points import runtime_binding
+
+    # The masses the loaded runtime binds, in its leg order (once; taken by
+    # the caller before it released its runtime, ``binding``).
+    if binding is None and runtime is not None:
+        binding = runtime_binding(runtime)
 
     def draw(start: int, size: int) -> tuple[list[Any], list[Any] | Any]:
         flat = draw_flat_points(
@@ -4215,9 +4833,12 @@ def _stability(
             points=size,
             seed=space.seed + start,
             sqrt_s=space.sqrt_s,
+            cuts=space.cuts,
+            binding=binding,
         )
         if not sqrt_s:
             sqrt_s.append(flat.sqrt_s)
+            cut_legs.append(flat.cut_legs)
         batch = list(flat.as_inputs(exact=False))
         scales = evaluation.mu_r2 if evaluation.mu_r2 is not None else flat.mu_r2()
         for k, point in enumerate(batch):
@@ -4270,6 +4891,10 @@ def _stability(
             priors[(backend, "binary64")] = cost.stability
             if cost.stability_reference is not None:
                 priors[(backend, "reference")] = cost.stability_reference
+            for m in extras:
+                priors[(backend, m.stream)] = measured_prior(
+                    cost, m, checked_evaluations(configured)
+                )
     # The streams whose point is dear enough that the workers skip their
     # warm-up (``_warm_up``).
     cold = tuple(
@@ -4311,14 +4936,29 @@ def _stability(
     # roundoff drop both (``settle``). With one live backend the reference
     # runs checked at once. Only certified references enter ``dd`` (an
     # interrupted run leaves the others out).
-    cross = _reference_checks(truth) is not None
     plain: dict[str, dict[int, tuple[Any, ...]]] = {b: {} for b in backends}
     checking: list[tuple[str, int]] = []
     rerun: dict[int, set[str]] = {}
     rechecked: dict[int, dict[str, tuple[Any, ...]]] = {}
+    # Per point certified by the cross-check, the agreement its references
+    # reached (their largest relative difference): a measured precision
+    # wider than the cross-check's tolerance is read to it (``_measured_rows``).
+    agreed: dict[int, Fraction] = {}
+    # Per backend and point certified by its checks (one backend, or the
+    # checked re-run), that reference's own estimate: what it certifies.
+    certified: dict[str, dict[int, float]] = {b: {} for b in backends}
+    # Per backend the references served with lanes without accuracy evidence
+    # (``_ReferenceUncertified``), by point: added to their records as the
+    # sixth entry once every stream is back.
+    reference_unsure: dict[str, dict[int, str]] = {b: {} for b in backends}
     # Per backend the reference tasks (plain or checked) submitted and not
     # harvested: a point may still need its checked re-run.
     flight = dict.fromkeys(backends, 0)
+    # The records and seconds of every other measured precision's stream.
+    ext: dict[str, dict[str, dict[int, tuple[Any, ...]]]] = {
+        m.stream: {b: {} for b in backends} for m in extras
+    }
+    ext_seconds = {m.stream: dict.fromkeys(backends, 0.0) for m in extras}
 
     def live() -> list[str]:
         return [b for b in backends if b not in refused]
@@ -4331,16 +4971,17 @@ def _stability(
         if any(index not in plain[b] for b in alive):
             return
         found = {b: plain[b].pop(index) for b in alive}
-        valued = [b for b in alive if found[b][1] is not None]
+        disposition, spread = _agreement_dispositions(
+            {b: None if found[b][1] is None else found[b][1][0][0] for b in alive},
+            {b for b in alive if index in reference_unsure[b]},
+        )
+        if spread is not None:
+            agreed[index] = spread
         for backend in alive:
             record = found[backend]
-            if record[1] is None:
+            if disposition[backend] == "none":
                 dd[backend][index] = (*record, None)
-            elif any(
-                _references_agree(record[1][0][0], found[other][1][0][0])
-                for other in valued
-                if other != backend
-            ):
+            elif disposition[backend] == "agreement":
                 dd[backend][index] = (*record, "agreement")
             else:
                 checking.append((backend, index))
@@ -4372,7 +5013,7 @@ def _stability(
         for backend in alive:
             record = found[backend]
             if record[1] is None:
-                dd[backend][index] = (*record, None)
+                dd[backend][index] = (*record[:4], None)
             elif spread is not None:
                 from pyamplicol.loops.v2.stability import relative_text
 
@@ -4386,7 +5027,9 @@ def _stability(
                     None,
                 )
             else:
-                dd[backend][index] = (*record, "checks")
+                dd[backend][index] = (*record[:4], "checks")
+                if len(record) > 4:
+                    certified[backend][index] = record[4]
 
     def stream_rate(key: tuple[str, str]) -> float:
         rate = tracker.stream_cost(key)
@@ -4411,7 +5054,9 @@ def _stability(
         for backend, indices in by_backend.items():
             rate = tracker.checked_rate(backend)
             size = task_points(
-                rate if rate is not None else stream_rate((backend, "reference")),
+                rate
+                if rate is not None
+                else stream_rate((backend, stream_of("reference"))),
                 len(indices),
             )
             for at in range(0, len(indices), size):
@@ -4491,7 +5136,10 @@ def _stability(
                 # a task of its own, spread over the workers.
                 size = task_points(stream_rate((backend, precision)), len(indices))
                 kind = precision
-                if precision == "reference" and cross:
+                if cross and (
+                    precision == "reference"
+                    or (unified is not None and precision == unified.stream)
+                ):
                     flight[backend] += math.ceil(len(indices) / size)
                     # One backend: no cross-check, every reference checked.
                     kind = _REFERENCE_CHECKED if alone else precision
@@ -4510,6 +5158,54 @@ def _stability(
         return tasks
 
     def harvest(backend: str, precision: str, records: Any, wall: float) -> None:
+        if precision != "binary64" and precision not in ext:
+            # A reference record's lanes served without accuracy evidence:
+            # kept apart (``reference_unsure``), the record as before. A
+            # checked re-run's record replaces the plain one's.
+            stripped = []
+            for record in records:
+                if record and isinstance(record[-1], _ReferenceUncertified):
+                    reference_unsure[backend][record[0]] = str(record[-1])
+                    record = record[:-1]
+                else:
+                    reference_unsure[backend].pop(record[0], None)
+                stripped.append(record)
+            records = stripped
+        if precision in ext:
+            # A measured precision's stream: its own records and time.
+            truth_stream = unified is not None and precision == unified.stream
+            if truth_stream and cross:
+                flight[backend] = max(flight[backend] - 1, 0)
+            if backend in refused:
+                return
+            for record in records:
+                ext[precision][backend][record[0]] = record
+                tasks_of[backend][(precision, record[0])] = (wall, len(records))
+            ext_seconds[precision][backend] += wall
+            tracker.add(backend, precision, len(records), wall)
+            if truth_stream:
+                # Also the reference: its accepted values (a best-effort
+                # or failed point has none, as the plain evaluation).
+                references = [_reference_of(record) for record in records]
+                for record in records:
+                    unsure = record[10] if len(record) > 10 else None
+                    if unsure and record[1] is not None:
+                        reference_unsure[backend][record[0]] = unsure
+                    else:
+                        reference_unsure[backend].pop(record[0], None)
+                for record in references:
+                    tasks_of[backend][("reference", record[0])] = (
+                        wall,
+                        len(records),
+                    )
+                    if not cross:
+                        dd[backend][record[0]] = (*record, None)
+                    else:
+                        plain[backend][record[0]] = record
+                if cross:
+                    for record in references:
+                        decide(record[0])
+            return
         if precision != "binary64" and cross:
             flight[backend] = max(flight[backend] - 1, 0)
         if backend in refused:
@@ -4539,9 +5235,11 @@ def _stability(
             # One live backend: the reference itself ran checked.
             for record in records:
                 dd[backend][record[0]] = (
-                    *record,
+                    *record[:4],
                     None if record[1] is None else "checks",
                 )
+                if record[1] is not None and len(record) > 4:
+                    certified[backend][record[0]] = record[4]
         else:
             for record in records:
                 plain[backend][record[0]] = record
@@ -4602,6 +5300,8 @@ def _stability(
                 defaulted=defaulted,
                 truth=truth,
                 cold=cold,
+                measured={m.stream: m.options for m in extras},
+                streams=precisions,
             )
             try:
                 _warm_up(backends, cold)
@@ -4625,7 +5325,11 @@ def _stability(
                 workers,
                 (
                     str(artifact),
-                    physics.process_id,
+                    # The caller's selector (a permutation of the stored
+                    # process keeps its leg order in the workers).
+                    evaluation.process
+                    if evaluation.process is not None
+                    else physics.process_id,
                     dict(load_options or {}),
                     warm,
                     checks,
@@ -4633,6 +5337,8 @@ def _stability(
                     truth,
                     cold,
                     defaulted,
+                    {m.stream: m.options for m in extras},
+                    precisions,
                 ),
                 next_tasks,
                 harvest,
@@ -4655,10 +5361,13 @@ def _stability(
     complete: dict[str, int] = {}
     # The evaluated points of each backend: a binary64 record with its
     # reference, or one without a binary64 value.
+    # The points of the first listed precision (binary64's, or the first
+    # other one's when binary64 is not listed).
+    base = b64 if binary64_listed else ext[extras[0].stream]
     evaluated = {
         backend: {
             index
-            for index, record in b64[backend].items()
+            for index, record in base[backend].items()
             if not truth.present or index in dd[backend] or record[1] is None
         }
         for backend in backends
@@ -4668,6 +5377,15 @@ def _stability(
     # are taken over the points every backend evaluated (a complete run
     # evaluates them all).
     common = set.intersection(*evaluated.values()) if evaluated else set()
+    # The references served with lanes without accuracy evidence: the reasons
+    # as their record's sixth entry (``_sample_records``,
+    # ``_with_reference_uncertified``).
+    for backend, unsure in reference_unsure.items():
+        for index, reasons in unsure.items():
+            found = dd.get(backend, {}).get(index)
+            if found is not None and found[1] is not None:
+                head = (*found[:5], *(None,) * (5 - len(found[:5])))
+                dd[backend][index] = (*head, reasons)
     # The statistics and the per-sample records take seconds on large runs
     # (a few per 10^4 points): a phase of their own, never a silent tail.
     from pyamplicol.loops.v2.reduction import NAMES
@@ -4709,6 +5427,9 @@ def _stability(
             rows.append(BackendStability(backend, refusal=refused[backend]))
             continue
         complete[backend] = len(evaluated[backend])
+        if not binary64_listed:
+            # Not listed: no binary64 rows (the other precisions' are).
+            continue
         indices = sorted(common if interrupted else evaluated[backend])
         samples = (
             _sample_records(
@@ -4741,6 +5462,7 @@ def _stability(
                     samples=samples,
                 )
             )
+            rows[-1] = _with_reduction_rescues(rows[-1], b64[backend])
             continue
         rows.append(
             replace(
@@ -4763,6 +5485,29 @@ def _stability(
                 samples=samples,
             )
         )
+        rows[-1] = _with_reference_uncertified(
+            _with_reduction_rescues(rows[-1], b64[backend]), dd[backend]
+        )
+
+    measured_rows = {
+        m.stream: _measured_rows(
+            m,
+            backends,
+            refused,
+            {b: sorted(common if interrupted else evaluated[b]) for b in evaluated},
+            ext[m.stream],
+            dd,
+            target,
+            ext_seconds[m.stream],
+            tracker,
+            truth=truth,
+            tasks=tasks_of,
+            records_wanted=records,
+            agreed=agreed,
+            certified=certified,
+        )
+        for m in extras
+    }
     from pyamplicol.reporting.raw_json import encode_rows
 
     sampled = sorted(set().union(*evaluated.values())) if evaluated else []
@@ -4775,16 +5520,19 @@ def _stability(
             row,
             precision_timing={
                 ("binary64" if precision == "binary64" else truth.arithmetic): {
-                    "points": tracker.done[(row.backend, precision)],
-                    "seconds": tracker.seconds[(row.backend, precision)],
-                    "seconds_per_point": tracker.stream_cost((row.backend, precision)),
+                    "points": tracker.done[(row.backend, stream_of(precision))],
+                    "seconds": tracker.seconds[(row.backend, stream_of(precision))],
+                    "seconds_per_point": tracker.stream_cost(
+                        (row.backend, stream_of(precision))
+                    ),
                     **(
                         {"digits": truth.digits}
                         if precision != "binary64" and truth.digits is not None
                         else {}
                     ),
                 }
-                for precision in precisions
+                for precision in _precisions(truth)
+                if precision != "binary64" or binary64_listed
             },
         )
         for row in rows
@@ -4804,6 +5552,12 @@ def _stability(
         else {**memory, "workers": int(memory.get("probed_workers", workers))},
         "seed": space.seed,
         "sqrt_s": sqrt_s[0] if sqrt_s else space.sqrt_s,
+        # The cuts of the drawn points (None: no cut) and the legs (from 0, in
+        # the process's order) they act on.
+        "cuts": {
+            **space.cuts.record(),
+            "legs": list(cut_legs[0]) if cut_legs else [],
+        },
         "generator": (
             "flat (RAMBO on diet), beams along +-z in the centre-of-mass frame"
         ),
@@ -4831,6 +5585,23 @@ def _stability(
         "target": target,
         "binary64_digits": BINARY64_DIGITS,
         "percentiles": [float(p) for p in PERCENTILES],
+        **(
+            {}
+            if tuple(bench.measured_precisions) == DEFAULT_MEASURED_PRECISIONS
+            else {
+                # Every measured precision in the order given, each with
+                # its rows (binary64's are ``stability``).
+                "measured_precisions": [
+                    {
+                        **m.record(),
+                        "stability": None
+                        if m.stream == "binary64"
+                        else measured_rows[m.stream],
+                    }
+                    for m in measured_precisions(bench.measured_precisions, truth)
+                ]
+            }
+        ),
         "mu_r2": evaluation.mu_r2 or "s of the initial state",
         "deadline": deadline is not None,
         # Every point's inputs, columnar (``INPUT_FIELDS``): point i is
@@ -4859,17 +5630,371 @@ def _stability(
     return tuple(rows), setup
 
 
+def _reference_of(record: tuple[Any, ...]) -> tuple[Any, ...]:
+    """A reference record (index, [[exact total]] or None, reason, its exact
+    text) from the ground truth's own measured stream's record: its value
+    only where it was accepted (a best-effort or failed point has none, as
+    the plain reference evaluation keeps it)."""
+
+    index, value, _, reason, status = record[:5]
+    accepted = value is not None and status != "best-effort"
+    text = record[8] if len(record) > 8 else None
+    return (index, value if accepted else None, reason, text if accepted else None)
+
+
+def measured_prior(
+    cost: Any, precision: MeasuredPrecision, evaluations: int = 2
+) -> float:
+    """A lower bound of a measured precision's stability point before its
+    stream is measured (``profile_plan.Costs``): the ground truth's own its
+    checks' ``evaluations`` per point (``checked_evaluations``) of a plain
+    reference point, one below it a checked binary64 point (a wider carrier
+    costs at least the binary64 pass)."""
+
+    if precision.estimates_only and cost.stability_reference is not None:
+        return evaluations * float(cost.stability_reference)
+    return float(cost.stability)
+
+
+def checked_evaluations(checks: Any) -> int:
+    """The evaluations per point of the stability checks ``checks``
+    (``VirtualStabilityChecks``; None: the default set, one rotation): the
+    point and each rotation (the other checks cost more, not counted: a
+    lower bound)."""
+
+    rotations = 1 if checks is None else int(getattr(checks, "rotations", 1) or 0)
+    return 1 + rotations
+
+
+def _measured_rows(
+    precision: MeasuredPrecision,
+    backends: Sequence[str],
+    refused: Mapping[str, str],
+    indices: Mapping[str, Sequence[int]],
+    records: Mapping[str, Mapping[int, tuple[Any, ...]]],
+    references: Mapping[str, Mapping[int, tuple[Any, ...]]],
+    target: float,
+    seconds: Mapping[str, float],
+    tracker: Any,
+    *,
+    truth: GroundTruth,
+    tasks: Mapping[str, Mapping[tuple[str, int], tuple[float, int]]],
+    records_wanted: bool,
+    agreed: Mapping[int, Fraction] | None = None,
+    certified: Mapping[str, Mapping[int, float]] | None = None,
+) -> tuple[BackendStability, ...]:
+    """The stability rows of a measured precision other than binary64
+    (``MeasuredPrecision``), per backend over the points binary64's rows
+    read (``indices``) that its stream evaluated: against the ground truth
+    (``references``), or its estimates only; digits capped at its ``cap``;
+    its stream's timing as its ``precision_timing``."""
+
+    rows: list[BackendStability] = []
+    for backend in backends:
+        if backend in refused:
+            rows.append(BackendStability(backend, refusal=refused[backend]))
+            continue
+        own = records[backend]
+        chosen = [i for i in indices.get(backend, ()) if i in own]
+        caps = _point_caps(
+            precision,
+            truth,
+            chosen,
+            agreed or {},
+            (certified or {}).get(backend, {}),
+        )
+        common: dict[str, Any] = {
+            "reasons": [own[i][3] for i in chosen],
+            "statuses": [own[i][4] for i in chosen],
+            "indices": chosen,
+            "rescues": [_rescue_of(own[i]) for i in chosen],
+            "cap": [caps[i] for i in chosen]
+            if not precision.estimates_only
+            else precision.cap,
+        }
+        if precision.estimates_only:
+            row = _estimate_statistics(
+                backend,
+                [own[i][1] for i in chosen],
+                [own[i][2] for i in chosen],
+                target,
+                seconds[backend],
+                **common,
+            )
+        else:
+            known = references[backend]
+            row = _backend_statistics(
+                backend,
+                [own[i][1] for i in chosen],
+                [own[i][2] for i in chosen],
+                [known[i][1] if i in known else None for i in chosen],
+                target,
+                seconds[backend],
+                reference_reasons=[known[i][2] if i in known else None for i in chosen],
+                uncertainties=[own[i][5] for i in chosen],
+                **common,
+            )
+        key = (backend, precision.stream)
+        samples = (
+            _sample_records(
+                backend,
+                chosen,
+                own,
+                {} if precision.estimates_only else references[backend],
+                target,
+                tasks[backend],
+                GroundTruth("none") if precision.estimates_only else truth,
+                stream=precision.stream,
+                cap=caps if not precision.estimates_only else precision.cap,
+            )
+            if records_wanted
+            else None
+        )
+        rows.append(
+            replace(
+                _with_reduction_rescues(row, own)
+                if precision.estimates_only
+                else _with_reference_uncertified(
+                    _with_reduction_rescues(row, own), references[backend]
+                ),
+                samples=samples,
+                precision_timing={
+                    precision.arithmetic: {
+                        "points": tracker.done[key],
+                        "seconds": tracker.seconds[key],
+                        "seconds_per_point": tracker.stream_cost(key),
+                        **(
+                            {"digits": precision.digits}
+                            if precision.digits is not None
+                            else {}
+                        ),
+                    }
+                },
+            )
+        )
+    return tuple(rows)
+
+
+def _point_caps(
+    precision: MeasuredPrecision,
+    truth: GroundTruth,
+    indices: Sequence[int],
+    agreed: Mapping[int, Fraction],
+    certified: Mapping[int, float] | None = None,
+) -> dict[int, float]:
+    """Each point's digits cap of a measured precision read against the
+    truth: ``precision.cap``, and where that is what the truth certifies
+    (``capped_by_truth``: wider than the cross-check's 2^-106) what this
+    point's reference certifies, at most the precision's own range and the
+    truth's: the agreement the backends' references reached on it, or (one
+    backend, or the checked re-run) that reference's own checked estimate
+    (``certified``), which may certify less than 2^-106. An arbitrary
+    precision measured against a wider one is read to what its reference is
+    known to."""
+
+    caps = dict.fromkeys(indices, precision.cap)
+    if not precision.capped_by_truth:
+        return caps
+    top = min(
+        precision_digits(precision.arithmetic, precision.digits),
+        precision_digits(truth.arithmetic, truth.digits),
+    )
+    checked = certified or {}
+    for index in indices:
+        if index in agreed:
+            spread = float(agreed[index])
+        elif index in checked:
+            spread = checked[index]
+        else:
+            continue
+        reached = top if spread <= 0.0 else -math.log10(spread)
+        caps[index] = min(top, reached)
+    return caps
+
+
+def _runtime_causes(
+    rows: Sequence[BackendRuntime], truth: GroundTruth
+) -> tuple[list[tuple[str, str, str, str]], dict[tuple[str, ...], int]]:
+    """The failed points of runtime ``rows`` (``failure_causes``' items and
+    totals): best-effort, no value and lane rescue of the timed calls, and
+    the points without a value of their reference timing."""
+
+    causes: list[tuple[str, str, str, str]] = []
+    totals: dict[tuple[str, ...], int] = {}
+    for row in rows:
+        profile = row.profile
+        if profile is None:
+            continue
+        totals[(row.backend, "runtime")] = profile.batch * profile.samples
+        for kind, status, reasons in (
+            ("best-effort", "best-effort", profile.best_effort_reasons),
+            ("no value", "failed", profile.failure_reasons),
+            ("lane rescue", "success", profile.lane_rescue_reasons),
+        ):
+            for reason, count in reasons:
+                text = _strip_status(reason, status)
+                causes += [(row.backend, "runtime", kind, text)] * count
+        # The reference timing's points without a value (among its own
+        # timed points).
+        timing = profile.reference
+        if timing is None:
+            continue
+        for reason, count in timing.failure_reasons:
+            status = "best-effort" if reason.startswith("best-effort") else "failed"
+            outcome = "best-effort" if status == "best-effort" else "no value"
+            totals[(row.backend, "runtime", f"{outcome} in {truth.name}")] = (
+                timing.points
+            )
+            text = _strip_status(reason, status)
+            causes += [
+                (row.backend, "runtime", f"{outcome} in {truth.name}", text)
+            ] * count
+    return causes, totals
+
+
+def _stability_causes(
+    rows: Sequence[BackendStability],
+) -> tuple[list[tuple[str, str, str, str]], dict[tuple[str, ...], int]]:
+    """The failed, best-effort and rescued points of stability ``rows``
+    (``failure_causes``' items and totals)."""
+
+    causes: list[tuple[str, str, str, str]] = []
+    totals: dict[tuple[str, ...], int] = {}
+    for stability_row in rows:
+        totals[(stability_row.backend, "stability")] = len(stability_row.per_point)
+        for point in stability_row.per_point:
+            if point.lane_rescue is not None:
+                causes.append(
+                    (
+                        stability_row.backend,
+                        "stability",
+                        "lane rescue",
+                        point.lane_rescue,
+                    )
+                )
+            if point.reduction_rescue_lanes:
+                causes.append(
+                    (
+                        stability_row.backend,
+                        "stability",
+                        "reduction rescue",
+                        "lanes re-reduced in "
+                        f"{point.reduction_rescue_carrier} within the reduction",
+                    )
+                )
+            kind = _CAUSE_KINDS.get(point.status)
+            if kind is not None:
+                text = _strip_status(
+                    point.reason or kind,
+                    "best-effort" if kind == "best-effort" else "failed",
+                )
+                causes.append((stability_row.backend, "stability", kind, text))
+    return causes, totals
+
+
+def _as_reference(profile: Any, precision: MeasuredPrecision) -> Any:
+    """A measured precision's runtime profile as a reference timing
+    (``benchmarking.PrecisionTiming``): the ground truth's own stream
+    timed once, the multiplier of the other precisions' rows."""
+
+    from pyamplicol.benchmarking import PrecisionTiming
+
+    return PrecisionTiming(
+        precision.arithmetic,
+        profile.batch,
+        profile.samples,
+        profile.warmup,
+        profile.batch * profile.samples,
+        profile.seconds_per_point,
+        profile.low,
+        profile.high,
+        profile.failed_points,
+        tuple(profile.failure_reasons),
+        peak_memory=profile.peak_memory,
+        digits=precision.digits,
+        prepared_seconds=profile.prepared_seconds,
+    )
+
+
+def _measured_runtime(
+    precision: MeasuredPrecision,
+    backends: Sequence[str],
+    benches: Mapping[str, Any],
+    references: Mapping[str, Any],
+    truth: GroundTruth,
+    profile: Callable[[str, Any, Mapping[str, Any]], Any],
+    *,
+    fit: bool,
+) -> tuple[BackendRuntime, ...]:
+    """A measured precision's runtime rows (``profile_loop``): per backend
+    ``profile(backend, bench, precision options)`` on that backend's
+    binary64 bench (``benches``); the ground truth's timing of its binary64
+    row (``references``) attached as the row's reference (its multiplier
+    against this precision), none for the ground truth's own precision; a
+    refusal a row of its own; the ratio to the fastest."""
+
+    from pyamplicol.api.errors import ReductionUnavailable
+
+    own = truth.present and (precision.arithmetic, precision.digits) == (
+        truth.arithmetic,
+        truth.digits,
+    )
+    rows: list[BackendRuntime] = []
+    for backend in backends:
+        try:
+            result = profile(
+                backend, benches[backend], {**precision.options, "fit": fit}
+            )
+        except ReductionUnavailable as error:
+            rows.append(BackendRuntime(backend, None, str(error), requested=backend))
+            continue
+        rows.append(
+            BackendRuntime(
+                backend,
+                replace(result, reference=None if own else references.get(backend)),
+                requested=backend,
+            )
+        )
+    served = [
+        row.profile.seconds_per_point
+        for row in rows
+        if row.profile and _served_points(row.profile)
+    ]
+    fastest = min(served) if served else None
+    return tuple(
+        replace(
+            row,
+            ratio=None
+            if row.profile is None or not fastest or not _served_points(row.profile)
+            else row.profile.seconds_per_point / fastest,
+        )
+        for row in rows
+    )
+
+
 def _write_samples(
     path: Path,
     rows: tuple[BackendStability, ...],
     setup: Mapping[str, object],
     monitor: _Monitor,
     process: str,
+    *,
+    selector: str,
+    legs: Sequence[int],
 ) -> tuple[tuple[BackendStability, ...], Mapping[str, object]]:
     """``--samples-output``: every sample's record to ``path`` (one JSON
     document: ``inputs`` as the setup's ``samples``, ``backends`` each
     backend's as its ``samples``), as its own phase; the report then names
-    the file where the records were."""
+    the file where the records were.
+
+    ``process`` is the representative's process id (kept for
+    compatibility); ``selector`` the process selector the profile loaded,
+    and ``legs`` the external legs' PDG codes in the order of every
+    sample's momenta: a replay passes ``selector`` (``Runtime.load(...,
+    process=selector)``), so that each momentum is the leg it was drawn
+    for. The representative id alone does not say it when the selector
+    orders the legs differently (``u u~ > z t t~`` of a stored
+    ``u u~ > t t~ z``)."""
 
     from pyamplicol.reporting.raw_json import RawJson, splice
 
@@ -4890,24 +6015,58 @@ def _write_samples(
     document = {
         "schema": "pyamplicol.profile-samples/1",
         "process": process,
+        "selector": selector,
+        "external_pdgs": list(legs),
         "seed": setup.get("seed"),
         "sqrt_s": setup.get("sqrt_s"),
+        "cuts": setup.get("cuts"),
         "inputs": held(setup.get("samples")),
         "backends": {
             row.backend: held(row.samples) for row in rows if row.samples is not None
         },
     }
+    entries = cast("list[dict[str, Any]]", setup.get("measured_precisions") or [])
+    if entries:
+        # Every other measured precision's records, per backend.
+        document["measured_precisions"] = {
+            entry["label"]: {
+                row.backend: held(row.samples)
+                for row in entry["stability"]
+                if row.samples is not None
+            }
+            for entry in entries
+            if entry.get("stability") is not None
+        }
     text = splice(json.dumps(document, indent=1, allow_nan=False), fragments)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text + "\n", encoding="utf-8")
     points = int(cast(int, setup.get("measured_points") or 0))
     phase.end(f"{points} points, {len(text) / 1e6:.1f} MB")
     where = {"output": str(path), "points": points}
-    return (
-        tuple(
+
+    def named(rows: Sequence[BackendStability]) -> tuple[BackendStability, ...]:
+        return tuple(
             row if row.samples is None else replace(row, samples=where) for row in rows
-        ),
-        {**setup, "samples": where},
+        )
+
+    return (
+        named(rows),
+        {
+            **setup,
+            "samples": where,
+            **(
+                {
+                    "measured_precisions": [
+                        entry
+                        if entry.get("stability") is None
+                        else {**entry, "stability": named(entry["stability"])}
+                        for entry in entries
+                    ]
+                }
+                if entries
+                else {}
+            ),
+        },
     )
 
 
@@ -5066,6 +6225,76 @@ def _stop_pool(executor: Any) -> None:
         raise
 
 
+def _reduction_rescue_of(record: Sequence[Any]) -> tuple[int, str] | None:
+    """A binary64 stability record's reduction rescue (its tenth entry:
+    ``(lanes, precision)``; absent in a shorter record)."""
+
+    return record[9] if len(record) > 9 else None
+
+
+def _with_reduction_rescues(
+    row: BackendStability, records: Mapping[int, Sequence[Any]]
+) -> BackendStability:
+    """``row`` with the reduction's own rescue of each of its points (its
+    record's, ``_reduction_rescue_of``) and their totals."""
+
+    per_point: list[StabilityPoint] = []
+    points = lanes = uncertain = 0
+    carriers: dict[str, int] = {}
+    for point in row.per_point:
+        record = records.get(point.index)
+        local = None if record is None else _reduction_rescue_of(record)
+        reasons = None if record is None or len(record) <= 10 else record[10]
+        if reasons:
+            uncertain += 1
+            point = replace(point, uncertified=reasons)
+        if local is None:
+            per_point.append(point)
+            continue
+        count, carrier = local
+        points += 1
+        lanes += count
+        carriers[carrier] = carriers.get(carrier, 0) + count
+        per_point.append(
+            replace(
+                point,
+                reduction_rescue_lanes=count,
+                reduction_rescue_carrier=carrier,
+            )
+        )
+    return replace(
+        row,
+        per_point=tuple(per_point),
+        reduction_rescued_points=points,
+        reduction_rescued_lanes=lanes,
+        reduction_rescue_carriers=tuple(sorted(carriers.items())),
+        uncertified_points=uncertain,
+    )
+
+
+def _with_reference_uncertified(
+    row: BackendStability, references: Mapping[int, Sequence[Any]]
+) -> BackendStability:
+    """``row`` with each measured point's reference served with lanes without
+    accuracy evidence (its reference record's sixth entry: the reasons)
+    marked (``StabilityPoint.reference_uncertified``) and counted
+    (``BackendStability.uncertified_reference_points``); every other number
+    as it was."""
+
+    per_point: list[StabilityPoint] = []
+    count = 0
+    for point in row.per_point:
+        record = references.get(point.index)
+        reasons = None if record is None or len(record) <= 5 else record[5]
+        if reasons and point.status != "reference-failed":
+            count += 1
+            point = replace(point, reference_uncertified=reasons)
+        per_point.append(point)
+    if not count:
+        return row
+    return replace(row, per_point=tuple(per_point), uncertified_reference_points=count)
+
+
 def _rescue_of(record: Sequence[Any]) -> str | None:
     """A binary64 stability record's lane rescue (its eighth entry, absent
     in a shorter record)."""
@@ -5110,6 +6339,7 @@ def _estimate_statistics(
     statuses: Sequence[str],
     indices: Sequence[int],
     rescues: Sequence[str | None] | None = None,
+    cap: float = BINARY64_DIGITS,
 ) -> BackendStability:
     """The statistics of a run without a reference (``--ground-truth
     none``): the estimated digits of every point ranked at the percentiles
@@ -5140,7 +6370,7 @@ def _estimate_statistics(
         estimated = (
             0.0
             if estimate is None
-            else stable_digits(_estimated_relative(estimate, total))
+            else stable_digits(_estimated_relative(estimate, total), cap)
         )
         digits.append(estimated)
         best_effort += served
@@ -5197,6 +6427,9 @@ def _sample_records(
     tasks: Mapping[tuple[str, int], tuple[float, int]],
     truth: GroundTruth,
     progress: Callable[[int], None] | None = None,
+    *,
+    stream: str = "binary64",
+    cap: float | Mapping[int, float] = BINARY64_DIGITS,
 ) -> dict[str, object]:
     """Every sample's complete record of one backend, columnar (the JSON
     dump of ``--stability --json``; its point's inputs are in the setup's
@@ -5215,15 +6448,22 @@ def _sample_records(
     (the exact decimal text of its total finite part at its precision; null
     when it failed or without a ground truth), ``reason`` and ``certified``
     (an arbitrary-precision reference's certification: "agreement" with
-    another backend's, "checks" from its checked re-run; null otherwise);
+    another backend's, "checks" from its checked re-run; False for a
+    reference served with lanes without accuracy evidence, whose reasons are
+    the row's last field ``reference_uncertified``; null otherwise);
     ``true_relative_error`` and ``true_digits`` (null without both values);
     ``binary64_task``, ``reference_task`` (the reference's first
     evaluation: plain, or checked with one backend) and
     ``reference_checked_task`` (its checked re-run; null without one),
     indices into ``tasks``; ``lane_rescue`` (the point's lane rescue,
-    ``benchmarking.lane_rescue_reason``; null without one).
-    Values, sectors and the reference are exact; the relative errors and
-    scales carry 4 significant digits, the digits 3 decimals.
+    ``benchmarking.lane_rescue_reason``; null without one);
+    ``estimate_digits_uncapped`` and ``true_digits_uncapped`` (the digits
+    before the cap ``cap`` of the tables). Values, sectors and the
+    reference are exact (binary64 as JSON numbers, shortest round trip; a
+    wider measured precision's ``stream``, ``MeasuredPrecision``, as the
+    exact decimal text of its carrier's value, its ``binary64_task`` that
+    stream's task; ``truth`` absent: no reference fields); the relative
+    errors and scales carry 4 significant digits, the digits 3 decimals.
     ``progress(rows)`` as the rows are encoded."""
 
     from pyamplicol.reporting.raw_json import encode_rows
@@ -5241,16 +6481,23 @@ def _sample_records(
             record = b64.get(index)
             if record is None:
                 continue
-            padded: tuple[Any, ...] = (*record, *(None,) * (8 - len(record)))
+            point_cap = cap if isinstance(cap, (int, float)) else cap[index]
+            padded: tuple[Any, ...] = (*record, *(None,) * (11 - len(record)))
             _, value, summary, reason, status, uncertainty, sectors, rescue = padded[:8]
-            total = None if value is None else float(_total_finite(value))
+            text = padded[8]
+            local = padded[9]
+            uncertified = padded[10]
+            exact_total = None if value is None else _total_finite(value)
+            total = None if exact_total is None else float(exact_total)
             estimate: list[object] = [None] * 6
+            uncapped_estimate = uncapped_true = None
             if summary is not None and total is not None:
                 finite = _estimated_relative(summary, total)
+                uncapped_estimate = _rounded(_uncapped_digits(finite), 3)
                 estimate = [
                     _significant(summary.relative),
                     _significant(finite),
-                    _rounded(stable_digits(finite), 3),
+                    _rounded(stable_digits(finite, point_cap), 3),
                     _significant(summary.scale),
                     {name: _significant(budget) for name, budget in summary.checks},
                     dict(summary.not_run),
@@ -5263,23 +6510,34 @@ def _sample_records(
                 or float(summary.relative) > target
             )
             reference_value = reference_reason = certified = error = digits = None
+            unsure = None
             if truth.present:
                 ref = reference.get(index)
                 if ref is not None:
                     reference_value = None if len(ref) < 4 else ref[3]
                     reference_reason = ref[2]
                     certified = None if len(ref) < 5 else ref[4]
-                    if ref[1] is not None and total is not None:
-                        exact = relative_error(total, _total_finite(ref[1]))
+                    unsure = None if len(ref) < 6 else ref[5]
+                    if unsure:
+                        # Lanes of the reference served without accuracy
+                        # evidence: not certified, whatever its estimate or
+                        # agreement says.
+                        certified = False
+                    if ref[1] is not None and exact_total is not None:
+                        exact = relative_error(exact_total, _total_finite(ref[1]))
                         error = _significant(exact)
-                        digits = _rounded(stable_digits(exact), 3)
+                        digits = _rounded(stable_digits(exact, point_cap), 3)
+                        uncapped_true = _rounded(_uncapped_digits(exact), 3)
             yield [
                 index,
                 status,
-                _finite_or_text(total),
+                text if text is not None else _finite_or_text(total),
                 None
                 if sectors is None
-                else [_finite_or_text(float(x)) for x in sectors],
+                else [
+                    x if isinstance(x, str) else _finite_or_text(float(x))
+                    for x in sectors
+                ],
                 *estimate,
                 bool(flagged),
                 served,
@@ -5290,10 +6548,16 @@ def _sample_records(
                 certified,
                 error,
                 digits,
-                task(("binary64", index)),
+                task((stream, index)),
                 task(("reference", index)),
                 task(("checked", index)),
                 rescue,
+                uncapped_estimate,
+                uncapped_true,
+                0 if local is None else local[0],
+                None if local is None else local[1],
+                uncertified,
+                unsure,
             ]
 
     encoded = encode_rows(rows(), len(indices), progress)
@@ -5302,6 +6566,17 @@ def _sample_records(
         "tasks": [[round(seconds, 6), points] for seconds, points in task_ids],
         "rows": encoded,
     }
+
+
+def _uncapped_digits(relative: float) -> float:
+    """-log10(relative error) as measured, not capped (``stable_digits``
+    caps): inf for an exact agreement, nan for a non-finite error."""
+
+    if math.isnan(relative):
+        return math.nan
+    if relative <= 0.0:
+        return math.inf
+    return -math.log10(relative)
 
 
 def _backend_statistics(
@@ -5318,6 +6593,7 @@ def _backend_statistics(
     uncertainties: Sequence[float | None] | None = None,
     indices: Sequence[int] | None = None,
     rescues: Sequence[str | None] | None = None,
+    cap: float | Sequence[float] = BINARY64_DIGITS,
 ) -> BackendStability:
     true_digits: list[float] = []
     estimated_digits: list[float | None] = []
@@ -5356,6 +6632,7 @@ def _backend_statistics(
         # The flat point's index (``indices``: the evaluated points of an
         # interrupted run).
         index = position if indices is None else indices[position]
+        point_cap = cap if isinstance(cap, (int, float)) else cap[position]
         served = status == "best-effort"
         if value is None or (estimate is None and not served):
             # Refused or failed in binary64: no value (0 true digits, the
@@ -5390,13 +6667,16 @@ def _backend_statistics(
                 )
             )
             continue
-        total = float(_total_finite(value))
-        true_relative = relative_error(total, _total_finite(exact))
-        digits = stable_digits(true_relative)
+        # A binary64 total is a float, a wider precision's exact (its
+        # relative error formed exactly either way).
+        exact_total = _total_finite(value)
+        total = float(exact_total)
+        true_relative = relative_error(exact_total, _total_finite(exact))
+        digits = stable_digits(true_relative, point_cap)
         estimated = (
             None
             if estimate is None
-            else stable_digits(_estimated_relative(estimate, total))
+            else stable_digits(_estimated_relative(estimate, total), point_cap)
         )
         true_digits.append(digits)
         estimated_digits.append(estimated)
@@ -5411,7 +6691,7 @@ def _backend_statistics(
                 reason if served else None,
                 None
                 if not served or uncertainty is None
-                else stable_digits(uncertainty),
+                else stable_digits(uncertainty, point_cap),
                 rescue,
             )
         )

@@ -77,6 +77,10 @@ c Born spreading of the Born contribution in S events
       logical                 born_spreading
       common /cBornSpreading/ born_spreading
 
+c Limit on the MC@NLO events above the upper bound of the event generation
+      double precision        max_overweight_truncation
+      common /c_max_overweight/ max_overweight_truncation
+
 c     Real-diagram integration channels, enabled only for 0 < x0 < 1
       double precision real_channels_x0
       common /c_real_channels_x0/ real_channels_x0

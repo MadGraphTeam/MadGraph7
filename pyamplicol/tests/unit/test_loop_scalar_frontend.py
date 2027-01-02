@@ -10,6 +10,7 @@ import pytest
 
 from pyamplicol.loops.scalar_frontend import ScalarFunctionLibrary, lower_scalar_program
 from pyamplicol.models.loop_import import RawLoopModel, load_raw_loop_model
+from tests.unit.ufo_declarations import declared_names
 
 pytestmark = pytest.mark.loop_fast
 
@@ -184,9 +185,21 @@ def test_complete_gmu_scalar_source_coverage(loop_gmu_ufo):
     configured = str(loop_gmu_ufo)
     raw = load_raw_loop_model(Path(configured), restriction="full")
     program = lower_scalar_program(raw)
-    # The UFOmodeldb issue-1 patch adds CKMc12, CKMc13, CKMc23, CKMs13e and
-    # splits R2_G0tt_{d,s,b} into six couplings.
-    assert len(program.definitions) == 201 + 107 + 1812
+    # One definition per declared parameter, counterterm parameter and
+    # coupling of the copy the fixture names: 201 + 107 + 1812 on the
+    # UFOmodeldb reference copy, whose issue-1 patch adds CKMc12, CKMc13,
+    # CKMc23, CKMs13e and splits R2_G0tt_{d,s,b} into six couplings; the
+    # shipped copy adds its counterterm fixes' couplings.
+    declared = (
+        ("parameters", "Parameter"),
+        ("CT_parameters", "CTParameter"),
+        ("couplings", "Coupling"),
+        ("CT_couplings", "Coupling"),
+    )
+    assert len(program.definitions) == sum(
+        len(declared_names(configured, module, constructor))
+        for module, constructor in declared
+    )
     assert len(program.library.helpers) == 16
 
 

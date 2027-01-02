@@ -70,21 +70,35 @@ REX::eventSource open_lhe_source_binary(
     const std::string& path, const madspace::LHEMeta& meta = {}
 );
 
+// The file token of weight_id in the weight files below: weight_id with
+// "a"-"z", "0"-"9", ".", "_" and "-" kept, an upper-case letter written as
+// "+" and the letter in lower case, and any other byte as "%" and its two
+// lower-case hex digits ("muR0.5_muF1" -> "mu+r0.5_mu+f1", "a b" ->
+// "a%20b"). The mapping is injective, and its tokens hold no upper-case
+// letter, so two weight ids never share a file, also on a case-insensitive
+// file system (the default on macOS).
+std::string weight_file_token(const std::string& weight_id);
+
+// "<path_prefix>_<weight_file_token(weight_id)>.npy": the file
+// save_weights_binary() and open_weights_sink_binary() write weight_id's
+// weights to, and load_weights_binary() reads them from. Readers of those
+// files (MadGraph's madtrex_driver.py) take the name from here.
+std::string weight_file_path(const std::string& path_prefix, const std::string& weight_id);
+
 // Writes the per-event weights recorded in lhe.events[i]->wgts_ (ie the
 // output of running a REX::tea::reweightor over lhe) back out as one
 // madspace weight-only binary file per entry of lhe.weight_ids, using
 // madspace::weight_file_layout (EventRecord::f_weight, no particle data) --
 // the same index-aligned, kinematics-free weight-file convention already
 // used for per-channel weights in ChannelEventGenerator. Files are named
-// "<path_prefix>_<weight_id>.npy"; weight_id is sanitized to a
-// filesystem-safe token if needed. Throws if an event's wgts_ is shorter
+// weight_file_path(path_prefix, weight_id). Throws if an event's wgts_ is shorter
 // than lhe.weight_ids (ie the reweighting loop didn't populate that weight
 // id for every event).
 void save_weights_binary(const REX::lhe& lhe, const std::string& path_prefix);
 
 // Streaming counterpart to save_weights_binary(): builds a REX::eventSink
 // that writes one weight-only binary EventFile per entry of weight_ids
-// (same "<path_prefix>_<weight_id>.npy" convention, same
+// (same weight_file_path() names, same
 // madspace::weight_file_layout), one event's worth of rows at a time via
 // write_event(), rather than requiring the whole REX::lhe to already be
 // fully populated in memory the way save_weights_binary() does. Intended
@@ -104,7 +118,7 @@ REX::eventSink open_weights_sink_binary(
 // every k. events[i]->weight_ids is left untouched; call
 // REX::lhe::set_weight_ids()/sync_weight_ids() (or just assign it directly)
 // separately once the surrounding REX::lhe is assembled. Throws if a
-// "<path_prefix>_<weight_id>.npy" file is missing, or its row count doesn't
+// weight_file_path(path_prefix, weight_id) file is missing, or its row count doesn't
 // match events.size().
 void load_weights_binary(
     std::vector<std::shared_ptr<REX::event>>& events,

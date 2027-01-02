@@ -15,14 +15,103 @@
 """Test the validity of the LHE parser"""
 
 from __future__ import absolute_import
+import ast
+import io
 import os
 import gzip
 import tempfile
+import types
 import unittest
 import subprocess
 from unittest import mock
 import madgraph.various.misc as misc
 from madgraph import MG5DIR
+
+
+class TestAvailableCores(unittest.TestCase):
+    """The cores this process may use, not those of the machine"""
+
+    def cores(self, affinity, machine=192, files=None, module=misc):
+        """available_cores() on a machine of that many cores, for this
+        affinity mask (or the error of the call: AttributeError on a platform
+        without it), and these files of /proc and /sys (path -> text)"""
+
+        def fake_open(path, *args, **opts):
+            if path not in (files or {}):
+                raise FileNotFoundError(path)
+            return io.StringIO(files[path])
+
+        failed = isinstance(affinity, Exception)
+        mask = mock.Mock(side_effect=affinity if failed else None,
+                         return_value=None if failed else set(affinity))
+        with mock.patch.object(module.os, 'cpu_count', return_value=machine), \
+             mock.patch.object(module.os, 'sched_getaffinity', mask, create=True), \
+             mock.patch.object(module, 'open', fake_open, create=True):
+            return module.available_cores()
+
+    def quota_files(self, path, quotas):
+        files = {'/proc/self/cgroup': '1:cpuset:/other\n0::%s\n' % path}
+        for name, quota in quotas.items():
+            files['/sys/fs/cgroup%s/cpu.max' % name] = quota + '\n'
+        return files
+
+    def check_available_cores(self, module):
+        # a job with 16 cores of a node of 192
+        self.assertEqual(self.cores(range(32, 48), module=module), 16)
+        # macOS
+        for machine, expected in ((8, 8), (None, 1)):
+            self.assertEqual(self.cores(AttributeError(), machine=machine,
+                                        module=module), expected)
+        self.assertEqual(self.cores(OSError(), machine=8, module=module), 8)
+        self.assertEqual(self.cores([], module=module), 1)
+        # CPU quota: rounded up, the smallest of the cgroup and its parents
+        for quotas, expected in (
+                ({}, 16),
+                ({'/a/b': 'max 100000'}, 16),
+                ({'/a/b': '400000 100000'}, 4),
+                ({'/a/b': '250000 100000'}, 3),
+                ({'/a/b': '1000 100000'}, 1),
+                ({'/a/b': '9900000 100000'}, 16),
+                ({'/a/b': '800000 100000', '/a': '200000 100000'}, 2),
+                ({'/a/b': 'max 100000', '': '600000 100000'}, 6),
+                ({'/a/b': 'garbage'}, 16)):
+            self.assertEqual(
+                self.cores(range(16), files=self.quota_files('/a/b', quotas),
+                           module=module), expected, quotas)
+        # in a container the cgroup is the root one
+        self.assertEqual(
+            self.cores(range(16), module=module,
+                       files=self.quota_files('/', {'': '200000 100000'})), 2)
+        # cgroup v1 only
+        self.assertEqual(
+            self.cores(range(16), module=module,
+                       files={'/proc/self/cgroup': '1:cpu:/a\n'}), 16)
+
+    def test_available_cores(self):
+        self.check_available_cores(misc)
+
+    def test_available_cores_of_a_gridpack(self):
+        """the copy in the scripts of a gridpack"""
+        path = os.path.join(MG5DIR, 'madgraph', 'iolibs', 'template_files',
+                            'mg7', 'gridpack_setup.py')
+        with open(path) as fsock:
+            tree = ast.parse(fsock.read())
+        # without the rest, which needs madspace
+        tree.body = [node for node in tree.body
+                     if getattr(node, 'name', None) in ('_cgroup_cpu_limit',
+                                                        'available_cores')]
+        self.assertEqual(len(tree.body), 2)
+        module = types.ModuleType('gridpack_cores')
+        module.os = os
+        exec(compile(tree, path, 'exec'), module.__dict__)
+        self.check_available_cores(module)
+
+    def test_this_machine(self):
+        cores = misc.available_cores()
+        self.assertGreaterEqual(cores, 1)
+        self.assertLessEqual(cores, os.cpu_count() or 1)
+
+
 class TEST_misc(unittest.TestCase):
 
     def test_pool_chunksize(self):
@@ -134,6 +223,9 @@ class TEST_misc(unittest.TestCase):
                 self.assertEqual(misc._gzip_tool, 'pigz')
                 self.assertTrue(misc._gzip_tool_supports_multithreading)
                 self.assertEqual(misc._gzip_tool_max_cores, 3)
+                with mock.patch.object(misc, 'available_cores', return_value=5):
+                    misc.configure_gzip({'use_pigz': True})
+                self.assertEqual(misc._gzip_tool_max_cores, 5)
                 misc.configure_gzip({'use_pigz': False})
                 self.assertEqual(misc._gzip_tool, 'gzip')
                 self.assertFalse(misc._gzip_tool_supports_multithreading)
@@ -339,6 +431,7 @@ class TEST_pythia8_main164(unittest.TestCase):
         '  pythia.settings.addWord("InternalAnalysis:output", "analysis.dat");\n'
         '  vector<Hist> d01Hists, d12Hists, d23Hists, d34Hists;\n'
         '      d34Hists.push_back(Hist("d34", 100., 0., 3.));\n'
+        '        for (int i=int(result.size())-1; i>=0; --i) dij.push_back(result[i]);\n'
         '        if (dij.size() > 3) d34Hists.back().fill(log10(dij[3]), w);\n'
         '      output << "<run id=\\"" << i << "\\"" << "\\">\\n";\n'
         '      d34Hists[i].table(output, false, false);\n'
@@ -514,6 +607,25 @@ class TEST_pythia8_main164(unittest.TestCase):
         self.assertFalse(misc.pythia8_main164_writes_jet_sample_djrs(
                                                     self.main164_djr_anchors))
         self.assertIsNone(misc.patch_pythia8_main164_djrs('int main() {}\n'))
+        # the DJRs of the event the MLM veto clustered, set before they are
+        # histogrammed
+        self.assertIn('pythia.settings.addFlag("InternalAnalysis:matchingDJR", false);',
+                      patched)
+        self.assertTrue(misc.pythia8_main164_writes_matching_djrs(patched))
+        getdjr = patched.index('dij = jetMatchingPtr->getDJR();')
+        self.assertLess(patched.index('bool doMatchingDJR'), getdjr)
+        self.assertLess(getdjr, patched.index('d34Hists.back().fill'))
+        # nothing left to patch
+        self.assertIsNone(misc.patch_pythia8_main164_djrs(patched))
+        # a main164.cc with jetSamples only (the upstream proposal) gets the
+        # matchingDJR part alone
+        upstream = patched.replace('if (doMatchingDJR && jetMatchingPtr) dij = jetMatchingPtr->getDJR();\n', '') \
+            .replace('  bool doMatchingDJR = pythia.flag("InternalAnalysis:matchingDJR");\n', '') \
+            .replace('  pythia.settings.addFlag("InternalAnalysis:matchingDJR", false);\n', '')
+        self.assertFalse(misc.pythia8_main164_writes_matching_djrs(upstream))
+        again = misc.patch_pythia8_main164_djrs(upstream)
+        self.assertEqual(again.count('<jetsample njet='), 1)
+        self.assertEqual(again.count('dij = jetMatchingPtr->getDJR();'), 1)
 
     def test_jet_sample_djrs_build_a_patched_main164(self):
         self.write_sources(source=self.main164_djr_anchors)

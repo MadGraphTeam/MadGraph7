@@ -62,6 +62,8 @@ import madgraph.interface.madevent_interface as me_interface
 import madgraph.interface.common_run_interface as common_run_interface
 import madgraph.iolibs.save_load_object as save_load_object
 import madgraph.iolibs.files as files
+import madgraph.iolibs.export_v4 as export_v4
+import madgraph.iolibs.crossing_table as crossing_table
 import madgraph.fks.fks_common as fks_common
 import aloha
 logger = logging.getLogger('decay.stdout') # -> stdout
@@ -70,6 +72,7 @@ logger_stderr = logging.getLogger('decay.stderr') # ->stderr
 import random 
 import math
 from madgraph import MG5DIR, MadGraph5Error
+import madgraph.various.lhe_parser as lhe_parser
 import madgraph.various.misc as misc
 import madmatrix.density as madmatrix_density
 #import time
@@ -143,6 +146,82 @@ def crossed_processes_with_decays(matrix_element):
             process.set('legs_with_decays', base_objects.LegList())
         out.append(process)
     return out
+
+
+def get_order_flavors(matrix_element, order):
+    """The flavors that matrix_element has, folded crossings included, for the
+    leg codes of order: rows of lhe_parser.LegOrder.flavors. Beams with the
+    same code can be in any order. None without merged particles."""
+    model = matrix_element.get('processes')[0].get('model')
+    merged = model.get('merged_particles') or {}
+    if not merged:
+        return None
+    members = set(pdg for pdgs in merged.values() for pdg in pdgs)
+    codes = list(order[0]) + list(order[1])
+    exporter = export_v4.ProcessExporterFortran
+    entries = exporter.crossing_base_entries(None, matrix_element, 'classes')
+    rows = [row for _, row in entries]
+    if 'crossed_processes' in matrix_element and \
+                                    matrix_element.get('crossed_processes'):
+        table = exporter.get_crossing_table(None, matrix_element, 'classes')
+        rows += [row for crossed in
+                 table.recorded_entries(entries, model).values()
+                 for _, row in crossed]
+    matches = crossing_table.make_leg_matches(model)
+    rows = set(tuple(pdg if abs(pdg) in members else 0 for pdg in row)
+               for row in rows if len(row) == len(codes) and
+               all(matches(code, pdg) for code, pdg in zip(codes, row)))
+    if len(order[0]) == 2 and order[0][0] == order[0][1]:
+        rows.update([(row[1], row[0]) + row[2:] for row in rows])
+    return rows
+
+
+def add_me_info(all_me, tag, info, replace=True):
+    """File info ({'pdir', 'order', ...}) of a process under tag in all_me.
+
+    Several processes can have one tag (w+ z j and w+ w- j, z > j j and
+    w- > j j): the decays of those with the same leg order go in one LegOrder,
+    and one with another leg order and other decays is kept in 'alternatives',
+    see MadSpinInterface._get_me_info. replace: whether a process with nothing
+    new takes the place of the one already there."""
+    old = all_me.get(tag)
+    if old is None:
+        all_me[tag] = info
+        return
+    new_order = info['order']
+    old_decays = getattr(old['order'], 'decays', None)
+    new_decays = getattr(new_order, 'decays', None)
+    if not old_decays and not new_decays:
+        if replace:
+            all_me[tag] = info
+        return
+    if not new_decays or not old_decays:
+        # a process without decays has the same particles: the flavors do not
+        # tell which of the two an event without resonances is from
+        if new_decays:
+            all_me[tag] = info
+        for one in [all_me[tag]] + all_me[tag].get('alternatives', []):
+            one['order'].flavors = None
+        all_me[tag]['undecayed'] = True
+        return
+    if old.get('undecayed'):
+        new_order.flavors = None
+    known = [old] + old.get('alternatives', [])
+    for one in known:
+        order = one['order']
+        if list(order) == list(new_order):
+            order.decays.update(new_decays)
+            if order.flavors is None or new_order.flavors is None:
+                order.flavors = None
+            else:
+                for prefix, rows in new_order.flavors.items():
+                    order.flavors.setdefault(prefix, set()).update(rows)
+            return
+    contents = set(one['order'].get_decay_content(prefix) for one in known
+                   for prefix in one['order'].decays)
+    if not contents.issuperset(new_order.get_decay_content(prefix)
+                               for prefix in new_decays):
+        old.setdefault('alternatives', []).append(info)
 
 
 class MadSpinError(MadGraph5Error):
@@ -1547,9 +1626,31 @@ class AllMatrixElement(dict):
                 return decay
 
             
+    @staticmethod
+    def check_flavors(matrix_elements):
+        """Refuse two matrix elements (production, or production and decay)
+        with the same merged particles for different flavors: g q > z q g $$ b
+        has other diagrams for b. The matrix elements are found here from the
+        ids of the particles: one would be used for all the flavors."""
+
+        flavors = {}
+        for me in matrix_elements:
+            for process in me.get('processes'):
+                tag = (process.get_initial_final_ids(),
+                       process.get_initial_final_ids_after_decay())
+                current = process.flavors_for_sort()
+                other, known = flavors.setdefault(tag, (me, current))
+                if other is not me and known != current:
+                    raise MadSpinError(
+                        "The spinmode of this decay (madspin_v1) can not handle "
+                        "%s: its diagrams depend on the flavor of the quarks or "
+                        "leptons. Use 'set spinmode madspin' instead." %
+                        process.nice_string().replace('Process: ', ''))
+
     def adding_me(self, matrix_elements, path):
         """Adding one element to the list based on the matrix element"""
         
+        self.check_flavors(matrix_elements)
         for me in matrix_elements:
             skip = [] # due to particles/anti-particles some me need to be add
                       # as a separate matrix element in the instance.
@@ -2314,6 +2415,8 @@ class decay_all_events(object):
     # event (re)generation that storms the filesystem (APFS write-transaction
     # contention -> large "system" CPU). So gate it on the mode.
     _need_unbuffered_fortran_io = True
+    # whether the status is pickled to production_me/all_ME.pkl (use_old_dir)
+    _pickle_status = True
 
     def __init__(self, ms_interface, banner, inputfile, options):
         """Store all the component and organize special variable"""
@@ -2423,7 +2526,14 @@ class decay_all_events(object):
 
         # generate BR and all the square matrix element based on the banner.
         pickle_info = pjoin(self.path_me,"production_me", "all_ME.pkl")
-        if not options["use_old_dir"] or not os.path.exists(pickle_info):
+        if not self._pickle_status:
+            # density/onshell: no production_me/ to pickle into (that write
+            # used to fail silently, under mute_logger), and nothing to pickle
+            # -- these modes keep their matrix elements in all_me and reuse
+            # them through the ME cache of a persistent directory
+            # (generate_all_matrix_element)
+            self.generate_all_matrix_element()
+        elif not options["use_old_dir"] or not os.path.exists(pickle_info):
            
             self.generate_all_matrix_element()
             self.save_status_to_pickle(pickle_info)
@@ -2936,7 +3046,7 @@ class decay_all_events(object):
             decay_mw_for_event = decay_me.get('max_weight_per_flavor', {}).get(
                 flavor_index_full, decay_me['max_weight'])
             # ``carry``: the overweight safety net (section 14 of
-            # doc/madspin_sequential_plan.md). The Fortran
+            # dev/notes/madspin_sequential_plan.md). The Fortran
             # accept/reject (MadSpin/src/driver.f, "weight.gt.x*maxweight")
             # stops on a trial with probability min(1, weight/decay_mw_for_event), so a
             # weight above the bound is accepted with probability 1 and the
@@ -3581,6 +3691,8 @@ class decay_all_events(object):
 
 
         # 5. add the decay information to the all_topology object --------------                        
+        self.all_ME.check_flavors(
+                              mgcmd._curr_matrix_elements.get_matrix_elements())
         for matrix_element in mgcmd._curr_matrix_elements.get_matrix_elements():
             me_path = pjoin(path_me,'full_me', 'SubProcesses', \
                        "P%s" % matrix_element.get('processes')[0].shell_string())
@@ -5523,6 +5635,11 @@ class decay_all_events_onshell(decay_all_events):
     # would flush every event write and storm the filesystem during the
     # many-core decay-event generation/refill). Inherited by decay_all_events_density.
     _need_unbuffered_fortran_io = False
+    _pickle_status = False
+    # format of ME_CACHE: bumped when what generate_all_matrix_element
+    # stores there changes meaning
+    ME_CACHE = 'ms_me_cache.pkl'
+    ME_CACHE_FORMAT = 2
  
     
     @misc.mute_logger()
@@ -5549,14 +5666,15 @@ class decay_all_events_onshell(decay_all_events):
         # the same process — see MadSpinInterface._ms_run_counter).
         ms_me_subdir = getattr(self.mscmd, 'ms_me_subdir', 'madspin_me')
         ms_me_decay_subdir = getattr(self.mscmd, 'ms_me_decay_subdir', 'madspin_decay')
-        try:
-            shutil.rmtree(pjoin(path_me, ms_me_subdir))
-        except Exception:
-            pass
-        try:
-            shutil.rmtree(pjoin(path_me, ms_me_decay_subdir))
-        except Exception:
-            pass
+        self._me_cache_pending = None
+        self._me_from_cache = False
+
+        def clean():
+            for subdir in (ms_me_subdir, ms_me_decay_subdir):
+                try:
+                    shutil.rmtree(pjoin(path_me, subdir))
+                except Exception:
+                    pass
         
         # 1. compute the partial width------------------------------------------
         #self.get_branching_ratio()
@@ -5577,7 +5695,7 @@ class decay_all_events_onshell(decay_all_events):
         
 
         # 4. compute the full matrix element -----------------------------------
-        if self.mode == "onshell" or (self.mode == "density" and self.options['density_debug']):
+        if self.mode == "onshell" or (self.mode == "density" and self.density_check()):
             commandline += self.get_full_matrix_command(processes)
             #misc.sprint(commandline)
             logger.debug("Full ME calculation") 
@@ -5613,13 +5731,24 @@ class decay_all_events_onshell(decay_all_events):
 #            return
 
         # 6. generate decay only part ------------------------------------------
-        def leg_order(process):
+        def leg_order(process, matrix_element):
             """((initial ids), (final ids)) in the leg order of process, and
-            the same sorted: the tag an event is looked up by."""
+            the same sorted: the tag an event is looked up by. With decays and
+            several legs with one id, the order also has the legs of each
+            decay: an event has to put its resonances there
+            (interface_madspin.mapping_options). An event without them is
+            placed by its flavors."""
             initial = []
             final = [l.get('id') for l in process.get_legs_with_decays()\
                         if l.get('state') or initial.append(l.get('id'))]
             order = (tuple(initial), tuple(final))
+            if process.get('decay_chains') and len(set(final)) < len(final):
+                decays = process.get_decay_legs()
+                prefix = tuple(decays)
+                order = lhe_parser.LegOrder(order, {prefix: decays})
+                rows = get_order_flavors(matrix_element, order)
+                if rows is not None:
+                    order.flavors = {prefix: rows}
             initial.sort(), final.sort()
             return order, (tuple(initial), tuple(final))
 
@@ -5631,8 +5760,10 @@ class decay_all_events_onshell(decay_all_events):
                 me_string = matrix_element.get('processes')[0].shell_string()
                 for me in matrix_element.get('processes'):
                     # get the original order:
-                    order, tag = leg_order(me)
-                    self.all_me[tag] = {'pdir': "P%s" % me_string, 'order': order, 'type': prod_or_decay}
+                    order, tag = leg_order(me, matrix_element)
+                    add_me_info(self.all_me, tag,
+                                {'pdir': "P%s" % me_string, 'order': order,
+                                 'type': prod_or_decay})
             # The crossed processes folded onto a matrix element: evaluated by
             # the library of the base, which the pdg-keyed entry points
             # (smatrixhel, py_get_density, of the f2py module and of
@@ -5644,13 +5775,13 @@ class decay_all_events_onshell(decay_all_events):
             # process's: MadSpin puts the event legs in its order.
             for matrix_element in mgcmd._curr_matrix_elements.get_matrix_elements():
                 base = matrix_element.get('processes')[0]
-                base_order, _ = leg_order(base)
+                base_order, _ = leg_order(base, matrix_element)
                 for process in crossed_processes_with_decays(matrix_element):
-                    order, tag = leg_order(process)
-                    if tag not in self.all_me:
-                        self.all_me[tag] = {'pdir': "P%s" % base.shell_string(),
-                                            'order': order, 'type': prod_or_decay,
-                                            'base_order': base_order}
+                    order, tag = leg_order(process, matrix_element)
+                    add_me_info(self.all_me, tag,
+                                {'pdir': "P%s" % base.shell_string(),
+                                 'order': order, 'type': prod_or_decay,
+                                 'base_order': base_order}, replace=False)
 
 
         mgcmd = self.mgcmd
@@ -5665,6 +5796,7 @@ class decay_all_events_onshell(decay_all_events):
 
         # legacy options 'onshell_v1' and 'madspin_v1' store both the production and the decay in a single folder
         if self.options['spinmode'] in ['onshell_v1', 'madspin_v1']:
+            clean()
             commandline += self.get_decay_command()
             commandline = generate_line(commandline, 'fortran')
             mgcmd.exec_cmd(commandline, precmd=True)
@@ -5684,33 +5816,71 @@ class decay_all_events_onshell(decay_all_events):
             zero_width = self.zerowidth_decay_pdgs()
             backend = self.density_backend(commandline, zero_width)
             commandline_production = generate_line(commandline, backend)
-            logger.info(commandline_production)
-            mgcmd.exec_cmd(commandline_production, precmd=True)
-            # same t-channel widths as madevent (zerowidth_tchannel)
-            self.output_density_me(pjoin(path_me, ms_me_subdir), backend, 'p',
-                                   '--zerowidth_tchannel=True --zerowidth_decay=%s'
-                                   % zero_width,
-                                   generation=commandline_production)
-
-            # store information about the production matrix elements
-            fill_all_me(self, "production")
-
             commandline_decay = self.get_decay_command()
-            backend = self.density_backend(commandline_decay, zero_width)
+            decay_backend = self.density_backend(commandline_decay, zero_width)
             # a 1 -> N decay has no beam: the polarisation never reaches it
             commandline_decay = generate_line(commandline_decay, 'decay')
 
-            logger.info(commandline_decay)
-            mgcmd.exec_cmd(commandline_decay, precmd=True)
-            self.output_density_me(pjoin(path_me, ms_me_decay_subdir), backend,
-                                   'd', '--zerowidth_decay=%s' % bool(zero_width))
+            # A persistent directory (ms_dir, use_old_dir) keeps the matrix
+            # elements of the run that built it: everything below is
+            # determined by these generate lines and backends, and a change of
+            # parameters or of MadGraph version is refused earlier
+            # (MadSpinInterface._check_reused_param_card/_version).
+            cache_key = repr((self.ME_CACHE_FORMAT, ms_me_subdir,
+                              ms_me_decay_subdir, commandline_production,
+                              backend, commandline_decay, decay_backend,
+                              zero_width))
+            cached = self.load_me_cache(cache_key)
+            if cached is not None:
+                self.all_me = cached
+                self._me_from_cache = True
+                logger.info('MadSpin: reusing the matrix elements in %s',
+                            path_me)
+                return self.all_me
+            clean()
+            logger.info(commandline_production)
+            # density_debug: the matrix element with the decays has the width of
+            # every internal line, so keep those that zerowidth_external drops
+            # in the production (the internal w of p p > w+ z j) and in the
+            # decays (the one of h > w+ e- ve~)
+            zerowidth_external = mgcmd.options['zerowidth_external']
+            if self.density_check():
+                mgcmd.options['zerowidth_external'] = False
+            try:
+                mgcmd.exec_cmd(commandline_production, precmd=True)
+                # same t-channel widths as madevent (zerowidth_tchannel)
+                self.output_density_me(pjoin(path_me, ms_me_subdir), backend, 'p',
+                                       '--zerowidth_tchannel=True --zerowidth_decay=%s'
+                                       % zero_width,
+                                       generation=commandline_production)
 
-            # store information about the decay matrix elements
-            fill_all_me(self, "decay")
+                # store information about the production matrix elements
+                fill_all_me(self, "production")
+
+                logger.info(commandline_decay)
+                mgcmd.exec_cmd(commandline_decay, precmd=True)
+                self.output_density_me(pjoin(path_me, ms_me_decay_subdir),
+                                       decay_backend, 'd',
+                                       '--zerowidth_decay=%s' % bool(zero_width))
+
+                # store information about the decay matrix elements
+                fill_all_me(self, "decay")
+            finally:
+                mgcmd.options['zerowidth_external'] = zerowidth_external
+            # written once compile() has built them
+            self._me_cache_pending = cache_key
 
         logger.info('Done %.4g' % (time.time()-start))
 
         return self.all_me
+
+    def density_check(self):
+        """Whether this run compares the density matrices with the full matrix
+        element: density_debug, unless the unweighting ignores it."""
+        if not self.options['density_debug']:
+            return False
+        active = getattr(self.mscmd, '_density_debug_active', None)
+        return active() if active else True
 
     def polarised_beams(self):
         """Whether the beams are polarised (beampol, madevent convention)."""
@@ -5965,6 +6135,9 @@ class decay_all_events_onshell(decay_all_events):
         ask MadSpin for different parameters, which rewrites ``banner['slha']``
         after checking it against the banner.
 
+        The copy differs from it in the widths that are too small for the
+        precision of the momenta only, see widen_narrow_resonances.
+
         A *copy*, not a symlink: these trees are compiled in place, tarred into
         gridpacks and (under ``ms_dir``) moved to other machines, none of which
         survives a link pointing outside the tree; and the copy left behind is
@@ -5978,18 +6151,128 @@ class decay_all_events_onshell(decay_all_events):
             return
         ms_me_subdir = getattr(self.mscmd, 'ms_me_subdir', 'madspin_me')
         ms_me_decay_subdir = getattr(self.mscmd, 'ms_me_decay_subdir', 'madspin_decay')
-        for subdir in (ms_me_subdir, ms_me_decay_subdir):
+        with open(source) as fsock:
+            card = fsock.read()
+        for subdir, keep in ((ms_me_subdir, self._decaying_pdgs()),
+                             (ms_me_decay_subdir, ())):
+            content = self.widen_narrow_resonances(card, keep).encode()
             cards = pjoin(self.path_me, subdir, 'Cards')
             if not os.path.isdir(cards):
                 continue
-            shutil.copyfile(source, pjoin(cards, 'param_card.dat'))
+            target = pjoin(cards, 'param_card.dat')
+            # Not rewritten when it already says the same: a reused directory
+            # (a gridpack's prepared MadSpin) may be read by several runs at
+            # once, or be read-only, and truncating a file another run is
+            # reading would hand it an empty card.
+            try:
+                with open(target, 'rb') as fsock:
+                    if fsock.read() == content:
+                        continue
+            except OSError:
+                pass
+            with open(target, 'wb') as fsock:
+                fsock.write(content)
+
+    # Smallest width / mass of a propagator in the matrix elements of MadSpin.
+    MIN_RELATIVE_WIDTH = 1e-6
+
+    def _decaying_pdgs(self):
+        """The sign-less pdgs that the 'decay' lines of the card decay."""
+        pdgs = set()
+        for label in getattr(self.mscmd, 'list_branches', None) or ():
+            pdgs.update(self.mscmd._label_to_abs_pdgs(label))
+        return pdgs
+
+    @classmethod
+    def widen_narrow_resonances(cls, card, keep=()):
+        """The text of a param_card with the widths of the very narrow
+        particles set to MIN_RELATIVE_WIDTH times their mass.
+
+        The weight of a decay chain is the ratio of a matrix element with the
+        decay boosted to the lab and one with the decay at rest. Both have the
+        propagators of the resonances inside the chain (the tau of z > ta+ ta-,
+        ta- > vt e- ve~). With M Gamma = 4e-12 GeV^2 that propagator depends on
+        the rounding of the momenta: for the events of mg7, which have the tau
+        on its pole to double precision, the ratio was noise over orders of
+        magnitude. The events keep the mass they were generated with, and the
+        width cancels in the ratio.
+
+        keep: the particles MadSpin decays itself. Their propagator is in one of
+        the two matrix elements only, and is divided out with the physical width.
+        """
+        import madgraph.models.check_param_card as check_param_card
+        parsed = check_param_card.ParamCard(card.split('\n'))
+        if not parsed.has_block('mass'):
+            return card
+        masses = dict((abs(item.lhacode[0]), abs(float(item.value)))
+                      for item in parsed['mass'])
+
+        def widen(match):
+            pdg, width = abs(int(match.group(2))), float(match.group(4))
+            minimum = cls.MIN_RELATIVE_WIDTH * masses.get(pdg, 0.)
+            if pdg in keep or not 0. < width < minimum:
+                return match.group(0)
+            return '%s%s%s%.6e' % (match.group(1), match.group(2),
+                                   match.group(3), minimum)
+        return re.sub(r'(?im)^([ \t]*decay[ \t]+)([-+]?\d+)([ \t]+)([-+.\deE]+)',
+                      widen, card)
+
+    def persistent_me_dir(self):
+        """Whether path_me outlives this run (ms_dir, use_old_dir): only then
+        are the matrix elements cached there."""
+        try:
+            return bool(self.options['ms_dir'] or self.options['use_old_dir'])
+        except Exception:
+            return False
+
+    def load_me_cache(self, key):
+        """all_me as the run that built path_me stored it, when it was built
+        for ``key`` (see generate_all_matrix_element); None otherwise."""
+        if not self.persistent_me_dir():
+            return None
+        path = pjoin(self.path_me, self.ME_CACHE)
+        if not os.path.exists(path):
+            return None
+        try:
+            with open(path, 'rb') as fsock:
+                data = pickle.load(fsock)
+        except Exception as error:
+            logger.debug('unreadable %s: %s', path, error)
+            return None
+        if not isinstance(data, dict) or data.get('key') != key:
+            logger.info('MadSpin: the matrix elements in %s were built for '
+                        'other processes, generating them again', self.path_me)
+            return None
+        return data['all_me']
+
+    def save_me_cache(self, key):
+        """Record all_me for the next run reusing path_me. Best effort: a
+        read-only directory only costs the next run a regeneration."""
+        path = pjoin(self.path_me, self.ME_CACHE)
+        try:
+            with open(path + '.tmp', 'wb') as fsock:
+                pickle.dump({'key': key, 'all_me': self.all_me}, fsock)
+            os.replace(path + '.tmp', path)
+        except Exception as error:
+            logger.debug('could not store the matrix elements of %s: %s',
+                         self.path_me, error)
 
     def compile(self):
-        logger.info('Compiling code')
         # Before anything is compiled or loaded: the matrix elements read their
         # parameters from these cards at initialise() time, and what
         # ``output standalone`` left there is the model default.
         self.refresh_me_param_cards()
+        if getattr(self, '_me_from_cache', False):
+            # built by the run that wrote the cache, which compiled them before
+            # writing it: a gridpack has no compiler to call make with
+            return
+        logger.info('Compiling code')
+        self.compile_me_trees()
+        pending = getattr(self, '_me_cache_pending', None)
+        if pending is not None and self.persistent_me_dir():
+            self.save_me_cache(pending)
+
+    def compile_me_trees(self):
         ms_me_subdir = getattr(self.mscmd, 'ms_me_subdir', 'madspin_me')
         ms_me_decay_subdir = getattr(self.mscmd, 'ms_me_decay_subdir', 'madspin_decay')
         # Per-instance suffix for the f2py-linked shared library: with the
@@ -6530,7 +6813,7 @@ class DensityMatrix:
         complex conjugate of the (i,j) one and the pair adds up to
         ``2 Re[rho_prod(i,j) rho_dec(i,j)]``. Summing ``P x D`` *alone* would
         give a complex number and is not a physical weight -- see
-        doc/madspin_sequential_plan.md section 13.
+        dev/notes/madspin_sequential_plan.md section 13.
         """
         self.hel_restriction = DensityMatrix.normalize_hel_restriction(restriction)
         return self
@@ -6552,7 +6835,7 @@ class DensityMatrix:
         keeps using the *production* trace, i.e. the symmetric restriction the
         production process' own braces impose (``None``, the full trace, for the
         unpolarised production this mode requires). See
-        doc/madspin_sequential_plan.md section 13.4.
+        dev/notes/madspin_sequential_plan.md section 13.4.
         """
         self.hel_restriction_trace = \
             DensityMatrix.normalize_hel_restriction(restriction)
@@ -6815,7 +7098,7 @@ class DensityMatrix:
         parent rest frame, and leaves the diagonal flat. So a particle whose
         decay has not been drawn yet contributes exactly this to the production
         contraction -- which is what lets the accept/reject be done one particle
-        at a time (see doc/madspin_sequential_plan.md).
+        at a time (see dev/notes/madspin_sequential_plan.md).
 
         Built through the normal constructor, so it shares the cached helicity
         map with the real density matrices of the same basis and keeps the

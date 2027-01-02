@@ -207,6 +207,19 @@ pub const COMPILED_COLOR_CONTRACTION_WALSH_C2K_CAPABILITY: &str =
     "rusticol.compiled.color-contraction-walsh-c2k.v1";
 pub const COMPILED_COLOR_TOPOLOGY_LANES_CAPABILITY: &str =
     "rusticol.compiled.color-topology-lanes.v1";
+/// A compiled LC process with zero colour flows: computed flows that no
+/// reduction group covers. Selecting one yields an exact zero.
+pub const COMPILED_ZERO_COLOR_FLOWS_CAPABILITY: &str = "rusticol.compiled.zero-color-flows.v1";
+/// An execution whose normalization weighs each QED order of its amplitudes
+/// by `sqrt(8 pi alpha_ew / (4 pi alpha_s))` from the current run-time inputs
+/// (`model_parameters::QED_ORDER_WEIGHTED_COUPLING_POLICY`).
+pub const QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY: &str =
+    "rusticol.normalization.qed-order-weights.v1";
+/// An execution whose colour basis holds lines-and-traces sectors: open
+/// colour lines times closed adjoint traces, the colour of a colour singlet
+/// exchanged between a group of gluons with no quark line and a part holding
+/// open lines.  Required exactly when a plan holds such a sector.
+pub const LINE_TRACE_COLOR_SECTORS_CAPABILITY: &str = "rusticol.color.line-trace-sectors.v1";
 pub const SYMJIT_APPLICATION_STORAGE_ABI: &str = "symjit-application-storage-v4";
 pub const SYMJIT_PLANE_APPLICATION_ABI: &str = "pyamplicol-symjit-plane-application-v2";
 
@@ -252,6 +265,9 @@ pub enum RuntimeCapability {
     CompiledColorContractionWalshC2kV1,
     CompiledColorContractionWalshV1,
     CompiledColorTopologyLanesV1,
+    CompiledZeroColorFlowsV1,
+    QedOrderWeightedCouplingsV1,
+    LineTraceColorSectorsV1,
     CompiledHelicityDualLaneV1,
     CompiledHelicityPrimaryRecurrenceV1,
     CompiledHelicitySelectorUnionV1,
@@ -286,6 +302,9 @@ impl RuntimeCapability {
             }
             Self::CompiledColorContractionWalshV1 => COMPILED_COLOR_CONTRACTION_WALSH_CAPABILITY,
             Self::CompiledColorTopologyLanesV1 => COMPILED_COLOR_TOPOLOGY_LANES_CAPABILITY,
+            Self::CompiledZeroColorFlowsV1 => COMPILED_ZERO_COLOR_FLOWS_CAPABILITY,
+            Self::QedOrderWeightedCouplingsV1 => QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY,
+            Self::LineTraceColorSectorsV1 => LINE_TRACE_COLOR_SECTORS_CAPABILITY,
             Self::CompiledHelicityDualLaneV1 => COMPILED_HELICITY_DUAL_LANE_CAPABILITY,
             Self::CompiledHelicityPrimaryRecurrenceV1 => {
                 COMPILED_HELICITY_PRIMARY_RECURRENCE_CAPABILITY
@@ -330,6 +349,12 @@ pub fn supported_runtime_capabilities() -> Vec<&'static str> {
         COMPILED_COLOR_CONTRACTION_WALSH_CAPABILITY,
         #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
         COMPILED_COLOR_TOPOLOGY_LANES_CAPABILITY,
+        #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+        COMPILED_ZERO_COLOR_FLOWS_CAPABILITY,
+        #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+        QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY,
+        #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+        LINE_TRACE_COLOR_SECTORS_CAPABILITY,
         #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
         COMPILED_HELICITY_DUAL_LANE_CAPABILITY,
         #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
@@ -397,6 +422,9 @@ fn runtime_capability_is_supported(capability: &str) -> bool {
         COMPILED_COLOR_CONTRACTION_WALSH_C2K_CAPABILITY
         | COMPILED_COLOR_CONTRACTION_WALSH_CAPABILITY
         | COMPILED_COLOR_TOPOLOGY_LANES_CAPABILITY
+        | COMPILED_ZERO_COLOR_FLOWS_CAPABILITY
+        | QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY
+        | LINE_TRACE_COLOR_SECTORS_CAPABILITY
         | COMPILED_HELICITY_DUAL_LANE_CAPABILITY
         | COMPILED_HELICITY_PRIMARY_RECURRENCE_CAPABILITY
         | COMPILED_HELICITY_SELECTOR_UNION_CAPABILITY
@@ -1234,6 +1262,9 @@ struct GenericRuntimeNormalizationManifest {
     qcd_coupling_power: usize,
     #[serde(default)]
     electroweak_coupling_power: usize,
+    /// Present only for a QED-order-weighted normalization.
+    #[serde(default)]
+    coupling_policy: Option<String>,
 }
 
 fn default_one_f64() -> f64 {
@@ -3351,6 +3382,15 @@ struct ExecutionRuntime {
     stage_count: usize,
     amplitude_output_count: usize,
     lc_topology_replay_enabled: bool,
+    /// The execution declares `rusticol.compiled.zero-color-flows.v1`.
+    zero_color_flows_declared: bool,
+    /// The execution declares `rusticol.color.line-trace-sectors.v1`; an LC
+    /// physics must then hold a lines-and-traces flow, and only then.
+    line_trace_sectors_declared: bool,
+    /// The LC flows this process evaluates as exact zeros (computed, covered
+    /// by no reduction group of the public physics), set when physics is
+    /// attached and shared by the nested lanes.
+    zero_color_indices: BTreeSet<usize>,
     lc_topology_replay_mappings: Arc<LcTopologyReplayMappings>,
     lc_topology_replay_public_mappings: LcTopologyReplayMappings,
     lc_topology_replay_routes: Vec<Vec<LcTopologyReplaySectorRoute>>,
@@ -3401,6 +3441,9 @@ struct ExecutionRuntime {
     model_parameter_name_to_index: BTreeMap<String, usize>,
     model_parameter_runtime_slots: BTreeMap<String, RuntimeParameterSlots>,
     model_parameter_values_f64: Vec<f64>,
+    /// QED-order weights of a several-order global-coupling normalization
+    /// (`model_parameters::QedOrderWeights`); `None` for every other one.
+    qed_order_weights: Option<QedOrderWeights>,
     model_parameter_evaluator: Option<ModelParameterEvaluatorRuntime>,
     physics_reduction_override: Option<crate::Reduction>,
     physics: Option<Arc<PhysicsRuntime>>,
@@ -4568,6 +4611,12 @@ pub struct NativeRuntime {
     selector_simd_lane_width: usize,
     // Cold, opt-in metadata and vector defaults; ordinary evaluation never reads it.
     correlated: Option<correlated::CorrelatedRuntime>,
+    /// The artifact's specialisation guards of this process, evaluated at
+    /// every binding (`set_model_parameters`); empty for most artifacts.
+    specialization_guards: crate::specialization_guards::SpecializationGuards,
+    /// Amplitude coupling orders of the roots of a compiled process
+    /// (`evaluate_orders`); absent in other lanes and older artifacts.
+    compiled_amplitude_orders: Option<Arc<CompiledAmplitudeOrders>>,
 }
 
 enum NativeExecutionLane {
@@ -4911,7 +4960,7 @@ mod model_parameters;
 use model_parameters::*;
 
 mod evaluation;
-use evaluation::resolved_f64_totals;
+use evaluation::{CompiledAmplitudeOrders, compiled_orders_unrecorded, resolved_f64_totals};
 #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
 mod compiled_direct_prototype;
 mod helicity_lane;
@@ -5057,8 +5106,7 @@ pub(crate) use evaluator::symjit_direct::tests::count_allocations;
 pub(crate) use evaluator::symjit_eager_direct;
 #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
 pub(crate) use evaluator::symjit_plane::{
-    PlaneDescriptor, SymjitPlaneKernel, SymjitPlaneLayout, symjit_cpu_features,
-    symjit_host_cpu_supported,
+    PlaneDescriptor, SymjitPlaneKernel, SymjitPlaneLayout, symjit_host_cpu_supported,
 };
 #[cfg(all(
     feature = "symbolica-runtime",
@@ -5070,6 +5118,10 @@ pub(crate) use evaluator::symjit_plane::{
 #[cfg(any(test, feature = "python-generation-bridge"))]
 pub(crate) use evaluator::symjit_plane::{
     compile_symbolica_program_to_plane_application_bytes, evaluate_plane_application_bytes,
+};
+#[cfg(feature = "python-generation-bridge")]
+pub(crate) use evaluator::symjit_plane::{
+    plane_code_builds, plane_code_cache_len, reused_code_pages_selftest, symjit_cpu_features,
 };
 use evaluator::*;
 #[cfg(feature = "symbolica-runtime")]

@@ -153,7 +153,12 @@ fn authenticate_singlet_closure_anchors(
             sector.word_sequence_id,
             "physical LC color word during closure-anchor authentication",
         )?;
-        if word.is_empty() && sector.closure_source_slot != expected_singlet_anchor {
+        // A traces-only lines-and-traces sector has an empty open-line word
+        // too; the process-input validation authenticates its anchor.
+        if word.is_empty()
+            && sector.kind()? != super::process::ProcessLCSectorKind::LinesAndTraces
+            && sector.closure_source_slot != expected_singlet_anchor
+        {
             return Err(invalid(format!(
                 "all-singlet LC sector {} uses closure source slot {}, expected first fermionic source slot (or first source) {expected_singlet_anchor}",
                 sector.sector_id, sector.closure_source_slot
