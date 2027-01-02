@@ -3,8 +3,8 @@ The bridge uses the pinned NinjaRS and Symbolica revisions in `Cargo.toml` and
 including code adapted from the earlier GPL-licensed NinjaRS revision below.
 
 The current library-key dependency cohort pins NinjaRS main
-`ac66cf6c551465f6c63490e112bb41596c2fd821`, oneloopmaster main
-`07fc754f656c4744c9464f7c0f47d00b708b37e6`, and the coupled
+`d58aa96f9703ef5e6d6ad0eae107b22dc9d537cc`, oneloopmaster main
+`a4b16f70f113202b491761a7c3da0b8f1e09ac60`, and the coupled
 Symbolica/numerica/graphica revision
 `d0424f9e414d3007889f8a98b404a1b1a91b37a7` of upstream
 `symbolica-dev/symbolica`, branch `community`. The consuming bridge owns the
@@ -23,6 +23,52 @@ The benchmark report retains its original measured dependency cohort. The
 earlier pole-selection update is qualified separately in `tests/poles`; those
 historical records do not claim measurements for the new library-key cohort.
 
+`ninjars_evaluate_dp_batch` reduces several numerators with the same number of
+lines and rank in one call, each with its own kinematics, masses and scale: one
+phase-space event per lane, for example. Every lane has the values and status
+of a call of its own, bit for bit (`src/batch_tests.rs`), and an input that one
+lane has wrong fails that lane only. NinjaRS evaluates the numerators of a batch in
+vectors, with the instructions it finds at run time, so the installation needs
+no `target-cpu`. The bridge caps the vectors at AVX2: NinjaRS would choose
+AVX-512 where the CPU has it, which was 1.4 to 1.7 times slower on Xeon Silver
+4116. A call with one numerator uses the scalar code, as
+all calls of MadLoop's Fortran do; a batch is for a caller that has several
+phase-space points or several loops of the same size at hand.
+
+The bridge reduces a batch in vectors of four integrals (`src/lanes`): not only
+the numerator but the whole reduction, except for the master integrals, runs on
+four integrals at a time. The integrals of a vector have the same massless
+lines. The engine is NinjaRS's `crates/ninjars/src/fast` for rank <= n+1
+rewritten operation by operation, without fused multiply-add, so every integral
+has the bits of NinjaRS's own engine. That engine keeps the calls with one
+numerator, rank n+2, an integral left alone in its vector and those that a
+vector does not finish, such as one that fails a stability test:
+it alone decides that an integral is unstable. The vectors need AVX2, found at
+run time; other CPUs use NinjaRS's engine for everything.
+
+`src/lanes` depends on the internals of the pinned revision. When the pin
+moves, `tools/generate_lanes.py <checkout>` rewrites `subs.rs` and `jets.rs`
+from NinjaRS's sources (`--check` tells whether they changed), and a change in
+`geometry.rs`, `tensor.rs` or `engine.rs` has to be carried over to
+`engine.rs` by hand. `src/lanes/tests.rs` compares the bits of the two engines
+on MadLoop's recorded calls and on random loops, so a change that was
+forgotten shows there.
+
+The double-precision calls keep the master integrals they get from oneloopmaster
+in a cache by exact arguments (`src/cache.rs`): the loops of an event share
+many. A value from the cache has the bits of its evaluation, so the cache needs
+no reset between events. It holds a fixed number of values, about 1.6 MB per
+context.
+
+A batch can also say in which of the two directions of MadLoop's stability test
+its loops are. The cache then finds a triangle or a box whichever of its
+propagators the loop counts from, and either way round: it evaluates one of the
+equivalent argument lists, chosen by their values, so that a value still depends
+on the request alone. The two directions choose different lists: with common
+masters the test would miss their rounding errors. The caller must give equal
+invariants the same bits. Calls
+without a direction, MadLoop's Fortran among them, evaluate what they are asked.
+
 NinjaRS registers the Symbolica library key issued for the Rust crate
 `ninjars`. Its persistent unlock handle stays private upstream. Scoped guards
 cover NinjaRS operations, including oneloopmaster calls, and the bridge holds
@@ -39,8 +85,8 @@ all transitive Git sources in `lib/ninjars-config.json`, alongside copies of
 `Cargo.toml` and `Cargo.lock`. Explicit local overrides additionally record the
 source revision and a digest of the copied source files, so a modified checkout
 is distinguished from the same clean revision. Reference checkouts are copied
-before building. The pole-selector interface requires bridge ABI 4; older
-ABI-3 installations are rejected before export or linking. After updating the
+before building. The batch entry above requires bridge ABI 6; older
+installations are rejected before export or linking. After updating the
 MadGraph checkout with `git pull`, run
 `install ninjars --update` to rebuild an older installation with that checkout's
 current pins. This uses the committed dependency revisions and lockfile;

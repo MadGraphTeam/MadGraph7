@@ -250,7 +250,7 @@ source = "git+https://github.com/alphal00p/oneloopmaster.git?rev=bbbbbbbbbbbbbbb
         previous = self.previous_install()
         metadata = previous / 'lib' / ninjars_install.CONFIG_NAME
         config = json.loads(metadata.read_text())
-        config['abi_version'] = 3
+        config['abi_version'] = 5
         metadata.write_text(json.dumps(config))
         before = self.snapshot(previous)
         with mock.patch.object(ninjars_install, '_run') as run:
@@ -261,7 +261,7 @@ source = "git+https://github.com/alphal00p/oneloopmaster.git?rev=bbbbbbbbbbbbbbb
         with mock.patch.object(ninjars_install.shutil, 'which', return_value='/bin/tool'), \
                 mock.patch.object(ninjars_install, '_run', side_effect=self.fake_build) as run:
             libdir = ninjars_install.install(self.root, self.prefix, ['--update'])
-        self.assertEqual(ninjars_install.read_config(libdir)['abi_version'], 4)
+        self.assertEqual(ninjars_install.read_config(libdir)['abi_version'], ninjars_install.ABI_VERSION)
         self.assertEqual(len(run.call_args_list), 3)
         self.assertTrue(run.call_args_list[-1].args[0][0].endswith('/smoke'))
         parser = ninjars_install.build_parser()
@@ -534,7 +534,7 @@ source = "git+https://github.com/alphal00p/oneloopmaster.git?rev=bbbbbbbbbbbbbbb
         lib = self.root / 'lib'
         lib.mkdir()
         config = lib / ninjars_install.CONFIG_NAME
-        for version in (1, 2, 3, 99):
+        for version in (1, 2, 3, 4, 5, 99):
             config.write_text(json.dumps({'abi_version': version, 'native_libs': []}))
             with self.subTest(version=version), self.assertRaisesRegex(
                     MadGraph5Error, 'ABI.*install ninjars --update'):
@@ -614,7 +614,7 @@ source = "git+https://github.com/alphal00p/oneloopmaster.git?rev=bbbbbbbbbbbbbbb
             with self.subTest(exported=exported):
                 self.assertTrue(ninjars_install.is_available(exported))
                 self.assertTrue(ninjars_install.supports_quad_precision(exported))
-                self.assertEqual(ninjars_install.read_config(exported)['abi_version'], 4)
+                self.assertEqual(ninjars_install.read_config(exported)['abi_version'], ninjars_install.ABI_VERSION)
                 for name in ('libninjars.a', 'mninjars.mod', 'ninjars-config.json',
                              'ninjars-native-libs.txt', 'ninjars-link-before.txt',
                              'ninjars.h', 'mninjars.f90'):
@@ -627,7 +627,7 @@ source = "git+https://github.com/alphal00p/oneloopmaster.git?rev=bbbbbbbbbbbbbbb
         (lib / 'libninjars.a').write_bytes(b'!<arch>\nprevious archive metadata')
         (lib / 'mninjars.mod').write_bytes(b'previous Fortran module')
         (lib / ninjars_install.CONFIG_NAME).write_text(json.dumps({
-            'abi_version': 3, 'native_libs': ['-lgmp'],
+            'abi_version': 5, 'native_libs': ['-lgmp'],
             'link_before': ['-lgcc_s'], 'link_order_version': 1,
             'quad_precision': True}))
         (lib / 'ninjars-native-libs.txt').write_text('-lgmp\n')

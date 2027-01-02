@@ -24,7 +24,7 @@ logger = logging.getLogger('madgraph.ninjars_install')
 CONFIG_NAME = 'ninjars-config.json'
 # Fixed build workspace under the installation prefix (see cargo_build).
 WORKSPACE_NAME = '.ninjars-workspace'
-ABI_VERSION = 4
+ABI_VERSION = 6
 
 
 def read_config(libdir):
