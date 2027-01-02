@@ -1327,8 +1327,7 @@ class LoopProcessExporterFortranSA(LoopExporterFortran,
         
         
         filename = 'improve_ps.f'
-        calls = self.write_improve_ps(writers.FortranWriter(filename),
-                                                             matrix_element)
+        self.write_improve_ps(writers.FortranWriter(filename), matrix_element)
         
         filename = 'loop_num.f'
         self.write_loop_num(writers.FortranWriter(filename),\
@@ -1348,6 +1347,15 @@ class LoopProcessExporterFortranSA(LoopExporterFortran,
         self.write_process_info_file(writers.FortranWriter(filename),
                                                                  matrix_element)
         return calls
+
+    @staticmethod
+    def count_loop_calls(calls):
+        """The number of loop reduction calls, e.g. CALL ML5_0_LOOP_3(...).
+        The interface takes 0 for a matrix element which was not written, and
+        drops it: this cannot be the answer for the loop-induced ones."""
+
+        return len([call for call in calls
+                    if re.match(r'\s*CALL\s+\S*LOOP', call)])
 
     def write_process_info_file(self, writer, matrix_element):
         """A small structural function to write the include file specifying some
@@ -1931,8 +1939,7 @@ C               ENDIF""")%replace_dict
         
         file = file % replace_dict
 
-        loop_calls_finder = re.compile(r'^\s*CALL\S*LOOP\S*')
-        n_loop_calls = len([call for call in loop_amp_helas_calls if not loop_calls_finder.match(call) is None])
+        n_loop_calls = self.count_loop_calls(loop_amp_helas_calls)
         if writer:
             # Write the file
             writer.writelines(file)  
@@ -3114,13 +3121,11 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
         self.write_check_sa(writers.FortranWriter(filename),matrix_element)
         
         filename = 'polynomial.f'
-        calls = self.write_polynomial_subroutines(
-                                      writers.FortranWriter(filename),
-                                      matrix_element)
+        self.write_polynomial_subroutines(writers.FortranWriter(filename),
+                                          matrix_element)
         
         filename = 'improve_ps.f'
-        calls = self.write_improve_ps(writers.FortranWriter(filename),
-                                                                 matrix_element)
+        self.write_improve_ps(writers.FortranWriter(filename), matrix_element)
         
         filename = 'CT_interface.f'
         self.write_CT_interface(writers.FortranWriter(filename),\
@@ -4569,7 +4574,7 @@ PARAMETER (NSQUAREDSO=%d)"""%matrix_element.rep_dict['nSquaredSO'])
         file = file % replace_dict
         if context.get('Onia'):
             file = self.onia_public_entries(file, matrix_element)
-        number_of_calls = len([call for call in loop_CT_calls if call.find('CALL LOOP') != 0])   
+        number_of_calls = self.count_loop_calls(loop_CT_calls)
         if writer:
             # Write the file
             writer.writelines(file,context=context)
@@ -5070,11 +5075,13 @@ class LoopInducedExporterMENoGroup(LoopInducedExporterME,
         # care of MadLoop virtuals initialization
         LoopInducedExporterME.finalize(self, *args, **opts)
 
-    def generate_subprocess_directory(self, matrix_element, fortran_model, me_number):
+    def generate_subprocess_directory(self, matrix_element, fortran_model, me_number,
+                                      second_exporter=None, second_helas=None):
         """Generate the Pn directory for a subprocess group in MadEvent,
         including the necessary matrix_N.f files, configs.inc and various
         other helper files"""
         
+        assert second_exporter is None
         self.unique_id += 1
         # Then generate the MadLoop files
         calls = self.generate_loop_subprocess(matrix_element,fortran_model,                           

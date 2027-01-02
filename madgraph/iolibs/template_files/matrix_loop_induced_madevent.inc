@@ -21,6 +21,7 @@ C
     Include 'maxconfigs.inc'
     Include 'nexternal.inc'
     Include 'maxamps.inc'
+    include '../../Source/vector.inc'
     include 'run.inc'
     INTEGER                 NCOMB         
     PARAMETER (             NCOMB=%(ncomb)d)
@@ -57,13 +58,11 @@ C LOCAL VARIABLES
 C  
     INTEGER NHEL(NEXTERNAL,NCOMB)
     REAL*8 T,MATRIX%(proc_id)s
-    REAL*8 R,SUMHEL,TS(NCOMB)
+    REAL*8 SUMHEL,TS(NCOMB)
     INTEGER I,IDEN
     INTEGER IPROC,JC(NEXTERNAL),II
     REAL*8 HWGT, XTOT, XTRY, XREJ, XR, YFRAC(0:NCOMB)
-    INTEGER IDUM, NGOOD, J, JJ
-    REAL     XRAN1
-    EXTERNAL XRAN1
+    INTEGER NGOOD, J, JJ
 
 C   This stores the different between the full matrix element squared and the sum of multi-channeling factors '|A_i|^2'.
 	DOUBLE PRECISION INTERFERENCE_CONTRIB
@@ -77,7 +76,6 @@ C   This stores the different between the full matrix element squared and the su
 C Prec_found ans ans_ml are saved so that they don't have to be re-allocated every time
 	SAVE ML_ANS_DIMENSION,ANS_ML,PREC_FOUND
 
-    DATA IDUM /-1/
     DATA XTRY, XREJ, NGOOD /0,0,0/
 
 	LOGICAL INIT_MADLOOP
@@ -91,8 +89,6 @@ C
     DOUBLE PRECISION AMP2(MAXAMPS), JAMP2(0:MAXFLOW)
     COMMON/TO_AMPS/  AMP2,       JAMP2
    
-    CHARACTER*101        HEL_BUFF
-    COMMON/TO_HELICITY/  HEL_BUFF
 
     %(real_dp_format)s ML_JAMP2(nLoopFlows)
 	common/%(ml_prefix)sJAMP2/ML_JAMP2
@@ -178,7 +174,6 @@ C     This is of course only necessary if the automatic TIR Cache clearing was t
     ANS = 0D0
 C   ivec is now received as an argument (the call site passes the vector index,
 C   or 1 for the non-vectorised path); do not overwrite it here.
-    WRITE(HEL_BUFF,'(20I5)') (0,I=1,NEXTERNAL)
 
     DO I=1,NCOMB
        TS(I)=0d0
@@ -244,7 +239,7 @@ c of an explicit polarisation in the process
 	    ELSE
            IF(NTRY.LE.MAXTRIES)THEN
              DO I=1,NCOMB
-                IF (.NOT.GOODHEL(I) .AND. (TS(I).GT.ANS*LIMHEL/NCOMB)) THEN
+                IF (.NOT.GOODHEL(I) .AND. (DABS(TS(I)).GT.ANS*LIMHEL/NCOMB)) THEN
                    GOODHEL(I)=.TRUE.
                    NGOOD = NGOOD +1
                    print *,'Adding good helicity ',I,TS(I)/ANS
@@ -262,6 +257,7 @@ c of an explicit polarisation in the process
        ELSE              !RANDOM HELICITY
 C           The helicity configuration was chosen already by genps and put in a common block defined in genps.inc.
             I = HEL_PICKED
+            HEL_SELECTED = HEL_PICKED
 	        
 			call cpu_time(t_before) 
 			CALL %(ml_prefix)sSLOOPMATRIXHEL_THRES(P,I,ANS_ML,-1.0d0,PREC_FOUND,ML_RET_CODE)
@@ -288,16 +284,15 @@ c           Always one helicity at a time
 c           Include the Jacobian from helicity sampling
             ANS = ANS * hel_jacobian 
 
-			 WRITE(HEL_BUFF,'(20i5)')(NHEL(II,I),II=1,NEXTERNAL)
        ENDIF
-       IF (ISUM_HEL .NE. 1.or.(HEL_PICKED.eq.-1)) THEN
-          R=XRAN1(IDUM)*ANS
+       IF (ANS.ne.0d0.and.(ISUM_HEL .NE. 1.or.(HEL_PICKED.eq.-1))) THEN
           SUMHEL=0d0
           DO I=1,NCOMB
-            SUMHEL=SUMHEL+DABS(TS(I))
-            IF(R.LT.SUMHEL)THEN
-               WRITE(HEL_BUFF,'(20i5)')(NHEL(II,I),II=1,NEXTERNAL)
-      	       ANS=DSIGN(ANS,TS(i))
+            SUMHEL=SUMHEL+DABS(TS(I))/ANS
+            IF(RHEL.LT.SUMHEL)THEN
+c              Set right sign for ANS, based on sign of chosen helicity
+               ANS=DSIGN(ANS,TS(I))
+               HEL_SELECTED=I
               GOTO 10
             ENDIF
           ENDDO
@@ -305,7 +300,7 @@ c           Include the Jacobian from helicity sampling
        ENDIF
     ENDIF
 
-   call select_color(rcol, jamp2, iconfig,%(proc_id)s,  icol, ivec)
+   call select_color(rcol, jamp2, iconfig, 1,  icol, ivec)
 
    IF (MULTI_CHANNEL) THEN
         XTOT=0D0

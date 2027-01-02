@@ -34,8 +34,13 @@ ANNOUNCEMENT:
    HS: Bug fix: 'output standalone_fortran' of several loop-induced processes ([noborn=QCD])
        gave them all the id 0, unless set with @N: they shared the names of their routines
        and their files in MadLoop5_resources. 'launch' then stopped in reading them, or gave
-       wrong values without a warning: g g > z h generated after g g > h h was 15 times too
+       wrong values without a warning: g g > z h generated with g g > h h was 15 times too
        large at one point. The [sqrvirt=QCD] outputs and the madevent ones were right.
+   HS: Bug fix: loop-induced processes ([noborn=QCD]) with 'set group_subprocesses False'.
+       'output standalone_fortran' did not compile (routines of the whole model in DHELAS, no
+       global_specs.inc), and stopped with loop_optimized_output False. 'output madevent'
+       stopped as well, also for several decays (h > g g and h > z g g), which MadGraph7 does
+       not group by itself.
    HS: Bug fix: a bare onium label (Bc+, Jpsi) expanded into its Fock states kept the
        restrictions of the line only in its last combination of Fock states: the others
        were re-added without '/', '$', '$$', the required s-channels and '@N', with squared
