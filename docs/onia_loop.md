@@ -70,6 +70,30 @@ state with an equal-mass one: `c b~ > Bc+(1|1S01) Jpsi(1|3S11)` and
 and 500 GeV, return code 213, no refused TIRust call. The reproducer of the
 old refusals is `docs/benchmarkfolder/research/tirust_qp_repro`.
 
+**Loops with a gluon across an electroweak boson.** MadLoop keeps only the loops
+of particles that couple to QCD. If two quark lines exchange a W, Z, photon or
+Higgs boson in the Born, it discards the loops in which a gluon connects the two
+lines, although they have the coupling orders of the loops it keeps. It does so in
+every process, with the warning "Some loop diagrams ... are discarded because they
+are not pure (QCD)-perturbation". With bound states `generate` gives a second
+warning, which names the process and the boson, since the virtual may then be
+incomplete:
+- The finite part can be wrong although the poles are right, so the IR pole
+  check of `check_sa` passes. This was found for S waves with one gluon:
+  `u u~ > Jpsi(1|3S18) g QED=2 QCD=1`, and `u d~ > B*c+(1|3S11) g` in a model
+  with V_cb.
+- The single pole can be wrong too: for P waves with a gluon
+  (`u d~ > Bc1H+(1|3P11) g`, with V_cb), and for some S-wave processes, such as
+  `u d~ > Jpsi(1|3S11) c s~` and `u s > Bc+(1|1S01) d b`.
+- Without another gluon the discarded loops can vanish by colour
+  (`u u~ > Jpsi(1|3S11) QED=2 QCD=0`). The warning does not know this.
+
+Processes in which the electroweak boson is external or couples to leptons are
+not affected. With the default orders only W exchange is: where a pure QCD Born
+exists, MadGraph takes it and not the photon, Z or Higgs exchange. The
+discarded loops without a gluon are electroweak corrections of one quark line
+and do not belong to the QCD virtual; they alone give no second warning.
+
 The public MadLoop routines (`SLOOPMATRIX`, `SLOOPMATRIX_THRES`) take the
 momenta of the physical process, with one momentum per bound state. The mass
 of a bound state is `m1 + m2`, the sum of its constituent masses, as in

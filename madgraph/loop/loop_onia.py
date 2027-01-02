@@ -235,6 +235,38 @@ def onia_loop_info(matrix_element):
                 ipwaves=ipwaves, npwave=len(ipwaves))
 
 
+def gluon_across_boson_warning(process, discarded_line_types):
+    """The warning of a process with bound states for which MadLoop discards
+    loops with a gluon across an electroweak boson, or None.
+    discarded_line_types: the PDG codes of the particles in each loop that
+    LoopAmplitude.filter_loop_for_perturbative_orders discards
+    (LoopDiagram.get_loop_line_types).
+
+    That filter keeps only the loops of particles that couple to QCD. So it
+    also discards the loops in which a gluon connects the two quark lines
+    that exchange a W, Z, photon or Higgs boson, although they have the
+    coupling orders of the loops it keeps, e.g. in u d~ > Jpsi(1|3S11) c s~.
+    The discarded loops without a gluon are electroweak corrections of one
+    quark line; they do not belong to the QCD virtual and give no warning.
+    See docs/onia_loop.md."""
+    if not any(leg.get('onium') for leg in process.get('legs')):
+        return None
+    model = process.get('model')
+    across = [pdgs for pdgs in discarded_line_types if 21 in pdgs]
+    bosons = sorted(set(model.get_particle(pdg).get('name') for pdgs in across
+                        for pdg in pdgs if model.get_particle(pdg).get('color') == 1))
+    if not bosons:
+        return None
+    return ("The one-loop result of %s may be incomplete: %d of the discarded "
+            "loops have a gluon across an electroweak boson (%s), between the two "
+            "quark lines that exchange it.\nWithout them the finite part can be "
+            "wrong, and for P waves and some S-wave processes also the single pole. "
+            "Correct poles do not exclude a wrong finite part.\nSee 'Loops with a "
+            "gluon across an electroweak boson' in docs/onia_loop.md."
+            % (process.nice_string(print_weighted=False, prefix=False).strip(),
+               len(across), ', '.join(bosons)))
+
+
 def tree_colour_survives(process):
     """Whether the tree-level diagrams of the legs and coupling orders of a
     (loop) process keep a colour structure after the colour projection of

@@ -378,8 +378,9 @@ class TestLoopOniaGeneration(unittest.TestCase):
         return context()
 
     @staticmethod
-    def width_warnings(action, key='nonzero width'):
-        """The warnings containing key ('nonzero width') logged by action()."""
+    def width_warnings(action, key='nonzero width', logger='cmdprint'):
+        """The warnings containing key ('nonzero width') logged by action() in
+        the given logger."""
         import logging
 
         class Capture(logging.Handler):
@@ -393,7 +394,7 @@ class TestLoopOniaGeneration(unittest.TestCase):
         # earlier tests of a full run may leave the logger muted (its level,
         # disabled, or logging.disable): undo for the call
         handler = Capture()
-        log = logging.getLogger('cmdprint')
+        log = logging.getLogger(logger)
         saved = (log.level, log.disabled, logging.root.manager.disable)
         log.addHandler(handler)
         log.setLevel(logging.WARNING)
@@ -434,6 +435,38 @@ class TestLoopOniaGeneration(unittest.TestCase):
         for amp in self.cmd._curr_amps:
             self.assertEqual(amp.get('process').get('NLO_mode'), 'virt')
             self.assertTrue(amp.get('process').get('perturbation_couplings'))
+
+    def test_gluon_across_boson_warning(self):
+        """MadLoop discards the loops with a gluon across an electroweak boson
+        exchanged between two quark lines. A process with bound states gets,
+        after the generic warning, one that names it and the boson
+        (loop_onia.gluon_across_boson_warning). No warning when nothing is
+        discarded (external W, pure QCD), and only the generic one, as
+        always, for a process without bound states."""
+        generic = ("Some loop diagrams contributing to this process are "
+                   "discarded because they are not pure (QCD)-perturbation.\n"
+                   "Make sure you did not want to include them.")
+
+        def warnings(process):
+            return self.width_warnings(
+                lambda: self.generate(process + ' / t t~ [virt=QCD]'), key='',
+                logger='madgraph.loop_diagram_generation')
+        for process, nloops, bosons in [('u s > Bc+(1|1S01) d b', 36, 'w+'),
+                                        ('u u~ > Jpsi(1|3S11) QED=2 QCD=0', 8, 'a, z')]:
+            found = warnings(process)
+            self.assertEqual(len(found), 2, found)
+            self.assertEqual(found[0], generic)
+            self.assertIn(process.split(' QED')[0], found[1])
+            self.assertIn('%d of the discarded loops' % nloops, found[1])
+            self.assertIn('(%s)' % bosons, found[1])
+            self.assertIn('docs/onia_loop.md', found[1])
+        # the discarded loops without a gluon do not belong to the virtual
+        onia = self.cmd._curr_amps[0].get('process')
+        self.assertIsNone(loop_onia.gluon_across_boson_warning(
+            onia, [set([2, 22]), set([2, 23])]))
+        for process in ('u d~ > Jpsi(1|3S18) w+', 'u u~ > Jpsi(1|3S18)'):
+            self.assertEqual(warnings(process), [])
+        self.assertEqual(warnings('u u~ > c c~ QED=2 QCD=0'), [generic])
 
     def test_multiparticle_keeps_bound_states(self):
         """A multiparticle label with bound states in a loop mode: the
