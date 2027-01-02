@@ -22,6 +22,15 @@ ANNOUNCEMENT:
        all_matrix2py. This script and the check_sa.py of the P* directories no longer stop
        after having built their f2py module; the latter can be called from any directory,
        and with a param_card.dat whose path is longer than 128 characters.
+   HS: Bug fix: processes in the python module all_matrix2py of a loop output with
+       --prefix=int. A process without @N (id 0) next to one with an @N and the same
+       particles got the value of the latter when asked by its id. c c~ > e+ e- / z was
+       missing, without a warning, if c c~ > e+ e- was generated as well and each shared its
+       matrix element with u u~. An automatic id could be one already given with @N: the
+       library could not be linked. A process with a bound state, which has no python
+       wrapper, stopped the import of the module for the other processes.
+   HS: Bug fix: a plain 'make' in a P* directory of a standalone loop output without --prefix
+       builds check again: it stopped on rules for the python modules.
    HS: Bug fix: a bare onium label (Bc+, Jpsi) expanded into its Fock states kept the
        restrictions of the line only in its last combination of Fock states: the others
        were re-added without '/', '$', '$$', the required s-channels and '@N', with squared

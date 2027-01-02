@@ -2749,3 +2749,34 @@ class LoopHelasProcess(helas_objects.HelasMultiProcess):
         if new_amp['process']['has_born']:
             matrix_element.set('born_color_basis',born_col_basis)
         matrix_element.set('color_matrix',col_matrix)
+
+#===============================================================================
+# set_unique_process_ids
+#===============================================================================
+def set_unique_process_ids(matrix_elements):
+    """Give each matrix element its own uid and process id (@N), for an output
+    of MadLoop standalone. The id names the directory, the routines and the
+    files in MadLoop5_resources: two matrix elements with the same one read
+    each other's. Ids set by the user are kept, but for those used twice."""
+
+    ids = [me.get('processes')[0].get('id') for me in matrix_elements]
+    seen, used = set(), set(ids)
+    listed = set()
+    for uid, (me, me_id) in enumerate(zip(matrix_elements, ids), start=1):
+        processes = me.get('processes')
+        processes[0].set('uid', uid)
+        if me_id in seen:
+            me_id = uid
+            while me_id in used:
+                me_id += 1
+            used.add(me_id)
+            processes[0].set('id', me_id)
+        seen.add(me_id)
+        # the python module of all the processes tells them apart by their
+        # particles and id: the other processes only change theirs if an
+        # earlier matrix element has that pair
+        for proc in processes:
+            pdgs = tuple(leg.get('id') for leg in proc.get('legs'))
+            if (pdgs, proc.get('id')) in listed:
+                proc.set('id', me_id)
+            listed.add((pdgs, proc.get('id')))

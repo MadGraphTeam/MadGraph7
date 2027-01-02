@@ -8465,13 +8465,20 @@ class ProcessExporterFortranSA(ProcessExporterFortran):
             text = '''\n# For python linking (require f2py part of numpy)\nifeq ($(origin MENUM),undefined)\n  MENUM=2\nendif\n'''
             deppython = ''
             rules = ''
-            for Pdir in os.listdir(pjoin(self.dir_path,'SubProcesses')):
-                if os.path.isdir(pjoin(self.dir_path, 'SubProcesses', Pdir)):
-                    rules += '%(0)s/matrix$(MENUM)py.so:\n\tcd %(0)s;make matrix$(MENUM)py.so\n'% {'0': Pdir}
-                    deppython += ' %(0)s/matrix$(MENUM)py.so ' % {'0': Pdir}
+            # the directories with a python wrapper (tree level or MadLoop)
+            Pdirs = sorted(Pdir for Pdir in os.listdir(pjoin(self.dir_path,'SubProcesses'))
+                           if any(os.path.isfile(pjoin(self.dir_path, 'SubProcesses', Pdir, name))
+                                  for name in ('f2py_matrix_wrapper.f', 'f2py_wrapper.f')))
+            for Pdir in Pdirs:
+                rules += '%(0)s/matrix$(MENUM)py.so:\n\tcd %(0)s;make matrix$(MENUM)py.so\n'% {'0': Pdir}
+                deppython += ' %(0)s/matrix$(MENUM)py.so ' % {'0': Pdir}
             # 'all' must be the first rule: it is the default goal of a plain
             # 'make', which would otherwise build only the first P directory.
-            text += 'all: %s\n\techo \'done\'\n' % deppython
+            rules = 'all: %s\n\techo \'done\'\n' % deppython + rules
+            if Pdirs:
+                # the P directories of MadLoop link this file as their own
+                # makefile: a plain 'make' builds 'check' there
+                rules = 'ifneq ($(wildcard %s),)\n%sendif\n' % (Pdirs[0], rules)
             text += rules
 
             ff = open(pjoin(self.dir_path, 'SubProcesses', 'makefile'),'a')

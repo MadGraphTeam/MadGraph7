@@ -162,7 +162,7 @@ ALL_DOTF := $(wildcard */polynomial.f */loop_matrix.f */improve_ps.f */born_matr
              */helas_calls*.f */mp_compute_loop_coefs.f */mp_helas_calls*.f */coef_construction_*.f \
              */loop_CT_calls_*.f */mp_coef_construction_*.f */TIR_interface.f */COLLIER_interface.f */TIRUST_interface.f \
              MadLoopParamReader.f MadLoopCommons.f mg5_citation.f */GOLEM_interface.f */compute_color_flows.f \
-             */mp_born_amps_and_wfs.f */jamp?_calls_*.f)
+             */mp_born_amps_and_wfs.f */jamp?_calls_*.f */onia_loop.f)
 
 # Convert .f to .o
 ALL_DOTO := $(patsubst %.f,%.o,$(ALL_DOTF))
