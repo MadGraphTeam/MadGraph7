@@ -587,6 +587,10 @@ class LoopInterface(CheckLoop, CompleteLoop, HelpLoop, CommonLoopInterface):
         # Reset _done_export, since we have new directory
         self._done_export = False
 
+        # The width of the spacelike propagators, as _export does for the
+        # tree-level outputs: one of a decay earlier in the session leaves it on
+        aloha.t_channel_width = not self.options['zerowidth_tchannel']
+
         # Perform export and finalize right away
         self.ML5export(nojpeg)
 
@@ -851,6 +855,9 @@ own and set the path to its library in the MadGraph7 option '%(p)s'.""" % {'p': 
         # the constituent widths that the output keeps, against its cards
         # (zero_onium_constituent_widths)
         self.warn_kept_onium_widths(self._curr_matrix_elements)
+        # the widths of the bosons in the loops with a gluon across them
+        self.warn_gluon_across_boson_widths(self._curr_matrix_elements)
+        self.warn_gluon_across_boson_rank(self._curr_matrix_elements)
         
         if self._export_format in self.supported_ML_format:
             flags = []

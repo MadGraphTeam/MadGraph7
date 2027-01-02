@@ -8096,8 +8096,12 @@ This implies that with decay chains:
         for me in matrix_elements or []:
             for pdg, entry in (getattr(me, 'onia_kept_widths', None) or {}).items():
                 widths.setdefault(pdg, entry)
-        if not widths:
-            return
+        if widths:
+            self.warn_onium_constituent_widths(widths, self.exported_widths())
+
+    def exported_widths(self):
+        """{|pdg|: width} of the DECAY entries of the param_card.dat that the
+        output has written (empty without one)."""
         card = {}
         path = pjoin(self._export_dir, 'Cards', 'param_card.dat') \
             if getattr(self, '_export_dir', None) else None
@@ -8110,7 +8114,85 @@ This implies that with decay chains:
                             card[abs(int(m.group(1)))] = float(m.group(2))
                         except ValueError:
                             pass
-        self.warn_onium_constituent_widths(widths, card)
+        return card
+
+    def width_value(self, width, pdg, card):
+        """(value, lhacode of its DECAY entry) of a width parameter of the
+        current model; card, {lhacode: width}, overrides the model's value."""
+        try:
+            param = self._curr_model.get_parameter(width)
+            value = param.value
+            code = param.lhacode[0] if getattr(param, 'lhacode', None) else pdg
+        except Exception:
+            value, code = None, pdg
+        if card and code in card:
+            value = card[code]
+        return value, code
+
+    def warn_gluon_across_boson_widths(self, matrix_elements):
+        """Warn, once the output has written its cards, about the one-loop
+        matrix elements with bound states that keep loops with a gluon across
+        an electroweak boson (loop_onia.select_gluon_across_boson) whose
+        tree-level propagators have a nonzero width
+        (loop_onia.gluon_across_boson_widths). In the complex-mass scheme both
+        have the complex mass."""
+        import madgraph.loop.loop_onia as loop_onia
+        if self.options.get('complex_mass_scheme'):
+            return
+        if hasattr(matrix_elements, 'get_matrix_elements'):
+            matrix_elements = matrix_elements.get_matrix_elements()
+        bosons = {}
+        for me in matrix_elements or []:
+            if isinstance(me, loop_helas_objects.LoopHelasMatrixElement):
+                bosons.update(loop_onia.gluon_across_boson_widths(me))
+        card = self.exported_widths() if bosons else {}
+        done = set()
+        for pdg in sorted(bosons):
+            name, mass, width = bosons[pdg]
+            # a Goldstone boson (Feynman gauge) has the width of its W or Z
+            if width in done:
+                continue
+            done.add(width)
+            value, code = self.width_value(width, pdg, card)
+            if value == 0:
+                continue
+            logger.warning(
+                "The one-loop virtual has loops with a gluon across the %s, whose "
+                "propagators carry the real mass %s, while the tree-level ones also "
+                "have the width %s = %s: the infrared poles may not cancel, "
+                "above all near the %s resonance. Set the width to zero ('DECAY "
+                "%i 0' in the param_card), or near the resonance use the complex-mass "
+                "scheme ('set complex_mass_scheme True' before the generation)."
+                % (name, mass, width, 'internal' if value is None else value, name,
+                   code))
+
+    def warn_gluon_across_boson_rank(self, matrix_elements):
+        """Warn about one-loop matrix elements with bound states whose loops
+        have, in the unitary gauge, a higher rank than TIRust serves (7):
+        those with a gluon across two W or Z bosons. MadLoop then stops, or
+        with a P-wave state, whose derivative adds a rank, returns code 420."""
+        import madgraph.loop.loop_onia as loop_onia
+        if self.options['gauge'] != 'unitary':
+            return
+        if hasattr(matrix_elements, 'get_matrix_elements'):
+            matrix_elements = matrix_elements.get_matrix_elements()
+        for me in matrix_elements or []:
+            if not isinstance(me, loop_helas_objects.LoopHelasMatrixElement) or \
+                    not loop_onia.has_onia(me):
+                continue
+            process = me.get('processes')[0]
+            rank = me.get_max_loop_rank() + loop_onia.loop_rank_increase(me)
+            in_loop = [process.get('model').get_particle(pdg) for pdg in set(
+                abs(wf.get('pdg_code')) for wf in me.get_all_loop_wavefunctions())]
+            if rank > 7 and any(part.get('color') == 1 and part.get('spin') == 3 and
+                                part.get('mass').lower() != 'zero' for part in in_loop):
+                logger.warning(
+                    "%s has loop integrals of rank %d, with a gluon across W or Z "
+                    "bosons. TIRust serves rank 7 at most: MadLoop will stop ('No dp "
+                    "loop library can deal with this integral') or report all points "
+                    "unstable. Generate in the Feynman gauge ('set gauge Feynman')."
+                    % (process.nice_string(print_weighted=False, prefix=False,
+                                           print_perturbated=False).strip(), rank))
 
     def warn_onium_constituent_widths(self, widths, card=None):
         """Warn about constituents of bound states with a nonzero width,
@@ -8126,14 +8208,7 @@ This implies that with decay chains:
         cms = self.options.get('complex_mass_scheme')
         for pdg in sorted(widths):
             name, width, state = widths[pdg]
-            try:
-                param = self._curr_model.get_parameter(width)
-                value = param.value
-                code = param.lhacode[0] if getattr(param, 'lhacode', None) else pdg
-            except Exception:
-                value, code = None, pdg
-            if card and code in card:
-                value = card[code]
+            value, code = self.width_value(width, pdg, card)
             if value == 0:
                 continue
             reason = ("which the one-loop virtual keeps in its propagators, as a "
@@ -16541,6 +16616,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
             # the constituent widths kept by a loop-induced output, against
             # its cards (zero_onium_constituent_widths)
             self.warn_kept_onium_widths(self._curr_matrix_elements)
+            self.warn_gluon_across_boson_widths(self._curr_matrix_elements)
         
         # move the old options to the flaglist system.
         if nojpeg:

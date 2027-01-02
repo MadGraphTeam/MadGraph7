@@ -2113,6 +2113,14 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
                 "a tree-level amplitude of other couplings, e.g. 'QED=1')."
                 % process.nice_string(print_weighted=False, prefix=False,
                                    print_perturbated=False).strip())
+        if not process.get('has_born') and not len(matrix_element.get('loop_color_basis')):
+            # e.g. u u~ > Jpsi(1|3P08) / z QED=2 QCD=0, whose loops with a gluon
+            # across the photon are left out (loop_onia.soft_photon_poles)
+            raise loop_onia.OniaLoopError(
+                'The loops kept for %s all vanish by the colour projection of its bound '
+                'states: there is nothing to compute.'
+                % process.nice_string(print_weighted=False, prefix=False,
+                                   print_perturbated=False).strip())
         if not process.get('has_born') and loop_onia.tree_colour_survives(process):
             # e.g. g g > etac [sqrvirt=QCD], the square of a one-loop amplitude
             # with IR poles; but the tree-level diagrams of g g > Jpsi Upsilon

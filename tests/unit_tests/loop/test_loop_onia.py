@@ -185,6 +185,7 @@ if __name__ == '__main__':
 
 import fractions
 
+import aloha
 import madgraph
 import madgraph.interface.master_interface as MGCmd
 import madgraph.loop.loop_helas_objects as loop_helas_objects
@@ -454,37 +455,153 @@ class TestLoopOniaGeneration(unittest.TestCase):
             self.assertEqual(amp.get('process').get('NLO_mode'), 'virt')
             self.assertTrue(amp.get('process').get('perturbation_couplings'))
 
-    def test_gluon_across_boson_warning(self):
-        """MadLoop discards the loops with a gluon across an electroweak boson
-        exchanged between two quark lines. A process with bound states gets,
-        after the generic warning, one that names it and the boson
-        (loop_onia.gluon_across_boson_warning). No warning when nothing is
-        discarded (external W, pure QCD), and only the generic one, as
-        always, for a process without bound states."""
-        generic = ("Some loop diagrams contributing to this process are "
-                   "discarded because they are not pure (QCD)-perturbation.\n"
-                   "Make sure you did not want to include them.")
+    GENERIC = ("Some loop diagrams contributing to this process are "
+               "discarded because they are not pure (QCD)-perturbation.\n"
+               "Make sure you did not want to include them.")
 
-        def warnings(process):
-            return self.width_warnings(
-                lambda: self.generate(process + ' / t t~ [virt=QCD]'), key='',
-                logger='madgraph.loop_diagram_generation')
-        for process, nloops, bosons in [('u s > Bc+(1|1S01) d b', 36, 'w+'),
-                                        ('u u~ > Jpsi(1|3S11) QED=2 QCD=0', 8, 'a, z')]:
-            found = warnings(process)
-            self.assertEqual(len(found), 2, found)
-            self.assertEqual(found[0], generic)
-            self.assertIn(process.split(' QED')[0], found[1])
-            self.assertIn('%d of the discarded loops' % nloops, found[1])
-            self.assertIn('(%s)' % bosons, found[1])
-            self.assertIn('docs/onia_loop.md', found[1])
-        # no warning for discarded loops without a gluon
-        onia = self.cmd._curr_amps[0].get('process')
-        self.assertIsNone(loop_onia.gluon_across_boson_warning(
-            onia, [set([2, 22]), set([2, 23])]))
-        for process in ('u d~ > Jpsi(1|3S18) w+', 'u u~ > Jpsi(1|3S18)'):
-            self.assertEqual(warnings(process), [])
-        self.assertEqual(warnings('u u~ > c c~ QED=2 QCD=0'), [generic])
+    def across_boson(self, process):
+        """(names of the electroweak bosons in the loops of the process, each
+        with its number of loops; the warnings of the generation)."""
+        warnings = self.width_warnings(
+            lambda: self.generate(process + ' [virt=QCD]'), key='',
+            logger='madgraph.loop_diagram_generation')
+        amp = self.cmd._curr_amps[0]
+        model = amp.get('process').get('model')
+        number = {}
+        for diag in amp.get('loop_diagrams'):
+            pdgs = diag.get_loop_line_types()
+            names = [model.get_particle(pdg).get('name') for pdg in pdgs
+                     if model.get_particle(pdg).get('color') == 1]
+            # never a loop with the boson alone on one quark line
+            self.assertTrue(not names or 21 in pdgs, process)
+            for name in names:
+                number[name] = number.get(name, 0) + 1
+        return number, warnings
+
+    def test_gluon_across_boson_kept(self):
+        """With bound states, the loops with a gluon across an electroweak
+        boson exchanged between two quark lines are kept
+        (loop_onia.select_gluon_across_boson): their numbers, and no warning
+        when nothing else is discarded. The loops with the boson on one quark
+        line are discarded, with the generic warning. Nothing changes in
+        processes without bound states."""
+        for process, number, warnings in [
+                ('u s > Bc+(1|1S01) d b / t t~', {'w+': 36}, []),
+                ('u u~ > Jpsi(1|3S11) / t t~ QED=2 QCD=0', {'a': 4, 'z': 4},
+                 [self.GENERIC]),
+                # a pure QCD Born too
+                ('Jpsi(1|3S18) > s s~ / t t~ QED=2 QCD=2',
+                 {'a': 4, 'w+': 4, 'z': 4}, None),
+                # a photon that couples to a W
+                ('u d~ > Jpsi(1|3S11) w+ / z h t t~ QED=3 QCD=0',
+                 {'a': 16, 'w+': 10}, [self.GENERIC]),
+                # an external W, a pure QCD process
+                ('u d~ > Jpsi(1|3S18) w+ / t t~', {}, []),
+                ('u u~ > Jpsi(1|3S18) / t t~', {}, []),
+                # no bound state
+                ('u u~ > c c~ / t t~ QED=2 QCD=0', {}, [self.GENERIC]),
+                ('u d~ > c s~ / t t~', {}, [self.GENERIC])]:
+            found, messages = self.across_boson(process)
+            self.assertEqual(found, number, process)
+            if warnings is not None:
+                self.assertEqual(messages, warnings, process)
+            self.assertFalse([m for m in messages if 'may be incomplete' in m])
+
+    def test_gluon_across_boson_left_out(self):
+        """The loops with a gluon across a photon are left out if their soft
+        photons do not cancel (loop_onia.soft_photon_poles); a warning then
+        names the process and the bosons."""
+        for process, number, nloops, bosons in [
+                # the constituents of a state on different quark lines
+                ('z > Bc+(1|1S01) Bc-(1|1S01) / h t t~ QED=3 QCD=0', {'z': 24}, 24, 'a'),
+                # soft photons between the light quarks and a P-wave state
+                ('b b~ > chic0(1|3P01) / h t t~ QED=2 QCD=0', {'z': 4}, 4, 'a')]:
+            found, messages = self.across_boson(process)
+            self.assertEqual(found, number, process)
+            left_out = [m for m in messages if 'may be incomplete' in m]
+            self.assertEqual(len(left_out), 1, messages)
+            self.assertIn(process.split(' /')[0], left_out[0])
+            self.assertIn('%d loops with a gluon across a photon' % nloops, left_out[0])
+            self.assertIn('bosons in them: %s)' % bosons, left_out[0])
+            self.assertIn('docs/onia_loop.md', left_out[0])
+            self.assertIn(self.GENERIC, messages)
+
+    def test_gluon_across_boson_goldstone(self):
+        """In the Feynman gauge the Goldstone bosons are kept with the W, and
+        the photon loops as in the unitary gauge."""
+        self.cmd.exec_cmd('set gauge Feynman --no_save', printcmd=False)
+        try:
+            self.cmd.exec_cmd('import model loop_sm_onia-c_mass', printcmd=False)
+            found, messages = self.across_boson(
+                'Jpsi(1|3S11) > s s~ / a z h g0 t t~ QED=2 QCD=0')
+            photon = self.across_boson(
+                'c s~ > Upsilon(1|3S11) w+ / z h g0 t t~ QED=3 QCD=0')
+        finally:
+            self.cmd.exec_cmd('set gauge unitary --no_save', printcmd=False)
+            self.cmd.exec_cmd('import model loop_sm_onia-c_mass', printcmd=False)
+        self.assertEqual(found, {'w+': 4, 'g+': 4})
+        self.assertEqual(photon[0].get('a'), 20)
+        self.assertEqual(photon[1], [self.GENERIC])
+
+    def test_gluon_across_boson_widths(self):
+        """The warning about the width of a boson that has a gluon across it
+        (warn_gluon_across_boson_widths): the loops carry its real mass. No
+        warning with a zero width in the card, for a spacelike propagator, in
+        the complex-mass scheme, or without such loops."""
+        def warnings(process, card=None, cms=False):
+            me = self.matrix_element(process + ' [virt=QCD]')
+            saved = self.cmd.options.get('complex_mass_scheme')
+            self.cmd.options['complex_mass_scheme'] = cms
+            self.cmd.exported_widths = lambda: card or {}
+            try:
+                return self.width_warnings(
+                    lambda: self.cmd.warn_gluon_across_boson_widths([me]),
+                    key='a gluon across')
+            finally:
+                self.cmd.options['complex_mass_scheme'] = saved
+                del self.cmd.exported_widths
+        annihilation = 'u u~ > Jpsi(1|3S11) / a t t~ QED=2 QCD=0'
+        found = warnings(annihilation)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn('DECAY 23 0', found[0])
+        self.assertEqual(warnings(annihilation, card={23: 0.}), [])
+        self.assertEqual(warnings(annihilation, cms=True), [])
+        spacelike = 'u s > Bc+(1|1S01) d b / t t~'
+        self.assertEqual(warnings(spacelike), [])
+        self.assertEqual(warnings('u u~ > Jpsi(1|3S18) / t t~'), [])
+        # with zerowidth_tchannel False spacelike propagators have the width
+        saved = aloha.t_channel_width
+        aloha.t_channel_width = True
+        try:
+            self.assertEqual(len(warnings(spacelike)), 1)
+        finally:
+            aloha.t_channel_width = saved
+        # a momentum transfer that can be timelike, in the decay of a bound state
+        found = warnings('Jpsi(1|3S11) > s s~ g / a z h t t~ QED=2 QCD=1')
+        self.assertEqual(len(found), 1, found)
+        self.assertIn('DECAY 24 0', found[0])
+
+    def test_gluon_across_boson_rank(self):
+        """The warning about loop integrals of a higher rank than TIRust
+        serves (warn_gluon_across_boson_rank): above 7, where a P wave adds
+        one, in the unitary gauge only."""
+        swave = 'u s > Bc+(1|1S01) d b / t t~ [virt=QCD]'
+        pwave = 'u d~ > chic1(1|3P11) c s~ / t t~ [virt=QCD]'
+        saved = self.cmd.options['gauge']
+        try:
+            for process, rank, gauge, number in [
+                    (swave, 7, 'unitary', 0), (swave, 8, 'unitary', 1),
+                    (swave, 8, 'Feynman', 0), (pwave, 6, 'unitary', 0),
+                    (pwave, 7, 'unitary', 1)]:
+                me = self.matrix_element(process)
+                me.get_max_loop_rank = lambda: rank
+                self.cmd.options['gauge'] = gauge
+                found = self.width_warnings(
+                    lambda: self.cmd.warn_gluon_across_boson_rank([me]),
+                    key='set gauge Feynman')
+                self.assertEqual(len(found), number, (process, rank, gauge))
+        finally:
+            self.cmd.options['gauge'] = saved
 
     def test_multiparticle_keeps_bound_states(self):
         """A multiparticle label with bound states in a loop mode: the

@@ -70,32 +70,47 @@ state with an equal-mass one: `c b~ > Bc+(1|1S01) Jpsi(1|3S11)` and
 and 500 GeV, return code 213, no refused TIRust call. The reproducer of the
 old refusals is `docs/benchmarkfolder/research/tirust_qp_repro`.
 
-**Loops with a gluon across an electroweak boson.** MadLoop keeps only the loops
-of particles that couple to QCD. If two quark lines exchange a W, Z, photon or
-Higgs boson in the Born, it discards the loops in which a gluon connects the two
-lines, although they have the coupling orders of the loops it keeps. It does so in
-every process, with the warning "Some loop diagrams ... are discarded because they
-are not pure (QCD)-perturbation". With bound states `generate` gives a second
-warning, which names the process and the boson, since the virtual may then be
-incomplete:
-- The finite part can be wrong although the poles are right, so the IR pole
-  check of `check_sa` passes. This was found for S waves with one gluon:
-  `u u~ > Jpsi(1|3S18) g QED=2 QCD=1`, and `u d~ > B*c+(1|3S11) g` in a model
-  with V_cb.
-- The single pole can be wrong too: for P waves with a gluon
-  (`u d~ > Bc1H+(1|3P11) g`, with V_cb), and for some S-wave processes, such as
-  `u d~ > Jpsi(1|3S11) c s~`, `u s > Bc+(1|1S01) d b` and, with V_cb,
-  `Bc+(1|1S01) > etac(1|1S01) u d~`.
-- If the Born has no gluon at all, external or internal, the discarded loops can
-  vanish by colour (`u u~ > Jpsi(1|3S11) QED=2 QCD=0`). The warning does not know
-  this.
+**Loops with a gluon across an electroweak boson.** If two quark lines exchange a W, Z,
+photon or Higgs boson in the Born, a gluon can connect the two lines as well. These loops
+are QCD corrections of that Born: without them the finite part is incomplete, and often the
+single pole too (`u d~ > Jpsi(1|3S11) c s~`, P waves with a gluon). In processes with bound
+states MadLoop keeps them, and `generate` prints their number. In all other processes it
+discards them, as always, with the warning "Some loop diagrams ... are discarded because
+they are not pure (QCD)-perturbation".
 
-Processes in which the electroweak boson is external or couples to leptons are
-not affected. With the default orders only W exchange is: where a pure QCD Born
-exists, MadGraph takes it and not the photon, Z or Higgs exchange. The
-discarded loops without a gluon have the boson on one quark line only, e.g. the
-penguin loops of `B*c+(1|3S11) > c s~ g`. They need electroweak counterterms
-that the model does not have, and they alone give no second warning.
+Two kinds of loops are left out with bound states too:
+- *Photon loops with infrared poles of QED*, which `ONIA_IR_POLES` does not have. The poles
+  cancel if the photon ends on a neutral S-wave state, as in `u u~ > Jpsi(1|3S18) g QED=2
+  QCD=1`. They do not for an open quark, a B_c or a P-wave state, or if the two constituents
+  of a state are on different quark lines (`z > Bc+ Bc-`). A second warning then names the
+  process, and the virtual is incomplete: the poles and the finite part can be wrong. The
+  warning is also printed when these loops vanish by colour (a singlet and no gluon in the
+  Born, `b b~ > chic0(1|3P01) QED=2 QCD=0`).
+- *Loops with a boson and no gluon*: the boson on one quark line, e.g. the penguin
+  loops of `B*c+(1|3S11) > c s~ g`, or two bosons between two lines. They are electroweak
+  corrections and need counterterms that the model does not have. Only the first warning is
+  printed.
+
+With the default orders only W exchange occurs: where a pure QCD Born exists, MadGraph
+takes it and not the photon, Z or Higgs exchange. (`output` refuses a Born with both
+parts.) There are no such loops if electroweak bosons connect no two quark lines, directly
+or through a lepton line (as two photons do in `e+ e- > Jpsi(1|3S11) Upsilon(1|3S11)`).
+
+*The width of the boson.* The loop propagators carry its real mass, while a timelike
+tree-level propagator also has its width. The poles then may not cancel, above all near
+the resonance. `output` warns if the width in the `param_card` is not zero. Set it to zero,
+or near the resonance use the complex-mass scheme (`set complex_mass_scheme True` before the
+generation). A spacelike propagator has no width, unless `zerowidth_tchannel` is False. In a
+decay the W between two quark lines can be timelike too (`Jpsi(1|3S11) > s s~ g`).
+
+*Two W or Z bosons in one loop*, when a photon, W or Z boson is radiated from the exchanged one.
+In the unitary gauge the loop integrals can have rank 8, and TIRust serves rank 7. MadLoop then
+stops ("No dp loop library can deal with this integral"), e.g. in `u s > Bc+(1|1S01) d b a` and
+`s s~ > Jpsi(1|3S11) z g QED=3 QCD=1`. With a P-wave state, which adds a rank, all points
+have return code 420 (`s s~ > chic1(1|3P11) z QED=3 QCD=0`). `output` warns. Use `set gauge
+Feynman` before the generation.
+
+The checks are in `docs/benchmarkfolder/research/gluon_across_w`.
 
 The public MadLoop routines (`SLOOPMATRIX`, `SLOOPMATRIX_THRES`) take the
 momenta of the physical process, with one momentum per bound state. The mass
@@ -344,6 +359,12 @@ no Born, ANS(0) = 0), averaged and summed as at tree level.
   projectors (ONIA_LI_ADD_PW). Only the pairs and passes with a non-zero
   projector are computed (at most 9 + 3 + 3 + 1 reductions per helicity
   configuration).
+- **One P wave through a W or Z boson.** A loop-induced process with one P-wave
+  state is finite, with an exception: a colour-octet P wave whose two quark lines
+  exchange a W or Z boson, as in `u u~ > Jpsi(1|3P18) QED=2 QCD=0 [sqrvirt=QCD]`. A
+  soft gluon turns it into a colour-singlet S wave, which has a tree-level amplitude.
+  ANS(1) is then the MS-bar subtracted |M|^2 at mu_R and ANS(2:3) its poles;
+  `ONIA_IR_POLES` does not predict them, so the pole check of `check_sa` fails.
 - **Infrared pole of two P waves.** With two P-wave bound states the
   loop-induced amplitude is not finite: a soft gluon between the two pairs
   couples to their colour dipoles (the dipole-dipole exchange of He, Kniehl
@@ -890,8 +911,10 @@ Status:
   not the doubled-gluon pentagons of `g g > chic0 g`; TIRust 370b632 (in
   PR #56) serves those too (poles checked, finite part equal to QP).
 - When TIRust refuses an integral with a doubled line, its contribution is
-  missing: the point is reported unstable (`H=4`) in every mode
-  (`CTModeRun`), with a warning on the first such point.
+  missing: that evaluation is reported unstable (`H=4`) in every mode
+  (`CTModeRun`), with a warning on the first such point. In the default mode
+  the quadruple-precision rescue replaces it, and the point has the code 323 if
+  TIRust serves all integrals there.
 - The quadruple-precision path agrees with the double-precision one
   (1e-14 to 4e-13 away from threshold) and rescues points that fail the
   double-precision tests.

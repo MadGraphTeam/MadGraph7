@@ -11,7 +11,7 @@ part (1/R-R)/2 of Q_eff(88) changes, and only for unequal masses. No test covere
   off by 0.17 to 3.2 per Born alpha_s/(2 pi).
 - **The decays equal the time-reversed productions** (Born, finite part, poles) to 3e-13.
 - **A disagreement elsewhere.** In 3P1[8] and 3P2[8] > u d~ g (and a singlet, 3P1[1] > u d~ g) the plain `[virt=QCD]`
-  1/eps misses the prediction by 0.1 to 1.0. The prediction is right; the virtual is incomplete. MadLoop discards
+  1/eps misses the prediction by 0.1 to 1.0. The prediction is right; the virtual is incomplete. MadLoop discarded (up to 0714979dac)
   the loops with a W and a gluon between the c b~ and u d~ lines (it warns "not pure (QCD)-perturbation"), and
   the P[8] -> S[1] and P[1] -> S[8] poles are in those loops. Kept, the poles agree to 1.5e-13 (absolute, QP).
 - **Not tested.** The same exchange for two P-wave states, one of them decaying (`ONIA_PW2_SOFT_TERM` and
