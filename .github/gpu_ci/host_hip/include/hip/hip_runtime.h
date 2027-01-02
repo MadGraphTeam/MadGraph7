@@ -130,6 +130,18 @@ inline hipError_t hipFree( void* p )
 }
 inline hipError_t hipHostFree( void* p ) { free( p ); return hipSuccess; }
 inline hipError_t hipFreeAsync( void* p, hipStream_t ) { return hipFree( p ); }
+// Stream-ordered pools: one host "device", a pool is only a handle
+typedef struct host_hip_mem_pool* hipMemPool_t;
+enum hipMemAllocationType { hipMemAllocationTypeInvalid = 0, hipMemAllocationTypePinned = 1 };
+enum hipMemLocationType { hipMemLocationTypeInvalid = 0, hipMemLocationTypeDevice = 1 };
+enum hipMemPoolAttr { hipMemPoolAttrReleaseThreshold = 4 };
+struct hipMemLocation { hipMemLocationType type; int id; };
+struct hipMemPoolProps { hipMemAllocationType allocType; int handleTypes; hipMemLocation location; void* win32SecurityAttributes; size_t maxSize; unsigned char reserved[56]; };
+inline hipError_t hipMemPoolCreate( hipMemPool_t* pool, const hipMemPoolProps* ) { *pool = reinterpret_cast<hipMemPool_t>( 0x1 ); return hipSuccess; }
+inline hipError_t hipMemPoolDestroy( hipMemPool_t ) { return hipSuccess; }
+inline hipError_t hipMemPoolSetAttribute( hipMemPool_t, hipMemPoolAttr, void* ) { return hipSuccess; }
+inline hipError_t hipMallocFromPoolAsync( void** p, size_t n, hipMemPool_t, hipStream_t ) { return hipMalloc( p, n ); }
+inline hipError_t hipMemGetInfo( size_t* free, size_t* total ) { *free = *total = size_t( 1 ) << 34; return hipSuccess; }
 inline hipError_t hipMemcpy( void* d, const void* s, size_t n, hipMemcpyKind ) { memmove( d, s, n ); return hipSuccess; }
 inline hipError_t hipMemcpyAsync( void* d, const void* s, size_t n, hipMemcpyKind, hipStream_t = nullptr ) { memmove( d, s, n ); return hipSuccess; }
 inline hipError_t hipMemset( void* d, int v, size_t n ) { memset( d, v, n ); return hipSuccess; }

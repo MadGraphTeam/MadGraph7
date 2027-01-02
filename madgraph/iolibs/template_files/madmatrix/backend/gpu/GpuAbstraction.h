@@ -59,6 +59,16 @@
 #define gpuStreamDestroy( stream ) checkGpu( cudaStreamDestroy( stream ) )
 #define gpuMallocAsync( ptr, size, stream ) checkGpu( cudaMallocAsync( ptr, size, stream ) )
 #define gpuFreeAsync( ptr, stream ) checkGpu( cudaFreeAsync( ptr, stream ) )
+#define gpuMemPool_t cudaMemPool_t
+#define gpuMemPoolProps cudaMemPoolProps
+#define gpuMemAllocationTypePinned cudaMemAllocationTypePinned
+#define gpuMemLocationTypeDevice cudaMemLocationTypeDevice
+#define gpuMemPoolAttrReleaseThreshold cudaMemPoolAttrReleaseThreshold
+#define gpuMemPoolCreate( pool, props ) checkGpu( cudaMemPoolCreate( pool, props ) )
+#define gpuMemPoolSetAttribute( pool, attr, value ) checkGpu( cudaMemPoolSetAttribute( pool, attr, value ) )
+#define gpuMemPoolDestroy( pool ) checkGpu( cudaMemPoolDestroy( pool ) )
+#define gpuMallocFromPoolAsync( ptr, size, pool, stream ) checkGpu( cudaMallocFromPoolAsync( ptr, size, pool, stream ) )
+#define gpuMemGetInfo( free, total ) checkGpu( cudaMemGetInfo( free, total ) )
 #define gpuStreamSynchronize( stream ) checkGpu( cudaStreamSynchronize( stream ) )
 
 #define gpuBlasStatus_t cublasStatus_t
@@ -133,6 +143,16 @@
 #define gpuStreamDestroy( stream ) checkGpu( hipStreamDestroy( stream ) )
 #define gpuMallocAsync( ptr, size, stream ) checkGpu( hipMallocAsync( ptr, size, stream ) )
 #define gpuFreeAsync( ptr, stream ) checkGpu( hipFreeAsync( ptr, stream ) )
+#define gpuMemPool_t hipMemPool_t
+#define gpuMemPoolProps hipMemPoolProps
+#define gpuMemAllocationTypePinned hipMemAllocationTypePinned
+#define gpuMemLocationTypeDevice hipMemLocationTypeDevice
+#define gpuMemPoolAttrReleaseThreshold hipMemPoolAttrReleaseThreshold
+#define gpuMemPoolCreate( pool, props ) checkGpu( hipMemPoolCreate( pool, props ) )
+#define gpuMemPoolSetAttribute( pool, attr, value ) checkGpu( hipMemPoolSetAttribute( pool, attr, value ) )
+#define gpuMemPoolDestroy( pool ) checkGpu( hipMemPoolDestroy( pool ) )
+#define gpuMallocFromPoolAsync( ptr, size, pool, stream ) checkGpu( hipMallocFromPoolAsync( ptr, size, pool, stream ) )
+#define gpuMemGetInfo( free, total ) checkGpu( hipMemGetInfo( free, total ) )
 #define gpuStreamSynchronize( stream ) checkGpu( hipStreamSynchronize( stream ) )
 
 #define gpuBlasStatus_t hipblasStatus_t
