@@ -41,6 +41,13 @@ ANNOUNCEMENT:
        global_specs.inc), and stopped with loop_optimized_output False. 'output madevent'
        stopped as well, also for several decays (h > g g and h > z g g), which MadGraph7 does
        not group by itself.
+   HS: Bug fix (backport of two commits of F. Alonso, in MadGraph7 1.0.1): madevent cross
+       sections and event weights up to 3 times too small, without a warning, for channels
+       with two or more t-channel propagators. The jobs that share one iteration normalised it
+       as one of three. It concerned the event generation of the loop-induced processes
+       ([noborn=QCD], from 2 > 3 on), their survey as well with more than one core or on a
+       cluster, and the runs with survey_splitting or job_strategy = 2 in the run_card. On one
+       core the survey was right, and the final cross section was not.
    HS: Bug fix: a bare onium label (Bc+, Jpsi) expanded into its Fock states kept the
        restrictions of the line only in its last combination of Fock states: the others
        were re-added without '/', '$', '$$', the required s-channels and '@N', with squared

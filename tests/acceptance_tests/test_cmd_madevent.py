@@ -2492,7 +2492,7 @@ class TestMECmdShell(unittest.TestCase):
         mg_cmd.no_notification()
         mg_cmd.exec_cmd('set automatic_html_opening False --save')
         mg_cmd.exec_cmd('generate u d > u d g')
-        mg_cmd.exec_cmd('output %s/' % self.run_dir)
+        mg_cmd.exec_cmd('output madevent %s/' % self.run_dir)
         self.cmd_line = MECmd.MadEventCmdShell(me_dir=self.run_dir)
         self.cmd_line.no_notification()
         self.cmd_line.exec_cmd('set automatic_html_opening False')
