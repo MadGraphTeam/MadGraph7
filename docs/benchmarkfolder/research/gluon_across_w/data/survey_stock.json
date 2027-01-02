@@ -1,0 +1,1388 @@
+{
+ "u u~ > Jpsi(1|3S11) QED=2 QCD=0": {
+  "command": "u u~ > Jpsi(1|3S11) / t t~ QED=2 QCD=0 [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "u u~ > Jpsi(1|3S11) QCD=0 QED<=2 [ virt = QCD ] WEIGHTED^2=10 / t t",
+    "before": 41,
+    "default": 4,
+    "dropped": {
+     "cross a": 4,
+     "cross z": 4,
+     "line w": 2,
+     "line a": 2,
+     "line z": 2,
+     "line h": 1
+    },
+    "one_coloured_leg": 22,
+    "kept_back": {},
+    "born": 2,
+    "dropped_total": 15
+   }
+  ],
+  "seconds": 0.9,
+  "warnings": [
+   "Some loop diagrams contributing to this process are discarded because they are not pure (QCD)-perturbation.\nMake sure you did not want to include them."
+  ],
+  "contributing": [
+   "Contributing diagrams generated: 2 Born, 4 loops, 4 R2, 8 UV"
+  ],
+  "warned": true
+ },
+ "u u~ > Jpsi(1|3S11) g QED=2 QCD=1": {
+  "command": "u u~ > Jpsi(1|3S11) g / t t~ QED=2 QCD=1 [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "u u~ > Jpsi(1|3S11) g QCD<=1 QED<=2 [ virt = QCD ] WEIGHTED^2=12 / t t",
+    "before": 339,
+    "default": 96,
+    "dropped": {
+     "cross a": 28,
+     "cross z": 28,
+     "line w": 18,
+     "line w (no QCD vertex)": 4,
+     "line a": 18,
+     "line z": 18,
+     "line a (no QCD vertex)": 4,
+     "line z (no QCD vertex)": 4,
+     "line h (no QCD vertex)": 2,
+     "line h": 9
+    },
+    "one_coloured_leg": 110,
+    "kept_back": {},
+    "born": 8,
+    "dropped_total": 133
+   }
+  ],
+  "seconds": 7.5,
+  "warnings": [
+   "Some loop diagrams contributing to this process are discarded because they are not pure (QCD)-perturbation.\nMake sure you did not want to include them."
+  ],
+  "contributing": [
+   "Contributing diagrams generated: 8 Born, 72(+4) loops, 44 R2, 136 UV"
+  ],
+  "warned": true
+ },
+ "u u~ > Jpsi(1|3S11) g": {
+  "command": "u u~ > Jpsi(1|3S11) g / t t~ [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "u u~ > Jpsi(1|3S11) g [ virt = QCD ] WEIGHTED^2=8 / t t",
+    "before": 120,
+    "default": 120,
+    "dropped": {},
+    "one_coloured_leg": 0,
+    "kept_back": {},
+    "born": 5,
+    "dropped_total": 0
+   }
+  ],
+  "seconds": 3.3,
+  "warnings": [],
+  "contributing": [
+   "Contributing diagrams generated: 5 Born, 104(+16) loops, 60 R2, 164 UV"
+  ],
+  "warned": false
+ },
+ "d d~ > Jpsi(1|3S11) g QED=2 QCD=1": {
+  "command": "d d~ > Jpsi(1|3S11) g / t t~ QED=2 QCD=1 [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "d d~ > Jpsi(1|3S11) g QCD<=1 QED<=2 [ virt = QCD ] WEIGHTED^2=12 / t t",
+    "before": 339,
+    "default": 96,
+    "dropped": {
+     "cross a": 28,
+     "cross z": 28,
+     "line a": 18,
+     "line z": 18,
+     "line a (no QCD vertex)": 4,
+     "line z (no QCD vertex)": 4,
+     "line w": 18,
+     "line w (no QCD vertex)": 4,
+     "line h (no QCD vertex)": 2,
+     "line h": 9
+    },
+    "one_coloured_leg": 110,
+    "kept_back": {},
+    "born": 8,
+    "dropped_total": 133
+   }
+  ],
+  "seconds": 7.9,
+  "warnings": [
+   "Some loop diagrams contributing to this process are discarded because they are not pure (QCD)-perturbation.\nMake sure you did not want to include them."
+  ],
+  "contributing": [
+   "Contributing diagrams generated: 8 Born, 72(+4) loops, 44 R2, 136 UV"
+  ],
+  "warned": true
+ },
+ "u g > Jpsi(1|3S11) u QED=2 QCD=1": {
+  "command": "u g > Jpsi(1|3S11) u / t t~ QED=2 QCD=1 [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "u g > Jpsi(1|3S11) u QCD<=1 QED<=2 [ virt = QCD ] WEIGHTED^2=12 / t t",
+    "before": 339,
+    "default": 96,
+    "dropped": {
+     "cross a": 28,
+     "cross z": 28,
+     "line w (no QCD vertex)": 4,
+     "line w": 18,
+     "line a (no QCD vertex)": 4,
+     "line z (no QCD vertex)": 4,
+     "line a": 18,
+     "line z": 18,
+     "line h": 9,
+     "line h (no QCD vertex)": 2
+    },
+    "one_coloured_leg": 110,
+    "kept_back": {},
+    "born": 8,
+    "dropped_total": 133
+   }
+  ],
+  "seconds": 9.7,
+  "warnings": [
+   "Some loop diagrams contributing to this process are discarded because they are not pure (QCD)-perturbation.\nMake sure you did not want to include them."
+  ],
+  "contributing": [
+   "Contributing diagrams generated: 8 Born, 72(+4) loops, 44 R2, 136 UV"
+  ],
+  "warned": true
+ },
+ "Jpsi(1|3S11) > u u~ QED=2 QCD=0": {
+  "command": "Jpsi(1|3S11) > u u~ / t t~ QED=2 QCD=0 [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "Jpsi(1|3S11) > u u~ QCD=0 QED<=2 [ virt = QCD ] WEIGHTED^2=10 / t t",
+    "before": 41,
+    "default": 4,
+    "dropped": {
+     "cross a": 4,
+     "cross z": 4,
+     "line w": 2,
+     "line a": 2,
+     "line z": 2,
+     "line h": 1
+    },
+    "one_coloured_leg": 22,
+    "kept_back": {},
+    "born": 2,
+    "dropped_total": 15
+   }
+  ],
+  "seconds": 1.0,
+  "warnings": [
+   "Some loop diagrams contributing to this process are discarded because they are not pure (QCD)-perturbation.\nMake sure you did not want to include them."
+  ],
+  "contributing": [
+   "Contributing diagrams generated: 2 Born, 4 loops, 4 R2, 8 UV"
+  ],
+  "warned": true
+ },
+ "Jpsi(1|3S11) > u u~ g QED=2 QCD=1": {
+  "command": "Jpsi(1|3S11) > u u~ g / t t~ QED=2 QCD=1 [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "Jpsi(1|3S11) > u u~ g QCD<=1 QED<=2 [ virt = QCD ] WEIGHTED^2=12 / t t",
+    "before": 339,
+    "default": 96,
+    "dropped": {
+     "cross a": 28,
+     "cross z": 28,
+     "line w (no QCD vertex)": 4,
+     "line w": 18,
+     "line a (no QCD vertex)": 4,
+     "line z (no QCD vertex)": 4,
+     "line a": 18,
+     "line z": 18,
+     "line h": 9,
+     "line h (no QCD vertex)": 2
+    },
+    "one_coloured_leg": 110,
+    "kept_back": {},
+    "born": 8,
+    "dropped_total": 133
+   }
+  ],
+  "seconds": 8.7,
+  "warnings": [
+   "Some loop diagrams contributing to this process are discarded because they are not pure (QCD)-perturbation.\nMake sure you did not want to include them."
+  ],
+  "contributing": [
+   "Contributing diagrams generated: 8 Born, 72(+4) loops, 44 R2, 136 UV"
+  ],
+  "warned": true
+ },
+ "Upsilon(1|3S11) > c c~ QED=2 QCD=0": {
+  "command": "Upsilon(1|3S11) > c c~ / t t~ QED=2 QCD=0 [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "Upsilon(1|3S11) > c c~ QCD=0 QED<=2 [ virt = QCD ] WEIGHTED^2=10 / t t",
+    "before": 49,
+    "default": 6,
+    "dropped": {
+     "cross a": 4,
+     "cross h": 4,
+     "cross z": 4,
+     "line w": 1,
+     "line a": 2,
+     "line h": 2,
+     "line z": 2
+    },
+    "one_coloured_leg": 24,
+    "kept_back": {},
+    "born": 3,
+    "dropped_total": 19
+   }
+  ],
+  "seconds": 1.1,
+  "warnings": [
+   "Some loop diagrams contributing to this process are discarded because they are not pure (QCD)-perturbation.\nMake sure you did not want to include them."
+  ],
+  "contributing": [
+   "Contributing diagrams generated: 3 Born, 6 loops, 6 R2, 28 UV"
+  ],
+  "warned": true
+ },
+ "u u~ > Jpsi(1|3S18) g QED=2 QCD=1": {
+  "command": "u u~ > Jpsi(1|3S18) g / t t~ QED=2 QCD=1 [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "u u~ > Jpsi(1|3S18) g QCD<=1 QED<=2 [ virt = QCD ] WEIGHTED^2=12 / t t",
+    "before": 339,
+    "default": 96,
+    "dropped": {
+     "cross a": 28,
+     "cross z": 28,
+     "line w": 18,
+     "line w (no QCD vertex)": 4,
+     "line a": 18,
+     "line z": 18,
+     "line a (no QCD vertex)": 4,
+     "line z (no QCD vertex)": 4,
+     "line h (no QCD vertex)": 2,
+     "line h": 9
+    },
+    "one_coloured_leg": 110,
+    "kept_back": {},
+    "born": 8,
+    "dropped_total": 133
+   }
+  ],
+  "seconds": 6.9,
+  "warnings": [
+   "Some loop diagrams contributing to this process are discarded because they are not pure (QCD)-perturbation.\nMake sure you did not want to include them."
+  ],
+  "contributing": [
+   "Contributing diagrams generated: 8 Born, 72(+4) loops, 44 R2, 136 UV"
+  ],
+  "warned": true
+ },
+ "u u~ > etac(1|1S01) g QED=2 QCD=1": {
+  "command": "u u~ > etac(1|1S01) g / t t~ QED=2 QCD=1 [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "u u~ > etac(1|1S01) g QCD<=1 QED<=2 [ virt = QCD ] WEIGHTED^2=12 / t t",
+    "before": 339,
+    "default": 96,
+    "dropped": {
+     "cross a": 28,
+     "cross z": 28,
+     "line w": 18,
+     "line w (no QCD vertex)": 4,
+     "line a": 18,
+     "line z": 18,
+     "line a (no QCD vertex)": 4,
+     "line z (no QCD vertex)": 4,
+     "line h (no QCD vertex)": 2,
+     "line h": 9
+    },
+    "one_coloured_leg": 110,
+    "kept_back": {},
+    "born": 8,
+    "dropped_total": 133
+   }
+  ],
+  "seconds": 6.2,
+  "warnings": [
+   "Some loop diagrams contributing to this process are discarded because they are not pure (QCD)-perturbation.\nMake sure you did not want to include them."
+  ],
+  "contributing": [
+   "Contributing diagrams generated: 8 Born, 72(+4) loops, 44 R2, 136 UV"
+  ],
+  "warned": true
+ },
+ "u u~ > etac(1|1S08) g QED=2 QCD=1": {
+  "command": "u u~ > etac(1|1S08) g / t t~ QED=2 QCD=1 [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "u u~ > etac(1|1S08) g QCD<=1 QED<=2 [ virt = QCD ] WEIGHTED^2=12 / t t",
+    "before": 339,
+    "default": 96,
+    "dropped": {
+     "cross a": 28,
+     "cross z": 28,
+     "line w": 18,
+     "line w (no QCD vertex)": 4,
+     "line a": 18,
+     "line z": 18,
+     "line a (no QCD vertex)": 4,
+     "line z (no QCD vertex)": 4,
+     "line h (no QCD vertex)": 2,
+     "line h": 9
+    },
+    "one_coloured_leg": 110,
+    "kept_back": {},
+    "born": 8,
+    "dropped_total": 133
+   }
+  ],
+  "seconds": 6.2,
+  "warnings": [
+   "Some loop diagrams contributing to this process are discarded because they are not pure (QCD)-perturbation.\nMake sure you did not want to include them."
+  ],
+  "contributing": [
+   "Contributing diagrams generated: 8 Born, 72(+4) loops, 44 R2, 136 UV"
+  ],
+  "warned": true
+ },
+ "u u~ > Jpsi(1|3S18) QED=2 QCD=0": {
+  "command": "u u~ > Jpsi(1|3S18) / t t~ QED=2 QCD=0 [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "u u~ > Jpsi(1|3S18) QCD=0 QED<=2 [ virt = QCD ] WEIGHTED^2=10 / t t",
+    "before": 41,
+    "default": 4,
+    "dropped": {
+     "cross a": 4,
+     "cross z": 4,
+     "line w": 2,
+     "line a": 2,
+     "line z": 2,
+     "line h": 1
+    },
+    "one_coloured_leg": 22,
+    "kept_back": {},
+    "born": 2,
+    "dropped_total": 15
+   }
+  ],
+  "seconds": 0.8,
+  "warnings": [
+   "Some loop diagrams contributing to this process are discarded because they are not pure (QCD)-perturbation.\nMake sure you did not want to include them."
+  ],
+  "contributing": [
+   "Contributing diagrams generated: 2 Born, 4 loops, 4 R2, 8 UV"
+  ],
+  "warned": true
+ },
+ "u u~ > Jpsi(1|3S18)": {
+  "command": "u u~ > Jpsi(1|3S18) / t t~ [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "u u~ > Jpsi(1|3S18) [ virt = QCD ] WEIGHTED^2=6 / t t",
+    "before": 13,
+    "default": 13,
+    "dropped": {},
+    "one_coloured_leg": 0,
+    "kept_back": {},
+    "born": 1,
+    "dropped_total": 0
+   }
+  ],
+  "seconds": 0.3,
+  "warnings": [],
+  "contributing": [
+   "Contributing diagrams generated: 1 Born, 11(+2) loops, 8 R2, 20 UV"
+  ],
+  "warned": false
+ },
+ "u u~ > chic1(1|3P11) g QED=2 QCD=1": {
+  "command": "u u~ > chic1(1|3P11) g / t t~ QED=2 QCD=1 [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "u u~ > chic1(1|3P11) g QCD<=1 QED<=2 [ virt = QCD ] WEIGHTED^2=12 / t t",
+    "before": 339,
+    "default": 96,
+    "dropped": {
+     "cross a": 28,
+     "cross z": 28,
+     "line w": 18,
+     "line w (no QCD vertex)": 4,
+     "line a": 18,
+     "line z": 18,
+     "line a (no QCD vertex)": 4,
+     "line z (no QCD vertex)": 4,
+     "line h (no QCD vertex)": 2,
+     "line h": 9
+    },
+    "one_coloured_leg": 110,
+    "kept_back": {},
+    "born": 8,
+    "dropped_total": 133
+   }
+  ],
+  "seconds": 7.9,
+  "warnings": [
+   "Some loop diagrams contributing to this process are discarded because they are not pure (QCD)-perturbation.\nMake sure you did not want to include them."
+  ],
+  "contributing": [
+   "Contributing diagrams generated: 8 Born, 72(+4) loops, 44 R2, 136 UV"
+  ],
+  "warned": true
+ },
+ "u u~ > chic1(1|3P11) QED=2 QCD=0": {
+  "command": "u u~ > chic1(1|3P11) / t t~ QED=2 QCD=0 [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "u u~ > chic1(1|3P11) QCD=0 QED<=2 [ virt = QCD ] WEIGHTED^2=10 / t t",
+    "before": 41,
+    "default": 4,
+    "dropped": {
+     "cross a": 4,
+     "cross z": 4,
+     "line w": 2,
+     "line a": 2,
+     "line z": 2,
+     "line h": 1
+    },
+    "one_coloured_leg": 22,
+    "kept_back": {},
+    "born": 2,
+    "dropped_total": 15
+   }
+  ],
+  "seconds": 0.8,
+  "warnings": [
+   "Some loop diagrams contributing to this process are discarded because they are not pure (QCD)-perturbation.\nMake sure you did not want to include them."
+  ],
+  "contributing": [
+   "Contributing diagrams generated: 2 Born, 4 loops, 4 R2, 8 UV"
+  ],
+  "warned": true
+ },
+ "Jpsi(1|3S18) > u u~": {
+  "command": "Jpsi(1|3S18) > u u~ / t t~ [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "Jpsi(1|3S18) > u u~ [ virt = QCD ] WEIGHTED^2=6 / t t",
+    "before": 13,
+    "default": 13,
+    "dropped": {},
+    "one_coloured_leg": 0,
+    "kept_back": {},
+    "born": 1,
+    "dropped_total": 0
+   }
+  ],
+  "seconds": 0.3,
+  "warnings": [],
+  "contributing": [
+   "Contributing diagrams generated: 1 Born, 11(+2) loops, 8 R2, 20 UV"
+  ],
+  "warned": false
+ },
+ "Jpsi(1|3S18) > u u~ QED=2 QCD=2": {
+  "command": "Jpsi(1|3S18) > u u~ / t t~ QED=2 QCD=2 [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "Jpsi(1|3S18) > u u~ QCD<=2 QED<=2 [ virt = QCD ] WEIGHTED^2=14 / t t",
+    "before": 54,
+    "default": 17,
+    "dropped": {
+     "cross a": 4,
+     "cross z": 4,
+     "line w": 2,
+     "line a": 2,
+     "line z": 2,
+     "line h": 1
+    },
+    "one_coloured_leg": 22,
+    "kept_back": {},
+    "born": 3,
+    "dropped_total": 15
+   }
+  ],
+  "seconds": 0.9,
+  "warnings": [
+   "All Born diagrams do not factorize the same sum of power(s) of the the perturbed order(s) QCD.\nThis is potentially dangerous as the real-emission diagrams from aMC@NLO will not be consistent with these virtual contributions.",
+   "Some loop diagrams contributing to this process are discarded because they are not pure (QCD)-perturbation.\nMake sure you did not want to include them."
+  ],
+  "contributing": [
+   "Contributing diagrams generated: 3 Born, 15(+2) loops, 12 R2, 28 UV"
+  ],
+  "warned": true
+ },
+ "g g > Jpsi(1|3S11) g": {
+  "command": "g g > Jpsi(1|3S11) g / t t~ [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "g g > Jpsi(1|3S11) g [ virt = QCD ] WEIGHTED^2=8 / t t",
+    "before": 513,
+    "default": 513,
+    "dropped": {},
+    "one_coloured_leg": 0,
+    "kept_back": {},
+    "born": 16,
+    "dropped_total": 0
+   }
+  ],
+  "seconds": 12.7,
+  "warnings": [],
+  "contributing": [
+   "Contributing diagrams generated: 16 Born, 427(+86) loops, 208 R2, 668 UV"
+  ],
+  "warned": false
+ },
+ "g g > Jpsi(1|3S11) Jpsi(1|3S11) QED=2 QCD=2": {
+  "command": "g g > Jpsi(1|3S11) Jpsi(1|3S11) / t t~ QED=2 QCD=2 [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "g g > Jpsi(1|3S11) Jpsi(1|3S11) QCD<=2 QED<=2 [ virt = QCD ] WEIGHTED^2=14 / t t",
+    "before": 9096,
+    "default": 3816,
+    "dropped": {
+     "cross a": 512,
+     "cross h": 512,
+     "cross z": 512,
+     "line w (no QCD vertex)": 104,
+     "line w": 376,
+     "line a (no QCD vertex)": 104,
+     "line h (no QCD vertex)": 104,
+     "line z (no QCD vertex)": 104,
+     "line a": 376,
+     "line h": 376,
+     "line z": 376
+    },
+    "one_coloured_leg": 1824,
+    "kept_back": {},
+    "born": 144,
+    "dropped_total": 3456
+   }
+  ],
+  "seconds": 388.9,
+  "warnings": [
+   "Some loop diagrams contributing to this process are discarded because they are not pure (QCD)-perturbation.\nMake sure you did not want to include them."
+  ],
+  "contributing": [
+   "Contributing diagrams generated: 144 Born, 3000(+296) loops, 1508 R2, 5328 UV"
+  ],
+  "warned": true
+ },
+ "g g > Jpsi(1|3S11) Jpsi(1|3S11)": {
+  "command": "g g > Jpsi(1|3S11) Jpsi(1|3S11) / t t~ [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "g g > Jpsi(1|3S11) Jpsi(1|3S11) [ virt = QCD ] WEIGHTED^2=10 / t t",
+    "before": 2866,
+    "default": 2866,
+    "dropped": {},
+    "one_coloured_leg": 0,
+    "kept_back": {},
+    "born": 72,
+    "dropped_total": 0
+   }
+  ],
+  "seconds": 94.3,
+  "warnings": [],
+  "contributing": [
+   "Contributing diagrams generated: 72 Born, 2478(+388) loops, 1240 R2, 3648 UV"
+  ],
+  "warned": false
+ },
+ "g g > Jpsi(1|3S11) c c~": {
+  "command": "g g > Jpsi(1|3S11) c c~ / t t~ [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "g g > Jpsi(1|3S11) c c~ [ virt = QCD ] WEIGHTED^2=10 / t t",
+    "before": 2866,
+    "default": 2866,
+    "dropped": {},
+    "one_coloured_leg": 0,
+    "kept_back": {},
+    "born": 72,
+    "dropped_total": 0
+   }
+  ],
+  "seconds": 65.3,
+  "warnings": [],
+  "contributing": [
+   "Contributing diagrams generated: 72 Born, 2478(+388) loops, 1240 R2, 3648 UV"
+  ],
+  "warned": false
+ },
+ "g g > Jpsi(1|3S11) c c~ QED=2 QCD=2": {
+  "command": "g g > Jpsi(1|3S11) c c~ / t t~ QED=2 QCD=2 [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "g g > Jpsi(1|3S11) c c~ QCD<=2 QED<=2 [ virt = QCD ] WEIGHTED^2=14 / t t",
+    "before": 9096,
+    "default": 3816,
+    "dropped": {
+     "cross a": 512,
+     "cross h": 512,
+     "cross z": 512,
+     "line w (no QCD vertex)": 104,
+     "line w": 376,
+     "line a (no QCD vertex)": 104,
+     "line h (no QCD vertex)": 104,
+     "line z (no QCD vertex)": 104,
+     "line a": 376,
+     "line h": 376,
+     "line z": 376
+    },
+    "one_coloured_leg": 1824,
+    "kept_back": {},
+    "born": 144,
+    "dropped_total": 3456
+   }
+  ],
+  "seconds": 346.8,
+  "warnings": [
+   "Some loop diagrams contributing to this process are discarded because they are not pure (QCD)-perturbation.\nMake sure you did not want to include them."
+  ],
+  "contributing": [
+   "Contributing diagrams generated: 144 Born, 3000(+296) loops, 1508 R2, 5328 UV"
+  ],
+  "warned": true
+ },
+ "e+ e- > Jpsi(1|3S11) c c~": {
+  "command": "e+ e- > Jpsi(1|3S11) c c~ / t t~ [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "e+ e- > Jpsi(1|3S11) c c~ [ virt = QCD ] WEIGHTED^2=14 / t t",
+    "before": 420,
+    "default": 320,
+    "dropped": {},
+    "one_coloured_leg": 100,
+    "kept_back": {},
+    "born": 16,
+    "dropped_total": 0
+   }
+  ],
+  "seconds": 11.6,
+  "warnings": [],
+  "contributing": [
+   "Contributing diagrams generated: 16 Born, 264(+36) loops, 170 R2, 416 UV"
+  ],
+  "warned": false
+ },
+ "e+ e- > Jpsi(1|3S11) c c~ QED=4 QCD=0": {
+  "command": "e+ e- > Jpsi(1|3S11) c c~ / t t~ QED=4 QCD=0 [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "e+ e- > Jpsi(1|3S11) c c~ QCD=0 QED<=4 [ virt = QCD ] WEIGHTED^2=18 / t t",
+    "before": 2320,
+    "default": 280,
+    "dropped": {
+     "cross a": 112,
+     "cross h": 96,
+     "cross z": 112,
+     "cross z+h": 16,
+     "cross a+z": 32,
+     "line other (no QCD vertex)": 192,
+     "line w (no QCD vertex)": 56,
+     "line w": 60,
+     "line a (no QCD vertex)": 48,
+     "line h (no QCD vertex)": 32,
+     "line z (no QCD vertex)": 48,
+     "line a": 56,
+     "line h": 48,
+     "line z": 56,
+     "line z+h (no QCD vertex)": 16,
+     "line z+h": 8,
+     "line a+z (no QCD vertex)": 32,
+     "line a+z": 16
+    },
+    "one_coloured_leg": 1004,
+    "kept_back": {},
+    "born": 68,
+    "dropped_total": 1036
+   }
+  ],
+  "seconds": 97.1,
+  "warnings": [
+   "Some loop diagrams contributing to this process are discarded because they are not pure (QCD)-perturbation.\nMake sure you did not want to include them."
+  ],
+  "contributing": [
+   "Contributing diagrams generated: 68 Born, 280 loops, 232 R2, 712 UV"
+  ],
+  "warned": true
+ },
+ "e+ e- > Jpsi(1|3S11) etac(1|1S01)": {
+  "command": "e+ e- > Jpsi(1|3S11) etac(1|1S01) / t t~ [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "e+ e- > Jpsi(1|3S11) etac(1|1S01) [ virt = QCD ] WEIGHTED^2=14 / t t",
+    "before": 420,
+    "default": 320,
+    "dropped": {},
+    "one_coloured_leg": 100,
+    "kept_back": {},
+    "born": 16,
+    "dropped_total": 0
+   }
+  ],
+  "seconds": 28.8,
+  "warnings": [],
+  "contributing": [
+   "Contributing diagrams generated: 16 Born, 264(+36) loops, 170 R2, 416 UV"
+  ],
+  "warned": false
+ },
+ "e+ e- > Jpsi(1|3S11) etac(1|1S01) QED=4 QCD=0": {
+  "command": "e+ e- > Jpsi(1|3S11) etac(1|1S01) / t t~ QED=4 QCD=0 [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "e+ e- > Jpsi(1|3S11) etac(1|1S01) QCD=0 QED<=4 [ virt = QCD ] WEIGHTED^2=18 / t t",
+    "before": 2320,
+    "default": 280,
+    "dropped": {
+     "cross a": 112,
+     "cross h": 96,
+     "cross z": 112,
+     "cross z+h": 16,
+     "cross a+z": 32,
+     "line other (no QCD vertex)": 192,
+     "line w (no QCD vertex)": 56,
+     "line w": 60,
+     "line a (no QCD vertex)": 48,
+     "line h (no QCD vertex)": 32,
+     "line z (no QCD vertex)": 48,
+     "line a": 56,
+     "line h": 48,
+     "line z": 56,
+     "line z+h (no QCD vertex)": 16,
+     "line z+h": 8,
+     "line a+z (no QCD vertex)": 32,
+     "line a+z": 16
+    },
+    "one_coloured_leg": 1004,
+    "kept_back": {},
+    "born": 68,
+    "dropped_total": 1036
+   }
+  ],
+  "seconds": 94.3,
+  "warnings": [
+   "Some loop diagrams contributing to this process are discarded because they are not pure (QCD)-perturbation.\nMake sure you did not want to include them."
+  ],
+  "contributing": [
+   "Contributing diagrams generated: 68 Born, 280 loops, 232 R2, 712 UV"
+  ],
+  "warned": true
+ },
+ "e+ e- > Jpsi(1|3S11) g g": {
+  "command": "e+ e- > Jpsi(1|3S11) g g / t t~ [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "e+ e- > Jpsi(1|3S11) g g [ virt = QCD ] WEIGHTED^2=14 / t t",
+    "before": 636,
+    "default": 476,
+    "dropped": {},
+    "one_coloured_leg": 160,
+    "kept_back": {},
+    "born": 16,
+    "dropped_total": 0
+   }
+  ],
+  "seconds": 32.6,
+  "warnings": [],
+  "contributing": [
+   "Contributing diagrams generated: 16 Born, 356(+50) loops, 165 R2, 504 UV"
+  ],
+  "warned": false
+ },
+ "z > Jpsi(1|3S11) c c~": {
+  "command": "z > Jpsi(1|3S11) c c~ / t t~ [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "z > Jpsi(1|3S11) c c~ [ virt = QCD ] WEIGHTED^2=10 / t t",
+    "before": 160,
+    "default": 160,
+    "dropped": {},
+    "one_coloured_leg": 0,
+    "kept_back": {},
+    "born": 8,
+    "dropped_total": 0
+   }
+  ],
+  "seconds": 6.6,
+  "warnings": [],
+  "contributing": [
+   "Contributing diagrams generated: 8 Born, 140(+20) loops, 90 R2, 208 UV"
+  ],
+  "warned": false
+ },
+ "z > Jpsi(1|3S11) c c~ QED=3 QCD=0": {
+  "command": "z > Jpsi(1|3S11) c c~ / t t~ QED=3 QCD=0 [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "z > Jpsi(1|3S11) c c~ QCD=0 QED<=3 [ virt = QCD ] WEIGHTED^2=14 / t t",
+    "before": 800,
+    "default": 128,
+    "dropped": {
+     "cross a": 48,
+     "cross h": 48,
+     "cross z": 48,
+     "cross z+h": 16,
+     "line w (no QCD vertex)": 24,
+     "line w": 28,
+     "line a (no QCD vertex)": 16,
+     "line h (no QCD vertex)": 16,
+     "line z (no QCD vertex)": 16,
+     "line a": 24,
+     "line h": 24,
+     "line z": 24,
+     "line z+h (no QCD vertex)": 16,
+     "line z+h": 8
+    },
+    "one_coloured_leg": 316,
+    "kept_back": {},
+    "born": 28,
+    "dropped_total": 356
+   }
+  ],
+  "seconds": 25.6,
+  "warnings": [
+   "Some loop diagrams contributing to this process are discarded because they are not pure (QCD)-perturbation.\nMake sure you did not want to include them."
+  ],
+  "contributing": [
+   "Contributing diagrams generated: 28 Born, 128 loops, 104 R2, 312 UV"
+  ],
+  "warned": true
+ },
+ "h > Jpsi(1|3S11) c c~": {
+  "command": "h > Jpsi(1|3S11) c c~ / t t~ [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "h > Jpsi(1|3S11) c c~ [ virt = QCD ] WEIGHTED^2=10 / t t",
+    "before": 148,
+    "default": 148,
+    "dropped": {},
+    "one_coloured_leg": 0,
+    "kept_back": {},
+    "born": 8,
+    "dropped_total": 0
+   }
+  ],
+  "seconds": 7.3,
+  "warnings": [],
+  "contributing": [
+   "Contributing diagrams generated: 8 Born, 132(+16) loops, 84 R2, 224 UV"
+  ],
+  "warned": false
+ },
+ "h > Jpsi(1|3S11) a": {
+  "command": "h > Jpsi(1|3S11) a / t t~ [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "h > Jpsi(1|3S11) a [ virt = QCD ] WEIGHTED^2=10 / t t",
+    "before": 12,
+    "default": 8,
+    "dropped": {},
+    "one_coloured_leg": 4,
+    "kept_back": {},
+    "born": 2,
+    "dropped_total": 0
+   }
+  ],
+  "seconds": 0.9,
+  "warnings": [],
+  "contributing": [
+   "Contributing diagrams generated: 2 Born, 8 loops, 6 R2, 16 UV"
+  ],
+  "warned": false
+ },
+ "b b~ > chic0(1|3P01) QED=2 QCD=0": {
+  "command": "b b~ > chic0(1|3P01) / t t~ QED=2 QCD=0 [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "b b~ > chic0(1|3P01) QCD=0 QED<=2 [ virt = QCD ] WEIGHTED^2=10 / t t",
+    "before": 49,
+    "default": 6,
+    "dropped": {
+     "cross a": 4,
+     "cross h": 4,
+     "cross z": 4,
+     "line w": 1,
+     "line a": 2,
+     "line h": 2,
+     "line z": 2
+    },
+    "one_coloured_leg": 24,
+    "kept_back": {},
+    "born": 3,
+    "dropped_total": 19
+   }
+  ],
+  "seconds": 1.7,
+  "warnings": [
+   "Some loop diagrams contributing to this process are discarded because they are not pure (QCD)-perturbation.\nMake sure you did not want to include them."
+  ],
+  "contributing": [
+   "Contributing diagrams generated: 3 Born, 6 loops, 6 R2, 28 UV"
+  ],
+  "warned": true
+ },
+ "b b~ > chic0(1|3P01) g QED=2 QCD=1": {
+  "command": "b b~ > chic0(1|3P01) g / t t~ QED=2 QCD=1 [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "b b~ > chic0(1|3P01) g QCD<=1 QED<=2 [ virt = QCD ] WEIGHTED^2=12 / t t",
+    "before": 407,
+    "default": 126,
+    "dropped": {
+     "cross a": 28,
+     "cross h": 28,
+     "cross z": 28,
+     "line w (no QCD vertex)": 2,
+     "line w": 9,
+     "line a (no QCD vertex)": 4,
+     "line h (no QCD vertex)": 4,
+     "line z (no QCD vertex)": 4,
+     "line a": 18,
+     "line h": 18,
+     "line z": 18
+    },
+    "one_coloured_leg": 120,
+    "kept_back": {},
+    "born": 12,
+    "dropped_total": 161
+   }
+  ],
+  "seconds": 15.0,
+  "warnings": [
+   "Some loop diagrams contributing to this process are discarded because they are not pure (QCD)-perturbation.\nMake sure you did not want to include them."
+  ],
+  "contributing": [
+   "Contributing diagrams generated: 12 Born, 102(+4) loops, 62 R2, 280 UV"
+  ],
+  "warned": true
+ },
+ "chib0(1|3P01) > c c~ g QED=2 QCD=1": {
+  "command": "chib0(1|3P01) > c c~ g / t t~ QED=2 QCD=1 [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "chib0(1|3P01) > c c~ g QCD<=1 QED<=2 [ virt = QCD ] WEIGHTED^2=12 / t t",
+    "before": 407,
+    "default": 126,
+    "dropped": {
+     "cross a": 28,
+     "cross h": 28,
+     "cross z": 28,
+     "line w (no QCD vertex)": 2,
+     "line w": 9,
+     "line a (no QCD vertex)": 4,
+     "line h (no QCD vertex)": 4,
+     "line z (no QCD vertex)": 4,
+     "line a": 18,
+     "line h": 18,
+     "line z": 18
+    },
+    "one_coloured_leg": 120,
+    "kept_back": {},
+    "born": 12,
+    "dropped_total": 161
+   }
+  ],
+  "seconds": 14.5,
+  "warnings": [
+   "Some loop diagrams contributing to this process are discarded because they are not pure (QCD)-perturbation.\nMake sure you did not want to include them."
+  ],
+  "contributing": [
+   "Contributing diagrams generated: 12 Born, 102(+4) loops, 62 R2, 280 UV"
+  ],
+  "warned": true
+ },
+ "u d~ > Jpsi(1|3S11) c s~": {
+  "command": "u d~ > Jpsi(1|3S11) c s~ / t t~ [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "u d~ > Jpsi(1|3S11) c s~ [ virt = QCD ] WEIGHTED^2=14 / t t",
+    "before": 220,
+    "default": 148,
+    "dropped": {
+     "cross w": 72
+    },
+    "one_coloured_leg": 0,
+    "kept_back": {},
+    "born": 8,
+    "dropped_total": 72
+   }
+  ],
+  "seconds": 11.9,
+  "warnings": [
+   "Some loop diagrams contributing to this process are discarded because they are not pure (QCD)-perturbation.\nMake sure you did not want to include them."
+  ],
+  "contributing": [
+   "Contributing diagrams generated: 8 Born, 132(+16) loops, 88 R2, 180 UV"
+  ],
+  "warned": true
+ },
+ "u s > Jpsi(1|3S11) d c": {
+  "command": "u s > Jpsi(1|3S11) d c / t t~ [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "u s > Jpsi(1|3S11) d c [ virt = QCD ] WEIGHTED^2=14 / t t",
+    "before": 220,
+    "default": 148,
+    "dropped": {
+     "cross w": 72
+    },
+    "one_coloured_leg": 0,
+    "kept_back": {},
+    "born": 8,
+    "dropped_total": 72
+   }
+  ],
+  "seconds": 10.3,
+  "warnings": [
+   "Some loop diagrams contributing to this process are discarded because they are not pure (QCD)-perturbation.\nMake sure you did not want to include them."
+  ],
+  "contributing": [
+   "Contributing diagrams generated: 8 Born, 132(+16) loops, 88 R2, 180 UV"
+  ],
+  "warned": true
+ },
+ "u s > Bc+(1|1S01) d b": {
+  "command": "u s > Bc+(1|1S01) d b / t t~ [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "u s > Bc+(1|1S01) d b [ virt = QCD ] WEIGHTED^2=14 / t t",
+    "before": 110,
+    "default": 74,
+    "dropped": {
+     "cross w": 36
+    },
+    "one_coloured_leg": 0,
+    "kept_back": {},
+    "born": 4,
+    "dropped_total": 36
+   }
+  ],
+  "seconds": 6.8,
+  "warnings": [
+   "Some loop diagrams contributing to this process are discarded because they are not pure (QCD)-perturbation.\nMake sure you did not want to include them."
+  ],
+  "contributing": [
+   "Contributing diagrams generated: 4 Born, 66(+8) loops, 44 R2, 90 UV"
+  ],
+  "warned": true
+ },
+ "u d~ > Bc+(1|1S01) b s~": {
+  "command": "u d~ > Bc+(1|1S01) b s~ / t t~ [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "u d~ > Bc+(1|1S01) b s~ [ virt = QCD ] WEIGHTED^2=14 / t t",
+    "before": 110,
+    "default": 74,
+    "dropped": {
+     "cross w": 36
+    },
+    "one_coloured_leg": 0,
+    "kept_back": {},
+    "born": 4,
+    "dropped_total": 36
+   }
+  ],
+  "seconds": 8.4,
+  "warnings": [
+   "Some loop diagrams contributing to this process are discarded because they are not pure (QCD)-perturbation.\nMake sure you did not want to include them."
+  ],
+  "contributing": [
+   "Contributing diagrams generated: 4 Born, 66(+8) loops, 44 R2, 90 UV"
+  ],
+  "warned": true
+ },
+ "u d~ > Jpsi(1|3S18) w+": {
+  "command": "u d~ > Jpsi(1|3S18) w+ / t t~ [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "u d~ > Jpsi(1|3S18) w+ [ virt = QCD ] WEIGHTED^2=10 / t t",
+    "before": 35,
+    "default": 35,
+    "dropped": {},
+    "one_coloured_leg": 0,
+    "kept_back": {},
+    "born": 2,
+    "dropped_total": 0
+   }
+  ],
+  "seconds": 1.7,
+  "warnings": [],
+  "contributing": [
+   "Contributing diagrams generated: 2 Born, 31(+4) loops, 20 R2, 40 UV"
+  ],
+  "warned": false
+ },
+ "u d~ > Jpsi(1|3S11) w+ g": {
+  "command": "u d~ > Jpsi(1|3S11) w+ g / t t~ [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "u d~ > Jpsi(1|3S11) w+ g [ virt = QCD ] WEIGHTED^2=12 / t t",
+    "before": 348,
+    "default": 348,
+    "dropped": {},
+    "one_coloured_leg": 0,
+    "kept_back": {},
+    "born": 12,
+    "dropped_total": 0
+   }
+  ],
+  "seconds": 19.6,
+  "warnings": [],
+  "contributing": [
+   "Contributing diagrams generated: 12 Born, 312(+36) loops, 164 R2, 392 UV"
+  ],
+  "warned": false
+ },
+ "w+ > Jpsi(1|3S11) c s~": {
+  "command": "w+ > Jpsi(1|3S11) c s~ / t t~ [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "w+ > Jpsi(1|3S11) c s~ [ virt = QCD ] WEIGHTED^2=10 / t t",
+    "before": 70,
+    "default": 70,
+    "dropped": {},
+    "one_coloured_leg": 0,
+    "kept_back": {},
+    "born": 4,
+    "dropped_total": 0
+   }
+  ],
+  "seconds": 2.2,
+  "warnings": [],
+  "contributing": [
+   "Contributing diagrams generated: 4 Born, 62(+8) loops, 40 R2, 92 UV"
+  ],
+  "warned": false
+ },
+ "w+ > Bc+(1|1S01) b s~": {
+  "command": "w+ > Bc+(1|1S01) b s~ / t t~ [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "w+ > Bc+(1|1S01) b s~ [ virt = QCD ] WEIGHTED^2=10 / t t",
+    "before": 35,
+    "default": 35,
+    "dropped": {},
+    "one_coloured_leg": 0,
+    "kept_back": {},
+    "born": 2,
+    "dropped_total": 0
+   }
+  ],
+  "seconds": 1.1,
+  "warnings": [],
+  "contributing": [
+   "Contributing diagrams generated: 2 Born, 31(+4) loops, 20 R2, 46 UV"
+  ],
+  "warned": false
+ },
+ "e+ ve > Jpsi(1|3S11) c s~": {
+  "command": "e+ ve > Jpsi(1|3S11) c s~ / t t~ [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "e+ ve > Jpsi(1|3S11) c s~ [ virt = QCD ] WEIGHTED^2=14 / t t",
+    "before": 70,
+    "default": 70,
+    "dropped": {},
+    "one_coloured_leg": 0,
+    "kept_back": {},
+    "born": 4,
+    "dropped_total": 0
+   }
+  ],
+  "seconds": 4.4,
+  "warnings": [],
+  "contributing": [
+   "Contributing diagrams generated: 4 Born, 62(+8) loops, 40 R2, 92 UV"
+  ],
+  "warned": false
+ },
+ "e+ ve > chic0(1|3P01) c s~": {
+  "command": "e+ ve > chic0(1|3P01) c s~ / t t~ [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "e+ ve > chic0(1|3P01) c s~ [ virt = QCD ] WEIGHTED^2=14 / t t",
+    "before": 70,
+    "default": 70,
+    "dropped": {},
+    "one_coloured_leg": 0,
+    "kept_back": {},
+    "born": 4,
+    "dropped_total": 0
+   }
+  ],
+  "seconds": 3.5,
+  "warnings": [],
+  "contributing": [
+   "Contributing diagrams generated: 4 Born, 62(+8) loops, 40 R2, 92 UV"
+  ],
+  "warned": false
+ },
+ "g g > Bc+(1|1S01) b c~": {
+  "command": "g g > Bc+(1|1S01) b c~ / t t~ [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "g g > Bc+(1|1S01) b c~ [ virt = QCD ] WEIGHTED^2=10 / t t",
+    "before": 1433,
+    "default": 1433,
+    "dropped": {},
+    "one_coloured_leg": 0,
+    "kept_back": {},
+    "born": 36,
+    "dropped_total": 0
+   }
+  ],
+  "seconds": 42.4,
+  "warnings": [],
+  "contributing": [
+   "Contributing diagrams generated: 36 Born, 1239(+194) loops, 620 R2, 1824 UV"
+  ],
+  "warned": false
+ },
+ "u u~ > Bc+(1|1S01) b c~": {
+  "command": "u u~ > Bc+(1|1S01) b c~ / t t~ [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "u u~ > Bc+(1|1S01) b c~ [ virt = QCD ] WEIGHTED^2=10 / t t",
+    "before": 258,
+    "default": 258,
+    "dropped": {},
+    "one_coloured_leg": 0,
+    "kept_back": {},
+    "born": 7,
+    "dropped_total": 0
+   }
+  ],
+  "seconds": 7.6,
+  "warnings": [],
+  "contributing": [
+   "Contributing diagrams generated: 7 Born, 224(+34) loops, 129 R2, 288 UV"
+  ],
+  "warned": false
+ },
+ "g g > Bc+(1|1S01) Bc-(1|1S01)": {
+  "command": "g g > Bc+(1|1S01) Bc-(1|1S01) / t t~ [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "g g > Bc+(1|1S01) Bc-(1|1S01) [ virt = QCD ] WEIGHTED^2=10 / t t",
+    "before": 1433,
+    "default": 1433,
+    "dropped": {},
+    "one_coloured_leg": 0,
+    "kept_back": {},
+    "born": 36,
+    "dropped_total": 0
+   }
+  ],
+  "seconds": 38.1,
+  "warnings": [],
+  "contributing": [
+   "Contributing diagrams generated: 36 Born, 1239(+194) loops, 620 R2, 1824 UV"
+  ],
+  "warned": false
+ },
+ "u u~ > Bc+(1|1S01) Bc-(1|1S01)": {
+  "command": "u u~ > Bc+(1|1S01) Bc-(1|1S01) / t t~ [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "u u~ > Bc+(1|1S01) Bc-(1|1S01) [ virt = QCD ] WEIGHTED^2=10 / t t",
+    "before": 258,
+    "default": 258,
+    "dropped": {},
+    "one_coloured_leg": 0,
+    "kept_back": {},
+    "born": 7,
+    "dropped_total": 0
+   }
+  ],
+  "seconds": 6.4,
+  "warnings": [],
+  "contributing": [
+   "Contributing diagrams generated: 7 Born, 224(+34) loops, 129 R2, 288 UV"
+  ],
+  "warned": false
+ },
+ "u u~ > Bc+(1|1S01) Bc-(1|1S01) QED=2 QCD=2": {
+  "command": "u u~ > Bc+(1|1S01) Bc-(1|1S01) / t t~ QED=2 QCD=2 [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "u u~ > Bc+(1|1S01) Bc-(1|1S01) QCD<=2 QED<=2 [ virt = QCD ] WEIGHTED^2=14 / t t",
+    "before": 1274,
+    "default": 586,
+    "dropped": {
+     "cross a": 108,
+     "cross h": 36,
+     "cross z": 108,
+     "line w": 22,
+     "line w (no QCD vertex)": 4,
+     "line a": 33,
+     "line z": 33,
+     "line a (no QCD vertex)": 6,
+     "line z (no QCD vertex)": 6,
+     "line h": 22,
+     "line h (no QCD vertex)": 4
+    },
+    "one_coloured_leg": 306,
+    "kept_back": {},
+    "born": 28,
+    "dropped_total": 382
+   }
+  ],
+  "seconds": 28.4,
+  "warnings": [
+   "Some loop diagrams contributing to this process are discarded because they are not pure (QCD)-perturbation.\nMake sure you did not want to include them."
+  ],
+  "contributing": [
+   "Contributing diagrams generated: 28 Born, 494(+62) loops, 327 R2, 728 UV"
+  ],
+  "warned": true
+ },
+ "e+ e- > Bc+(1|1S01) Bc-(1|1S01)": {
+  "command": "e+ e- > Bc+(1|1S01) Bc-(1|1S01) / t t~ [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "e+ e- > Bc+(1|1S01) Bc-(1|1S01) [ virt = QCD ] WEIGHTED^2=14 / t t",
+    "before": 210,
+    "default": 160,
+    "dropped": {},
+    "one_coloured_leg": 50,
+    "kept_back": {},
+    "born": 8,
+    "dropped_total": 0
+   }
+  ],
+  "seconds": 7.1,
+  "warnings": [],
+  "contributing": [
+   "Contributing diagrams generated: 8 Born, 132(+18) loops, 85 R2, 208 UV"
+  ],
+  "warned": false
+ },
+ "a a > Bc+(1|1S01) Bc-(1|1S01)": {
+  "command": "a a > Bc+(1|1S01) Bc-(1|1S01) / t t~ [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "a a > Bc+(1|1S01) Bc-(1|1S01) [ virt = QCD ] WEIGHTED^2=14 / t t",
+    "before": 616,
+    "default": 566,
+    "dropped": {},
+    "one_coloured_leg": 50,
+    "kept_back": {},
+    "born": 20,
+    "dropped_total": 0
+   }
+  ],
+  "seconds": 19.7,
+  "warnings": [],
+  "contributing": [
+   "Contributing diagrams generated: 20 Born, 440(+46) loops, 245 R2, 560 UV"
+  ],
+  "warned": false
+ }
+}

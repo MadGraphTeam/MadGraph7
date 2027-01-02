@@ -1,0 +1,65 @@
+{
+ "u u~ > Ps(1|3S1) [virt=QCD]": {
+  "command": "u u~ > Ps(1|3S1) [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "u u~ > Ps(1|3S1) [ virt = QCD ] WEIGHTED^2=10",
+    "before": 16,
+    "default": 2,
+    "dropped": {},
+    "one_coloured_leg": 14,
+    "kept_back": {},
+    "born": 2,
+    "dropped_total": 0
+   }
+  ],
+  "seconds": 0.7,
+  "warnings": [],
+  "contributing": [
+   "Contributing diagrams generated: 2 Born, 2 loops, 2 R2, 0 UV"
+  ],
+  "warned": false
+ },
+ "u u~ > Ps(2|3P0) [virt=QCD]": {
+  "command": "u u~ > Ps(2|3P0) [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "u u~ > Ps(2|3P0) [ virt = QCD ] WEIGHTED^2=10",
+    "before": 16,
+    "default": 2,
+    "dropped": {},
+    "one_coloured_leg": 14,
+    "kept_back": {},
+    "born": 2,
+    "dropped_total": 0
+   }
+  ],
+  "seconds": 0.8,
+  "warnings": [],
+  "contributing": [
+   "Contributing diagrams generated: 2 Born, 2 loops, 2 R2, 0 UV"
+  ],
+  "warned": false
+ },
+ "u u~ > Ps(2|3P1) [virt=QCD]": {
+  "command": "u u~ > Ps(2|3P1) [virt=QCD]",
+  "amplitudes": [
+   {
+    "process": "u u~ > Ps(2|3P1) [ virt = QCD ] WEIGHTED^2=10",
+    "before": 16,
+    "default": 2,
+    "dropped": {},
+    "one_coloured_leg": 14,
+    "kept_back": {},
+    "born": 2,
+    "dropped_total": 0
+   }
+  ],
+  "seconds": 0.9,
+  "warnings": [],
+  "contributing": [
+   "Contributing diagrams generated: 2 Born, 2 loops, 2 R2, 0 UV"
+  ],
+  "warned": false
+ }
+}

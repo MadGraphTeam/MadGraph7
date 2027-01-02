@@ -173,6 +173,9 @@ STATUS_LINES = [
     'have, except one sealed TIRust fixture, repaired on 2026-12-08 (`a323f009f6`).',
 ]
 OPEN_ITEMS = [
+    '*A gluon across an electroweak boson* (@gxw): MadLoop drops these loops, so the virtual of a '
+    'bound state is incomplete when two quark lines exchange a $W$, $Z$, photon or Higgs boson, e.g. '
+    '$u overline(d) -> J\\/psi thin c overline(s)$. `generate` warns. Whether to keep them for bound states is to be decided.',
     '*Quadruple precision on the pin `e4f03f1`* (@pine4f): TIRust refuses some '
     'integrals of S waves and of $e^+ e^- -> chi_(c 0) thin h_c$; MadLoop flags the '
     'point (code 420). In an FKS run of `onia_fks` this loses 0.6–1% of the '

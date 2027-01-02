@@ -1,6 +1,6 @@
 {
- "revision": "2b1fac4c6c",
- "date": "2027-01-01",
+ "revision": "df7b121657",
+ "date": "2027-01-02",
  "host": "AMD EPYC 9754 (shared host)",
  "baseline": "5c5b573794",
  "commits": [
@@ -659,6 +659,18 @@
   [
    "2b1fac4c6c",
    "onia_loop report: a a > Bc+ B*c- against arXiv:2005.07317"
+  ],
+  [
+   "13fa2cbca5",
+   "onia_loop report: TIRust e4f03f1 refuses S wave + jet at high energy"
+  ],
+  [
+   "52bd8b542b",
+   "onia_loop report: the 1/eps pole of decaying P-wave octets, unequal masses"
+  ],
+  [
+   "df7b121657",
+   "MadLoop, P waves: complex-mass scheme and off-shell external legs"
   ]
  ],
  "decisions": [
@@ -693,6 +705,7 @@
   "*MadLoop speed* (@perf): `-O2` builds, tabulated colour contraction and hoisted IEEE checks, faster on every benchmark process. The final campaign (2026-12-03, `9b466c0e3b`, 15 pairs, pinned cores, on the former pin `6ba4b53`) gives upper 95% bounds of 0.66\u20130.89. The ordinary processes are bit-identical, the two bound-state ones agree to $2.6 dot 10^(-15)$. Unit tests and IOTests against the baseline: no failure the baseline does not have, except one sealed TIRust fixture, repaired on 2026-12-08 (`a323f009f6`)."
  ],
  "open_items": [
+  "*A gluon across an electroweak boson* (@gxw): MadLoop drops these loops, so the virtual of a bound state is incomplete when two quark lines exchange a $W$, $Z$, photon or Higgs boson, e.g. $u overline(d) -> J\\/psi thin c overline(s)$. `generate` warns. Whether to keep them for bound states is to be decided.",
   "*Quadruple precision on the pin `e4f03f1`* (@pine4f): TIRust refuses some integrals of S waves and of $e^+ e^- -> chi_(c 0) thin h_c$; MadLoop flags the point (code 420). In an FKS run of `onia_fks` this loses 0.6\u20131% of the $g g -> B_c^+ B_c^-$ points. TIRust's developers are preparing a fix; some $B_c$ integrals are expected to stay refused, and for $chi_(c 0) thin h_c$ it is not known. Then the affected points are to be rerun.",
   "*S wave with a jet at high energy on `e4f03f1`* (@pine4f): 5732 of 10000 points of $g g -> eta_c thin g$ and of $g g -> J\\/psi thin g$ at 1 TeV are refused in double precision, and the quadruple-precision rescue does not serve them. MadLoop flags them (code 420). `6ba4b53` refused none. TIRust has the traces; any FKS run that reaches these energies is affected.",
   "*$chi_(c 0)$ with a jet at high energy on `e4f03f1`* (@pine4f): without `#PWaveExtendedPrecision`, 1154 of 2000 $u overline(u) -> chi_(c 0) thin g$ points and 1212 of 2000 $g g -> chi_(c 0) thin g$ points at 1 TeV are refused; with it no $u overline(u)$ point is. The same TIRust fix is awaited. The FKS outputs of `onia_fks` have no such switch.",

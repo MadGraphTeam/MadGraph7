@@ -1,0 +1,2 @@
+psi8_ug all
+z_bcbc def keep
