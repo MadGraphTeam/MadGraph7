@@ -255,12 +255,13 @@ ANNOUNCEMENT:
        times too large, and c~ d G+ and t~ d G+ had no QCD R2 and UV counterterm. Only
        Feynman-gauge outputs can see them: d~ h > t~ w+ [virt=QCD] (loop_sm_onia-ckm) now
        agrees with the unitary gauge; no bound-state process is known to change.
-   HS: MadLoop, bound states: 'generate' warns when the loops with a gluon across a W, Z, photon
-       or Higgs boson exchanged between two quark lines are discarded, e.g. in
-       u d~ > Jpsi(1|3S11) c s~ [virt=QCD]. MadLoop has always discarded them as not pure
-       (QCD)-perturbation. Without them the finite part can be wrong, and in some processes (P
-       waves, but also S waves) the single pole too. Only the warning is new; the results and
-       the processes without bound states are unchanged. See docs/onia_loop.md.
+   HS: MadLoop, bound states: the loops with a gluon across a W, Z, photon or Higgs boson
+       exchanged between two quark lines are kept, e.g. in u d~ > Jpsi(1|3S11) c s~ [virt=QCD].
+       Without them the finite part was wrong, and in some processes the single pole too. The
+       photon loops are left out, with a warning, if they have infrared poles of QED. 'output'
+       warns when such a boson has a nonzero width outside the complex-mass scheme. Processes
+       without bound states are unchanged: MadLoop still discards these loops there. See
+       docs/onia_loop.md.
    HS: Bug fix: the muon and tau leptonia of loop_sm_onia named their constituents m-/tt-
        (loop_sm's UFO names), which a MadGraph session renames mu-/ta-; generating them
        stopped with an AttributeError. tools/make_onia_model.py now uses the session

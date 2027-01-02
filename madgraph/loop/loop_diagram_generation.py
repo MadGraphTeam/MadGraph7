@@ -519,13 +519,13 @@ class LoopAmplitude(diagram_generation.Amplitude):
                     break
         
         newloopselection=base_objects.DiagramList()
-        warned=False
         warning_msg = ("Some loop diagrams contributing to this process"+\
           " are discarded because they are not pure (%s)-perturbation.\nMake sure"+\
           " you did not want to include them.")%\
                            ('+'.join(self['process']['perturbation_couplings']))
-        # The particles in each discarded loop that colour does not remove
-        discarded_line_types=[]
+        # The discarded loops, and those of them with a vertex of a perturbed
+        # order that colour does not remove
+        discarded, candidates = [], []
         for i,diag in enumerate(self['loop_diagrams']):
             # Now collect what are the coupling orders building the loop which
             # are also perturbed order.        
@@ -540,25 +540,34 @@ class LoopAmplitude(diagram_generation.Amplitude):
             if (diag.get_loop_line_types()-set(allowedpart))!=set() or \
                                                        pert_loop_order==set([]):
                 valid_diag=False
-                if not warned:
-                    logger.warning(warning_msg)
-                    warned=True
+                discarded.append(diag)
             if len([col for col in [
                    self['process'].get('model').get_particle(pdg).get('color') \
                                      for pdg in diag.get_pdgs_attached_to_loop(\
                                   self['structure_repository'])] if col!=1])==1:
                 valid_diag=False
-            elif not valid_diag:
-                discarded_line_types.append(diag.get_loop_line_types())
+            elif not valid_diag and pert_loop_order:
+                candidates.append(diag)
             
             if valid_diag:
                 newloopselection.append(diag)
-        self['loop_diagrams']=newloopselection
-        # With bound states, say what may be missing (None for other processes)
-        onia_msg = loop_onia.gluon_across_boson_warning(self['process'],
-                                                        discarded_line_types)
+        # With bound states, keep the loops with a gluon across an electroweak
+        # boson (none for the other processes)
+        kept, left_out = loop_onia.select_gluon_across_boson(self['process'],
+                                     candidates, self['structure_repository'])
+        if kept:
+            ids = set(id(diag) for diag in list(newloopselection) + kept)
+            newloopselection = base_objects.DiagramList(
+                [diag for diag in self['loop_diagrams'] if id(diag) in ids])
+            logger.info("%d loops with a gluon across an electroweak boson (%s) "
+                        "are kept" % (len(kept), loop_onia.gluon_across_boson_names(
+                                                        self['process'], kept)))
+        if len(discarded) > len(kept):
+            logger.warning(warning_msg)
+        onia_msg = loop_onia.gluon_across_boson_warning(self['process'], left_out)
         if onia_msg:
             logger.warning(onia_msg)
+        self['loop_diagrams']=newloopselection
         # To monitor what are the diagrams filtered, simply comment the line
         # directly above and uncomment the two directly below.
 #        self['loop_diagrams'] = base_objects.DiagramList(

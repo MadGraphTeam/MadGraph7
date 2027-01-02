@@ -129,7 +129,9 @@ C     ln(mu_R^2/mu_L^2) (docs/onia_loop.md)
 C     A loop-induced amplitude is finite at threshold: poles that do not
 C     vanish (beyond the accuracy) come from a tree-level amplitude, whose
 C     divergent one-loop amplitude [sqrvirt=QCD] then squares ([virt=QCD]
-C     gives its virtual). (With a relative momentum, a diagnostic, the
+C     gives its virtual), or from a soft gluon that turns the P-wave state
+C     into an S wave with a tree-level amplitude, e.g. u u~ > Jpsi(1|3P18)
+C     through a Z boson. (With a relative momentum, a diagnostic, the
 C     soft exchange of a P-wave pair with the other pairs has a pole.)
       IF ((ABS(ANS(2,0)).GT.1D-6*ABS(ANS(1,0)).OR.
      &  ABS(ANS(3,0)).GT.1D-6*ABS(ANS(1,0))).AND..NOT.POLE_WARNED
@@ -137,7 +139,8 @@ C     soft exchange of a P-wave pair with the other pairs has a pole.)
         WRITE(*,*) 'WARNING:: bound states, loop-induced process: the',
      &   ' poles of the result do not vanish (',ANS(2,0)/ANS(1,0),
      &   ANS(3,0)/ANS(1,0),' of the finite part): the process has a',
-     &   ' tree-level amplitude; use [virt=QCD] for its virtual.'
+     &   ' tree-level amplitude (use [virt=QCD] for its virtual), or a',
+     &   ' soft gluon turns its P-wave state into an S wave that has one.'
         POLE_WARNED=.TRUE.
       ENDIF
 ## }

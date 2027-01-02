@@ -235,37 +235,144 @@ def onia_loop_info(matrix_element):
                 ipwaves=ipwaves, npwave=len(ipwaves))
 
 
-def gluon_across_boson_warning(process, discarded_line_types):
-    """The warning of a process with bound states for which MadLoop discards
-    loops with a gluon across an electroweak boson, or None.
-    discarded_line_types: the PDG codes of the particles in each loop that
-    LoopAmplitude.filter_loop_for_perturbative_orders discards
-    (LoopDiagram.get_loop_line_types).
+def _colourless(model, pdgs):
+    """The particles without colour among the PDG codes."""
+    return [part for part in (model.get_particle(pdg) for pdg in pdgs)
+            if part.get('color') == 1]
 
-    That filter keeps only the loops of particles that couple to QCD. So it
-    also discards the loops in which a gluon connects the two quark lines
-    that exchange a W, Z, photon or Higgs boson, although they have the
-    coupling orders of the loops it keeps, e.g. in u d~ > Jpsi(1|3S11) c s~.
-    The discarded loops without a gluon have the boson on one quark line only;
-    they need electroweak counterterms that the model does not have, and give
-    no warning here.
-    See docs/onia_loop.md."""
-    if not any(leg.get('onium') for leg in process.get('legs')):
-        return None
+
+def _is_photon(part):
+    """A massless vector without colour."""
+    return part.get('spin') == 3 and part.get('color') == 1 and \
+        part.get('mass').lower() == 'zero'
+
+
+def soft_photon_poles(process, loops, structs):
+    """Whether the loops with a gluon and a photon have poles of QED.
+    loops: these loops of the amplitude (tagged), structs: their structures.
+
+    A loop with a photon between two on-shell charged legs i and j is singular
+    when the photon is soft: its pole is the eikonal factor of i and j times
+    the tree amplitude without the photon, which the real emission of gluons
+    does not cancel and ONIA_IR_POLES does not have. The two constituents of a
+    neutral S-wave bound state have opposite charges and parallel momenta:
+    their soft photons cancel, if the loops have both. Any other pair leaves a
+    pole, e.g. that of an open quark, of a B_c or of a P-wave state (whose
+    derivative acts on the eikonal factors). The collinear photons of a massless
+    leg always cancel in the sum over the other end of the photon: that part of
+    the diagram is joined to the rest by gluons only, so it conserves the
+    charge, with the W bosons in it."""
     model = process.get('model')
-    across = [pdgs for pdgs in discarded_line_types if 21 in pdgs]
-    bosons = sorted(set(model.get_particle(pdg).get('name') for pdgs in across
-                        for pdg in pdgs if model.get_particle(pdg).get('color') == 1))
-    if not bosons:
+    pairs = set()
+    for diag in loops:
+        tag = diag['tag']
+        for i, (leg, _, _) in enumerate(tag):
+            if not _is_photon(model.get_particle(leg.get('id'))):
+                continue
+            # the vertices at the two ends of this line of the loop
+            ends = []
+            for _, struct_ids, _ in (tag[i - 1], tag[i]):
+                attached = [structs.get_struct(ID) for ID in struct_ids]
+                ends.append([st.get('external_legs')[0].get('number')
+                             for st in attached if st.is_external()]
+                            if len(attached) == 1 else [])
+            if all(ends):
+                pairs.add(frozenset(end[0] for end in ends))
+    # the constituents of the neutral S-wave states
+    states = {}
+    for leg in process.get('legs'):
+        onium = leg.get('onium')
+        if onium and onium.get('L', 0) == 0:
+            states.setdefault(onium.get('index'), []).append(leg)
+    for legs in states.values():
+        if len(legs) != 2 or legs[0].get('id') != -legs[1].get('id'):
+            continue
+        first, second = [leg.get('number') for leg in legs]
+        for pair in list(pairs):
+            if first in pair and second not in pair:
+                other = frozenset(second if n == first else n for n in pair)
+                if other in pairs:
+                    pairs -= set([pair, other])
+    return bool(pairs)
+
+
+def select_gluon_across_boson(process, candidates, structs):
+    """(kept, left_out): of the loops that
+    LoopAmplitude.filter_loop_for_perturbative_orders discards since a particle
+    in them does not couple to QCD (candidates), those with a gluon and an
+    electroweak boson, in a process with bound states. structs: the structures
+    of the loops. Both lists are empty without bound states.
+
+    In such a loop the gluon connects two quark lines that exchange the boson,
+    e.g. in u d~ > Jpsi(1|3S11) c s~: it is a QCD correction of that Born
+    diagram, needed for the finite part and often for the single pole. The sum
+    of these loops needs no ultraviolet counterterm and no R2 term. They are
+    kept, except those with a photon if soft_photon_poles finds a pole.
+    The loops without a gluon are electroweak corrections, whose counterterms
+    the model does not have, and are in neither list."""
+    if not any(leg.get('onium') for leg in process.get('legs')):
+        return [], []
+    model = process.get('model')
+    across = [diag for diag in candidates if 21 in diag.get_loop_line_types()]
+    photons = [diag for diag in across if any(_is_photon(part) for part in
+                       _colourless(model, diag.get_loop_line_types()))]
+    if not photons or not soft_photon_poles(process, photons, structs):
+        return across, []
+    ids = set(id(diag) for diag in photons)
+    return [diag for diag in across if id(diag) not in ids], photons
+
+
+def gluon_across_boson_names(process, loops):
+    """The names of the electroweak bosons in the loops, as in 'a, z'."""
+    model = process.get('model')
+    return ', '.join(sorted(set(part.get('name') for diag in loops for part in
+                                _colourless(model, diag.get_loop_line_types())
+                                if part.get('spin') in (1, 3))))
+
+
+def gluon_across_boson_warning(process, left_out):
+    """The warning about the loops with a gluon across an electroweak boson that
+    select_gluon_across_boson leaves out, or None if there are none. See
+    docs/onia_loop.md."""
+    if not left_out:
         return None
-    return ("The one-loop result of %s may be incomplete: %d of the discarded "
-            "loops have a gluon across an electroweak boson (%s), between the two "
-            "quark lines that exchange it.\nWithout them the finite part can be "
-            "wrong, and for P waves and some S-wave processes also the single pole. "
-            "Correct poles do not exclude a wrong finite part.\nSee 'Loops with a "
-            "gluon across an electroweak boson' in docs/onia_loop.md."
+    return ("The one-loop result of %s may be incomplete: %d loops with a gluon "
+            "across a photon (bosons in them: %s) are left out, because their QED "
+            "infrared poles do not cancel.\nThe finite part and the single pole can "
+            "be wrong; correct poles do not exclude a wrong finite part.\n"
+            "See 'Loops with a gluon across an electroweak boson' in docs/onia_loop.md."
             % (process.nice_string(print_weighted=False, prefix=False).strip(),
-               len(across), ', '.join(bosons)))
+               len(left_out), gluon_across_boson_names(process, left_out)))
+
+
+def gluon_across_boson_widths(matrix_element):
+    """{|pdg|: (particle name, mass, width)}, the last two the names of the
+    parameters: the massive electroweak bosons in the loops of a process with
+    bound states that also have a tree-level propagator with a width. The
+    loop propagators carry the real mass outside the complex-mass scheme, so
+    their poles cancel only without the width. A spacelike propagator has no
+    width at tree level either, unless aloha.t_channel_width (the option
+    zerowidth_tchannel False). In a decay, that of a bound state included, the
+    momentum transfer can be timelike: Jpsi(1|3S11) > s s~ g."""
+    import aloha
+    if not has_onia(matrix_element):
+        return {}
+    model = matrix_element.get('processes')[0].get('model')
+    in_loop = set(abs(wf.get('pdg_code')) for wf in
+                  matrix_element.get_all_loop_wavefunctions())
+    decay = matrix_element.get('processes')[0].get_ninitial_physical() == 1
+    bosons = {}
+    for wf in matrix_element.get_all_wavefunctions():
+        pdg = abs(wf.get('pdg_code'))
+        if wf.get('is_loop') or not wf.get('mothers') or pdg not in in_loop or \
+                pdg in bosons or (wf.is_t_channel() and not decay and
+                                  not aloha.t_channel_width):
+            continue
+        part = model.get_particle(pdg)
+        if part.get('color') == 1 and part.get('spin') in (1, 3) and \
+                wf.get('width').lower() != 'zero':
+            bosons[pdg] = (part.get('name'), part.get('mass'), part.get('width'))
+    return bosons
 
 
 def tree_colour_survives(process):
@@ -318,7 +425,8 @@ def has_nrqcd_counterterm(matrix_element):
     does not cancel: the i pi part of the P -> S terms and the
     dipole-dipole exchange of two P-wave states) or a loop-induced process
     with two (of its whole infrared pole). A loop-induced process with one
-    P-wave state is finite."""
+    P-wave state is finite, except through a W or Z boson (docs/onia_loop.md,
+    "One P wave through a W or Z boson"): no counterterm for that pole."""
     if not has_pwave(matrix_element):
         return False
     return bool(matrix_element.get('processes')[0].get('has_born')) or \
