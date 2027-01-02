@@ -524,11 +524,25 @@ def _release_wheel_config_settings(
     return settings
 
 
+def _packaging_path() -> list[str]:
+    """Where this interpreter imports packaging (or pip, which vendors it).
+
+    The checker runs isolated (-I), which drops PYTHONPATH; environment
+    modules such as CERN LCG views provide their packages only through it.
+    """
+    for name in ("packaging", "pip"):
+        spec = importlib.util.find_spec(name)
+        if spec is not None and spec.submodule_search_locations:
+            return ["--import-path", str(Path(next(iter(spec.submodule_search_locations))).parent)]
+    return []
+
+
 def _check_dependencies(mode: str) -> None:
     command = [
         sys.executable,
         "-I",
         str(ROOT / "tools" / "release" / "check_dependencies.py"),
+        *_packaging_path(),
     ]
     if mode == "candidate":
         command.append("--candidate")
@@ -1778,7 +1792,15 @@ def _build_tool_path(inherited: str) -> str:
     # available, but never expose the base interpreter's package-manager bin.
     # A venv Python may resolve into /opt/local or /opt/homebrew, where unrelated
     # compiler wrappers would otherwise leak non-relocatable RPATHs into wheels.
-    directories: list[Path] = [interpreter.parent]
+    # Rust first: an interpreter dir that ships its own older cargo (CERN LCG
+    # views) must not shadow the pinned rustup toolchain the installer selected.
+    directories: list[Path] = []
+    for executable in ("cargo", "rustc"):
+        located = shutil.which(executable, path=inherited)
+        if located is None:
+            raise RuntimeError(f"required build tool is unavailable: {executable}")
+        directories.append(Path(located).parent)
+    directories.append(interpreter.parent)
     maturin_script = _maturin_console_script()
     inherited_directories = {
         Path(os.path.abspath(directory))
@@ -1787,12 +1809,6 @@ def _build_tool_path(inherited: str) -> str:
     }
     if maturin_script is not None and maturin_script.parent in inherited_directories:
         directories.append(maturin_script.parent)
-    for executable in ("cargo", "rustc"):
-        located = shutil.which(executable, path=inherited)
-        if located is None:
-            raise RuntimeError(f"required build tool is unavailable: {executable}")
-        path = Path(located)
-        directories.append(path.parent)
 
     system_directories = (
         [Path(path) for path in ("/usr/bin", "/bin", "/usr/sbin", "/sbin")]
