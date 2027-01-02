@@ -248,13 +248,14 @@ jobs:
       # mg7 partial width of t > b e+ ve, pinned to madevent (0.1636 GeV), and
       # the default histograms of a 1 -> N process: built from the top mass and
       # selecting every decay product (madspace's observables assume two beams).
+      # Also the width of a decay with two levels (z > ta+ ta-, ta > v l v).
       # Self-skips if the madspace + LHAPDF stack is unavailable.
       - name: "acceptancetest_mg7_decay_1to3"
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
             export PATH="$HOME/.cache/HEPtools/bin:$PATH"
-            ./tests/test_manager.py test_decay_1to3_mg7 -pA -t0 -l INFO
+            ./tests/test_manager.py test_decay_1to3_mg7 test_decay_chain_of_a_decay_mg7 -pA -t0 -l INFO
 
       # ---- acceptancetest_mg7_auto_width ----
       # compute_widths of t, w+, z and h (SM, up to 3 bodies) with madspace (the

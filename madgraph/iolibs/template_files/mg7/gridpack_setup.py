@@ -50,6 +50,47 @@ def fptype_of(precision: str) -> str:
     return _PRECISION_2_FPTYPE.get(str(precision).lower(), str(precision).lower())
 
 
+def _cgroup_cpu_limit():
+    """The CPU quota (cgroup v2 cpu.max, rounded up) of this process, the
+    smallest one of its cgroup and the parents of it; None if there is none."""
+
+    try:
+        with open('/proc/self/cgroup') as fsock:
+            paths = [line.rstrip('\n')[3:] for line in fsock
+                     if line.startswith('0::')]
+    except OSError:
+        return None # not Linux
+    if not paths:
+        return None
+    path = paths[-1]
+    limits = []
+    while True:
+        try:
+            with open('/sys/fs/cgroup%s/cpu.max' % path.rstrip('/')) as fsock:
+                quota, period = fsock.read().split()[:2]
+            if quota != 'max' and int(period) > 0:
+                limits.append(-(-int(quota) // int(period)))
+        except (OSError, ValueError):
+            pass # no such file for this cgroup (e.g. the root one)
+        if path in ('/', ''):
+            return max(1, min(limits)) if limits else None
+        path = os.path.dirname(path)
+
+
+def available_cores():
+    """The number of cores this process may use (copy of available_cores() in
+    madgraph/various/misc.py, which a gridpack can't import)."""
+
+    try:
+        count = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        count = os.cpu_count() or 1
+    limit = _cgroup_cpu_limit()
+    if limit:
+        count = min(count, limit)
+    return max(1, count)
+
+
 def gridpack_path(*parts) -> str:
     """A path inside the gridpack directory."""
     return str(GRIDPACK_DIR.joinpath(*parts))

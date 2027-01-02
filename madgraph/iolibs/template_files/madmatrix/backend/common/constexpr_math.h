@@ -15,6 +15,7 @@
 #include <iostream>
 #include <limits>
 #include <numbers>
+#include <type_traits>
 
 #ifndef __cpp_lib_math_constants
 #error Unsupported standard library: <numbers> (C++20) is required
@@ -42,6 +43,10 @@ namespace madmatrix
   }
   constexpr long double constexpr_sqrt( const long double xx )
   {
+    // At run time (couplings computed from G) use the library sqrt: under -ffast-math the iteration above, which
+    // stops when two iterates are equal, can alternate between two neighbouring values forever (seen with gcc).
+    // In double, like the couplings, because GPU code has no long double.
+    if( !std::is_constant_evaluated() ) return ::sqrt( static_cast<double>( xx ) );
     return xx >= 0 // && x < std::numeric_limits<double>::infinity() // avoid -Wtautological-constant-compare warning in fast math
       ? sqrtNewtonRaphson( xx, xx, 0 )
       : std::numeric_limits<long double>::quiet_NaN();

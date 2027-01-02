@@ -145,6 +145,15 @@ class TestAverageDensityMatrix(unittest.TestCase):
         self.assertAlmostEqual(rho_square[0][0].real, rho_avg[0].real, places=12)
         self.assertAlmostEqual(rho_square[1][1].real, rho_avg[2].real, places=12)
 
+    def test_write_average_convention(self):
+        """the file holds rho[i][k] = M_i conj(M_k): its upper triangle is the
+        line as stored in the <density> tags, not the complex conjugate"""
+
+        path = rwgt_interface.write_average_density_matrix(self.events[0][1], self.lhe_path)
+        with open(path) as fsock:
+            self.assertEqual(fsock.read().split('\n')[1:3], ['\t[(0.6+0j), (0.1+0.2j)]',
+                                                             '\t[(0.1-0.2j), (0.4+0j)]'])
+
     def test_combine_density_matrix(self):
         """the multicore recombination writes the canonical file and removes the
         per chunk ones"""
