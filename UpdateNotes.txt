@@ -104,8 +104,9 @@ ANNOUNCEMENT:
        keeps the same loops as [virt=QCD]; those with a W boson and no gluon need counterterms
        that the model does not have, and the run stopped at the check of the poles.
    HS: fixed-order NLO with bound states: 'generate' warns when a real emission is singular where
-       an incoming quark splits into a quark and a photon (e.g. u u~ > etac(1|1S08) QED=2 QCD=0):
-       the QCD corrections do not subtract this region, and the integral diverges.
+       an incoming quark splits into a quark and a photon (e.g. u u~ > etac(1|1S08) QED=2 QCD=0),
+       or an incoming photon into a quark pair (e.g. a u > Jpsi(1|3S18) u): the QCD corrections
+       do not subtract these regions, and the integral diverges.
    HS: fixed-order NLO with P-wave bound states: the single pole of the virtual (FKS, getpoles_onia)
        now has the i pi (Coulomb) term of a P wave and a massive coloured particle both in the
        final state, and its NRQCD counterterm (bsv_onia). The term multiplies the imaginary part

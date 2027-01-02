@@ -14,6 +14,7 @@
 arXiv:2402.19221): category checks, constituent pairs, soft partners and the
 translation to physical numbering."""
 
+import logging
 import math
 import os
 import re
@@ -1458,12 +1459,17 @@ class TestFKSOniaElectroweakBorn(unittest.TestCase):
     def test_missing_photon_borns(self):
         """u > u a in the reals of a Born through a photon, e.g.
         g u > etac(1|1S08) u: g a > etac(1|1S08) is not a Born of [QCD]. The
-        integral diverged without a warning. Silent where g a > onium vanishes
-        (colour, C parity, Landau-Yang) and without a photon."""
+        integral diverged without a warning. Also with a jet in the Born, which
+        a gluon can replace, and for a > u u~ with an incoming photon. Silent
+        where g a > onium vanishes (colour, C parity, Landau-Yang) and without
+        a photon."""
         self.cmd.exec_cmd('import model sm_onia-c_mass')
         for process, number in [('u u~ > etac(1|1S08) QED=2 QCD=0', 2),
                                 ('u u~ > Jpsi(1|3P08) QED=2 QCD=0', 2),
                                 ('u u~ > Jpsi(1|3P28) / h QED=2 QCD=0', 2),
+                                ('u g > Jpsi(1|3S11) u QED=2 QCD=1', 1),
+                                ('a u > Jpsi(1|3S18) u QED=1 QCD=2', 3),
+                                ('a g > Jpsi(1|3S11) g QED=1 QCD=2', 0),
                                 ('u u~ > Jpsi(1|3P18) QED=2 QCD=0', 0),
                                 ('u u~ > Jpsi(1|3S18) QED=2 QCD=0', 0),
                                 ('u u~ > Jpsi(1|3S11) QED=2 QCD=0', 0),
@@ -1473,8 +1479,11 @@ class TestFKSOniaElectroweakBorn(unittest.TestCase):
             self.cmd.exec_cmd('generate %s [real=QCD]' % process)
             found = self.cmd._fks_multi_proc.missing_photon_borns()
             self.assertEqual(len(found), number, '%s: %s' % (process, found))
-            self.assertTrue(all(' a > ' in born or born.startswith('a g >')
-                                for real, born in found), found)
+            incoming = [born.split(' > ')[0].split() for real, born in found]
+            if process.startswith('a'):
+                self.assertFalse(any('a' in legs for legs in incoming), found)
+            else:
+                self.assertTrue(all(sorted(legs) == ['a', 'g'] for legs in incoming), found)
 
     def test_decay_identical_quarks_regions(self):
         """J/psi > s s~ s s~ from the Born J/psi > s s~ g: either s~ is
@@ -1510,6 +1519,23 @@ class TestFKSOniaElectroweakBorn(unittest.TestCase):
         self.assertEqual(loops[0], loops[1])
         self.assertEqual(len(loops[0]), 6)
         self.assertTrue(all(21 in types for types in loops[0]))
+
+    def test_default_orders_no_factorization_warning(self):
+        """Without coupling orders, MadLoop does not warn about the photon and
+        Z diagrams of the Born, which the squared orders remove."""
+        records = []
+        handler = logging.Handler()
+        handler.emit = lambda record: records.append(record.getMessage())
+        loop_logger = logging.getLogger('madgraph.loop_diagram_generation')
+        loop_logger.addHandler(handler)
+        try:
+            self.cmd.exec_cmd('import model loop_sm_onia-c_mass')
+            self.cmd.exec_cmd('generate u u~ > Jpsi(1|3S18) [QCD]')
+        finally:
+            loop_logger.removeHandler(handler)
+        born, = self.cmd._fks_multi_proc['born_processes']
+        self.assertEqual(len(born.virt_amp['born_diagrams']), 1)
+        self.assertEqual([text for text in records if 'factorize' in text], [])
 
     def test_spacelike_width_reset(self):
         """An NLO output sets the width of the spacelike propagators from the
