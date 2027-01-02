@@ -246,8 +246,9 @@ def gluon_across_boson_warning(process, discarded_line_types):
     also discards the loops in which a gluon connects the two quark lines
     that exchange a W, Z, photon or Higgs boson, although they have the
     coupling orders of the loops it keeps, e.g. in u d~ > Jpsi(1|3S11) c s~.
-    The discarded loops without a gluon are electroweak corrections of one
-    quark line; they do not belong to the QCD virtual and give no warning.
+    The discarded loops without a gluon have the boson on one quark line only;
+    they need electroweak counterterms that the model does not have, and give
+    no warning here.
     See docs/onia_loop.md."""
     if not any(leg.get('onium') for leg in process.get('legs')):
         return None

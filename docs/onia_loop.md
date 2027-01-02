@@ -84,15 +84,18 @@ incomplete:
   with V_cb.
 - The single pole can be wrong too: for P waves with a gluon
   (`u d~ > Bc1H+(1|3P11) g`, with V_cb), and for some S-wave processes, such as
-  `u d~ > Jpsi(1|3S11) c s~` and `u s > Bc+(1|1S01) d b`.
-- Without another gluon the discarded loops can vanish by colour
-  (`u u~ > Jpsi(1|3S11) QED=2 QCD=0`). The warning does not know this.
+  `u d~ > Jpsi(1|3S11) c s~`, `u s > Bc+(1|1S01) d b` and, with V_cb,
+  `Bc+(1|1S01) > etac(1|1S01) u d~`.
+- If the Born has no gluon at all, external or internal, the discarded loops can
+  vanish by colour (`u u~ > Jpsi(1|3S11) QED=2 QCD=0`). The warning does not know
+  this.
 
 Processes in which the electroweak boson is external or couples to leptons are
 not affected. With the default orders only W exchange is: where a pure QCD Born
 exists, MadGraph takes it and not the photon, Z or Higgs exchange. The
-discarded loops without a gluon are electroweak corrections of one quark line
-and do not belong to the QCD virtual; they alone give no second warning.
+discarded loops without a gluon have the boson on one quark line only, e.g. the
+penguin loops of `B*c+(1|3S11) > c s~ g`. They need electroweak counterterms
+that the model does not have, and they alone give no second warning.
 
 The public MadLoop routines (`SLOOPMATRIX`, `SLOOPMATRIX_THRES`) take the
 momenta of the physical process, with one momentum per bound state. The mass

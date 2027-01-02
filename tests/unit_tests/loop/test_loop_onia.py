@@ -460,7 +460,7 @@ class TestLoopOniaGeneration(unittest.TestCase):
             self.assertIn('%d of the discarded loops' % nloops, found[1])
             self.assertIn('(%s)' % bosons, found[1])
             self.assertIn('docs/onia_loop.md', found[1])
-        # the discarded loops without a gluon do not belong to the virtual
+        # no warning for discarded loops without a gluon
         onia = self.cmd._curr_amps[0].get('process')
         self.assertIsNone(loop_onia.gluon_across_boson_warning(
             onia, [set([2, 22]), set([2, 23])]))
