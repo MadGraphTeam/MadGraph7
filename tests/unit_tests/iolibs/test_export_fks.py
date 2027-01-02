@@ -1117,6 +1117,8 @@ class TestBornColorFlows(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         interface = MGCmd.MasterCmd()
+        # the Borns are looked up by their physical flavours
+        interface.options['nlo_flavor_grouping'] = False
         interface.do_import('model loop_sm')
         interface.do_generate('g g > t t~ [real=QCD]')
         interface.do_add('process u u~ > t t~ [real=QCD]')
