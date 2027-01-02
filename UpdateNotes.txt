@@ -48,6 +48,11 @@ ANNOUNCEMENT:
        ([noborn=QCD], from 2 > 3 on), their survey as well with more than one core or on a
        cluster, and the runs with survey_splitting or job_strategy = 2 in the run_card. On one
        core the survey was right, and the final cross section was not.
+   HS: Bug fix: colour flows written in the events for the shower. Each integration channel
+       picked them among those of another diagram, for loop-induced processes with two or more
+       jets (p p > h j j [noborn=QCD]: 12 of the 15 channels of g g > h g g) and for all
+       processes with 'set group_subprocesses False' and four-gluon vertices (g g > g g). The
+       cross sections and the momenta of the events were right.
    HS: Bug fix: a bare onium label (Bc+, Jpsi) expanded into its Fock states kept the
        restrictions of the line only in its last combination of Fock states: the others
        were re-added without '/', '$', '$$', the required s-channels and '@N', with squared

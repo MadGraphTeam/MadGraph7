@@ -50,8 +50,10 @@ C
 c
 c global (due to reading writing)
 c
-        LOGICAL GOODHEL(NCOMB)
-	INTEGER NTRY
+C       (same sizes as in write_good_hel and read_good_hel; the loops have
+C       only one flavour)
+        LOGICAL GOODHEL(NCOMB,MAXFLAVPERPROC)
+	INTEGER NTRY(MAXFLAVPERPROC)
         common/BLOCK_GOODHEL/NTRY,GOODHEL
 C  
 C LOCAL VARIABLES 
@@ -157,7 +159,7 @@ C     This is of course only necessary if the automatic TIR Cache clearing was t
 	  CALL %(ml_prefix)sCLEAR_CACHES()
     ENDIF
 
-	NTRY=NTRY+1
+	NTRY(1)=NTRY(1)+1
     DO I=1,NEXTERNAL
        JC(I) = +1
     ENDDO
@@ -195,7 +197,7 @@ C Of course this option can also not be used for polarized beams.
 	ELSE
     IF (ISUM_HEL.EQ.0.or.(DS_get_dim_status('Helicity').eq.0)) THEN
            DO I=1,NCOMB
-              IF (GOODHEL(I) .OR. NTRY .LE. MAXTRIES.OR.(ISUM_HEL.NE.0)) THEN
+              IF (GOODHEL(I,1) .OR. NTRY(1) .LE. MAXTRIES.OR.(ISUM_HEL.NE.0)) THEN
 	            
 			    call cpu_time(t_before)
 				CALL %(ml_prefix)sSLOOPMATRIXHEL_THRES(P,I,ANS_ML,-1.0d0,PREC_FOUND,ML_RET_CODE)
@@ -237,19 +239,19 @@ c of an explicit polarisation in the process
 	    call reset_cumulative_variable() ! avoid biais of the initialization
           endif
 	    ELSE
-           IF(NTRY.LE.MAXTRIES)THEN
+           IF(NTRY(1).LE.MAXTRIES)THEN
              DO I=1,NCOMB
-                IF (.NOT.GOODHEL(I) .AND. (DABS(TS(I)).GT.ANS*LIMHEL/NCOMB)) THEN
-                   GOODHEL(I)=.TRUE.
+                IF (.NOT.GOODHEL(I,1) .AND. (DABS(TS(I)).GT.ANS*LIMHEL/NCOMB)) THEN
+                   GOODHEL(I,1)=.TRUE.
                    NGOOD = NGOOD +1
                    print *,'Adding good helicity ',I,TS(I)/ANS
                 ENDIF
              ENDDO
           ENDIF
-          IF(NTRY.EQ.MAXTRIES)THEN
+          IF(NTRY(1).EQ.MAXTRIES)THEN
               ISUM_HEL=MIN(ISUM_HEL,NGOOD)
           ENDIF
-        IF(NTRY.EQ.(MAXTRIES+1)) THEN
+        IF(NTRY(1).EQ.(MAXTRIES+1)) THEN
            call reset_cumulative_variable() ! avoid biais of the initialization
         ENDIF
 

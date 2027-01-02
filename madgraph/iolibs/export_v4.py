@@ -5448,6 +5448,12 @@ C     process's own leg, the view APPLY_CROSSING_TABLE takes.
                           ','.join(str(value) for value in chunk)))
         return '\n'.join(lines)
 
+    def get_color_basis_diagrams(self, matrix_element):
+        """The number of the diagram for each diagram index of the colour basis,
+        or None where the two simply follow each other."""
+
+        return None
+
     def get_icolamp_lines(self, mapconfigs, matrix_element, num_matrix_element):
         """Return the ICOLAMP matrix, showing which JAMPs contribute to
         which configs (diagrams)."""
@@ -5477,8 +5483,9 @@ C     process's own leg, the view APPLY_CROSSING_TABLE takes.
         # We don't want to include the power of Nc's which come from the potential
         # loop color trace (i.e. in the case of a closed fermion loop for example)
         # so we subtract it here when computing max_Nc
-        max_Nc = max(sum([[(v[4]-v[5]) for v in val] for val in
-                                                      color_basis.values()],[]))
+        numbers = self.get_color_basis_diagrams(matrix_element)
+        max_Nc = max(v[4]-v[5] for val in color_basis.values() for v in val
+                     if numbers is None or v[0] in numbers)
 
         # Crate dictionary between diagram number and JAMP number
         diag_jamp = {}
@@ -5489,7 +5496,12 @@ C     process's own leg, the view APPLY_CROSSING_TABLE takes.
                 # we don't want to include the Nc power coming from the loop
                 # in this counting.
                 if (diag_tuple[4]-diag_tuple[5]) == max_Nc:
-                    diag_num = diag_tuple[0] + 1
+                    if numbers is None:
+                        diag_num = diag_tuple[0] + 1
+                    elif diag_tuple[0] in numbers:
+                        diag_num = numbers[diag_tuple[0]]
+                    else:
+                        continue
                     # Add this JAMP number to this diag_num
                     diag_jamp[diag_num] = diag_jamp.setdefault(diag_num, []) + \
                                           [ijamp+1]
@@ -14105,8 +14117,16 @@ c of an explicit polarisation in the process
     # write_coloramps_file
     #===========================================================================
     def write_coloramps_file(self, writer, mapconfigs, matrix_element):
-        """Write the coloramps.inc file for MadEvent"""
+        """Write the coloramps.inc file for MadEvent: one row for each config
+        of configs.inc, since SELECT_COLOR receives the index of the config.
+        mapconfigs also has the diagrams that configs.inc leaves out."""
 
+        diagrams = self.get_config_diagrams(matrix_element)
+        vertices = [diagrams[number-1].get_vertex_leg_numbers()
+                    for number in mapconfigs]
+        minvert = min([max(legs) for legs in vertices if legs] or [0])
+        mapconfigs = [number for number, legs in zip(mapconfigs, vertices)
+                      if all(leg <= minvert for leg in legs)]
         lines = self.get_icolamp_lines(mapconfigs, matrix_element, 1)
         # ICOLAMP is indexed on color flows, so it must be sized on the flow
         # basis: on the DDM basis that is not the one the color sum runs on.
@@ -14267,6 +14287,11 @@ c           This is dummy particle used in multiparticle vertices
 
         return True
 
+    def get_config_diagrams(self, matrix_element):
+        """The diagrams that can be channels, numbered from 1 in MAPCONFIG"""
+
+        return matrix_element.get('diagrams')
+
     #===========================================================================
     # write_configs_file
     #===========================================================================
@@ -14278,7 +14303,7 @@ c           This is dummy particle used in multiparticle vertices
 
         model = matrix_element.get('processes')[0].get('model')
         configs = [(i+1, d) for (i, d) in \
-                       enumerate(matrix_element.get('diagrams'))]
+                       enumerate(self.get_config_diagrams(matrix_element))]
         mapconfigs = [c[0] for c in configs]
         return mapconfigs, self.write_configs_file_from_diagrams(writer,
                                                             [[c[1]] for c in configs],

@@ -4707,6 +4707,14 @@ class LoopInducedExporterME(LoopProcessOptimizedExporterFortranSA):
         
         self.proc_characteristic['loop_induced'] = True
 
+        # special handling for loop-induced processes for the template files
+        # since some function are duplicated (CutTools has its own DDILOG)
+        with open(pjoin(self.dir_path, 'Source', 'setrun.f')) as fsock:
+            text = fsock.read()
+        fsock = writers.FortranWriter(pjoin(self.dir_path, 'Source', 'setrun.f'), 'w')
+        fsock.remove_routine(text, 'DDILOG')
+        fsock.close()
+
         # This can be uncommented if one desires to have the MadLoop
         # initialization performed at the end of the output phase.
         # Alternatively, one can simply execute the command 'initMadLoop' in
@@ -4837,6 +4845,18 @@ class LoopInducedExporterME(LoopProcessOptimizedExporterFortranSA):
 
         return 0, ncolor
 
+    def get_color_basis_diagrams(self, matrix_element):
+        """The colour basis of the loops also counts their R2 and UV
+        counterterms, which belong to the diagram of a loop here. Only the
+        loops tell the colour flows of a diagram: the counterterm of a sum of
+        loops is attached to one of them."""
+
+        loops = [i for i, amps in enumerate(
+                         matrix_element.get_helas_amplitudes_loop_diagrams())
+                 if any(isinstance(amp, loop_helas_objects.LoopHelasAmplitude)
+                        for amp in amps)]
+        return dict((index, number) for number, index in enumerate(loops, 1))
+
     def get_amp2_lines(self, *args, **opts):
         """Make sure the function is implemented in the daughters"""
 
@@ -4891,15 +4911,6 @@ class LoopInducedExporterMEGroup(LoopInducedExporterME,
         
         export_v4.ProcessExporterFortranMEGroup.finalize(self,*args,**opts)
 
-        # special handling for loop-induced processes for the template files
-        #since some function are duplicated...
-        text = open(pjoin(self.dir_path,'Source','setrun.f'), 'r').read()
-        import madgraph.iolibs.file_writers as file_writers
-        fsock = file_writers.FortranWriter(pjoin(self.dir_path,'Source', 'setrun.f'),'w')
-        fsock.remove_routine(text, 'DDILOG')
-        fsock.close()
-
-        
         # And the finalize from LoopInducedExporterME which essentially takes
         # care of MadLoop virtuals initialization
         LoopInducedExporterME.finalize(self,*args,**opts)
@@ -4924,12 +4935,27 @@ class LoopInducedExporterMEGroup(LoopInducedExporterME,
                             unique_id=self.unique_id)
         
         # Then generate the MadEvent files
+        self.diagram_maps = [(me, subproc_group.get('diagram_maps')[ime])
+                             for ime, me in enumerate(matrix_elements)]
         self.opt['vector_size'] =1 
         export_v4.ProcessExporterFortranMEGroup.generate_subprocess_directory(
                                  self, subproc_group,fortran_model,group_number)
         
         return calls
     
+    def get_color_basis_diagrams(self, matrix_element):
+        """All the loops of a config share its AMP2 (the two orientations of a
+        box have different colour flows): each counts for the diagram that
+        stands for the config, the first one."""
+
+        numbers = super(LoopInducedExporterMEGroup,
+                        self).get_color_basis_diagrams(matrix_element)
+        config_map = [diagram_map for me, diagram_map in self.diagram_maps
+                      if me is matrix_element][0]
+        return dict((index, config_map.index(config_map[number-1]) + 1)
+                    for index, number in numbers.items()
+                    if config_map[number-1])
+
     def get_amp2_lines(self, matrix_element, replace_dict, config_map):
         """Return the various replacement dictionary inputs necessary for the 
         multichanneling amp2 definition for the loop-induced MadEvent output.
@@ -5037,6 +5063,12 @@ class LoopInducedExporterMENoGroup(LoopInducedExporterME,
 
     matrix_file = "matrix_loop_induced_madevent.inc"
 
+    def get_config_diagrams(self, matrix_element):
+        """The channels are those of the loops, as with grouping: the tree
+        diagrams of an interference ([LIxtree=]) have no AMP2."""
+
+        return matrix_element.get_loop_diagrams()
+
     def make_source_links(self,*args, **opts):
         """ In the loop-induced output with MadEvent, we need the files from the 
         Source folder """
@@ -5103,8 +5135,9 @@ class LoopInducedExporterMENoGroup(LoopInducedExporterME,
 
         nexternal, ninitial = matrix_element.get_nexternal_ninitial()
         # Get minimum legs in a vertex
+        diagrams = self.get_config_diagrams(matrix_element)
         vert_list = [max(diag.get_vertex_leg_numbers()) for diag in \
-        matrix_element.get('diagrams') if diag.get_vertex_leg_numbers()!=[]]
+                     diagrams if diag.get_vertex_leg_numbers()!=[]]
         minvert = min(vert_list) if vert_list!=[] else 0
 
         # Note that we need to use AMP2 number corresponding to the first 
@@ -5117,7 +5150,7 @@ class LoopInducedExporterMENoGroup(LoopInducedExporterME,
         loop_amp_ID_to_config = {}
 
         n_configs = 0
-        for idiag, diag in enumerate(matrix_element.get('diagrams')):
+        for idiag, diag in enumerate(diagrams):
             # Ignore any diagrams with 4-particle vertices.
             use_for_multichanneling = True
             if diag.get_vertex_leg_numbers()!=[] and max(diag.get_vertex_leg_numbers()) > minvert:
