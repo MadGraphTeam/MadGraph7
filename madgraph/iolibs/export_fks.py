@@ -730,15 +730,8 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
             filename = 'OLE_order.lh'
             self.write_lh_order(filename, [matrix_element.born_me.get('processes')[0]], OLP)
         
-        # bound states: a Born that vanishes identically (colour or C parity)
-        # has a zero virtual; no MadLoop directory, whose every evaluation
-        # (all helicities, the threshold integrals) would return zero
-        if matrix_element.virt_matrix_element and \
-                fks_onia.born_vanishes(matrix_element.born_me):
-            logger.info('Bound states: the Born of %s vanishes identically (colour or C '
-                        'parity): no virtual, MadLoop not used.' % borndir)
-            matrix_element.virt_matrix_element = None
-            matrix_element.onia_virtual = True
+        # bound states: no virtual for a Born that vanishes identically
+        fks_onia.drop_zero_virtual(matrix_element)
 
         if matrix_element.virt_matrix_element:
                     calls += self.generate_virt_directory( \
@@ -3202,7 +3195,7 @@ As a result, the default card will not be tailored to the process generated.""")
         if fks_onia.born_vanishes(matrix_element.born_me):
             info = dict(case=5, bconst=0., label='vanishing Born (colour or C parity): no virtual')
         else:
-            info = fks_onia.builtin_virtual(process.get('legs'), process.get('model'))
+            info = fks_onia.builtin_virtual(matrix_element.born_me.get('base_amplitude'))
         if info['case'] == 0:
             logger.warning('No built-in virtual for %s: the run will stop unless '
                            'SubProcesses/%s/BinothLHA.f is replaced by a user virtual '
@@ -3299,7 +3292,7 @@ As a result, the default card will not be tailored to the process generated.""")
         legs = born.get('processes')[0].get('legs')
         vanishes = fks_onia.born_vanishes(born) and \
             (not any(fks_onia.onium_of(l).get('L', 0) > 0 for l in legs) or
-             fks_onia.soft_current_vanishes(legs, born.get('processes')[0].get('model')))
+             fks_onia.soft_current_vanishes(born.get('base_amplitude')))
         lines += ['', '',
                   '      LOGICAL FUNCTION ONIA_BORN_VANISHES()',
                   'C     True if the Born vanishes identically and has no P-wave soft',

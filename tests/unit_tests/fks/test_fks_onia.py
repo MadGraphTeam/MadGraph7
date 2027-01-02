@@ -17,6 +17,8 @@ translation to physical numbering."""
 import math
 import os
 import re
+import shutil
+import tempfile
 import unittest
 
 import madgraph.fks.fks_onia as fks_onia
@@ -434,7 +436,7 @@ class TestFKSOniaGeneration(unittest.TestCase):
             borns = self.generate(line)
             for born in borns:
                 self.assertTrue(getattr(born, 'onia_virtual', False), line)
-                info = fks_onia.builtin_virtual(born.born_amp['process']['legs'], model)
+                info = fks_onia.builtin_virtual(born.born_amp)
                 self.assertEqual(info['case'], case, line)
                 self.assertAlmostEqual(info['bconst'], bconst, places=12)
         # eq. (125) of hep-ph/9707223 for 1S0[1], C_F (-5 + pi^2/4) + C_A (1 + 5 pi^2/12)
@@ -465,15 +467,54 @@ class TestFKSOniaGeneration(unittest.TestCase):
                  'u u~ > tata(1|3S1) [QCD]': False, 'g g > etac(1|1S01) g [real=QCD]': False}
         for line, zero in cases.items():
             for born in self.generate(line):
-                legs = born.born_amp['process']['legs']
-                self.assertEqual(fks_onia.vanishing_2to1(legs, model), zero, line)
+                self.assertEqual(fks_onia.vanishing_2to1(born.born_amp), zero, line)
         # auxiliary S-wave Borns: g g -> 3S1[8] vanishes, g g -> 1S0[8] does not
         for born in self.generate('g g > chic0(1|3P01) [QCD]'):
-            legs = born.born_amp['process']['legs']
-            self.assertTrue(fks_onia.vanishing_2to1(legs, model, dict(L=0, S=1, J=1, C=8)))
+            self.assertTrue(fks_onia.vanishing_2to1(born.born_amp, dict(L=0, S=1, J=1, C=8)))
         for born in self.generate('g g > hc(1|1P11) [QCD]'):
-            legs = born.born_amp['process']['legs']
-            self.assertFalse(fks_onia.vanishing_2to1(legs, model, dict(L=0, S=0, J=0, C=8)))
+            self.assertFalse(fks_onia.vanishing_2to1(born.born_amp, dict(L=0, S=0, J=0, C=8)))
+
+    def test_vanishing_2to1_electroweak(self):
+        """q q~ > quarkonium through a photon, a Z or a W: the Born of 3S1[1]
+        does not vanish as it does through a gluon, nor that of 3P1[1] through
+        a Z, nor those of 3P1 and 3P2 through a W (the matrix elements of the
+        standalone output). They were taken to vanish, which left their
+        virtual out."""
+        names = {(0, 0, 0): ('etac', '1S0'), (0, 1, 1): ('Jpsi', '3S1'), (1, 0, 1): ('etac', '1P1'),
+                 (1, 1, 0): ('Jpsi', '3P0'), (1, 1, 1): ('Jpsi', '3P1'), (1, 1, 2): ('Jpsi', '3P2')}
+        singlets = {(1, 0, 1): 'hc', (1, 1, 0): 'chic0', (1, 1, 1): 'chic1', (1, 1, 2): 'chic2'}
+        s1, p0, p1, p2 = (0, 1, 1), (1, 1, 0), (1, 1, 1), (1, 1, 2)
+        nonzero = {'QED=0 QCD=2': [(s1, 8)], '/ z w+ QED=2 QCD=0': [(s1, 1)],
+                   '/ a w+ QED=2 QCD=0': [(s1, 1), (p1, 1)],
+                   '/ a z QED=2 QCD=0': [(st, c) for st in (s1, p1, p2) for c in (1, 8)],
+                   '/ w+ QED=2 QCD=2': [(s1, 8), (s1, 1), (p1, 1)]}
+        for orders, states in nonzero.items():
+            for state in names:
+                for colour in (1, 8):
+                    label, spectro = names[state]
+                    if colour == 1:
+                        label = singlets.get(state, label)
+                    line = 's s~ > %s(1|%s%d) %s [real=QCD]' % (label, spectro, colour, orders)
+                    born, = self.generate(line)
+                    self.assertEqual(fks_onia.vanishing_2to1(born.born_amp),
+                                     (state, colour) not in states, line)
+        # the soft current of 3PJ[8] acts on 3S1[1] and 3S1[8]
+        for line, zero in (('u u~ > Jpsi(1|3P08) QED=2 QCD=0', False),
+                           ('u u~ > chic1(1|3P11) QED=2 QCD=0', True),
+                           ('s s~ > chic1(1|3P11) QED=2 QCD=0', False)):
+            born, = self.generate(line + ' [real=QCD]')
+            self.assertEqual(fks_onia.soft_current_vanishes(born.born_amp), zero, line)
+        # the decays, and the built-in virtual, which is that of the gluon
+        for line, zero, case in (('Jpsi(1|3S11) > u u~ QED=2 QCD=0', False, 0),
+                                 ('Jpsi(1|3S11) > u u~ QED=0 QCD=2', True, 0),
+                                 ('u u~ > Jpsi(1|3S11) QED=2 QCD=0', False, 0),
+                                 ('u u~ > etac(1|1S01) QED=2 QCD=0', True, 5),
+                                 ('u u~ > Jpsi(1|3S18) QED=0 QCD=2', False, 3),
+                                 ('s s~ > Jpsi(1|3S18) QED=2 QCD=0', False, 0),
+                                 ('s s~ > Jpsi(1|3S18) QED=2 QCD=2', False, 0)):
+            born, = self.generate(line + ' [real=QCD]')
+            self.assertEqual(fks_onia.vanishing_2to1(born.born_amp), zero, line)
+            self.assertEqual(fks_onia.builtin_virtual(born.born_amp)['case'], case, line)
 
     def test_flush_routines(self):
         """Born-type onium kernels test each helicity amplitude against
@@ -876,16 +917,14 @@ class TestFKSOniaGeneration(unittest.TestCase):
                            ('chic0(1|3P01) > g g', False), ('Jpsi(1|3S18) > u u~', False),
                            ('etac(1|1S01) > g g', False)):
             born = self.generate(line + ' [real=QCD]')[0]
-            self.assertEqual(fks_onia.vanishing_2to1(born.born_amp['process']['legs'], model),
-                             zero, line)
+            self.assertEqual(fks_onia.vanishing_2to1(born.born_amp), zero, line)
         # the P-wave soft current of a vanishing Born vanishes when all its
         # auxiliary S-wave Borns vanish too (chi_c1 > g g: 3S1[8] > g g, Yang)
         for line, zero in (('chic1(1|3P11) > g g', True), ('g g > chic1(1|3P11)', True),
                            ('chic1(1|3P11) > u u~', False), ('chic0(1|3P01) > u u~', False),
                            ('g g > hc(1|1P11)', False)):
             born = self.generate(line + ' [real=QCD]')[0]
-            self.assertEqual(fks_onia.soft_current_vanishes(born.born_amp['process']['legs'], model),
-                             zero, line)
+            self.assertEqual(fks_onia.soft_current_vanishes(born.born_amp), zero, line)
 
     def test_born_providers_per_fock_state(self):
         """Native Born support (born_support.prepare): two Fock states with
@@ -1349,6 +1388,91 @@ class TestFKSOniaCardWidths(unittest.TestCase):
 # TestFockExpansionKeepsTheLine (the bare-label Fock expansion keeps the line) is in
 # tests/unit_tests/interface/test_onia_fock_expansion.py, which onia_loop took from here
 # (e6431d4903) and extended with the decay-chain cases.
+
+
+class TestFKSOniaElectroweakBorn(unittest.TestCase):
+    """Borns with an electroweak boson between the partons and the
+    constituents, in a loop model."""
+
+    def setUp(self):
+        import aloha
+        self.saved = aloha.t_channel_width
+        self.cmd = MGCmd.MasterCmd()
+        self.cmd.no_notification()
+        self.cmd.exec_cmd('set automatic_html_opening False --no_save')
+
+    def tearDown(self):
+        import aloha
+        aloha.t_channel_width = self.saved
+        self.cmd.exec_cmd('set low_mem_multicore_nlo_generation False --no_save')
+
+    def test_virtuals_with_bosons(self):
+        """'output' warns about the widths and the rank of the loops with a
+        gluon across a boson, in the serial and in the low-memory mode, whose
+        matrix elements are files: both find the same virtuals, and write the
+        same MadLoopParams.dat (the low-memory mode left out the settings of the
+        bound states: TIRust, no helicity filter). The virtual of a
+        vanishing Born is dropped before the HELAS routines are collected (the
+        low-memory output of such a process alone stopped)."""
+        import madgraph.loop.loop_onia as loop_onia
+        self.cmd.exec_cmd('import model loop_sm_onia-c_mass')
+        tmpdir = tempfile.mkdtemp()
+        calls = []
+
+        def record(name, mes):
+            # (finalize also calls the first one, with the FKS matrix elements)
+            if isinstance(mes, list):
+                calls.append((name, [
+                    (me.get('processes')[0].shell_string(), me.get_max_loop_rank(),
+                     sorted(loop_onia.gluon_across_boson_widths(me))) for me in mes]))
+
+        for name in ('widths', 'rank'):
+            setattr(self.cmd, 'warn_gluon_across_boson_%s' % name,
+                    lambda mes, name=name: record(name, mes))
+        try:
+            for line, nvirt in (('u u~ > Jpsi(1|3S11) / h QED=2 QCD=0', 1),
+                                ('u u~ > Jpsi(1|3S11) QED=0 QCD=2', 0)):
+                found = []
+                for low_mem in (False, True):
+                    self.cmd.exec_cmd('set low_mem_multicore_nlo_generation %s --no_save' % low_mem)
+                    self.cmd.exec_cmd('set nb_core 2 --no_save')
+                    self.cmd.exec_cmd('generate %s [QCD]' % line, precmd=True)
+                    del calls[:]
+                    out = pjoin(tmpdir, 'out%d' % low_mem)
+                    self.cmd.exec_cmd('output %s -f -nojpeg' % out, precmd=True)
+                    self.assertEqual([name for name, _ in calls], ['widths', 'rank'])
+                    self.assertEqual(len(calls[0][1]), nvirt, (line, low_mem))
+                    self.assertEqual(len(misc.glob(pjoin(out, 'SubProcesses', 'P*', 'V*'))), nvirt)
+                    with open(pjoin(out, 'Cards', 'MadLoopParams.dat')) as card:
+                        found.append((calls[0][1], sorted(os.listdir(pjoin(out, 'Source', 'DHELAS'))),
+                                      card.read()))
+                self.assertEqual(found[0], found[1], line)
+                if nvirt:
+                    self.assertEqual(found[0][0][0][2], [23], line)
+        finally:
+            shutil.rmtree(tmpdir)
+
+    def test_spacelike_width_reset(self):
+        """An NLO output sets the width of the spacelike propagators from the
+        option zerowidth_tchannel: the output of a decay earlier in the session
+        left it on."""
+        import aloha
+
+        class Stop(Exception):
+            pass
+
+        def stop(*args, **opts):
+            raise Stop
+
+        self.cmd.exec_cmd('import model sm')
+        self.cmd.exec_cmd('generate e+ e- > u u~ [real=QCD]')
+        self.cmd.generate_fks_matrix_elements = stop
+        for option in (True, False):
+            self.cmd.options['zerowidth_tchannel'] = option
+            aloha.t_channel_width = option
+            self.assertRaises(Stop, self.cmd.exec_cmd, 'output /nowhere/nlo -f',
+                              errorhandling=False)
+            self.assertEqual(aloha.t_channel_width, not option)
 
 
 class TestFKSOniaBcPairs(unittest.TestCase):

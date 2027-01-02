@@ -33,6 +33,7 @@ import os
 import re
 
 
+import aloha
 import madgraph
 from madgraph import MG4DIR, MG5DIR, MadGraph5Error
 import madgraph.interface.extended_cmd as cmd
@@ -49,6 +50,7 @@ import madgraph.iolibs.export_fks as export_fks
 import madgraph.iolibs.export_v4 as export_v4
 import madgraph.iolibs.helas_call_writers as helas_call_writers
 import madgraph.loop.loop_base_objects as loop_base_objects
+import madgraph.loop.loop_onia as loop_onia
 import madgraph.core.base_objects as base_objects
 import madgraph.core.diagram_generation as diagram_generation
 import madgraph.core.helas_objects as helas_objects
@@ -140,6 +142,9 @@ def generate_directories_fks_async(args):
             # the aloha computations this worker added, to replay them
             'aloha_infos': [info for info in aloha_cached_infos(curr_exporter) \
                             if info not in aloha_infos],
+            # virtuals with bound states, whose MadLoop settings the parent's
+            # finalize writes (see export_fks.set_onia_madloop_card)
+            'has_onia': getattr(curr_exporter, 'has_onia', False),
             # the loop directories whose private DP terminal updaters the
             # parent's finalize must prove (see finalize_dp_terminal_updates)
             'dp_terminal_pending': {directory: entry for directory, entry in \
@@ -1029,6 +1034,10 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
         # the matrix elements are generated, which builds their color bases.)
         self.set_color_basis_mode(self._curr_exporter)
 
+        # The width of the spacelike propagators, as in the other outputs: a
+        # decay written earlier in the session leaves it on
+        aloha.t_channel_width = not self.options['zerowidth_tchannel']
+
         # the matrix elements, before the directory is replaced (their
         # generation may fail: the low_mem_multicore_nlo_generation mode
         # generates the real and virtual amplitudes now)
@@ -1049,6 +1058,8 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
 
             # Perform export and finalize right away
             self.export(nojpeg, group_processes=group_processes)
+            virtuals = self.onia_virtuals_with_bosons() \
+                if self._export_format in ['NLO', 'NLO_SA'] else []
         finally:
             # the low_mem_multicore_nlo_generation mode: the temporary files
             # of the matrix elements, which an output reads (a next output
@@ -1062,6 +1073,11 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
 
         # Automatically run finalize
         self.finalize(nojpeg)
+
+        # bound states: the loops with a gluon across an electroweak boson,
+        # its width against the cards just written, and their rank
+        self.warn_gluon_across_boson_widths(virtuals)
+        self.warn_gluon_across_boson_rank(virtuals)
             
         # Generate the virtuals if from OLP
         if self.options['OLP']!='MadLoop':
@@ -1073,6 +1089,34 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
 
         # Reset _export_dir, so we don't overwrite by mistake later
         self._export_dir = None
+
+    def onia_virtuals_with_bosons(self):
+        """The virtual matrix elements with bound states whose loops contain
+        an electroweak boson (loop_onia.select_gluon_across_boson). In the
+        low_mem_multicore_nlo_generation mode they are read from the files of
+        the processes with bound states, before these are removed."""
+
+        def has_boson(me):
+            model = me.get('processes')[0].get('model')
+            return loop_onia.has_onia(me) and any(
+                model.get_particle(pdg).get('color') == 1 for pdg in
+                set(wf.get('pdg_code') for wf in me.get_all_loop_wavefunctions()))
+
+        if self._fks_multi_proc['ncores_for_proc_gen']:
+            virtuals = (fks_helas.load_matrix_element(mefile, i + 1).virt_matrix_element
+                for i, (mefile, processes) in enumerate(zip(
+                    self._curr_matrix_elements.get('matrix_elements'),
+                    self._curr_matrix_elements['me_processes']))
+                if any(leg.get('onium') for leg in processes[0].get('legs')))
+        else:
+            virtuals = self._curr_matrix_elements.get_virt_matrix_elements()
+        virtuals = [me for me in virtuals if me and has_boson(me)]
+        if self._fks_multi_proc['ncores_for_proc_gen']:
+            # the ranks of the loops, known to the process that wrote the directory
+            for me in virtuals:
+                me.compute_all_analytic_information(self._curr_exporter.get_aloha_model(
+                                            me.get('processes')[0].get('model')))
+        return virtuals
 
     def generate_fks_matrix_elements(self, group=False):
         """Generate the matrix elements of the processes (a
@@ -1233,6 +1277,8 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
 
         self.replay_aloha_computations([info for diroutput in diroutputmap \
                                         for info in diroutput['aloha_infos']])
+        if any(diroutput['has_onia'] for diroutput in diroutputmap):
+            self._curr_exporter.has_onia = True
         pending = [diroutput['dp_terminal_pending'] for diroutput in diroutputmap \
                    if diroutput['dp_terminal_pending']]
         if pending:

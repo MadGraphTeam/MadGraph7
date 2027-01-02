@@ -79,6 +79,19 @@ ANNOUNCEMENT:
        of amplitudes for the automatic choice of the gauge (one per combination switched it
        off for the session), and a refused --gauge=FD line leaves nothing behind (process
        definitions, P waves).
+   HS: Bug fix: fixed-order NLO with bound states: a quarkonium from (or decaying into) a light
+       quark pair through a photon, Z or W had no virtual correction, e.g.
+       u u~ > Jpsi(1|3S11) QED=2 QCD=0 [QCD], Jpsi(1|3S11) > u u~ QED=2 QCD=0 [QCD] or chi_c1
+       through a Z: its Born was taken to vanish as it does through a gluon ('the Born ...
+       vanishes identically'). The cross sections and widths were wrong. Without a loop model,
+       Borns with electroweak diagrams no longer take the built-in virtual of the gluon.
+   HS: fixed-order NLO with bound states: 'output' warns, as with [virt=QCD], when a loop with a
+       gluon across a W or Z boson does not have the width of the tree, or a rank above TIRust's.
+   HS: Bug fix: an NLO output written after a decay (e.g. t > b u d~) in the same session kept
+       the widths in its spacelike propagators, whatever the option zerowidth_tchannel.
+   HS: Bug fix: low_mem_multicore_nlo_generation with bound states: the output left the MadLoop
+       settings of the bound states out of MadLoopParams.dat (TIRust, no helicity filter), and
+       stopped when the Borns of all processes vanish.
    HS: fixed-order NLO with P-wave bound states: the single pole of the virtual (FKS, getpoles_onia)
        now has the i pi (Coulomb) term of a P wave and a massive coloured particle both in the
        final state, and its NRQCD counterterm (bsv_onia). The term multiplies the imaginary part

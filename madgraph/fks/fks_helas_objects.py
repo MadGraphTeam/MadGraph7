@@ -224,6 +224,10 @@ def async_finalize_matrix_elements(args):
             cannot_combine.append(othermefile)
         
     me.set_color_links()    
+
+    # bound states: the zero virtuals, which the exporter also drops, already
+    # here, as the HELAS routines of the output are those of these files
+    fks_onia.drop_zero_virtual(me)
         
     # the born processes, without the copy of the model which each matrix
     # element unpickled here brings (the parent has the model)

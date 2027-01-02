@@ -40,8 +40,11 @@ their poles.
 
 import copy
 import fractions
+import logging
 
 import madgraph.various.misc as misc
+
+logger = logging.getLogger('madgraph.fks_onia')
 
 
 class OniaNLOError(Exception):
@@ -931,23 +934,57 @@ ONIA_GG_1P18 = _CF * (_PI2 / 2 - 5 - 4 * _LOG2) + _CA * (1 + _LOG2 + _PI2 / 6)
 # the n_f-independent part of eq. (133); BinothLHA_onia adds -10/9 n_f T_F
 PETRELLI_QQ_3S18 = _CF * (-8 + 2 * _PI2 / 3) + _CA * (50. / 9 + 2. / 3 * _LOG2 - _PI2 / 4)
 # Borns that vanish identically, by initial state and (L, S, J, colour);
-# g g -> 1P1[8] does not (HELAC-Onia: an LO process; built-in virtual case 6)
+# g g -> 1P1[8] does not (HELAC-Onia: an LO process; built-in virtual case 6).
+# Those of a massless q qbar depend on the boson it exchanges with the
+# constituents and on its channel (exchanged_bosons): the gluon and the photon
+# couple to 3S1 only (C and P parity, J), the octet and the singlet; the Z also
+# to 3P1[1] (its axial current); the W (t channel, or its Goldstone boson in
+# the Feynman gauge) to every state except J = 0 (helicity) and 1P1. Any other
+# boson of a model is not in the table: nothing is known to vanish.
 _ZERO_GG = set([(0, 1, 1, 1), (0, 1, 1, 8), (1, 1, 1, 1), (1, 1, 1, 8), (1, 0, 1, 1)])
-_ZERO_QQ = set([(0, 0, 0, 1), (0, 0, 0, 8), (0, 1, 1, 1), (1, 0, 1, 1), (1, 0, 1, 8)]
-               + [(1, 1, j, c) for j in (0, 1, 2) for c in (1, 8)])
+_ALL_SP = set((l, s, j, c) for c in (1, 8) for l, s, j in
+              ((0, 0, 0), (0, 1, 1), (1, 0, 1), (1, 1, 0), (1, 1, 1), (1, 1, 2)))
+_ZERO_QQ_W = set((l, s, j, c) for l, s, j, c in _ALL_SP if j == 0 or (l, s) == (1, 0))
+_ZERO_QQ = {('s', 21): _ALL_SP - set([(0, 1, 1, 8)]),
+            ('s', 22): _ALL_SP - set([(0, 1, 1, 1)]),
+            ('s', 23): _ALL_SP - set([(0, 1, 1, 1), (1, 1, 1, 1)]),
+            ('t', 24): _ZERO_QQ_W, ('t', 251): _ZERO_QQ_W}
 
 
-def vanishing_2to1(legs, model, state=None):
-    """True when legs (the constituent legs of a Born) are a 2 -> 1
+def exchanged_bosons(amplitude):
+    """The bosons that the two partons and the two constituents of a 2 -> 1
+    Born (or 1 -> 2 decay) exchange, one (channel, |pdg|) per diagram of
+    amplitude: channel 's' if the partons annihilate, else 't'. None stands
+    for a diagram without such a boson (a contact interaction)."""
+    partons = set(l.get('number') for l in amplitude.get('process').get('legs')
+                  if not onium_of(l))
+    bosons = set()
+    for diagram in amplitude.get('diagrams'):
+        vertices = [v for v in diagram.get('vertices') if v.get('id')]
+        # the first vertex joins two external legs into the boson
+        legs = vertices[0].get('legs')
+        if len(legs) != 3 or len(vertices) != 2:
+            bosons.add(None)
+            continue
+        ends = set(l.get('number') for l in legs[:2])
+        bosons.add(('s' if ends == partons or not ends & partons else 't',
+                    abs(legs[-1].get('id'))))
+    return bosons
+
+
+def vanishing_2to1(amplitude, state=None):
+    """True when amplitude (of a Born, with its constituent legs) is a 2 -> 1
     production of a quarkonium from g g or a massless q qbar, or its time
-    reverse, the decay of a quarkonium into g g or q qbar, whose amplitude
-    vanishes identically (_ZERO_GG, _ZERO_QQ: Landau-Yang, C and P parity,
-    helicity, colour). state = dict(L, S, J, C) replaces the quantum numbers
+    reverse, the decay of a quarkonium into g g or q qbar, that vanishes
+    identically (_ZERO_GG, _ZERO_QQ: Landau-Yang, C and P parity, helicity,
+    colour): for a q qbar, through every boson that its diagrams exchange.
+    state = dict(L, S, J, C) replaces the quantum numbers
     of the quarkonium (the auxiliary S-wave Borns of a P-wave soft current).
     The projected amplitudes of such Borns are rounding noise, not zero
     (the P-wave derivative is numerical): the generated kernels test them
     against rounding (export_fks.get_onia_flush)."""
-    phys = physical_legs(legs)
+    model = amplitude.get('process').get('model')
+    phys = physical_legs(amplitude.get('process').get('legs'))
     initial = [l for l in phys if not l.get('state')]
     final = [l for l in phys if l.get('state')]
     if len(initial) == 2 and len(final) == 1:
@@ -969,7 +1006,8 @@ def vanishing_2to1(legs, model, state=None):
         return key in _ZERO_GG
     massless = all(pdict[i].get('mass').lower() == 'zero' for i in (a, b))
     if massless and a == -b and 0 < abs(a) <= 6:
-        return key in _ZERO_QQ
+        bosons = exchanged_bosons(amplitude)
+        return bool(bosons) and all(key in _ZERO_QQ.get(b, ()) for b in bosons)
     return False
 
 
@@ -1006,19 +1044,20 @@ def madloop_virtual_legs(legs, model):
     return True, ''
 
 
-def soft_current_vanishes(legs, model):
-    """True when every P-wave quarkonium of a 2 -> 1 or 1 -> 2 Born (legs:
-    its constituent legs) has auxiliary S-wave Borns that all vanish
+def soft_current_vanishes(amplitude):
+    """True when every P-wave quarkonium of a 2 -> 1 or 1 -> 2 Born
+    (amplitude) has auxiliary S-wave Borns that all vanish
     identically (vanishing_2to1 with the daughters of aux_states), e.g.
     chi_c1 > g g, whose daughter 3S1[8] > g g vanishes too (Yang): its
     P-wave soft current is zero."""
-    for leg in physical_legs(legs):
+    process = amplitude.get('process')
+    for leg in physical_legs(process.get('legs')):
         onium = onium_of(leg)
-        if not onium or not is_pwave(onium) or not is_quarkonium(leg, model):
+        if not onium or not is_pwave(onium) or not is_quarkonium(leg, process.get('model')):
             continue
         for colour, _ in aux_states(onium):
             state = dict(L=0, S=onium['S'], J=onium['S'], C=colour)
-            if not vanishing_2to1(legs, model, state):
+            if not vanishing_2to1(amplitude, state):
                 return False
     return True
 
@@ -1038,9 +1077,21 @@ def born_vanishes(born_me):
         return False
     if not has_onia(process.get('legs')):
         return False
-    if vanishing_2to1(process.get('legs'), process.get('model')):
+    if vanishing_2to1(born_me.get('base_amplitude')):
         return True
     return all(not col_amp for col_amp in born_me.get_color_amplitudes())
+
+
+def drop_zero_virtual(matrix_element):
+    """Remove the virtual of an FKSHelasProcess whose Born vanishes identically
+    (born_vanishes): it is zero. No MadLoop directory, whose every evaluation
+    (all helicities, the threshold integrals) would return zero."""
+    if matrix_element.virt_matrix_element and born_vanishes(matrix_element.born_me):
+        logger.info('Bound states: the Born of P%s vanishes identically (colour or C '
+                    'parity): no virtual, MadLoop not used.' %
+                    matrix_element.born_me.get('processes')[0].shell_string())
+        matrix_element.virt_matrix_element = None
+        matrix_element.onia_virtual = True
 
 
 def virtual_legs(legs):
@@ -1060,11 +1111,13 @@ def virtual_legs(legs):
     return out
 
 
-def builtin_virtual(legs, model):
-    """The built-in virtual of a Born with bound states (legs: the constituent
-    legs of the Born process): dict(case, bconst, label), case 0 when there is
-    none (see the table above)."""
-    phys = physical_legs(legs)
+def builtin_virtual(amplitude):
+    """The built-in virtual of a Born with bound states (amplitude, with the
+    constituent legs): dict(case, bconst, label), case 0 when there is
+    none (see the table above). Those of a quarkonium are of its pure QCD
+    Born: there is none if the Born has diagrams with other couplings."""
+    model = amplitude.get('process').get('model')
+    phys = physical_legs(amplitude.get('process').get('legs'))
     none = dict(case=0, bconst=0., label='no built-in virtual')
     initial = [l for l in phys if not l.get('state')]
     final = [l for l in phys if l.get('state')]
@@ -1086,6 +1139,12 @@ def builtin_virtual(legs, model):
         return none
     colour = onium.get('C')
     label = '%s -> %s[%d]' % ('g g' if gg else 'q qbar', name, colour)
+    if vanishing_2to1(amplitude):
+        return dict(case=5, bconst=0., label=label + ' (vanishing Born)')
+    if any(value for diagram in amplitude.get('diagrams')
+           for order, value in diagram.get('orders').items()
+           if order not in ('QCD', 'WEIGHTED')):
+        return none
     if gg and key == (1, 0, 1) and colour == 8:
         return dict(case=6, bconst=ONIA_GG_1P18, label=label + ' (recomputed in CDR, Larin gamma5)')
     if gg and (key, colour) in RECOMPUTED_GG:
@@ -1096,6 +1155,4 @@ def builtin_virtual(legs, model):
                     label=label + ' (Petrelli et al., hep-ph/9707223)')
     if qq and key == (0, 1, 1) and colour == 8:
         return dict(case=3, bconst=PETRELLI_QQ_3S18, label=label + ' (Petrelli et al., eq. 133, + Q loop)')
-    if vanishing_2to1(legs, model):
-        return dict(case=5, bconst=0., label=label + ' (vanishing Born)')
     return none
