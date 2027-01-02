@@ -466,3 +466,19 @@ class TestLoopInducedOutput(unittest.TestCase):
         """Same for an ordinary [virt=] process."""
 
         self.assert_output_succeeds(VIRTUAL_PROCESS)
+
+    def test_virt_standalone_output_keeps_the_fast_updates(self):
+        """The proof behind the terminal updates of the coefficients
+        (dp_terminal_proof) reads the makefiles of the output. It must know the
+        rules that finalize appends for the python modules: otherwise each
+        output silently falls back on the slower updates."""
+
+        for name, prefix in (('plain', ''), ('int', ' --prefix=int')):
+            out_dir = pjoin(self.tmpdir, name)
+            get_interface('g g > t t~ [virt=QCD]').exec_cmd(
+                'output standalone_fortran %s -f%s' % (out_dir, prefix),
+                printcmd=False, precmd=True)
+            batch = pjoin(out_dir, 'SubProcesses', 'P0_gg_ttx',
+                          'coef_construction_1.f')
+            with open(batch) as stream:
+                self.assertIn('DP_TERMINAL_WL_1_1', stream.read(), name)

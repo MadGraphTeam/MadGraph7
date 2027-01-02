@@ -506,13 +506,15 @@ def _build_inputs(export, directory, layout):
             _need(not tail.strip(), 'Appended build recipe')
             continue
         # export_v4 appends only these per-process f2py targets. They compile
-        # units already in the closure and cannot introduce another source.
+        # units already in the closure and cannot introduce another source. The
+        # condition only leaves them out where the P directories are not seen.
         for line in tail.splitlines():
             stripped = line.strip()
             if not stripped or stripped.startswith('#'):
                 continue
             _need(stripped in ('ifeq ($(origin MENUM),undefined)', 'MENUM=2',
                               'endif', "echo 'done'") or
+                  re.fullmatch(r'ifneq \(\$\(wildcard [A-Za-z0-9_]+\),\)', stripped) or
                   re.fullmatch(r'all:(?: +[A-Za-z0-9_]+/matrix\$\(MENUM\)py\.so)* *', stripped) or
                   re.fullmatch(r'[A-Za-z0-9_]+/matrix\$\(MENUM\)py\.so:', stripped) or
                   re.fullmatch(r'cd [A-Za-z0-9_]+;make matrix\$\(MENUM\)py\.so', stripped),
