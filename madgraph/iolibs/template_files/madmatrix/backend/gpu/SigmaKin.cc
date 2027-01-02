@@ -938,7 +938,7 @@ namespace madmatrix
     // color flows can be smaller than those, so the bound is looser than the
     // warm-up's 1e-12; FP32 amplitudes (f, v) have residuals far above that, and
     // only see the zeros that are not even close. Too strict a bound only computes more.
-    constexpr double zeroamp_tol = sizeof( fptype_amp ) == 8 ? 1e-10 : 1e-3;
+    constexpr double zeroamp_tol = sizeof( fptype_amp ) >= 8 ? 1e-10 : 1e-3; // 16 bytes: FPTYPE=dd
     std::vector<fptype_amp> hstProbe( (size_t)hrgpu::namp * maxtry );
     gpuMalloc( (void**)&hrProbe, hstProbe.size() * sizeof( fptype_amp ) );
     hstHrAliveRun.assign( (size_t)ncomb * hrgpu::namp, 0 );
@@ -986,9 +986,9 @@ namespace madmatrix
       gpuMemcpy( hstProbe.data(), hrProbe, hstProbe.size() * sizeof( fptype_amp ), gpuMemcpyDeviceToHost );
       for( int ievt = 0; ievt < maxtry; ++ievt )
       {
-        const double jampmax = hstProbe[ievt]; // slot 0
+        const double jampmax = (double)hstProbe[ievt]; // slot 0
         for( int namp = 1; namp < hrgpu::namp; ++namp )
-          if( hrgpu::ampBit[namp] >= 0 && hstProbe[(size_t)namp * maxtry + ievt] > zeroamp_tol * zeroamp_tol * jampmax )
+          if( hrgpu::ampBit[namp] >= 0 && (double)hstProbe[(size_t)namp * maxtry + ievt] > zeroamp_tol * zeroamp_tol * jampmax )
             hstHrAliveRun[(size_t)ihel * hrgpu::namp + namp] = 1;
       }
 #endif
@@ -1006,7 +1006,7 @@ namespace madmatrix
         if( cFlip[h] > h )
           for( int ievt = 0; ievt < maxtry; ++ievt )
           {
-            const double a = helMEs[(size_t)h * maxtry0 + ievt], b = helMEs[(size_t)cFlip[h] * maxtry0 + ievt];
+            const double a = (double)helMEs[(size_t)h * maxtry0 + ievt], b = (double)helMEs[(size_t)cFlip[h] * maxtry0 + ievt];
             const double d = std::abs( a - b );
             if( d > csymRel * ( std::abs( a ) + std::abs( b ) ) && d > csymAbs * mmax ) cCsymBad = true;
           }
