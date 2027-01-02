@@ -247,6 +247,38 @@ class TestLoopInducedOutput(unittest.TestCase):
 
         self.assert_output_succeeds(LOOP_INDUCED_PROCESS)
 
+    def test_processes_do_not_share_their_files(self):
+        """Each process of a standalone output needs its own @N, hence its own
+        routines and files in MadLoop5_resources. They all had 0: g g > z h
+        read the colour and helicity tables of g g > h h (wrong by a factor
+        15, without an error)."""
+
+        interface = get_interface()
+        interface.exec_cmd('add process g g > z h [noborn=QCD]',
+                           printcmd=False, precmd=True)
+        # the second output reuses the matrix elements of the first one
+        for name, options in (('prefix', ' --prefix=int'), ('no_prefix', '')):
+            out_dir = pjoin(self.tmpdir, name)
+            interface.exec_cmd('output standalone_fortran %s -f%s' % (out_dir, options),
+                               printcmd=False, precmd=True)
+            sub = pjoin(out_dir, 'SubProcesses')
+            pdirs = sorted(pdir for pdir in os.listdir(sub) if pdir.startswith('P')
+                           and os.path.isdir(pjoin(sub, pdir)))
+            prefixes = [open(pjoin(sub, pdir, 'proc_prefix.txt')).read().strip()
+                        for pdir in pdirs]
+            self.assertEqual(prefixes, ['ML5_0_', 'ML5_2_'])
+            # a plain 'make' builds check in the P directories, which link the
+            # makefile of SubProcesses: its rules on them are not for them
+            text = open(pjoin(sub, 'makefile')).read()
+            rules = text.find('%s/matrix$(MENUM)py.so' % pdirs[0])
+            if options:
+                self.assertEqual(rules, -1)
+            else:
+                guard = text.find('\nifneq ($(wildcard %s),)\nall: ' % pdirs[0])
+                self.assertNotEqual(guard, -1)
+                self.assertLess(guard, rules)
+                self.assertNotIn('MadLoop5_resources/matrix', text)
+
     def test_no_model_imported(self):
         """validate_model is called before create_loop_induced's check_add, so
         it has to bootstrap the model itself."""
