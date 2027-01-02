@@ -349,10 +349,24 @@ std::vector<std::size_t> MadnisTraining::compute_channel_sizes() {
         std::size_t total_count = 0;
         double total_var = 0.0;
         for (auto [count, abs_mean, var] : channel.integration_history) {
-            if (!std::isnan(var)) {
+            if (std::isfinite(var)) {
                 total_count += count;
                 total_var += count * var;
             }
+        }
+        if (total_count == 0) {
+            throw std::runtime_error(
+                std::format(
+                    "MadNIS training failed: the variance of channel {} was not finite "
+                    "in any of the last {} batches. This usually means that the matrix "
+                    "element or the phase-space mapping returned nan/inf for some "
+                    "phase-space points -- check the process for a zero or negative "
+                    "width, a parameter point outside the model's validity, or a "
+                    "kinematic configuration at a threshold.",
+                    channel.index,
+                    channel.integration_history.size()
+                )
+            );
         }
         double stddev = std::sqrt(total_var / total_count);
         stddev_sum += stddev;
@@ -362,15 +376,26 @@ std::vector<std::size_t> MadnisTraining::compute_channel_sizes() {
     double frac_sum = 0.0;
     double uniform_per_chan = _config.uniform_channel_ratio / chan_count;
     for (double& fraction : fractions) {
-        fraction = std::max(fraction / stddev_sum - uniform_per_chan, 0.0);
+        fraction = stddev_sum > 0. ? fraction / stddev_sum : 1. / chan_count;
+        fraction = std::max(fraction - uniform_per_chan, 0.0);
         frac_sum += fraction;
+    }
+    if (frac_sum == 0.) {
+        // uniform_channel_ratio is one, and all channels have the same variance
+        fractions.assign(chan_count, 1.);
+        frac_sum = chan_count;
     }
 
     double weighted_part = 1.0 - _config.uniform_channel_ratio;
     for (double& fraction : fractions) {
+        // at least one point, because the variance is not defined without points
         sizes.push_back(
-            std::ceil(
-                batch_size * (uniform_per_chan + weighted_part * fraction / frac_sum)
+            std::max(
+                std::ceil(
+                    batch_size *
+                    (uniform_per_chan + weighted_part * fraction / frac_sum)
+                ),
+                1.
             )
         );
     }
@@ -889,18 +914,25 @@ void MadnisTraining::update_history(
 void MadnisTraining::drop_channels(std::size_t batch) {
     std::vector<double> abs_means;
     abs_means.reserve(_channels.size());
+    std::vector<std::size_t> chan_counts;
+    chan_counts.reserve(_channels.size());
     double abs_mean_sum = 0.;
     for (auto& channel : _channels) {
         std::size_t chan_count = 0;
         double chan_abs_mean = 0.0;
         for (auto [count, abs_mean, var] : channel.integration_history) {
-            if (!std::isnan(abs_mean)) {
+            if (std::isfinite(abs_mean)) {
                 chan_count += count;
                 chan_abs_mean += count * abs_mean;
             }
         }
         abs_mean_sum += chan_abs_mean;
         abs_means.push_back(chan_abs_mean);
+        chan_counts.push_back(chan_count);
+    }
+    if (abs_mean_sum == 0.) {
+        // nothing is known about the integrals, compute_channel_sizes reports nan/inf
+        return;
     }
     std::vector<std::size_t> indices(_channels.size());
     std::iota(indices.begin(), indices.end(), 0);
@@ -962,6 +994,16 @@ void MadnisTraining::drop_channels(std::size_t batch) {
                 throw std::out_of_range("channel index out of bounds");
             }
             mask_view[index] = 0;
+        }
+        if (chan_counts.at(chan_index) == 0) {
+            Logger::warning(
+                std::format(
+                    "MadNIS training: dropped channel {}, because its integral was not "
+                    "finite in any of the last {} batches",
+                    channel.index,
+                    channel.integration_history.size()
+                )
+            );
         }
         channel.integrand = nullptr;
         ++drop_count;
