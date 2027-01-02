@@ -121,8 +121,8 @@ STATUS_LINES = [
     '$10^(-3)$, but its bridge had neither the gate nor the relation tiers: the '
     '$J\\/psi$, $Upsilon$ tail stays (1.9% and 1.7% at 1 TeV), and the P-wave estimates are '
     'those of 48958d1 and 370b632. The bridge v16 of the pin `e4f03f1` has both, but this TIRust '
-    'revision refuses many points of charmonium with a jet at 1 TeV, S waves included (@pine4f). The profiles on it '
-    'are not finished.',
+    'revision refuses many points of charmonium with a jet at 1 TeV, S waves included (@pine4f). Where it serves '
+    'the integrals the tail is gone and the P waves gain one to two digits (@stability-e4f).',
     '*80-bit switch for the P waves* (@ep): `#PWaveExtendedPrecision` (off by default) '
     'computes the double-precision passes in extended precision. At 1 TeV it gains about three '
     'digits ($u overline(u) -> chi_(c 0) thin g$: $2 dot 10^(-8)$ worst instead of '
@@ -188,12 +188,9 @@ OPEN_ITEMS = [
     'refused none. TIRust has the traces; any FKS run that reaches these energies is affected.',
     '*$chi_(c 0)$ with a jet at high energy on `e4f03f1`* (@pine4f): without '
     '`#PWaveExtendedPrecision`, 1154 of 2000 $u overline(u) -> chi_(c 0) thin g$ points and 1212 of '
-    '2000 $g g -> chi_(c 0) thin g$ points at 1 TeV are refused; with it no $u overline(u)$ point '
+    '2000 $g g -> chi_(c 0) thin g$ points at 1 TeV are refused; with it none of the 4000 points '
     'is. The same TIRust fix is awaited. The FKS outputs of `onia_fks` have no such switch.',
-    '*Not rerun on `e4f03f1` yet:* the stability profiles (@stability), to show what the binary64 '
-    'gate and the relation tiers, now in MadGraph\'s bridge, do to the $J\\/psi$, $Upsilon$ tail '
-    'and the P waves; they are running. The finite differences of @tab:fd2 and the paired timing '
-    '(@perf) were not repeated either.',
+    '*Not rerun on `e4f03f1` yet:* the finite differences of @tab:fd2 and the paired timing (@perf).',
     '*FKS integration* on `onia_fks` (its `BinothLHA` can call this virtual, decays '
     'included). The bound-state loop outputs have no Python (f2py) wrapper: `check_sa` and the '
     'points driver of `tools/onia_loop_check.py` only.',
