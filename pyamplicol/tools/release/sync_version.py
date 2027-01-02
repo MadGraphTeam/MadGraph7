@@ -6,6 +6,7 @@ The PyPI version of pyamplicol is ``<MG version>.<N>``: ``N = 1`` is the release
 published with that MadGraph version, ``N >= 2`` are standalone pyamplicol
 releases on top of it. Cargo only accepts semver, so the Rust crates carry the
 plain MadGraph version and the build backend hands the Python version to Rust.
+The suffix of a development version is left out: 1.1.0-dev counts as 1.1.0.
 
     sync_version.py            keep N (or reset it to 1 after a MadGraph bump)
     sync_version.py --bump     N -> N + 1, for a standalone pyamplicol release
@@ -32,7 +33,8 @@ def madgraph_version() -> str:
     match = re.search(r"(?m)^version\s*=\s*(\S+)", text)
     if match is None:
         raise RuntimeError(f"no version in {MG_VERSION_FILE}")
-    return match.group(1)
+    # Same rule as build_backend/package_version.py.
+    return re.split(r"[-+]", match.group(1), maxsplit=1)[0]
 
 
 def package_version() -> str:

@@ -207,6 +207,9 @@ tutorial = Tutorial(
     description='we ask, you answer, we tell you which mistake you made',
     order='sequence',
     section='exercises',
+    # AI-generated and not yet validated by the developers: kept out of the
+    # menu until it is (then set ai_generated=False and drop hidden)
+    hidden=True,
     see_also=('syntax', 'lo', 'madevent', 'standalone'),
     steps=[
 

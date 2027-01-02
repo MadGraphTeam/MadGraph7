@@ -43,6 +43,16 @@ inputs:
       `branch` cannot cancel it, and a green dispatch run for `sha` on this ref
       counts as green. A *failed* run is never re-dispatched.
     default: ''
+  ci_only_paths:
+    description: >
+      Empty (default): wait for `sha`'s own CI. Otherwise newline-separated
+      regexes (re.search on repository paths) for files that do not change
+      what CI tests -- CI and release tooling. If every file changed between
+      `sha` and one of its first-parent ancestors matches, and that ancestor's
+      required workflows are all green, the gate passes without waiting for
+      `sha`'s own runs. Any other change makes the gate wait as usual. Needs
+      the repository checked out with enough history (fetch-depth: 0).
+    default: ''
   poll_timeout_minutes:
     default: '330'
   poll_interval_seconds:
@@ -61,6 +71,7 @@ runs:
         REQUIRED: ${{ inputs.required_workflows }}
         ABSENT_IS_FAILURE: ${{ inputs.absent_is_failure }}
         REDISPATCH_REF: ${{ inputs.redispatch_ref }}
+        CI_ONLY_PATHS: ${{ inputs.ci_only_paths }}
         POLL_TIMEOUT_MINUTES: ${{ inputs.poll_timeout_minutes }}
         POLL_INTERVAL_SECONDS: ${{ inputs.poll_interval_seconds }}
       # Standard-library Python (no gh/jq), so it also runs on the self-hosted

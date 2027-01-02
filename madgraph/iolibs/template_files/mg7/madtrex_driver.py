@@ -135,9 +135,15 @@ except ImportError as _err:
 
 
 def _require_madtrex() -> None:
-    """Raises the ImportError of a missing madtrex, before any work."""
+    """Raises the ImportError of a missing madtrex, or of one built from older
+    sources than this driver needs, before any work."""
     if isinstance(mtx, _MissingMadtrex):
         mtx.Driver  # raises
+    if not hasattr(mtx, "weight_file_path"):
+        raise ImportError(
+            f"the madtrex in {os.path.dirname(mtx.__file__)} is older than this "
+            f"MadGraph (it has no weight_file_path()): {mtx._compat.REBUILD_HINT}"
+        )
 
 if __package__:
     from . import param_reweight_card as param_rwgt_card
@@ -859,10 +865,20 @@ def _npy_weight_column(weight_id: str) -> str:
     return f"rwgt_{weight_id}"
 
 
+def _weight_file(prefix: str, weight_id: str) -> str:
+    """The file a MadtRex driver's write_weights(prefix) puts weight_id's
+    weights in, for binary (npy) events. The name is MadtRex's own
+    (madtrex.weight_file_path()), so that writer and reader agree: weight_id
+    is encoded there to a file-name token ("muR0.5_muF1" ->
+    "mu+r0.5_mu+f1"), one-to-one, so that no two weights share a file."""
+    return mtx.weight_file_path(prefix, weight_id)
+
+
 def _merge_npy_weights(events_path: str, prefix: str, weight_ids: list[str],
                        weight_contexts: list[str], drop_columns=()) -> None:
-    """Adds the weight files "<prefix>_<id>.npy" of the new weight_ids to
-    events_path as "rwgt_<id>" columns, after its existing rwgt_ columns
+    """Adds the weight files _weight_file(prefix, id) of the new weight_ids
+    to events_path as "rwgt_<id>" columns (the weight's own name, not its
+    file token), after its existing rwgt_ columns
     (the systematics' rwgt_<n>, a previous reweighting's), and lists them
     in a weight group of the header.lhe next to it, which npy_to_lhe and the
     MadtRex readers take the weight names from. The files are removed. The
@@ -880,10 +896,11 @@ def _merge_npy_weights(events_path: str, prefix: str, weight_ids: list[str],
                 f"{events_path} already has a weight {weight_id!r}: give the reweight "
                 f"card's launches other names (launch --rwgt_name=...)"
             )
-        data = np.load(f"{prefix}_{weight_id}.npy")
+        path = _weight_file(prefix, weight_id)
+        data = np.load(path)
         columns[column] = data["weight"] if data.dtype.names else data
         if len(columns[column]) != len(events):
-            raise ValueError(f"{prefix}_{weight_id}.npy does not have one weight per event")
+            raise ValueError(f"{path} does not have one weight per event")
     # the new columns go where madspace puts weight columns: after the last
     # rwgt_ column, else before the bias and the particles
     position = max((i + 1 for i, name in enumerate(names) if name.startswith("rwgt_")),
@@ -906,7 +923,7 @@ def _merge_npy_weights(events_path: str, prefix: str, weight_ids: list[str],
     del out, events
     os.replace(tmp, events_path)
     for weight_id in weight_ids:
-        os.remove(f"{prefix}_{weight_id}.npy")
+        os.remove(_weight_file(prefix, weight_id))
 
     header = os.path.join(os.path.dirname(events_path), "header.lhe")
     if os.path.isfile(header):
@@ -953,8 +970,8 @@ def write_weights_in_place(driver, result, source_path: str, events_path: str,
         contexts = list(getattr(result, "weight_context", [])) or [""] * len(ids)
         new = [(i, c) for i, c in zip(ids, contexts + [""] * len(ids)) if i not in existing]
         for weight_id in ids:
-            if weight_id in existing and os.path.isfile(f"{prefix}_{weight_id}.npy"):
-                os.remove(f"{prefix}_{weight_id}.npy")
+            if weight_id in existing and os.path.isfile(_weight_file(prefix, weight_id)):
+                os.remove(_weight_file(prefix, weight_id))
         _merge_npy_weights(source_path, prefix, [i for i, _ in new], [c for _, c in new],
                            drop_columns=(STORED_MATRIX_ELEMENT_COLUMN,)
                            if drop_stored_matrix_elements else ())

@@ -21,6 +21,8 @@ import stat
 import tempfile
 import unittest
 
+import madgraph.interface.extended_cmd as extended_cmd
+import madgraph.interface.madgraph_interface as mg_interface
 import madgraph.various.misc as misc
 
 pjoin = os.path.join
@@ -303,6 +305,75 @@ class TestResolveLhapdf(unittest.TestCase):
         promoted = paths.with_data_path('/somewhere')
         self.assertEqual(promoted.data_paths[0], '/somewhere')
         self.assertEqual(promoted.config, paths.config)
+
+
+class _SetLhapdfCmd(object):
+    """the state that 'set lhapdf_py3' touches"""
+
+    set2_lhapdf = mg_interface.MadGraphCmd.set2_lhapdf
+    set2_lhapdf_py3 = mg_interface.MadGraphCmd.set2_lhapdf_py3
+    write_configuration = extended_cmd.Cmd.write_configuration
+    options_configuration = {'lhapdf': 'lhapdf-config', 'lhapdf_py3': None}
+
+    def __init__(self):
+        self.options = dict(self.options_configuration)
+
+    def check_set(self, args):
+        pass
+
+
+class TestSetLhapdfPy3(unittest.TestCase):
+    """'set lhapdf_py3' has to be saved, and to be removable: the saved path
+    replaces lhapdf in each new session."""
+
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp(prefix='set_lhapdf_')
+        self.cmd = _SetLhapdfCmd()
+        self.first, self.second = [self.script(name) for name in ('first', 'second')]
+
+    def tearDown(self):
+        shutil.rmtree(self.tmpdir)
+
+    def script(self, name):
+        path = pjoin(self.tmpdir, name)
+        with open(path, 'w') as fsock:
+            fsock.write('#!/bin/sh\necho 6.5.4\n')
+        os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
+        return path
+
+    def saved(self):
+        """the value written by the 'save options lhapdf_py3' after each set"""
+        path = pjoin(self.tmpdir, 'config.txt')
+        if not os.path.exists(path):
+            with open(path, 'w') as fsock:
+                fsock.write('# lhapdf_py3 = lhapdf-config\n')
+        self.cmd.write_configuration(path, path, self.tmpdir,
+                                     {'lhapdf_py3': self.cmd.options['lhapdf_py3']})
+        with open(path) as fsock:
+            values = [line.split('#')[0].split('=')[1].strip() for line in fsock
+                      if line.startswith('lhapdf_py3')]
+        self.assertEqual(len(values), 1)
+        return values[0]
+
+    def test_set_lhapdf_py3_is_saved(self):
+        self.cmd.set2_lhapdf_py3([self.first])
+        self.assertEqual(self.cmd.options, {'lhapdf': self.first, 'lhapdf_py3': self.first})
+        self.assertEqual(self.saved(), self.first)
+
+    def test_set_lhapdf_py3_none_removes_the_path(self):
+        self.cmd.set2_lhapdf_py3([self.first])
+        self.saved()
+        self.cmd.set2_lhapdf_py3(['None'])
+        self.assertEqual(self.cmd.options, self.cmd.options_configuration)
+        self.assertEqual(self.saved(), 'None')
+
+    def test_set_lhapdf_py3_none_keeps_another_lhapdf(self):
+        self.cmd.set2_lhapdf_py3([self.first])
+        with self.assertLogs('cmdprint', 'WARNING') as logs:
+            self.cmd.set2_lhapdf([self.second])
+        self.assertIn('set lhapdf_py3 None', logs.output[0])
+        self.cmd.set2_lhapdf_py3(['None'])
+        self.assertEqual(self.cmd.options, {'lhapdf': self.second, 'lhapdf_py3': None})
 
 
 class TestDownloadLhapdfSet(unittest.TestCase):

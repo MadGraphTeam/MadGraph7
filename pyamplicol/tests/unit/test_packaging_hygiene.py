@@ -86,6 +86,16 @@ def test_release_number_parsing() -> None:
         assert sync_version.release_number(version, "1.0.0") is None
 
 
+@pytest.mark.parametrize("version", ["1.1.0", "1.1.0-dev", "1.1.0-rc.1"])
+def test_madgraph_version_leaves_out_the_development_suffix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str
+) -> None:
+    version_file = tmp_path / "VERSION"
+    version_file.write_text(f"version = {version}\ndate = 2027-01-XX\n")
+    monkeypatch.setattr(sync_version, "MG_VERSION_FILE", version_file)
+    assert sync_version.madgraph_version() == "1.1.0"
+
+
 def test_package_version_contract_rejects_release_lock_drift(tmp_path: Path) -> None:
     root = _copy_version_contract(tmp_path)
     lock = root / "dependencies" / "release-lock.toml"

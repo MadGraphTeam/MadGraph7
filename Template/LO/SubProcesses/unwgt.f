@@ -620,8 +620,7 @@ c      common/to_helicity/hel_buf
       integer           mincfig, maxcfig
       common/to_configs/mincfig, maxcfig
 
-      double precision stot,m1,m2
-      common/to_stot/stot,m1,m2
+      include 'to_stot.inc'
 
       INTEGER IMIRROR
       INTEGER IPROC
@@ -836,6 +835,9 @@ c
 c     Add info on resonant mothers
 c     recall onbw since that might have configured onBW for the wrong config (check tt~a ,t >... for checking impact 
       call cut_bw(p)
+c     same for the MLM flags: with several events per call (vector_size) they
+c     are the ones of the event clustered last, maybe in another channel
+      if (ickkw.gt.0) call checkbw(nbw,ibwlist,isbw,p)
 c     check if process contains onia (the file is only created in this case)
 c     if the process contains onia set icol to a negative value to force
 c     the flag 'is_LC' set to be false in the routine addmothers to bypass 
@@ -1025,8 +1027,7 @@ c************************************************************************
       include 'cuts.inc'
       integer jpart(7,-nexternal+3:2*nexternal-3)
       double precision ptclus(nexternal)
-      double precision stot,m1,m2
-      common/to_stot/stot,m1,m2
+      include 'to_stot.inc'
       integer i, id
       double precision flag, hardest
       logical light

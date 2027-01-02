@@ -958,7 +958,7 @@ class AskRun(cmd.ControlSwitch):
             value = 'ON'
         if value in ['density']:
             content_rwgt_card = open(pjoin(self.me_dir, "Cards", "reweight_card.dat"), "r")
-            if 'change particle_in_density_matrix' in content_rwgt_card.read():
+            if common_run.is_density_reweight_card(content_rwgt_card.read()):
                 content_rwgt_card.close()
                 return [] #if reweight_card.dat has information for density matrices, we keep it
             else:
@@ -968,7 +968,7 @@ class AskRun(cmd.ControlSwitch):
                 return []
         elif value in ['ON']:
             content_rwgt_card = open(pjoin(self.me_dir, "Cards", "reweight_card.dat"), "r")
-            if 'change particle_in_density_matrix' in content_rwgt_card.read():
+            if common_run.is_density_reweight_card(content_rwgt_card.read()):
                 content_rwgt_card.close()
                 import shutil
                 shutil.copyfile(pjoin(self.me_dir, "Cards", "reweight_card_default.dat"), pjoin(self.me_dir, "Cards", "reweight_card.dat"))
@@ -992,7 +992,7 @@ class AskRun(cmd.ControlSwitch):
             return None
         with open(path) as fsock:
             content = fsock.read()
-        if 'change particle_in_density_matrix' in content:
+        if common_run.is_density_reweight_card(content):
             return 'density'
         if getattr(self, 'reweight_env', None) is not None:
             # a backend picked in the question outranks the card's line
@@ -1879,8 +1879,7 @@ class CompleteForCmd(CheckValidForCmd):
         """ Complete the survey command """
         
         if line.endswith('nb_core=') and not text:
-            import multiprocessing
-            max = multiprocessing.cpu_count()
+            max = misc.available_cores()
             return [str(i) for i in range(2,max+1)]
             
         return  self.list_completion(text, self._run_options, line)
@@ -1895,8 +1894,7 @@ class CompleteForCmd(CheckValidForCmd):
         """ Complete the generate events"""
         
         if line.endswith('nb_core=') and not text:
-            import multiprocessing
-            max = multiprocessing.cpu_count()
+            max = misc.available_cores()
             return [str(i) for i in range(2,max+1)]
         if line.endswith('laststep=') and not text:
             return ['parton','pythia','pgs','delphes']
@@ -1931,8 +1929,7 @@ class CompleteForCmd(CheckValidForCmd):
         """ Complete the calculate_decay_widths command"""
         
         if line.endswith('nb_core=') and not text:
-            import multiprocessing
-            max = multiprocessing.cpu_count()
+            max = misc.available_cores()
             return [str(i) for i in range(2,max+1)]
         
         opts = self._run_options + self._calculate_decay_options
@@ -1966,8 +1963,7 @@ class CompleteForCmd(CheckValidForCmd):
         
         
         if line.endswith('nb_core=') and not text:
-            import multiprocessing
-            max = multiprocessing.cpu_count()
+            max = misc.available_cores()
             return [str(i) for i in range(2,max+1)]
         opts = self._run_options + self._generate_options
         return  self.list_completion(text, opts, line)
@@ -8631,6 +8627,9 @@ if '__main__' == __name__:
                     cmd_line.error_handling(error, line)
                     sys.exit(1)
                 cmd_line.run_cmd('quit')
+                # a failed command gives a non-zero exit code, so that the parent process sees it
+                if getattr(cmd_line, 'last_error', None) is not None and getattr(cmd_line, 'options', {}).get('crash_on_error') != 'never':
+                    sys.exit(1)
 
     except KeyboardInterrupt:
         print('quit on KeyboardInterrupt')

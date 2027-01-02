@@ -33,7 +33,9 @@ c stay in their native modules.
      $     emsca_S,
      $     emsca_H,
      $     emsca_S_hard,
-     $     event_colour_H
+     $     event_colour_H,
+     $     event_clustering_H,
+     $     clustering_record
       use mc_counterterms, only: native_kernel_state,park_mc_kernel,
      $     activate_mc_kernel
       implicit none
@@ -211,6 +213,7 @@ c stay in their native modules.
          double precision,allocatable :: emsca_H(:,:,:,:)
          double precision,allocatable :: emsca_S_hard(:,:)
          integer,allocatable :: event_colour_H(:,:,:,:)
+         type(clustering_record),allocatable :: event_clustering_H(:,:)
       end type
       public :: park_native_shower,activate_native_shower,shower_heap_bound
       public :: materialize_native_shower,forget_parked_shower
@@ -222,7 +225,7 @@ c exactly what the copying protocol left active.
       type(native_shower_state),pointer,save :: last_parked=>null()
       logical,save :: scales_stale=.false.
       interface swap_storage
-         module procedure swap_d2,swap_d4,swap_i4
+         module procedure swap_d2,swap_d4,swap_i4,swap_c2
       end interface
       contains
       integer(8) function shower_heap_bound() result(bytes)
@@ -248,6 +251,10 @@ c Global scale array extents encode the actual delta/folding choices.
       if(ickkw_mod.eq.3)bytes=bytes+storage_size(history,kind=8)/8
      $     +len(ptclusstring)+(1_8+min(fks_configs,maxfksloc))*
      $     (storage_size(cluster,kind=8)/8+len(clusterstrings(0)))
+      if(allocated(event_clustering_H))bytes=bytes+
+     $     size(event_clustering_H,kind=8)*
+     $     (storage_size(event_clustering_H,kind=8)/8
+     $     +len(clusterstrings(0)))
       end function
 
       subroutine swap_d2(a,b)
@@ -271,6 +278,13 @@ c Global scale array extents encode the actual delta/folding choices.
       call move_alloc(c,b)
       end subroutine
 
+      subroutine swap_c2(a,b)
+      type(clustering_record),allocatable :: a(:,:),b(:,:),c(:,:)
+      call move_alloc(a,c)
+      call move_alloc(b,a)
+      call move_alloc(c,b)
+      end subroutine
+
       subroutine swap_scales(state)
       type(native_shower_state),intent(inout) :: state
       call swap_storage(shower_scale_nbody,state%shower_scale_nbody)
@@ -285,6 +299,7 @@ c Global scale array extents encode the actual delta/folding choices.
       call swap_storage(emsca_H,state%emsca_H)
       call swap_storage(emsca_S_hard,state%emsca_S_hard)
       call swap_storage(event_colour_H,state%event_colour_H)
+      call swap_storage(event_clustering_H,state%event_clustering_H)
       end subroutine
 
       subroutine materialize_native_shower()
@@ -293,6 +308,12 @@ c readers outside the cohort).
       if (.not.scales_stale) return
       scales_stale=.false.
       if (.not.associated(last_parked)) return
+c Only FxFx runs have clustering records.
+      if (allocated(last_parked%event_clustering_H)) then
+         event_clustering_H=last_parked%event_clustering_H
+      elseif (allocated(event_clustering_H)) then
+         deallocate(event_clustering_H)
+      endif
       if (.not.allocated(last_parked%emsca_S)) then
 c The parked point had no scale arrays: neither has the active state.
          if (allocated(emsca_S)) deallocate(shower_scale_nbody,

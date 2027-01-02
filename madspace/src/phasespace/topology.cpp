@@ -430,6 +430,13 @@ std::vector<Topology> Topology::topologies(const Diagram& diagram) {
             for (std::size_t child_index : decay.child_indices) {
                 e_min_item += e_min.at(child_index);
             }
+            // a propagator forced on shell (the parent of a decay chain) cannot
+            // have an on-shell product above its window: tau > v W(on shell).
+            // The configuration without on-shell propagators is always kept.
+            if (i != 0 && decay.e_max > 0. && e_min_item > decay.e_max) {
+                possible = false;
+                break;
+            }
             if (decay.mass == 0) {
                 continue;
             }

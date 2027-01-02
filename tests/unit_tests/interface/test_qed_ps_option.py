@@ -1,5 +1,6 @@
 """The experimental QED+PS override belongs to a single launch command."""
 
+import logging
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -27,7 +28,8 @@ class TestQEDPSOption(unittest.TestCase):
         (self.root / 'Cards/shower_card.dat').touch()
         self.mother = SimpleNamespace(
             me_dir=str(self.root), last_mode='',
-            proc_characteristics={'ninitial': 2, 'splitting_types': ['QED']},
+            proc_characteristics={'ninitial': 2, 'splitting_types': ['QED'],
+                                  'colored_decay': False},
             options={'madanalysis5_path': None, 'f2py_compiler': None,
                      'pythia8_path': str(self.root), 'herwig7_path': None,
                      'thepeg_path': None, 'hepmc_path': None})
@@ -68,17 +70,92 @@ class TestQEDPSOption(unittest.TestCase):
         self.assertEqual(self.mother.proc_characteristics['splitting_types'], ['QED'])
         self.assertNotIn('allow_qed_ps', self.mother.options)
 
-    def test_qcd_and_decay_restrictions_are_unchanged(self):
+    def test_qcd_and_decay_restrictions(self):
         self.mother.proc_characteristics['splitting_types'] = ['QCD']
         for allow in (False, True):
             self.assertTrue(self.selector(allow).answer['runshower'])
+        # Decays: events without shower for QCD, but fixed order only for QED
+        # (the QED matching needs two incoming particles)
         self.mother.proc_characteristics['ninitial'] = 1
-        for split in ('QCD', 'QED'):
-            self.mother.proc_characteristics['splitting_types'] = [split]
-            selector = self.selector(allow=True)
-            self.assertEqual(selector.get_allowed_fixed_order(), ['ON'])
-            self.assertEqual(selector.get_allowed_shower(), ['OFF'])
-            self.assertFalse(selector.answer['runshower'])
+        for split, fixed_order in ((['QCD'], ['ON', 'OFF']),
+                                   (['QED'], ['ON']),
+                                   (['QCD', 'QED'], ['ON'])):
+            self.mother.proc_characteristics['splitting_types'] = split
+            for allow in (False, True):
+                with self.subTest(split=split, allow=allow):
+                    selector = self.selector(allow)
+                    self.assertEqual(selector.get_allowed_fixed_order(), fixed_order)
+                    self.assertEqual(selector.get_allowed_shower(), ['OFF'])
+                    self.assertEqual(selector.answer['fixed_order'], 'ON')
+                    self.assertFalse(selector.answer['runshower'])
+
+    def test_colored_decay_has_no_nlo_events(self):
+        """t > w+ b: the MC counterterms do not have the radiation of the top"""
+        self.mother.proc_characteristics.update(
+            ninitial=1, splitting_types=['QCD'], colored_decay=True)
+        # commands, and the order and fixed_order they give
+        for commands, expected in [
+                ([], ('NLO', 'ON')),
+                (['fixed_order=OFF'], ('NLO', 'ON')),
+                (['shower=ON'], ('NLO', 'ON')),
+                (['reweight=ON'], ('NLO', 'ON')),
+                (['aMC@NLO'], ('NLO', 'ON')),
+                (['noshower'], ('NLO', 'ON')),
+                (['LO'], ('LO', 'ON')),
+                (['noshowerLO'], ('LO', 'OFF')),
+                (['order=LO', 'fixed_order=OFF'], ('LO', 'OFF')),
+                (['noshowerLO', 'order=NLO'], ('NLO', 'ON')),
+                (['fixed_order=OFF', 'order=LO'], ('LO', 'OFF')),
+                (['shower=ON', 'order=LO', 'fixed_order=OFF'], ('LO', 'OFF')),
+                (['noshowerLO', 'order=NLO', 'order=LO'], ('LO', 'OFF'))]:
+            for allow in (False, True):
+                with self.subTest(commands=commands, allow=allow):
+                    selector = self.selector(allow)
+                    with self.assertLogs('madgraph', 'WARNING') as log:
+                        logging.getLogger('madgraph').warning('first')
+                        for command in commands:
+                            selector.default(command)
+                    answer = selector.answer
+                    # one warning if an answer of the user is replaced
+                    warnings = [r for r in log.records
+                                if 'coloured particle' in r.getMessage()]
+                    if commands in ([], ['LO'], ['noshowerLO'],
+                                    ['order=LO', 'fixed_order=OFF']):
+                        self.assertEqual(len(warnings), 0)
+                    elif expected == ('NLO', 'ON') and commands != ['reweight=ON']:
+                        self.assertEqual(len(warnings), 1)
+                    self.assertEqual((answer['order'], answer['fixed_order']),
+                                     expected)
+                    self.assertFalse(answer['runshower'])
+        # the entries of input/default_switch.txt
+        for entries, expected in [({'fixed_order': 'ON'}, ('NLO', 'ON')),
+                                  ({'fixed_order': 'OFF'}, ('NLO', 'ON')),
+                                  ({'shower': 'PYTHIA8'}, ('NLO', 'ON')),
+                                  ({'order': 'LO', 'fixed_order': 'OFF'}, ('LO', 'OFF'))]:
+            with self.subTest(entries=entries), mock.patch.object(
+                    extended_cmd.ControlSwitch, 'read_user_default_switch',
+                    return_value=('default_switch.txt', entries)):
+                answer = self.selector().answer
+                self.assertEqual((answer['order'], answer['fixed_order']), expected)
+        # the modes given to the run command do not go through the selector
+        command = object.__new__(amcatnlo_run_interface.aMCatNLOCmd)
+        command.proc_characteristics = self.mother.proc_characteristics
+        command.run_card = {'parton_shower': 'PYTHIA8'}
+        for mode in ('noshower', 'aMC@NLO'):
+            with self.subTest(mode=mode):
+                self.assertRaisesRegex(
+                    amcatnlo_run_interface.aMCatNLOError, 'coloured particle',
+                    command.check_shower_compatibility, mode)
+        for mode in ('noshower', 'aMC@NLO'):
+            # before do_launch removes an old run with the same name
+            self.assertRaisesRegex(command.InvalidCmd, 'coloured particle',
+                                   self.command().ask_run_configuration, mode, {})
+        for mode in ('NLO', 'LO', 'noshowerLO'):
+            command.check_shower_compatibility(mode)
+        # launch -r, on the LO events
+        command.check_shower_compatibility('noshower', {'reweightonly': True})
+        with self.assertRaises(ConfigurationReached):
+            self.command().ask_run_configuration('noshower', {'reweightonly': True})
 
     def test_parsers_default_off_and_accept_the_option(self):
         parsers = [amcatnlo_run_interface._launch_parser,

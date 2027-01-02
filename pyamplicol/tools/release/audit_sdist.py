@@ -79,6 +79,7 @@ REQUIRED_SDIST_MEMBERS = frozenset(
         "src/pyamplicol/assets/api_templates/umami/UMAMI_LICENSE",
         "src/pyamplicol/assets/api_templates/umami/README.md",
         "src/pyamplicol/_build_info.json",
+        "src/pyamplicol/_source_hash.py",
         "src/rusticol_config/__init__.py",
         "src/rusticol_config/__main__.py",
         *PREPARED_MODEL_SDIST_MEMBERS,

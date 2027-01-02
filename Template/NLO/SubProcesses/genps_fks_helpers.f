@@ -8,7 +8,8 @@ c callers. Soft coordinate recovery takes its endpoint direction explicitly.
       private
       public get_massive_fsr_bounds,getangles,gentcms,lambda,yminmax,
      $     get_recoil,boost_isr_recoil,isr_recoil_boost,
-     $     prepare_isr_recoil_boost,apply_isr_recoil_boost
+     $     prepare_isr_recoil_boost,apply_isr_recoil_boost,
+     $     boost_z_onshell
       public dot,rho,sumdot,pt,deltaR,delta_phi,delta_y,HTo2,HT,
      $     boost_n1_to_its_cms,boost_n1_to_lab,get_xi_from_p,
      $     get_yij_from_p,get_phi_from_p,flip_momenta,
@@ -438,6 +439,31 @@ c Scale light-cone components instead of subtracting boosted E/pz.
         enddo
       end subroutine boost_z_momenta
 
+      subroutine boost_z_onshell(p,yb,mass2)
+c Boost one momentum of known mass along the beam axis, with the sign
+c convention of boost_z_momenta: E'=E*cosh(yb)-pz*sinh(yb). The ISR map
+c reaches exp(2*yb)=1/(1-xi) of order 1d8 and more. There cosh-sinh, or
+c E-|pz| of the input, has a relative error of epsilon/(1-xi). Take only
+c the large light-cone component from the input, and the small one from
+c p+*p-=m^2+pt^2.
+        implicit none
+        double precision,intent(inout) :: p(0:3)
+        double precision,intent(in) :: yb,mass2
+        double precision pplus,pminus,mt2
+        mt2=mass2+p(1)**2+p(2)**2
+        pplus=p(0)+p(3)
+        pminus=p(0)-p(3)
+        if(pplus.ge.pminus)then
+           if(pplus.gt.0d0)pminus=mt2/pplus
+        else
+           pplus=mt2/pminus
+        endif
+        pplus=pplus*exp(-yb)
+        pminus=pminus*exp(yb)
+        p(0)=0.5d0*(pplus+pminus)
+        p(3)=0.5d0*(pplus-pminus)
+      end subroutine boost_z_onshell
+
       double precision function deltaR(p1,p2)
         implicit none
         double precision,dimension(0:3) :: p1,p2
@@ -546,7 +572,7 @@ c must end up in the native FKS slots i and j, respectively.
       end subroutine flip_momenta
 
       subroutine apply_momentum_permutation(perm,p,p_permuted,valid)
-        use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+        use mc_finite, only: is_finite
         implicit none
         integer,intent(in) :: perm(nexternal)
         double precision,intent(in) :: p(0:3,nexternal)
@@ -573,7 +599,7 @@ c Check the integer map BEFORE using it as a vector subscript.
            endif
         enddo
         p_permuted=p(:,perm)
-        if (.not.all(ieee_is_finite(p))) then
+        if (.not.all(is_finite(p))) then
            if(present(valid))return
            write (*,*) 'Nonfinite momenta in MC momentum permutation'
            stop 1
@@ -591,7 +617,7 @@ c Also check their on-shell invariants at the actual phase-space point.
         do k=nincoming+1,nexternal
            mass2_delta=dot(p_permuted(:,k),p_permuted(:,k))
      $          -dot(p(:,k),p(:,k))
-           if (.not.ieee_is_finite(mass2_delta).or.abs(mass2_delta).gt.tolerance) then
+           if (.not.is_finite(mass2_delta).or.abs(mass2_delta).gt.tolerance) then
               if(present(valid))return
               write (*,*) 'MC momentum permutation changes a leg mass',k,perm(k)
               stop 1

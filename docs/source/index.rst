@@ -62,7 +62,7 @@ The previous major version, MadGraph5_aMC@NLO, remains available from the
    :caption: pyAmpliCol
    :hidden:
 
-   pyamplicol/README
+   Overview <pyamplicol/README>
    pyamplicol/user/getting-started
    pyamplicol/user/guides
    pyamplicol/user/one-loop

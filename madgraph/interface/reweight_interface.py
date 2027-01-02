@@ -73,6 +73,43 @@ loaded_f2py_names = set()
 #lhapdf = None
 
 
+class SoftEikonalUnavailable(Exception):
+    """The eikonal sum of the colour-linked Borns of a soft counterterm cannot
+    be computed (see ReweightInterface.calculate_matrix_element)."""
+
+
+class AmbiguousMatrixElements(lhe_parser.AmbiguousDecays):
+    """An event that several matrix elements can evaluate, with different
+    values. decays: whether they have decaying particles"""
+
+    def __init__(self, event, decays=True):
+        super().__init__(str(event))
+        self.number = getattr(event, 'ievent', 0)
+        self.decays = decays
+
+    def __str__(self):
+        text = ("two different matrix-element have the same initial/final "
+                "state. Leading to an ambiguity: ")
+        if self.decays:
+            text += ("the lines of the decaying particles do not tell which "
+                     "one gives this event. If your events are ALWAYS written "
+                     "in the correct-order (look at the numbering in the "
+                     "Feynman Diagram). Then you can add inside your "
+                     "reweight_card the line 'change keep_ordering True'. ")
+        else:
+            text += ("nothing in the event tells which one gives it (for "
+                     "polarised particles the helicities do, unless the "
+                     "reweight_card has 'change helicity False'). ")
+        if self.number > 0:
+            text += ("If the process numbers of the events (@%d for this one) "
+                     "are the ones of the matrix elements, add the line "
+                     "'change use_eventid True'." % self.number)
+        else:
+            text += ("The events have no process number: reweight a sample of "
+                     "each process alone.")
+        return '%s\n%s' % (text, self.args[0])
+
+
 def first_add_process_to_generate(commands):
     """Turn the first 'add process' of the command sequence into 'generate'.
 
@@ -113,6 +150,16 @@ MADTREX_ONLY_CHANGE_OPTIONS = frozenset([
 
 class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
     """Basic interface for reweighting operation"""
+
+    # {(Pdir, tag of id_to_path): [(order, helicities)]} of the tags that
+    # several matrix elements have, see load_module
+    shared_tags = {}
+    warned_no_decay = False # see choose_matrix_elements
+    # True if rwgt_mode is the default of the event file, not the one of the
+    # card: a rwgt_dir can be used for several event files, and keeps its own
+    # mode (see save_to_pickle)
+    rwgt_mode_from_sample = False
+    rwgt_dir_mode = ''
 
     prompt = 'Reweight>'
     debug_output = 'Reweight_debug'
@@ -187,6 +234,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         # folded nothing.
         self.cross_resolve = {}
         self.cross_resolve_second = {}
+        self.served_flavors = {} # cache of serves_flavors
         self.scale2_is_rooted = set() # loop libraries expecting mu^4 (see load_module)
         self.fxfx_clustered_final_states = set()
         self.fxfx_clustered_decay_processes = set()
@@ -215,6 +263,36 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         if event_path:
             logger.info("Extracting the banner ...")
             self.do_import(event_path, allow_madspin=allow_madspin)
+
+    @staticmethod
+    def is_lo_sample(path):
+        """True if the events of an aMC@NLO process directory were generated at
+        LO (launch aMC@LO): all their contributions are of type 2 (Born). The
+        NLO reweighting puts the change of the virtual on those, which an LO
+        sample does not have. An NLO sample has the other types from its first
+        events on: only an LO file is read to its end."""
+
+        events = lhe_parser.EventFile(path)
+        events.parsing = False
+        born = False
+        try:
+            for event in events:
+                text = ''.join(event)
+                start, stop = text.find('<mgrwgt>'), text.find('</mgrwgt>')
+                if start == -1 or stop == -1:
+                    continue
+                text = lhe_parser._fortran_reals(text[start + 8:stop])
+                for line in text.split('\n'):
+                    # the other lines are the momenta (4 numbers)
+                    if len(line.split()) > 16:
+                        contribution = lhe_parser.OneNLOWeight(line).type
+                        # 20 and above: EW Sudakov, on LO events as well
+                        if contribution != 2 and contribution < 20:
+                            return False
+                        born = True
+        finally:
+            events.close()
+        return born
 
     def do_import(self, inputfile, allow_madspin=False):
         """import the event file"""
@@ -293,6 +371,10 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                 logger.warning("The information to perform a proper NLO reweighting is not present in the event file.")
                 logger.warning("       We will perform a LO reweighting instead. This does not guarantee NLO precision.")
                 self.rwgt_mode = 'LO'
+            elif self.is_lo_sample(self.lhe_input.name):
+                logger.info('Events generated at LO (Born contributions only): '
+                            'LO reweighting by default.')
+                self.rwgt_mode = 'LO'
 
             if self.mother and 'OLP' in self.mother.options:
                 if self.mother.options['OLP'].lower() != 'madloop':
@@ -304,6 +386,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                 self.rwgt_mode = 'LO'
         else:
             self.rwgt_mode = 'LO'
+        self.rwgt_mode_from_sample = bool(self.rwgt_mode)
 
         if not process:
             msg = 'Invalid proc_card information in the file (no generate line):\n %s' % self.banner['mg5proccard']
@@ -392,6 +475,24 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                 return "add process %s %s ;" % (process, final)
         return commandline
 
+
+    def born_multiplicities(self, processes):
+        """The numbers of external legs of the Borns of the NLO ([...])
+        definitions among `processes`: the matrix elements of the tree
+        library that get the colour-linked Borns (--color_links)."""
+        out = set()
+        for proc in processes:
+            if '[' not in proc:
+                continue
+            born = proc.split('[', 1)[0]
+            for keyword in ('generate', 'add process'):
+                if born.strip().startswith(keyword):
+                    born = born.strip()[len(keyword):]
+            try:
+                out.add(len(self.mg5cmd.extract_process(born).get('legs')))
+            except Exception as error:
+                logger.debug('no Born multiplicity for %s: %s', proc, error)
+        return out
 
     def check_events(self):
         """Check some basic property of the events file"""
@@ -537,8 +638,10 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                     self.rwgt_mode = 'LO'
                 else:
                     self.rwgt_mode = args[1]
+                    self.rwgt_mode_from_sample = False
             else:
                 self.rwgt_mode = args[1]
+                self.rwgt_mode_from_sample = False
         elif args[0] == "rwgt_dir":
             self.rwgt_dir = args[1]
             if not os.path.exists(self.rwgt_dir):
@@ -569,6 +672,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
             if args[1] == 'True':
                 self.inc_sudakov = True
                 self.rwgt_mode = 'LO'
+                self.rwgt_mode_from_sample = False
         elif args[0] == 'sudakov_density_prescription':
             if len(args) != 2 or args[1] not in fxfx_ewsudakov.DENSITY_PRESCRIPTIONS:
                 raise self.InvalidCmd('sudakov_density_prescription must be %s' %
@@ -804,6 +908,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                 
         running_time = misc.format_timer(time.time()-start)
         logger.info('All event done  (nb_event: %s) %s' % (event_nb+1, running_time))
+        self.log_soft_fallbacks()
         if self.inc_sudakov:
             # FKS-mapping/clustering summary. Events are never dropped; fallback
             # handling is set by fxfx_ewsudakov.FKS_FALLBACK_POLICY.
@@ -1179,7 +1284,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
 
             with misc.chdir(pjoin(os.path.dirname(rw_dir), path)):
                 with misc.stdchannel_redirected(sys.stdout, os.devnull):                    
-                    if path.startswith(('rw_me_', 'rw_mevirt_')) or tag == 3:
+                    if self.use_new_param_card(path, tag):
                         param_card = self.new_param_card
                     else:
                         param_card = check_param_card.ParamCard(self.orig_param_card_text)
@@ -1269,9 +1374,19 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         pol = list(pol)
         model = getattr(self, 'original_model', None) or self.model
         self.beampol_legs = []
+        orders = []
+        for key, (order, Pdir, _) in self.id_to_path.items():
+            if isinstance(key[1], str):
+                continue
+            # id_to_path has one of the matrix elements with the same
+            # particles: take the first of each definition (e- a > e- a and
+            # a e- > a e-), the next ones are its mirror processes
+            first = {}
+            for same, _ in self.shared_tags.get((Pdir, key), [(order, None)]):
+                first.setdefault(getattr(same, 'procid', None), same)
+            orders += first.values()
         for j in (0, 1):
-            partons = set(order[0][j] for key, (order, _, _) in self.id_to_path.items()
-                          if not isinstance(key[1], str))
+            partons = set(order[0][j] for order in orders)
             self.beampol_legs.append(all(self._is_fermion(model, pid) for pid in partons))
             if not self.beampol_legs[-1]:
                 logger.warning('As in madevent, incoming leg %i of the processes has no '
@@ -1382,6 +1497,14 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         self._beampol_set[id(module)] = value
 
         
+    @staticmethod
+    def use_new_param_card(path, tag):
+        """True if the library is the one of the new hypothesis: either the second
+        library (tag 3) of the original process or the one of a new process/model,
+        for the tree (rw_me_<N>) and for the virtual (rw_mevirt_<N>)."""
+
+        return tag == 3 or path.startswith(('rw_me_', 'rw_mevirt_'))
+
     def do_set(self, line):
         "Not in help"
         
@@ -1488,8 +1611,12 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         if not self.inc_sudakov:
             if self.has_nlo and self.rwgt_mode != "LO":
                 if not hasattr(self,'pdf'):
-                    lhapdf = misc.import_python_lhapdf(self.mg5cmd.options['lhapdf'])
-                    self.pdf = lhapdf.mkPDF(self.banner.run_card.get_lhapdf_id())
+                    self.lpp = self.get_lpp()
+                    if any(self.lpp):
+                        lhapdf = misc.import_python_lhapdf(self.mg5cmd.options['lhapdf'])
+                        self.pdf = lhapdf.mkPDF(self.banner.run_card.get_lhapdf_id())
+                    else:
+                        self.pdf = None # no beam with PDF
                 
                 return self.calculate_nlo_weight(event)
         
@@ -1681,12 +1808,15 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
 
         # Every contribution is rescaled with the ratio of the matrix element
         # it is proportional to, evaluated with its own strong coupling:
-        #  - the soft counter-terms (types 4 and 8) are eikonal sums of
-        #    colour-linked Borns, i.e. the real emission in the soft limit:
-        #    get_soft_limit_event. Their ratio is not the one of the Born
-        #    when the squared orders mix colour structures (four-fermion
-        #    operators, ...), and the real emission they cancel against
-        #    near the soft limit follows the colour-linked one.
+        #  - the soft counterterms (types 4 and 8) are eikonal sums of
+        #    colour-linked Borns, S = sum_l E_l B_l (sbornsoft): the ratio of
+        #    S, from the colour-linked Borns of the two hypotheses with the
+        #    eikonal factors of the counterterm (soft_eikonal_me). The ratio
+        #    of the Borns would assume that the two hypotheses give the same
+        #    relative weights to the colour flows, which fails when they mix
+        #    colour structures differently (four-fermion operators, ...).
+        #    For a soft photon the charge-linked Borns are the Born times
+        #    the charges, so the ratio of the Borns is the exact one.
         #  - any other contribution: the matrix element of its kinematic
         #    configuration (real emission, or Born for an n-body one).
         # Within such a contribution type, the weights of the different
@@ -1703,20 +1833,21 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                     self.calculate_matrix_element(obj, 0, alphas=alphas),
                     self.calculate_matrix_element(obj, 1, alphas=alphas))
             return me_cache[(key, alphas)]
-        soft_events = {}
+        soft_directions = {}
         orig_wgt = 0
         for icev, cevent in enumerate(event.nloweight.cevents):
             born_kinematics = len(cevent) < cevent.wgts[0].nexternal
             for c_wgt in cevent.wgts:
                 alphas = c_wgt.gs**2 / (4 * math.pi)
-                obj, key = cevent, icev
-                if born_kinematics and c_wgt.type in (4, 8):
-                    skey = self.soft_limit_key(c_wgt)
-                    if skey not in soft_events:
-                        soft_events[skey] = self.get_soft_limit_event(event.nloweight, c_wgt)
-                    if soft_events[skey] is not None:
-                        obj, key = soft_events[skey], skey
-                w_orig, w_new = tree_me(obj, key, alphas)
+                w_orig = None
+                i_fks = c_wgt.to_merge_pdg[0] - 1
+                if born_kinematics and c_wgt.type in (4, 8) and \
+                   c_wgt.pdgs[i_fks] != 22:
+                    w_orig, w_new = self.soft_eikonal_me(
+                        event.nloweight, cevent, c_wgt, alphas, me_cache,
+                        soft_directions)
+                if w_orig is None:
+                    w_orig, w_new = tree_me(cevent, icev, alphas)
                 ratio_T = w_new / w_orig
                 # The virtual and the virt-trick (sect. 2.4.3 of
                 # arXiv:1405.0301): at a phase-space point the sample carries
@@ -1830,40 +1961,78 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
 
         return final_weight 
 
+    def soft_eikonal_me(self, nloweight, cevent, c_wgt, alphas, me_cache,
+                        directions):
+        """(S_orig, S_new) for the soft counterterm c_wgt, whose Born
+        kinematics is cevent: S = sum_l E_l B_l, the eikonal sum of the
+        colour-linked Borns B_l of each hypothesis, with the eikonal factors
+        E_l of the counterterm (up to a factor common to all the links, which
+        cancels in S_new / S_orig), at the strong coupling alphas of the
+        contribution, summed over the squared orders like the other
+        matrix elements. (None, None), reported in the log, when it is not
+        available: the counterterm then follows the Born."""
+        skey = self.soft_limit_key(c_wgt)
+        if skey not in directions:
+            directions[skey] = self.get_soft_direction(nloweight, c_wgt)
+        k, reason = directions[skey]
+        if k is None:
+            self.report_soft_fallback(reason)
+            return None, None
+        key = ('eikonal', skey, alphas)
+        if key not in me_cache:
+            try:
+                me_cache[key] = tuple(
+                    self.calculate_matrix_element(cevent, hyp, alphas=alphas,
+                                                  soft_vector=k)
+                    for hyp in (0, 1))
+            except SoftEikonalUnavailable as error:
+                me_cache[key] = str(error)
+        if isinstance(me_cache[key], str):
+            self.report_soft_fallback(me_cache[key])
+            return None, None
+        return me_cache[key]
+
     @staticmethod
     def soft_limit_key(c_wgt):
-        """what identifies the configuration of get_soft_limit_event: the
-        Born and real kinematics, the FKS pair, and the flavours, since one
+        """what identifies the soft direction of get_soft_direction: the Born
+        and real kinematics, the FKS pair, and the flavours, since one
         momentum configuration is shared by the contributions of the several
         flavours (IPROC) of an event"""
         return (c_wgt.born_related, c_wgt.real_related,
                 tuple(c_wgt.to_merge_pdg), tuple(c_wgt.pdgs))
 
     @staticmethod
-    def get_soft_limit_event(nloweight, c_wgt, lam=1e-6):
-        """The configuration whose real-emission matrix element rescales the
-        soft counter-term c_wgt: its Born kinematics plus the FKS parton i_fks
-        with an energy lam*sqrt(shat), along the direction it has in the
-        real-emission kinematics of that contribution (each in its partonic
-        centre-of-mass frame). The final state of the Born absorbs the
-        transverse recoil, the incoming partons stay along the beam.
+    def get_soft_direction(nloweight, c_wgt):
+        """The direction k = (1, n) of the soft FKS parton i_fks of the soft
+        counterterm c_wgt, in the frame of its Born momenta (those of the
+        counter-event calculate_nlo_weight evaluates the Born of), for the
+        eikonal factors p_m.p_n / ((p_m.k)(p_n.k)) of its colour-linked
+        Borns (see ProcessExporterFortranSA.get_eikonal_link_routine).
 
-        A soft counter-term is the eikonal sum of colour-linked Borns, which
-        is this real emission for lam -> 0 (the same holds for photons and
-        charge-linked Borns). Returns None when the configuration cannot be
-        built: the counter-term then follows the Born."""
+        It is the direction i_fks has in the real-emission kinematics of the
+        contribution, each configuration taken in its partonic centre-of-mass
+        frame, where FKS defines the angles of i_fks (genps_fks.f). For a
+        final-state j_fks those angles are measured from the mother
+        i_fks + j_fks, which in the soft limit is along the Born j_fks:
+        cos(theta) = y_ij, the cosine between i_fks and j_fks in the real
+        kinematics, at the azimuth i_fks has around the mother.
+
+        Returns (k, None), or (None, reason) when there is no such direction
+        (a decay, or a real configuration that does not define it)."""
 
         nexternal = c_wgt.nexternal
         nincoming = sum(1 for p in nloweight.event if p.status == -1)
         i_fks, j_fks = [i - 1 for i in c_wgt.to_merge_pdg]
-        if nincoming != 2 or i_fks < nincoming or c_wgt.pdgs[i_fks] not in (21, 22):
-            return None
+        if nincoming != 2:
+            return None, 'not a 2 > n process'
+        if i_fks < nincoming:
+            return None, 'initial-state i_fks'
         def config(n):
             return [list(p.get_tuple()) for p in
                     nloweight.momenta[nexternal * (n - 1): nexternal * n]]
         born, real = config(c_wgt.born_related), config(c_wgt.real_related)
         if len(born) != nexternal or len(real) != nexternal:
-            return None
+            return None, 'no Born or real configuration'
 
         def boost(p, b):
             b2 = sum(x * x for x in b)
@@ -1873,35 +2042,29 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
             bp = sum(b[i] * p[i + 1] for i in range(3))
             g2 = (g - 1) / b2
             return [g * (p[0] + bp)] + [p[i + 1] + g2 * bp * b[i] + g * b[i] * p[0] for i in range(3)]
-        def to_cm(moms, total):
-            return [boost(p, [-total[i + 1] / total[0] for i in range(3)]) for p in moms]
         def add(a, b, sign=1):
             return [a[i] + sign * b[i] for i in range(4)]
-
-        # the n-body Born: i_fks merged into j_fks
-        born[j_fks] = add(born[j_fks], born[i_fks], 1 if j_fks >= nincoming else -1)
-        others = [k for k in range(nexternal) if k != i_fks]
-        born = dict(zip(others, to_cm([born[k] for k in others], add(born[0], born[1]))))
-        real = to_cm(real, add(real[0], real[1]))
         def unit(v):
             n = math.sqrt(sum(x * x for x in v))
             return [x / n for x in v] if n else None
-        direction = real[i_fks][1:]
-        norm = math.sqrt(sum(x * x for x in direction))
-        if norm == 0:
-            return None
+
+        # the n-body Born: i_fks merged into j_fks, and its centre-of-mass
+        # frame, from which k goes back to the frame of the Born momenta
+        born[j_fks] = add(born[j_fks], born[i_fks], 1 if j_fks >= nincoming else -1)
+        total = add(born[0], born[1])
+        to_cm = [-total[i + 1] / total[0] for i in range(3)]
+        born_jfks = boost(born[j_fks], to_cm)
+        rtotal = add(real[0], real[1])
+        real = [boost(p, [-rtotal[i + 1] / rtotal[0] for i in range(3)]) for p in real]
+        direction = unit(real[i_fks][1:])
+        if direction is None:
+            return None, 'soft parton without a direction'
         if j_fks >= nincoming:
-            # final-state j_fks (genps_fks.f, generate_momenta_*_final): the
-            # FKS angles of i_fks are measured from the mother i_fks + j_fks,
-            # which is along the Born j_fks: cos(theta) = y_ij, the cosine
-            # between i_fks and j_fks in the real kinematics, at the azimuth
-            # i_fks has around the mother. Copying the direction of i_fks
-            # instead changes its angle to a recoiling j_fks (massive top).
-            pi, pj = unit(real[i_fks][1:]), unit(real[j_fks][1:])
+            pi, pj = direction, unit(real[j_fks][1:])
             mother = unit([real[i_fks][k] + real[j_fks][k] for k in (1, 2, 3)])
-            axis = unit(born[j_fks][1:])
+            axis = unit(born_jfks[1:])
             if pj is None or mother is None or axis is None:
-                return None
+                return None, 'collinear configuration without an axis'
             y = sum(a * b for a, b in zip(pi, pj))
             perp = [a - sum(x * m for x, m in zip(pi, mother)) * m for a, m in zip(pi, mother)]
             perp = [a - sum(x * b for x, b in zip(perp, axis)) * b for a, b in zip(perp, axis)]
@@ -1911,36 +2074,46 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
             else:
                 s = math.sqrt(max(0., 1 - y * y))
                 direction = [y * a + s * b for a, b in zip(axis, perp)]
-            norm = 1.
-        energy = lam * (born[0][0] + born[1][0])
-        k = [energy] + [energy * x / norm for x in direction]
-        # the final state of the Born takes the transverse recoil, keeping its
-        # invariant mass and longitudinal momentum
-        finals = [kk for kk in others if kk >= nincoming]
-        Q = [sum(born[kk][i] for kk in finals) for i in range(4)]
-        M2 = Q[0]**2 - sum(x * x for x in Q[1:])
-        qnew = [-k[1], -k[2], Q[3]]
-        Enew = math.sqrt(M2 + sum(x * x for x in qnew))
-        new = {}
-        for kk in finals:
-            p = boost(born[kk], [-Q[i + 1] / Q[0] for i in range(3)])
-            new[kk] = boost(p, [x / Enew for x in qnew])
-        E, pz = Enew + k[0], Q[3] + k[3]
-        plus = [(E + pz) / 2, 0., 0., (E + pz) / 2]
-        minus = [(E - pz) / 2, 0., 0., -(E - pz) / 2]
-        new[0], new[1] = (plus, minus) if born[0][3] >= 0 else (minus, plus)
-        new[i_fks] = k
+        return boost([1.] + direction, [-x for x in to_cm]), None
 
-        soft = lhe_parser.NLO_PARTIALWEIGHT.BasicEvent.__new__(
-                                          lhe_parser.NLO_PARTIALWEIGHT.BasicEvent)
-        list.__init__(soft, [lhe_parser.FourMomentum(new[kk]) for kk in range(nexternal)])
-        soft.soft = False
-        soft.wgts = [c_wgt]
-        soft.pdgs = list(c_wgt.pdgs)
-        soft.event = nloweight.event
-        soft.real_type = nloweight.real_type
-        return soft
+    def report_soft_fallback(self, reason):
+        """A soft counterterm rescaled with the ratio of the Borns, because
+        the eikonal sum of its colour-linked Borns is not available (reason):
+        warned the first time, counted, and summed up by
+        log_soft_fallbacks."""
+        counts = self.__dict__.setdefault('soft_fallbacks', {})
+        if reason not in counts:
+            logger.warning('NLO reweighting: soft counterterm rescaled with the '
+                           'ratio of the Borns instead of the one of the '
+                           'eikonal sums of the colour-linked Borns: %s. '
+                           'Further cases are counted.', reason)
+        counts[reason] = counts.get(reason, 0) + 1
 
+    def log_soft_fallbacks(self):
+        """The count of the soft counterterms report_soft_fallback saw."""
+        counts = self.__dict__.get('soft_fallbacks')
+        if counts:
+            logger.warning('NLO reweighting: %d soft counterterm(s) rescaled '
+                           'with the ratio of the Borns (%s)',
+                           sum(counts.values()), '; '.join(
+                               '%s: %d' % item for item in sorted(counts.items())))
+            counts.clear()
+
+
+    def get_lpp(self):
+        """type of the two beams (0: no PDF)"""
+
+        return (self.banner.run_card['lpp1'], self.banner.run_card['lpp2'])
+
+    @staticmethod
+    def get_pdf_factor(pdf, lpp, pdg, bjx, muf2):
+        """PDF of the parton pdg in the beam lpp. pdf is the one of the proton."""
+
+        if lpp == 0:
+            return 1. # beam without PDF
+        elif lpp == -1 and pdg not in (21, 22):
+            pdg = -pdg # antiproton
+        return pdf.xfxQ2(pdg, bjx, muf2)/bjx
 
     def combine_wgt_local(self, scale2s, pdgs, bjxs, base_wgts, gss, qcdpowers, pdf):
 
@@ -1949,9 +2122,8 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         for (scale2, pdg, bjx, base_wgt, gs, qcdpower) in   zip(scale2s, pdgs, bjxs, base_wgts, gss, qcdpowers):
             Q2, mur2, muf2 = scale2 #Q2 is Ellis-Sexton scale
             #misc.sprint(Q2, mur2, muf2, base_wgt, gs, qcdpower)
-            pdf1 = pdf.xfxQ2(pdg[0], bjx[0], muf2)/bjx[0]
-            pdf2 = pdf.xfxQ2(pdg[1], bjx[1], muf2)/bjx[1]
-            alphas = pdf.alphasQ2(mur2)
+            pdf1 = self.get_pdf_factor(pdf, self.lpp[0], pdg[0], bjx[0], muf2)
+            pdf2 = self.get_pdf_factor(pdf, self.lpp[1], pdg[1], bjx[1], muf2)
             tmp = base_wgt[0] + base_wgt[1] * math.log(mur2/Q2) + base_wgt[2] * math.log(muf2/Q2)
             tmp *= gs**qcdpower*pdf1*pdf2
             wgt += tmp
@@ -2092,16 +2264,20 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
             return event.get_pdg(momenta)
         return pdg
 
-    def calculate_matrix_element(self, event, hypp_id, scale2=0, alphas=None):
+    def calculate_matrix_element(self, event, hypp_id, scale2=0, alphas=None,
+                                 soft_vector=None):
         """routine to return the matrix element (alphas: the strong coupling
-        to evaluate it with, by default the one of the event)"""
+        to evaluate it with, by default the one of the event).
+
+        With soft_vector, a direction k in the frame of the momenta of event,
+        it returns the eikonal sum of the colour-linked Borns instead,
+        sum_l p_m.p_n/((p_m.k)(p_n.k)) B_l over the colour links l = (m, n)
+        (see ProcessExporterFortranSA.get_eikonal_link_routine): k goes
+        through the boost of the momenta, the library computes the eikonal
+        factors. Raises SoftEikonalUnavailable when it cannot."""
 
         if alphas is None:
             alphas = event.aqcd
-        if self.has_nlo:
-            nb_retry, sleep = 10, 60
-        else:
-            nb_retry, sleep = 5, 20
 
         # The merged-particle mapping is taken from the model that built the
         # id_to_path being looked up: id_to_path is from the original model
@@ -2124,8 +2300,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         tag_orig, order = event.get_tag_and_order(None)
         tag, order = event.get_tag_and_order(self.revert_merged)
         if self.keep_ordering:
-            old_tag = tuple(tag)
-            tag = (tag[0], tuple(order[1]))
+            tag = self.get_ordered_tag(tag, order)
 
         if is_virtual_tag:
             tag = (tag,'V')
@@ -2139,38 +2314,64 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         # SMATRIX at an extended flavor index (see build_cross_resolve).
         # procindex / flav_idx stay None for every ordinary lookup.
         if (not self.second_model and not self.second_process and not self.dedicated_path) or hypp_id==0:
-            found = self.find_matrix_element(tag, tag_orig, self.id_to_path,
-                                             self.cross_resolve)
+            found = self.find_matrix_elements(tag, tag_orig, self.id_to_path,
+                                              self.cross_resolve, hypp_id,
+                                              event)
             if not found:
                 logger.critical('The following initial/final state %s matches no matrix element generated for the reweighting.', tag)
                 raise Exception('no matrix element for %s' % (tag,))
         else:
-            found = self.find_matrix_element(tag, tag_orig,
-                                             self.id_to_path_second,
-                                             self.cross_resolve_second)
+            found = self.find_matrix_elements(tag, tag_orig,
+                                              self.id_to_path_second,
+                                              self.cross_resolve_second,
+                                              hypp_id, event)
             if not found:
-                if self.options['allow_missing_finalstate']:
-                    return 0.0
-                else:
-                    logger.critical('The following initial/final state %s can not be found in the new model/process. If you want to set the weights of such events to zero use "change allow_missing_finalstate False"', tag)
-                    raise Exception
-        orig_order, Pdir, hel_dict, procindex, flav_idx = found
+                return self.missing_matrix_element(tag_orig)
+        return self.get_common_value(event, [
+            self.evaluate_matrix_element(event, hypp_id, one, relevant_model,
+                                         is_virtual_tag, scale2, alphas,
+                                         soft_vector) for one in found],
+            any(getattr(one[0], 'decays', None) for one in found))
 
+    @staticmethod
+    def get_common_value(event, values, decays=True):
+        """The value that several matrix elements give for an event: the same
+        process in two definitions (the real emission of p p > w+ [QCD] and
+        the Born of p p > w+ j [QCD]). Refused if they do not agree.
+        decays: whether a matrix element has decaying particles"""
+
+        first = values[0]
+        for other in values[1:]:
+            pairs = list(zip(first, other)) if hasattr(first, '__len__') \
+                    else [(first, other)]
+            scale = max(abs(value) for pair in pairs for value in pair)
+            if any(abs(one - two) > 1e-6 * scale for one, two in pairs):
+                raise AmbiguousMatrixElements(event, decays)
+        return first
+
+    def evaluate_matrix_element(self, event, hypp_id, found, relevant_model,
+                                is_virtual_tag=False, scale2=0, alphas=None,
+                                soft_vector=None):
+        """The value for an event of `found`, one of the matrix elements of
+        find_matrix_elements. The other arguments: see
+        calculate_matrix_element"""
+
+        if self.has_nlo:
+            nb_retry, sleep = 10, 60
+        else:
+            nb_retry, sleep = 5, 20
+
+        orig_order, Pdir, hel_dict, procindex, flav_idx = found
+        merged_map = self.get_merged_map(orig_order)
 
         base = os.path.basename(os.path.dirname(Pdir))
-        # rw_me and rw_mevirt have one module per parameter set (2: original,
-        # 3: new); the second-library directories (rw_me_<N>, rw_mevirt_<N>)
-        # only have module 2, which carries the new parameters.
-        if base in ['rw_me', 'rw_mevirt']:
-            moduletag = (base, 2+hypp_id)
-        else:
-            moduletag = (base, 2)
-        
-        module = self.f2pylib[moduletag]
+        module = self.get_library(Pdir, hypp_id)
+        if flav_idx is None:
+            self.set_order_flavors(orig_order, module, merged_map)
         if self.keep_ordering:
-            all_p = [event.get_momenta(orig_order, merged_map=self.revert_merged)]
+            all_p = [event.get_momenta(orig_order, merged_map=merged_map)]
         else:
-            all_p = event.get_all_momenta(orig_order, merged_map=self.revert_merged,
+            all_p = event.get_all_momenta(orig_order, merged_map=merged_map,
                                           decay_chain=True)
             if len(all_p) >1:
                 if self.helicity_reweighting:
@@ -2178,7 +2379,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                 self.helicity_reweighting = False
 
         # add helicity information
-        hel_order = event.get_helicity(orig_order, merged_map=self.revert_merged,
+        hel_order = event.get_helicity(orig_order, merged_map=merged_map,
                                        decay_chain=not self.keep_ordering)
         if self.helicity_reweighting and 9 not in hel_order:
             nhel = hel_dict[tuple(hel_order)]
@@ -2207,24 +2408,38 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                      p, pdg, relevant_model or self.model, n_initial=n_ini)
                  for p in all_p]
 
+        if soft_vector is not None:
+            # k rides along with the momenta through the boost, so that the
+            # library sees it in the frame of the momenta it is handed
+            all_p = [list(p) + [tuple(soft_vector)] for p in all_p]
+
         #boosting the event
         all_p = self.method_boost_event(event, all_p, orig_order, hypp_id)
+
+        soft_k = []
+        if soft_vector is not None:
+            n_ext = len(orig_order[0]) + len(orig_order[1])
+            if any(len(p) != n_ext + 1 for p in all_p):
+                # a boost of the new hypothesis set by 'change boost' re-reads
+                # the momenta from the event
+                raise SoftEikonalUnavailable('the momenta are boosted by a '
+                                             'user function')
+            soft_k = [p[-1] for p in all_p]
+            all_p = [list(p[:-1]) for p in all_p]
+            if not hasattr(module, 'set_eikonal'):
+                raise SoftEikonalUnavailable('the library %s has no colour-'
+                                             'linked Borns' % base)
         
         if self.options['identical_particle_in_prod_and_decay'] == 'crash':
             if len(all_p) > 1:
                 raise Exception("Ambiguous particle in production and decay. crash as requested by \'identical_particle_in_prod_and_decay\'")
 
         me_value = 0
-        for p in all_p:
+        for ip, p in enumerate(all_p):
             pold = list(p)
                                    
             p = self.invert_momenta(p)
-            try:
-                pid = event.ievent
-            except AttributeError:
-                pid = -1
-            if not self.use_eventid:
-                pid = -1
+            pid = self.get_procid(orig_order)
             
             if not scale2:
                 # mu_R: the mur of the <scales> tag when the event has one
@@ -2239,15 +2454,27 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
 
             with misc.chdir(Pdir):
                 with misc.stdchannel_redirected(sys.stdout, os.devnull):
-                    if flav_idx is None:
-                        new_value = module.smatrixhel(pdg, pid, p, alphas, me_scale2, nhel)
-                    else:
-                        # folded crossing: name the matrix element by its slot
-                        # and the process by the extended flavor index the
-                        # event was resolved to (build_cross_resolve), rather
-                        # than by its PDG codes. NPDG is f2py-derived from p.
-                        new_value = module.smatrixhel_idx(procindex, flav_idx, p,
-                                                    alphas, me_scale2, nhel)
+                    if soft_k:
+                        module.set_eikonal(soft_k[ip], 1)
+                        ncall = module.get_eikonal_ncall()
+                    try:
+                        if flav_idx is None:
+                            new_value = module.smatrixhel(pdg, pid, p, alphas, me_scale2, nhel)
+                        else:
+                            # folded crossing: name the matrix element by its slot
+                            # and the process by the extended flavor index the
+                            # event was resolved to (build_cross_resolve), rather
+                            # than by its PDG codes. NPDG is f2py-derived from p.
+                            new_value = module.smatrixhel_idx(procindex, flav_idx, p,
+                                                        alphas, me_scale2, nhel)
+                    finally:
+                        if soft_k:
+                            module.set_eikonal([0., 0., 0., 0.], 0)
+                    if soft_k and module.get_eikonal_ncall() == ncall:
+                        # the matrix element has no EIK_HOOK: the call gave
+                        # the Born
+                        raise SoftEikonalUnavailable('no colour-linked Borns '
+                                    'for %s in %s' % (pdg, base))
                     #misc.sprint(new_value)
                     # NaN: no matrix element of the module serves these PDG
                     # codes (its ERROR line goes to the silenced stdout)
@@ -2275,12 +2502,151 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
             return me_value
         
 
-    def find_matrix_element(self, tag, phys_tag, id_to_path, cross_resolve):
-        """(orig_order, Pdir, hel_dict, procindex, flav_idx) of the matrix
-        element that evaluates an event of (merged) tag `tag` and physical tag
-        `phys_tag`, among `id_to_path` and the crossings folded into it
-        (`cross_resolve`, see build_cross_resolve); None when there is none.
+    def missing_matrix_element(self, tag):
+        """The matrix element of an event whose initial/final state tag is not
+        in the new hypothesis: 0 if the user allows it, stop otherwise"""
+
+        if self.options['allow_missing_finalstate']:
+            return 0.0
+        message = ('The following initial/final state %s can not be found in '
+                   'the new model/process. If you want to set the weights of '
+                   'such events to zero use "change allow_missing_finalstate '
+                   'True"' % (tag,))
+        logger.critical(message)
+        raise Exception(message)
+
+    def get_library(self, Pdir, hypp_id):
+        """The f2py library of the SubProcesses directory Pdir"""
+
+        base = os.path.basename(os.path.dirname(Pdir))
+        # rw_me and rw_mevirt have one module per parameter set (2: original,
+        # 3: new); the second-library directories (rw_me_<N>, rw_mevirt_<N>)
+        # only have module 2, which carries the new parameters.
+        if base in ['rw_me', 'rw_mevirt']:
+            return self.f2pylib[(base, 2+hypp_id)]
+        return self.f2pylib[(base, 2)]
+
+    def serves_flavors(self, module, phys_tag, order=None):
+        """Whether a matrix element of the f2py library has the physical
+        initial/final state phys_tag in its flavor table (without its folded
+        crossings). With flavor grouping an entry of id_to_path only says that
+        the merged codes exist: g b > z b has those of g q > z q / b. True when
+        the library can not tell (no GET_PDG_FOR_FLAVOR in it).
+        order: only the matrix elements of this slot (LegOrder.slot)."""
+
+        prefixes = self.get_serving_prefixes(module, phys_tag, order)
+        return prefixes is None or bool(prefixes)
+
+    def get_serving_prefixes(self, module, phys_tag, order=None):
+        """The prefixes of the matrix elements of serves_flavors, None when
+        the library can not tell"""
+
+        key = (module, phys_tag, getattr(order, 'slot', None))
+        if key not in self.served_flavors:
+            self.served_flavors[key] = self._get_serving_prefixes(
+                module, phys_tag, order)
+        return self.served_flavors[key]
+
+    def check_same_slot(self, event, module, phys_tag, order):
+        """Refuse an event that several matrix elements of the slot `order`
+        can give with other decays (h > z z and h > z a, with z > e+ e- and
+        a > e+ e-, in one definition): the library can not be asked for one of
+        them. See number_processes for the ones it can be asked for."""
+
+        decays = getattr(order, 'decays', None)
+        if not decays or len(decays) == 1:
+            return
+        prefixes = self.get_serving_prefixes(module, phys_tag, order) or []
+        if len(set(order.get_decay_content(prefix) for prefix in prefixes
+                   if prefix in decays)) > 1:
+            raise Exception('Several decays of one process definition give the '
+                'same particles, and the reweighting can not tell them apart. '
+                'Please write one definition (add process) for each of them.'
+                '\n%s' % event)
+
+    @staticmethod
+    def get_flavor_prefixes(module):
+        """The prefixes of the matrix elements of a f2py library, the ones that
+        get_prefix does not list (same_pdg_info of the exporter) included"""
+
+        return [name[len('py_'):-len('get_flavor_layout')] for name in
+                dir(module) if name.startswith('py_') and
+                name.endswith('get_flavor_layout')]
+
+    @staticmethod
+    def get_flavor_rows(module, prefix):
+        """The physical pdg codes of the flavors of a matrix element"""
+
+        nflav = int(getattr(module, 'py_%sget_flavor_layout' % prefix)()[0])
+        get_pdg = getattr(module, 'py_%sget_pdg_for_flavor' % prefix)
+        return [[int(pdg) for pdg in get_pdg(flav)]
+                for flav in range(1, nflav + 1)]
+
+    def set_order_flavors(self, order, module, merged_map):
+        """Give to `order` (a LegOrder with decays) the flavors of its matrix
+        elements, to place the quarks of an event without the resonances.
+        Beams with the same code can be in any order."""
+
+        if not merged_map or not getattr(order, 'decays', None) or \
+                                                    order.flavors is not None:
+            return
+        merged = self.revert_merged_groups()
+        codes = order[0] + order[1]
+        order.flavors = {}
+        for prefix in order.decays:
+            if prefix not in self.get_flavor_prefixes(module):
+                continue
+            rows = set(tuple(pdg if abs(code) in merged else 0
+                             for pdg, code in zip(row, codes))
+                       for row in self.get_flavor_rows(module, prefix))
+            if len(order[0]) == 2 and order[0][0] == order[0][1]:
+                rows.update([(row[1], row[0]) + row[2:] for row in rows])
+            order.flavors[prefix] = rows
+
+    def _get_serving_prefixes(self, module, phys_tag, order=None):
+        """get_serving_prefixes, without its cache"""
+
+        if not hasattr(module, 'get_prefix') or \
+                not hasattr(module, 'get_pdg_order'):
+            return None
+        merged = self.revert_merged_groups()
+        ninitial = 1 if self.is_decay else 2
+        prefixes = self.get_flavor_prefixes(module)
+        listed = [bytes(name).decode(errors='ignore').strip().lower()
+                  for name in module.get_prefix()]
+        if not set(listed).issubset(prefixes):
+            return None
+        # the processes of a prefix with other codes than its flavor table
+        entries = {}
+        slot = getattr(order, 'slot', None)
+        for i, (prefix, pdgs) in enumerate(zip(listed,
+                                               module.get_pdg_order()[0]), 1):
+            if slot in (None, i):
+                entries.setdefault(prefix, []).append(
+                                                 [int(p) for p in pdgs if p])
+        if slot is not None:
+            prefixes = order.prefixes or list(entries)
+        return [prefix for prefix in prefixes if any(
+                    self.pdgs_match_event(
+                        [r if abs(c) in merged else c
+                         for r, c in zip(row, codes)],
+                        ninitial, phys_tag, merged)
+                    for row in self.get_flavor_rows(module, prefix)
+                    for codes in entries.get(prefix, []) or [row])]
+
+    def find_matrix_elements(self, tag, phys_tag, id_to_path, cross_resolve,
+                             hypp_id=None, event=None):
+        """[(orig_order, Pdir, hel_dict, procindex, flav_idx)] of the matrix
+        elements that can evaluate an event of (merged) tag `tag` and physical
+        tag `phys_tag`, among `id_to_path` and the crossings folded into it
+        (`cross_resolve`, see build_cross_resolve); empty when there is none.
         procindex and flav_idx are None unless the event is a folded crossing.
+
+        A matrix element with the (merged) codes of the event may not have its
+        flavors (see serves_flavors, for the libraries of hypp_id; None: not
+        checked). A folded crossing can have them; if none does, the event is
+        not in this hypothesis. If several do, the resonances of the event
+        tell which one it is, see choose_matrix_elements.
 
         The folded crossing is looked up BEFORE the legacy get_crossing_tag.
         That one matches the event's merged all-leg multiset, which a crossed
@@ -2292,15 +2658,151 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         legacy lookup also searches `id_to_path` only: the second hypothesis'
         must not fall back on the original matrix elements, whose library is
         not even loaded with the second card (load_module stops at MENUM=2)."""
-        if tag in id_to_path:
-            return tuple(id_to_path[tag]) + (None, None)
-        folded = self.resolve_folded_crossing(tag, phys_tag, cross_resolve)
-        if folded:
-            return folded
-        cross_tag = self.get_crossing_tag(tag, id_to_path)
-        if cross_tag:
-            return tuple(id_to_path[cross_tag]) + (None, None)
-        return None
+
+        def get_slots(tag):
+            order, Pdir, hel = id_to_path[tag]
+            return [(slot, Pdir, slot_hel, None, None) for slot, slot_hel in
+                    self.shared_tags.get((Pdir, tag), [(order, hel)])]
+
+        found = get_slots(tag) if tag in id_to_path else []
+        if hypp_id is not None:
+            found = [one for one in found if self.serves_flavors(
+                self.get_library(one[1], hypp_id), phys_tag, one[0])]
+            for order, Pdir, _, _, _ in found:
+                self.check_same_slot(event, self.get_library(Pdir, hypp_id),
+                                     phys_tag, order)
+        found += self.get_folded_crossings(tag, phys_tag, cross_resolve)
+        if not found and tag not in id_to_path and \
+                                not (cross_resolve and tag in cross_resolve):
+            cross_tag = self.get_crossing_tag(tag, id_to_path)
+            if cross_tag:
+                found = get_slots(cross_tag)
+        if len(found) > 1 and event is not None:
+            found = self.choose_matrix_elements(found, event, hypp_id)
+        return found
+
+    def choose_matrix_elements(self, found, event, hypp_id=None):
+        """The ones of `found` (see find_matrix_elements) that `event` can be:
+        those whose decays the event has, e+ e- > z h and not e+ e- > z z for
+        ta+ ta- ta+ ta- with a z and a h line, and among them the ones with
+        most decays, then with the fewest lines in the event of a particle
+        that they do not have. A matrix element without decays fits every
+        event, but an event with the decays of another one is for the latter.
+
+        For an event without the resonances: with 'change keep_ordering True'
+        the one in the order of the event. Then the ones that have the
+        helicities of the event (e+ e- > z{0} h and e+ e- > z{T} h).
+
+        Several are left if nothing tells which one it is. The same subprocess
+        is given once."""
+
+        if self.use_eventid:
+            found = self.choose_process_number(found, event)
+        rank = []
+        for order, Pdir, _, _, flav_idx in found:
+            decays = getattr(order, 'decays', None)
+            if not decays:
+                rank.append((0, 0))
+                continue
+            merged_map = self.get_merged_map(order)
+            if flav_idx is None and hypp_id is not None:
+                self.set_order_flavors(order, self.get_library(Pdir, hypp_id),
+                                       merged_map)
+            if not event.has_decays(order, merged_map):
+                rank.append((-1, 0))
+                continue
+            mothers = set(abs(mother) for chain in decays.values()
+                          for mother, _ in chain)
+            rank.append((max(len(chain) for chain in decays.values()),
+                         -sum(1 for part in event if part.status == 2 and
+                              abs(part.pid) not in mothers)))
+        best = max(rank)
+        if best[0] == 0 and (-1, 0) in rank and not self.warned_no_decay:
+            self.warned_no_decay = True
+            logger.warning('Events without the lines of the decaying particles '
+                           'are reweighted with the process without decay that '
+                           'has the same initial/final state.')
+        found = [one for one, value in zip(found, rank) if value == best]
+        if best[0] == -1 and self.keep_ordering:
+            found = [one for one in found if event.has_order(
+                         one[0], self.get_merged_map(one[0]))] or found
+        if len(found) > 1 and self.helicity_reweighting:
+            found = [one for one in found
+                     if self.has_helicity(event, one)] or found
+
+        # One definition has each subprocess once: the same decays and the
+        # same polarisations are the same subprocess (v{0} v{T} with v = w+ z
+        # gives w+{0} z{T} and z{0} w+{T})
+        different = {}
+        for one in found:
+            order, _, _, _, flav_idx = one
+            decays = getattr(order, 'decays', None) or {}
+            key = (getattr(order, 'procid', None),
+                   tuple(sorted(order.get_decay_content(prefix)
+                                for prefix in decays)),
+                   # the codes of the legs do not give the flavors
+                   order.slot if decays and flav_idx is None else None,
+                   None if decays else self.get_event_states(event, order))
+            different.setdefault(key, one)
+        return list(different.values())
+
+    def get_event_states(self, event, order):
+        """The helicity states that the matrix element `order` has for each
+        particle of the event, without the order of the legs: they tell the
+        polarisations apart. None when they are not known."""
+
+        states = getattr(order, 'states', None)
+        if not states:
+            return None
+        try:
+            mapping, _ = event.get_mapping(order,
+                                        merged_map=self.get_merged_map(order))
+        except ValueError:
+            return None # legacy crossing (get_crossing_tag)
+        return tuple(sorted(
+            (part.status, part.pid, states[mapping[pos]]) for pos, part in
+            enumerate(part for part in event if abs(part.status) == 1)))
+
+    def choose_process_number(self, found, event):
+        """'change use_eventid True': the ones of `found` with the process
+        number of the event. The 0 of the mg7 events is not a process number:
+        it is not the @0 of a definition."""
+
+        numbers = [getattr(one[0], 'number', None) for one in found]
+        chosen = [one for one, number in zip(found, numbers)
+                  if number == event.ievent]
+        if event.ievent == 0 and \
+                        'mg7runcard' in (getattr(self, 'banner', None) or {}):
+            raise Exception("'change use_eventid True': the mg7 events do not "
+                'have the process number of the matrix element that gives them '
+                '(0 for all of them, here for one of %s). Please remove this '
+                'line of the reweight_card.\n%s' % (', '.join(
+                    '@%s' % number for number in
+                    misc.make_unique(numbers)), event))
+        if not chosen:
+            raise Exception("'change use_eventid True': the process number of "
+                'an event (%s) is not one of the matrix elements that have its '
+                'initial/final state (%s). Please remove this line of the '
+                'reweight_card.\n%s' % (event.ievent, ', '.join(
+                    '@%s' % number for number in
+                    misc.make_unique(numbers)), event))
+        return chosen
+
+    def has_helicity(self, event, one):
+        """Whether `one` of the matrix elements of find_matrix_elements has the
+        helicities of the event"""
+
+        order, _, hel_dict, _, _ = one
+        helicities = event.get_helicity(order,
+                                        merged_map=self.get_merged_map(order),
+                                        decay_chain=not self.keep_ordering)
+        return 9 in helicities or tuple(helicities) in hel_dict
+
+    def get_procid(self, order):
+        """The process number to ask to the library for the legs `order`, -1
+        when there is one matrix element with these particles"""
+
+        return order.procid if getattr(order, 'shared', False) else -1
 
     def get_crossing_tag(self, tag, id_to_path=None):
         """find if using crossing symmetry allow to find the correct tag and return the associated tag
@@ -2484,10 +2986,11 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
             if self.boost_event is not True:
                 new_event = copy.deepcopy(event)
                 new_event.boost(self.boost_event)
+                merged_map = self.get_merged_map(orig_order)
                 if self.keep_ordering:
-                    new_all_p = [new_event.get_momenta(orig_order, merged_map=self.revert_merged)]
+                    new_all_p = [new_event.get_momenta(orig_order, merged_map=merged_map)]
                 else:     
-                    new_all_p = new_event.get_all_momenta(orig_order, merged_map=self.revert_merged,
+                    new_all_p = new_event.get_all_momenta(orig_order, merged_map=merged_map,
                                                           decay_chain=True)
 
                 return new_all_p
@@ -2591,9 +3094,8 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
            crossing's own order (GET_PDG_FOR_FLAVOR) up to exchanges of
            same-code legs not in POS inside the initial or the final state,
            which this mode does not build.
-         - 'use_eventid' hands the event's process id to SMATRIXHEL, while the
-           folded entry point SMATRIXHEL_IDX takes none: a crossed event would
-           silently be given the first matching matrix element instead.
+         - 'use_eventid' chooses the matrix element by its process number: each
+           subprocess has its own entry of get_pdg_order for it.
          - beam polarisation (polbeam1/polbeam2 of an LO run_card): SMATRIX
            weights BEAMPOL(J) with the helicity of its incoming leg J, which for
            a crossed flavor index is the base's leg, not the event's beam; the
@@ -2673,6 +3175,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         # loop path (never crossed), which reads no --use_crossing.
         xflag = self.tree_crossing_flag(data['processes'])
         command_list = []
+        numbers = [] # process number of the events of each command
         for i,proc in enumerate(data['processes']):
             if fxfx_mode:
                 clean_proc = fxfx_clean(proc)
@@ -2683,6 +3186,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                 logger.info("FxFx Sudakov process: %s", single_cmd.strip(';'))
                 command_list.append(single_cmd)
                 continue
+            numbers.append(self.get_process_number(proc, i + 1))
             if '[' not in proc:
                 single_cmd = "add process %s%s ;" % (proc, xflag)
                 logger.info("Process: %s", single_cmd.strip(';'))
@@ -2707,6 +3211,8 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         command_list = first_add_process_to_generate(command_list)
 
         def exec_command_sequence(cmds, log_fxfx_failure=False):
+            """{process number in the library: the one of the events}"""
+            ends = []
             for idx, cmd in enumerate(cmds):
                 try:
                     mgcmd.exec_cmd(cmd, precmd=True, errorhandling=False)
@@ -2716,9 +3222,19 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                     if log_fxfx_failure and fxfx_mode:
                         logger.error("FxFx Sudakov command %02d failed: %s", idx+1, cmd.strip())
                     raise
+                ends.append(len(mgcmd._curr_amps))
+            if fxfx_mode or self.inc_sudakov:
+                return {}
+            # the output generates the processes again if they have not all the
+            # same gauge: do it before they get their numbers
+            with misc.TMP_variable(mgcmd, '_export_format', self.sa_class):
+                mgcmd.single_gauge_for_output([])
+            return dict((number, numbers[definition]) for number, definition in
+                        self.number_processes(mgcmd._curr_amps, ends).items())
 
         try:
-            exec_command_sequence(command_list, log_fxfx_failure=True)
+            library_numbers = exec_command_sequence(command_list,
+                                                    log_fxfx_failure=True)
         except diagram_generation.NoDiagramException:
             if fxfx_mode:
                 raise
@@ -2737,7 +3253,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
             fallback_commands = first_add_process_to_generate(fallback_commands)
             if fallback_commands:
                 logger.info("RETRY with fallback virtual commands.")
-                exec_command_sequence(fallback_commands)
+                library_numbers = exec_command_sequence(fallback_commands)
                 has_nlo = False
         except Exception as error:
             if fxfx_mode:
@@ -2750,6 +3266,13 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         # no --prefixf2py for the tree output: rw_me and rw_me_<N> are kept
         # apart by the name of their shared library (see compile_SubProcess_dir)
         commandline = 'output %s %s --prefix=int --density=1' % (self.sa_class, pjoin(path_me,data['paths'][0]))
+        # the Borns of the NLO processes get the eikonal sum of their
+        # colour-linked Borns, which rescales the soft counterterms
+        # (calculate_nlo_weight)
+        born_legs = self.born_multiplicities(data['processes'])
+        if has_nlo and born_legs and self.sa_class == 'standalone_rw':
+            commandline += ' --color_links=%s' % ','.join(
+                str(n) for n in sorted(born_legs))
         if self.inc_sudakov:
             # in this case, the sudakov output format has to be changed
             commandline = 'output ewsudakovsa %s --prefix=int' % pjoin(path_me,data['paths'][0])
@@ -2772,13 +3295,15 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                            'the reweighting could not reach back; generating '
                            'the matrix elements again with --use_crossing=False.',
                            ', '.join(incomplete))
-            unfolded = ''.join("add process %s --use_crossing=False ;" % proc
-                               for proc in data['processes'])
-            unfolded = unfolded.replace('add process', 'generate', 1)
-            logger.info(unfolded)
-            mgcmd.exec_cmd(unfolded, precmd=True, errorhandling=False)
+            unfolded = first_add_process_to_generate(
+                ["add process %s --use_crossing=False ;" % proc
+                 for proc in data['processes']])
+            logger.info(''.join(unfolded))
+            library_numbers = exec_command_sequence(unfolded)
             shutil.rmtree(pjoin(path_me, data['paths'][0]))
             mgcmd.exec_cmd(commandline, precmd=True)
+        self.write_process_numbers(pjoin(path_me, data['paths'][0],
+                                         'SubProcesses'), library_numbers)
 
         logger.info('Done %.4g' % (time.time()-start))
         self.has_standalone_dir = True
@@ -2866,10 +3391,12 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         # Do not pass here for LO/NLO_tree
         start = time.time()
         commandline=''
-        for proc in data['processes']:
+        numbers = []
+        for i, proc in enumerate(data['processes']):
             if '[' not in proc:
                 pass
             else:
+                numbers.append(self.get_process_number(proc, i + 1))
                 proc = proc.replace('[', '[ virt=')
                 commandline += "add process %s ;" % proc
         commandline = re.sub(r'@\s*\d+', '', commandline)
@@ -2885,6 +3412,10 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         self.path2prefix[pjoin(path_me,data['paths'][1])] = self.nb_rw
         self.nb_rw += 1
         mgcmd.exec_cmd(commandline, precmd=True) 
+        # without their @N the definitions are numbered 1, 2, ...
+        self.write_process_numbers(pjoin(path_me, data['paths'][1],
+                                         'SubProcesses'),
+                                   dict(enumerate(numbers, 1)))
         
         #put back golem to original value
         mgcmd.options['golem'] = old_options['golem']
@@ -2894,8 +3425,9 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
             raise Exception("NLO reweighting requires LHAPDF to work correctly")
 
         # Download LHAPDF SET
-        common_run_interface.CommonRunCmd.install_lhapdf_pdfset_static(\
-            mgcmd.options['lhapdf'], None, self.banner.run_card.get_lhapdf_id())
+        if any(self.get_lpp()):
+            common_run_interface.CommonRunCmd.install_lhapdf_pdfset_static(\
+                mgcmd.options['lhapdf'], None, self.banner.run_card.get_lhapdf_id())
         
         # now store the id information             
         if False:
@@ -3010,7 +3542,13 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                 else:
                     data['model_name'] = self.second_model
             else:
-                data['model_name'] = None
+                # The 'set' and 'define' lines of the proc_card are executed
+                # again below: 'set gauge unitary' unloads a model supporting
+                # only the Feynman gauge (e.g. loop_qcd_qed_sm*) and 'define'
+                # then imports sm. Reload the original model explicitly.
+                info = self.banner.get('proc_card', 'full_model_line')
+                data['mg_names'] = '-modelname' not in info
+                data['model_name'] = self.banner.get('proc_card', 'model')
             #processes
             if self.second_process:
                 data['processes'] = self.second_process
@@ -3078,9 +3616,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         # 1. prepare the interface----------------------------------------------
         mgcmd = self.mg5cmd
         complex_mass = False  
-        ew_scheme = None 
         has_cms = re.compile(r'''set\s+complex_mass_scheme\s*(True|T|1|true|$|;)''')
-        has_ew = re.compile(r'''set\s+EWscheme\s*(\w*)''')
         for line in self.banner.proc_card:
             # 'set gauge X' is run: the matrix elements must be the ones of
             # the sample; the automatic choice stays off (auto_gauge False)
@@ -3098,8 +3634,6 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                     continue
                 if has_cms.search(line):
                     complex_mass = True
-                if has_ew.search(line, re.I):
-                    ew_scheme = has_ew.search(line).group(1)
             elif line.startswith('define'):
                 try:
                     mgcmd.exec_cmd(line, printcmd=False, precmd=False, postcmd=False)
@@ -3113,7 +3647,19 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         if  not data['model_name'] and not second:
             raise self.InvalidCmd('Only UFO model can be loaded in this module.')
         elif data['model_name']:
+            # the EW scheme of the process card belongs to the original model; a second model
+            # (change model) keeps its own scheme
+            asked_scheme = ew_scheme = maybe_lost = None
+            if not (second and self.second_model):
+                asked_scheme, ew_scheme, maybe_lost = self.get_ew_scheme(self.banner.proc_card)
             self.load_model(data['model_name'], data['mg_names'], complex_mass, ew_scheme)
+            if ew_scheme and self.lost_ew_scheme(maybe_lost):
+                ew_scheme = None
+                self.load_model(data['model_name'], data['mg_names'], complex_mass)
+            if asked_scheme != ew_scheme:
+                logger.warning('The sample does not have the EW scheme of `set EWscheme %s`: the'
+                               ' generation loaded the model again after that line. The'
+                               ' reweighting uses the scheme of the sample.', asked_scheme)
             modelpath = self.model.get('modelpath')
             if os.path.basename(modelpath) != mgcmd._curr_model['name']:
                 name, restrict = mgcmd._curr_model['name'].rsplit('-',1)
@@ -3124,6 +3670,12 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
             if not data['mg_names']:
                 commandline += ' -modelname '
             mgcmd.exec_cmd(commandline)
+            # `import model` restores the default EW scheme of the model, and the `set EWscheme`
+            # of the process card above ran before the model was loaded. Apply it again (if it
+            # comes after the last `import model` of the card and if the sample has it), so that
+            # the reweight matrix elements are built in the scheme of the generation.
+            if ew_scheme:
+                mgcmd.exec_cmd('set EWscheme %s' % ew_scheme, printcmd=False, precmd=False, postcmd=False)
             
             #multiparticles
             for name, content in self.banner.get('proc_card', 'multiparticles'):
@@ -3132,6 +3684,58 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                 except madgraph.InvalidCmd:
                     pass
         return path_me, data, mgcmd
+
+    @staticmethod
+    def get_ew_scheme(proc_card):
+        """The scheme of the last `set EWscheme` of the proc card, the one that
+        the model still has at the end of it (None: the default one), and True
+        if this is not sure.
+        A model which is loaded has its default scheme: with `import model`, but
+        also when the gauge (`set gauge FD` is written for the automatic choice)
+        or the complex mass scheme changes, and maybe for a [QCD] process. The
+        proc card has such a lost `set EWscheme` only if it was written before
+        MadGraphCmd.forget_EWscheme existed."""
+
+        # not `set EWscheme XXX`, a refused command which stays in the history
+        has_ew = re.compile(r'''set\s+EWscheme\s*=?\s*(external|MZ_MW_alpha)\b''', re.I)
+        asked, scheme, maybe_lost = None, None, False
+        options = {'gauge': 'unitary', 'complex_mass_scheme': 'False'}
+        for line in proc_card:
+            words = line.replace(';', ' ').split()
+            if words[:2] == ['import', 'model']:
+                asked, scheme = None, None
+            elif has_ew.match(line):
+                asked = scheme = has_ew.match(line).group(1)
+                maybe_lost = False
+            elif words[:1] == ['set'] and len(words) > 2 and \
+                     options.get(words[1], words[2]).lower() != words[2].lower():
+                options[words[1]] = words[2]
+                scheme = None
+            elif re.match(r'(generate|add\s+process)\b', line) and '[' in line:
+                maybe_lost = True
+        return asked, scheme, maybe_lost
+
+    def lost_ew_scheme(self, maybe_lost):
+        """True if the param_card of the sample shows that its model did not
+        have the scheme just applied to self.model. The scheme makes the W mass
+        and sw2 inputs of the model: they have to be in the card. If the scheme
+        is maybe_lost, the W mass should also not be written as a dependent one
+        (which is no proof: the user can give the card of another output)."""
+
+        if 'slha' not in self.banner:
+            return False
+        card = banner.Banner(self.banner).charge_card('slha')
+        for param in self.model.get('parameters')[('external',)]:
+            block, code = param.lhablock.lower(), tuple(param.lhacode)
+            if (block, code) in [('mass', (24,)), ('sminputs', (4,))]:
+                try:
+                    comment = card[block].get(code).comment
+                except KeyError:
+                    return True
+                if maybe_lost and ' : ' in comment:
+                    # a dependent mass: '# w+ : cmath.sqrt(MZ__exp__2/2. ...'
+                    return True
+        return False
 
     @staticmethod
     def keep_tchannel_width(event_banner):
@@ -3167,7 +3771,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                     )
 
         if has_nlo and not self.rwgt_mode:
-            self.rwgt_mode = ['NLO']
+            self.rwgt_mode = 'NLO'
 
         # 5. create the virtual for NLO reweighting  ---------------------------
         if second and 'virtual_path' in self.dedicated_path:
@@ -3205,8 +3809,9 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                 raise Exception("NLO_tree reweighting requires LHAPDF to work correctly")
             
             # Download LHAPDF SET
-            common_run_interface.CommonRunCmd.install_lhapdf_pdfset_static(\
-                mgcmd.options['lhapdf'], None, self.banner.run_card.get_lhapdf_id())
+            if any(self.get_lpp()):
+                common_run_interface.CommonRunCmd.install_lhapdf_pdfset_static(\
+                    mgcmd.options['lhapdf'], None, self.banner.run_card.get_lhapdf_id())
             
                 
             
@@ -3247,13 +3852,9 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                 open(pjoin(sarw_path, 'SubProcesses', 'subproc.mg')).read().split('\n') if d]
             # determine the number of core to use for compilation
             try:
-                import multiprocessing
-                try:
-                    nb_core = int(self.options['nb_core'])
-                except (TypeError, KeyError):
-                    nb_core = multiprocessing.cpu_count()
-            except ImportError:
-                nb_core = 1
+                nb_core = int(self.options['nb_core'])
+            except (TypeError, KeyError):
+                nb_core = misc.available_cores()
 
             compile_options = copy.copy(self.options)
             compile_options['nb_core'] = nb_core
@@ -3457,6 +4058,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         self.id_to_path_second = {}
         self.cross_resolve = {}
         self.cross_resolve_second = {}
+        self.shared_tags = {}
         rwgt_dir_possibility =   ['rw_me','rw_me_%s' % self.nb_library,'rw_mevirt','rw_mevirt_%s' % self.nb_library]
         fprefix = ''
         for onedir in rwgt_dir_possibility:
@@ -3559,6 +4161,12 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                     continue
             if not hel_dict:
                 raise Exception("No helicity information found for reweighting ME in %s" % pdir)    
+            decay_legs = self.read_decay_legs(pdir)
+            slot_prefixes = self.read_slot_prefixes(pdir)
+            numbers = self.read_process_numbers(pdir)
+            slots = {} # {tag: [(order, helicities)]}
+            leg_states = dict((prefix, self.get_leg_states(hel))
+                              for prefix, hel in hel_dict.items())
             for i,(pdg,pid) in enumerate(zip(all_pdgs,all_pids)):
                 if self.is_decay:
                     incoming = [pdg[0]]
@@ -3566,7 +4174,8 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                 else:
                     incoming = pdg[0:2]
                     outgoing = pdg[2:]
-                order = (list(incoming), list(outgoing))
+                order = lhe_parser.LegOrder([incoming, outgoing],
+                                            decay_legs.get(i + 1))
                 incoming.sort()
                 if not self.keep_ordering:
                     outgoing.sort()
@@ -3578,28 +4187,21 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                     hel = hel_dict[prefix]
                 else:
                     hel = {}
-                if tag in data:
-                    oldpdg = data[tag][0][0]+data[tag][0][1]
-                    if all_prefix[all_pdgs.index(pdg)] == all_prefix[all_pdgs.index(oldpdg)]:
-                        for i in range(len(pdg)):
-                            if pdg[i] == oldpdg[i]:
-                                continue
-                            if not self.model or not hasattr(self.model, 'get_mass'):
-                                continue
-                            if self.model.get_mass(int(pdg[i])) == self.model.get_mass(int(oldpdg[i])):
-                                continue
-                            misc.sprint(tag, onedir)
-                            misc.sprint(data[tag][:-1])
-                            misc.sprint(order, pdir,)
-                            raise Exception                                
-                    else: 
-                        misc.sprint(all_prefix[all_pdgs.index(pdg)])
-                        misc.sprint(all_prefix[all_pdgs.index(oldpdg)])
-                        misc.sprint(tag, onedir)
-                        misc.sprint(data[tag][:-1])
-                        misc.sprint(order, pdir,)
-                        raise Exception( "two different matrix-element have the same initial/final state. Leading to an ambiguity. If your events are ALWAYS written in the correct-order (look at the numbering in the Feynman Diagram). Then you can add inside your reweight_card the line 'change keep_ordering True'." )
-                data[tag] = order, pdir, hel
+                order.slot, order.procid = i + 1, int(pid)
+                order.number = numbers.get(order.procid, order.procid)
+                order.prefixes = slot_prefixes.get(i + 1)
+                order.states = leg_states.get(prefix)
+                slots.setdefault(tag, []).append((order, hel))
+            for tag, same in slots.items():
+                data[tag] = same[0][0], pdir, same[0][1]
+                if len(same) == 1:
+                    continue
+                # e+ e- > z z and e+ e- > z h with decays to ta+ ta-, or
+                # p p > j w+ and p p > w- j with flavor grouping: the event
+                # tells which one it is (choose_matrix_elements)
+                self.shared_tags[pdir, tag] = same
+                for order, _ in same:
+                    order.shared = True
 
             # The merged-particle convention of the model that built `data`:
             # get_pdg_order (hence every id_to_path key) may speak merged codes,
@@ -3615,10 +4217,10 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                 merged_map = getattr(self, 'revert_merged', None)
             self.build_cross_resolve(mymod, all_prefix, all_pdgs, hel_dict,
                                      pdir, 'virt' in onedir, cross_data,
-                                     merged_map)
+                                     merged_map, all_pids)
 
     def build_cross_resolve(self, mymod, all_prefix, all_pdgs, hel_dict, pdir,
-                            is_virt, cross_data, merged_map):
+                            is_virt, cross_data, merged_map, all_pids=None):
         """Add to `cross_data` every CROSSED subprocess folded into this
         module's matrix elements, keyed exactly like id_to_path.
 
@@ -3631,7 +4233,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         PY_<prefix>GET_FLAVOR_LAYOUT / GET_PDG_FOR_FLAVOR let us walk that index
         space and ask each entry which process it evaluates, over the rows the
         generation recorded (crossed_flavors.dat, which also gives each row's
-        permutation).
+        permutation, and its flavors when not all of them were asked for).
 
         A matrix element covers several subprocesses in two independent ways, and
         the crossing has to be applied to each: as FLAVOR indices inside one
@@ -3647,7 +4249,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         ``(order, pdir, hel, procindex, flav_idx, pdgs)``, one per flavor of the
         tag's merged matrix element: the matrix element is NOT flavor blind
         across those -- g d > z d and g u > z u differ by ~25% -- so the flavor is
-        picked per event from the signed PDGs (see resolve_folded_crossing).
+        picked per event from the signed PDGs (see get_folded_crossings).
         `procindex` is the 1-based get_prefix slot the crossing-aware
         SMATRIXHEL_IDX dispatch expects.
 
@@ -3666,6 +4268,9 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         if not codes:
             return
         perms = self.read_crossing_perms(pdir)
+        decay_legs = self.read_decay_legs(pdir)
+        numbers = self.read_process_numbers(pdir)
+        flavors = self.read_crossing_flavors(pdir)
         ninitial = 1 if self.is_decay else 2
         # merged codes (81, ...) as they appear in a base entry, i.e. the legs
         # whose flavor a base entry leaves open and the flavor index resolves.
@@ -3720,7 +4325,10 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                         states = leg_states[D[k]]
                         code = code * len(states) + states.index(row[D[k]])
                     hel[xrow] = code + 1
+                allowed = flavors.get(prefix, {}).get(cross)
                 for flav in range(1, nflav+1):
+                    if allowed is not None and flav not in allowed:
+                        continue       # not in the generated processes
                     crossed = [int(x) for x in get_pdg(cross*nflav + flav)]
                     if not any(crossed):
                         continue       # names no valid flavor/crossing
@@ -3741,6 +4349,21 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                         phys = [crossed[k] if abs(xpdgs[k]) in labels
                                 else xpdgs[k] for k in range(nexternal)]
                         tag, order = self.tag_from_pdgs(xpdgs)
+                        # the products of a decay are never crossed
+                        order = lhe_parser.LegOrder(order, dict(
+                            (name, [(mother, tuple(D.index(leg)
+                                                   for leg in legs))
+                                    for mother, legs in decays])
+                            for name, decays in
+                            decay_legs.get(procindex, {}).items()
+                            if name == prefix))
+                        if all(leg_states):
+                            order.states = [tuple(sorted(leg_states[D[k]]))
+                                            for k in range(nexternal)]
+                        if all_pids is not None:
+                            order.procid = int(all_pids[procindex - 1])
+                            order.number = numbers.get(order.procid,
+                                                       order.procid)
                         if is_virt:
                             tag = (tag, 'V')
                         cross_data.setdefault(tag, []).append(
@@ -3761,6 +4384,104 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         return (tuple(incoming), tuple(outgoing)), order
 
     @staticmethod
+    def read_decay_legs(pdir):
+        """{get_pdg_order slot: {prefix: [(decaying particle, (leg, ...))]}},
+        with the 0-based legs of its products, from the decay_legs.dat of
+        `pdir` (see export_v4.write_decay_legs); empty without decays."""
+
+        path = pjoin(pdir, 'decay_legs.dat')
+        decays = {}
+        if os.path.exists(path):
+            with open(path) as fsock:
+                for line in fsock:
+                    slot, prefix, mother, *legs = line.split()
+                    decays.setdefault(int(slot), {}).setdefault(
+                        prefix.lower(), []).append(
+                        (int(mother), tuple(int(leg) - 1 for leg in legs)))
+        return decays
+
+    @staticmethod
+    def get_leg_states(hel_dict):
+        """The helicity states of each leg in the helicity table of a matrix
+        element ({helicities: code}), None without a table"""
+
+        rows = [row for row in hel_dict if isinstance(row, tuple)]
+        return [tuple(sorted(set(leg))) for leg in zip(*rows)] or None
+
+    @staticmethod
+    def read_slot_prefixes(pdir):
+        """{get_pdg_order slot: [prefix]} from the slot_prefixes.dat of `pdir`
+        (see export_v4.write_slot_prefixes); empty without this file (loops)"""
+
+        path = pjoin(pdir, 'slot_prefixes.dat')
+        prefixes = {}
+        if os.path.exists(path):
+            with open(path) as fsock:
+                for line in fsock:
+                    slot, *names = line.lower().split()
+                    prefixes[int(slot)] = names
+        return prefixes
+
+    @staticmethod
+    def number_processes(amplitudes, ends):
+        """Set the process numbers of the amplitudes such that the library can
+        be asked for each process: 1, 2, ... for each definition, and for each
+        set of decaying particles of a definition (e+ e- > v v with v = z h,
+        z > ta+ ta-, h > ta+ ta-). The numbers of the user can be the same for
+        two definitions, or 0, which is any process for the library.
+
+        ends: the number of amplitudes after each definition.
+        Returns the definition (from 0) of each number, {number: definition}"""
+
+        numbers = {}
+        for i, amplitude in enumerate(amplitudes):
+            definition = sum(1 for end in ends if end <= i)
+            cores, decaying = [amplitude], set()
+            if isinstance(amplitude, diagram_generation.DecayChainAmplitude):
+                cores = amplitude.get('amplitudes')
+                decaying = set(decay.get('process').get('legs')[0].get('id')
+                               for chain in amplitude.get('decay_chains')
+                               for decay in chain.get('amplitudes'))
+            for core in cores:
+                process = core.get('process')
+                key = (definition, tuple(sorted(
+                    leg.get('id') for leg in process.get('legs')
+                    if leg.get('state') and leg.get('id') in decaying)))
+                number = numbers.setdefault(key, len(numbers) + 1)
+                process.set('id', number)
+                if 'crossed_processes' in core:
+                    for crossed in core.get('crossed_processes'):
+                        crossed[0].set('id', number)
+        return dict((number, key[0]) for key, number in numbers.items())
+
+    @staticmethod
+    def get_process_number(definition, rank):
+        """The process number that the events of a definition have: its @N,
+        by default its rank in the process card (from 1)"""
+
+        number = re.findall(r'@\s*(\d+)', definition)
+        return int(number[-1]) if number else rank
+
+    @staticmethod
+    def write_process_numbers(pdir, numbers):
+        """Write in process_numbers.dat the process number (@N) of the events
+        for each number of the library, {number of the library: @N}"""
+
+        with open(pjoin(pdir, 'process_numbers.dat'), 'w') as fsock:
+            for one in sorted(numbers.items()):
+                fsock.write('%d %d\n' % one)
+
+    @staticmethod
+    def read_process_numbers(pdir):
+        """The numbers of write_process_numbers, empty without its file"""
+
+        path = pjoin(pdir, 'process_numbers.dat')
+        if not os.path.exists(path):
+            return {}
+        with open(path) as fsock:
+            return dict(tuple(map(int, line.split())) for line in fsock)
+
+    @staticmethod
     def read_crossing_records(pdir):
         """{prefix: ([crossing rows K], complete)} as written in the
         crossed_flavors.dat of `pdir` (see export_v4.write_crossing_records);
@@ -3771,7 +4492,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         records = {}
         for line in open(path):
             line = line.split('#', 1)[0].split()
-            if not line or line[0] == 'perm':
+            if not line or line[0] in ('perm', 'flav'):
                 continue
             records[line[0].lower()] = ([int(c) for c in line[2:]],
                                         line[1] == '1')
@@ -3782,17 +4503,33 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         """{prefix: {K: D}} from the 'perm' lines of crossed_flavors.dat: D[k]
         the 0-based base leg sitting in crossed leg k for crossing-table row
         K."""
+        return dict((prefix, dict((K, tuple(d - 1 for d in legs))
+                                  for K, legs in rows.items()))
+                    for prefix, rows in ReweightInterface.read_crossing_rows(
+                        pdir, 'perm').items())
+
+    @staticmethod
+    def read_crossing_flavors(pdir):
+        """{prefix: {K: (flavor, ...)}} from the 'flav' lines of
+        crossed_flavors.dat: the only flavors (1-based) to use with the
+        crossing-table row K. A row without such a line takes all of them."""
+        return ReweightInterface.read_crossing_rows(pdir, 'flav')
+
+    @staticmethod
+    def read_crossing_rows(pdir, keyword):
+        """{prefix: {K: (integer, ...)}} from the lines
+        '<keyword> <prefix> <K> <integer> ...' of crossed_flavors.dat"""
         path = pjoin(pdir, 'crossed_flavors.dat')
+        rows = {}
         if not os.path.exists(path):
-            return {}
-        perms = {}
-        for line in open(path):
-            line = line.split('#', 1)[0].split()
-            if len(line) < 3 or line[0] != 'perm':
-                continue
-            perms.setdefault(line[1].lower(), {})[int(line[2])] = \
-                tuple(int(d) - 1 for d in line[3:])
-        return perms
+            return rows
+        with open(path) as fsock:
+            for line in fsock:
+                line = line.split('#', 1)[0].split()
+                if len(line) >= 3 and line[0] == keyword:
+                    rows.setdefault(line[1].lower(), {})[int(line[2])] = \
+                        tuple(int(value) for value in line[3:])
+        return rows
 
     def get_recorded_crossings(self, pdir):
         """{prefix: [crossing rows K]} of the crossed subprocesses folded into the
@@ -3817,24 +4554,55 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
                                prefix)
         return codes
 
-    def resolve_folded_crossing(self, tag, phys_tag, cross_data):
-        """(order, Pdir, hel, procindex, flav_idx) of the folded crossed
-        subprocess matching an event, or None.
+    def get_folded_crossings(self, tag, phys_tag, cross_data):
+        """[(order, Pdir, hel, procindex, flav_idx)] of the folded crossed
+        subprocesses that can be an event.
 
         `tag` is the (merged) id_to_path key the event was looked up with and
         `phys_tag` its signed *physical* PDG twin. All candidates under one tag
         share the merged flavor pattern, so the physical PDGs pick which flavor
         of the merged matrix element the event actually is -- the matrix element
         is not flavor blind. A candidate leg that the flavor index does not
-        resolve keeps its merged label and matches any member of the group."""
-        candidates = cross_data.get(tag) if cross_data else None
-        if not candidates:
-            return None
+        resolve keeps its merged label and matches any member of the group.
+
+        flav_idx says which flavor sits on which leg, and SMATRIXHEL_IDX does
+        not move the legs: the order returned is the one of the physical PDGs,
+        for the u~ and the b~ of u~ b~ > z b~ u~ to get their own momenta and
+        helicities.
+
+        Several candidates can have the physical PDGs of the event, z > u u~
+        with d d~ and z > d d~ with u u~: see choose_matrix_elements."""
+
         merged = self.revert_merged_groups()
         ninitial = 1 if self.is_decay else 2
-        for (order, Pdir, hel, procindex, flav_idx, pdgs) in candidates:
+        found = []
+        for (order, Pdir, hel, procindex, flav_idx, pdgs) in \
+                                             (cross_data or {}).get(tag, []):
             if self.pdgs_match_event(pdgs, ninitial, phys_tag, merged):
-                return order, Pdir, hel, procindex, flav_idx
+                if not any(abs(pdg) in merged for pdg in pdgs):
+                    codes = [list(pdgs[:ninitial]), list(pdgs[ninitial:])]
+                    order = order.with_codes(codes) if \
+                        isinstance(order, lhe_parser.LegOrder) else codes
+                found.append((order, Pdir, hel, procindex, flav_idx))
+        return found
+
+    def get_ordered_tag(self, tag, order):
+        """The key of id_to_path with 'change keep_ordering True': the final
+        state (order[1], physical PDGs) as the event has it, in the codes of
+        the matrix elements (81, ... with flavor grouping)"""
+
+        merged = self.revert_merged or {}
+        return (tag[0], tuple(merged.get(pdg, -merged[-pdg] if -pdg in merged
+                                         else pdg) for pdg in order[1]))
+
+    def get_merged_map(self, order):
+        """The {pdg: merged code} map to place the particles of an event on
+        the legs `order` of a matrix element: None if these legs are physical
+        PDGs (see get_folded_crossings)."""
+
+        merged = self.revert_merged_groups()
+        if any(abs(pdg) in merged for side in order for pdg in side):
+            return self.revert_merged
         return None
 
     def revert_merged_groups(self):
@@ -3976,7 +4744,9 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
             to_save['second_model'] = None
         to_save['rwgt_dir'] = self.rwgt_dir
         to_save['has_nlo'] = self.has_nlo
-        to_save['rwgt_mode'] = self.rwgt_mode
+        # not the default of this event file: the next one can be of another type
+        to_save['rwgt_mode'] = self.rwgt_dir_mode if self.rwgt_mode_from_sample \
+                               else self.rwgt_mode
         to_save['rwgt_name'] = self.options['rwgt_name']
         to_save['allow_missing_finalstate'] = self.options['allow_missing_finalstate']
         to_save['identical_particle_in_prod_and_decay'] = self.options['identical_particle_in_prod_and_decay']
@@ -4002,7 +4772,17 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         import madgraph.iolibs.save_load_object as save_load_object
         
         obj = save_load_object.load_from_file( pjoin(self.rwgt_dir, 'rw_me', 'rwgt.pkl'))
-        
+
+        self.rwgt_dir_mode = obj['rwgt_mode']
+        mode = self.rwgt_mode or self.rwgt_dir_mode or ('NLO' if obj['has_nlo'] else 'LO')
+        if obj['has_nlo'] and 'NLO' in mode and \
+                       not os.path.isdir(pjoin(self.rwgt_dir, 'rw_mevirt')):
+            # before anything is loaded: do_quit must not save this state
+            raise self.InvalidCmd("The matrix elements in %s were generated for a LO reweighting: "
+                "the virtual, needed for the NLO one, is not there. Use another directory "
+                "('change rwgt_dir') for this event file, or 'change mode LO' for "
+                "approximate weights." % self.rwgt_dir)
+
         self.has_standalone_dir = True
         if self.inc_sudakov and self.multicore == 'wait':
             sources = set(obj['sudakov_source_ids'])
@@ -4050,7 +4830,7 @@ class ReweightInterface(FxFxEWSudakovMixin, extended_cmd.Cmd):
         self._pickled_spins = obj.get('spins') or {}
         self.f2py_suffix = obj.get('f2py_suffix', {})
         if not self.rwgt_mode:
-            self.rwgt_mode = obj['rwgt_mode']
+            self.rwgt_mode = mode
             logger.info("mode set to %s" % self.rwgt_mode)
         if False:#self.has_nlo and 'NLO' in self.rwgt_mode:
             #use python version
@@ -4700,28 +5480,34 @@ class DensityInterface(ReweightInterface):
             It computes the production matrix R given the user's inputs.
             Output: new_value (the production matrix R for a single event)
         """
-        import madgraph.various.Density_functions as dens
 
         relevant_model = getattr(self, 'original_model', None) or self.model
         if relevant_model:
             self.revert_merged = self._get_revert_merged_for(relevant_model)
 
         tag, order = event.get_tag_and_order(self.revert_merged)
+        tag_orig, _ = event.get_tag_and_order(None)
         if self.keep_ordering:
-            old_tag = tuple(tag)
-            tag = (tag[0], tuple(order[1]))
+            tag = self.get_ordered_tag(tag, order)
 
-        if tag in self.id_to_path:
-            orig_order, Pdir, hel_dict = self.id_to_path[tag]
-        else:
-            cross_tag = self.get_crossing_tag(tag)
-            try:
-                orig_order, Pdir, hel_dict = self.id_to_path[cross_tag]
-            except KeyError:
-                misc.sprint(tag)
-                misc.sprint(self.id_to_path)
-                raise KeyError('This issue is caused because two different processes were used in the same terminal session with the density mode. Please retry in a new terminal.')
+        # the crossings are not folded in this mode (tree_crossing_flag)
+        found = self.find_matrix_elements(tag, tag_orig, self.id_to_path, {},
+                                          0, event)
+        if not found:
+            misc.sprint(tag)
+            misc.sprint(self.id_to_path)
+            raise KeyError('This issue is caused because two different processes were used in the same terminal session with the density mode. Please retry in a new terminal.')
+        return self.get_common_value(event, [
+            self.evaluate_matrix_element(event, hypp_id, one, relevant_model)
+            for one in found],
+            any(getattr(one[0], 'decays', None) for one in found))
 
+    def evaluate_matrix_element(self, event, hypp_id, found, relevant_model):
+        """The production matrix of an event from `found`, one of the matrix
+        elements of find_matrix_elements"""
+
+        import madgraph.various.Density_functions as dens
+        orig_order, Pdir, hel_dict, _, _ = found
         base = os.path.basename(os.path.dirname(Pdir))
 
         if base == 'rw_me':
@@ -4819,15 +5605,8 @@ class DensityInterface(ReweightInterface):
         for i in range(len(PDGs)):
             All_PDGs.append(self.permutations_PGD(PDGs[i], status))
 
-        #We take the card in the general folder, not in the reweight folder
-        Card_dir = os.path.join(self.me_dir, "Cards", "param_card.dat")
-
-        # Initialisation of the Fortran scripts with param_card.dat
-        Initialise_allmatrix = getattr(module, 'initialise')
-        Initialise_allmatrix(Card_dir)
-        #for i in range(len(prefix_unique)):
-        #    InitialiseMatrix = getattr(module, prefix_unique[i] + 'initialisemodel')
-        #    InitialiseMatrix(Card_dir)   
+        # the module already holds the param_card of the events' banner
+        # (handle_param_card)
 
         #The prefix is defined for a given event
         for k in range(len(All_PDGs)):
@@ -4835,6 +5614,7 @@ class DensityInterface(ReweightInterface):
                     prefix = prefix_cor[k]
 
         get_density = lambda *args: module.py_get_density(pdg, *args)
+        procid = self.get_procid(orig_order)
         # mu_R: the mur of the <scales> tag when the event has one (mg7), else
         # SCALUP, which holds mu_F
         ren_scale2 = (event.get_ren_scale() if hasattr(event, 'get_ren_scale')
@@ -4843,7 +5623,7 @@ class DensityInterface(ReweightInterface):
             pinv = self.invert_momenta(all_p[i])
             # npdg = len(all_p[i]) #number of particles in the event
             # the argument mu_R**2 is a dummy argument for LO processes, else it is taken as the value given in the LHE file
-            production_matrix = get_density(-1, pinv, pos_corrected, #self.number_changing_helicities,
+            production_matrix = get_density(procid, pinv, pos_corrected, #self.number_changing_helicities,
                                             self.allowed_helicities, event.aqcd, ren_scale2)
             # NaN (z != z): no matrix element of the module evaluates these
             # legs in this order (f77_no_process in all_matrix.f).
@@ -4855,7 +5635,7 @@ class DensityInterface(ReweightInterface):
 
             if self.symmetrise_initial_state:
                 pinv_bis = self.invert_momenta(all_p_bis[i])
-                production_matrix_bis = get_density(-1, pinv_bis, pos_corrected, #self.number_changing_helicities,
+                production_matrix_bis = get_density(procid, pinv_bis, pos_corrected, #self.number_changing_helicities,
                                             self.allowed_helicities, event.aqcd, ren_scale2)
                 
             if self.symmetrise_initial_state:

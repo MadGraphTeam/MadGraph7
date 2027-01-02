@@ -5,8 +5,9 @@ from madgraph.mg7.common import ms, logger  # noqa: F401
 from madgraph.mg7.observables import (  # noqa: F401
     CutItem,
     HistItem,
-    _MERGED_PID_REPRESENTATIVE,
     clean_pids,
+    merged_members,
+    topology_pid,
     _SIGNED_OBSERVABLES,
     _flavor_options,
     observable_pids,
