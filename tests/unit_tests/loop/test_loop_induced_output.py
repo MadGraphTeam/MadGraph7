@@ -395,6 +395,23 @@ class TestLoopInducedOutput(unittest.TestCase):
         self.assert_refusal_keeps_directory(
                                 'output madevent %s --me_exporter=mg7 -f')
 
+    def test_madevent_needs_the_optimized_output(self):
+        """Without grouping, 'output madevent' after 'set loop_optimized_output
+        False' wrote coefficients without loops: a wrong value, called stable.
+        With grouping it gave NaN. If the option came before the process, the
+        code did not compile."""
+
+        out_dir = pjoin(self.tmpdir, 'existing')
+        os.mkdir(out_dir)
+        for group in (True, False):
+            interface = get_interface(group_subprocesses=group)
+            interface.exec_cmd('set loop_optimized_output False --no_save',
+                               printcmd=False, precmd=True)
+            self.assertEqual(len(interface._curr_amps), 1)
+            self.assertRaisesRegex(InvalidCmd, 'loop_optimized_output True',
+                interface.exec_cmd, 'output madevent %s -f' % out_dir)
+            self.assertEqual(os.listdir(out_dir), [])
+
     #===========================================================================
     # ... and the routes that already worked must keep working
     #===========================================================================

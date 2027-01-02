@@ -41,6 +41,8 @@ ANNOUNCEMENT:
        global_specs.inc), and stopped with loop_optimized_output False. 'output madevent'
        stopped as well, also for several decays (h > g g and h > z g g), which MadGraph7 does
        not group by itself.
+   HS: 'output madevent' of loop-induced processes now refuses loop_optimized_output False: it
+       wrote a code without the loops, or one that did not compile.
    HS: Bug fix (backport of two commits of F. Alonso, in MadGraph7 1.0.1): madevent cross
        sections and event weights up to 3 times too small, without a warning, for channels
        with two or more t-channel propagators. The jobs that share one iteration normalised it
