@@ -4,12 +4,12 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="genindex.html"><link rel="search" title="Search" href="search.html"><link rel="next" title="Coming from MadEvent" href="madevent_to_mg7.html"><link rel="prev" title="First steps" href="first_steps.html">
-        <link rel="canonical" href="https://docs.madgraph.org/v1.0.0/run_card.html">
+        <link rel="canonical" href="https://docs.madgraph.org/v1.0.1/run_card.html">
         <link rel="prefetch" href="_static/logo-light.png" as="image">
         <link rel="prefetch" href="_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>Run card - MadGraph7 1.0.0 documentation</title>
+        <title>Run card - MadGraph7 1.0.1 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="_static/styles/furo-extensions.css?v=8dab3a3b" />
@@ -165,7 +165,7 @@
       </label>
     </div>
     <div class="header-center">
-      <a href="index.html"><div class="brand">MadGraph7 1.0.0 documentation</div></a>
+      <a href="index.html"><div class="brand">MadGraph7 1.0.1 documentation</div></a>
     </div>
     <div class="header-right">
       <div class="theme-toggle-container theme-toggle-header">
@@ -225,7 +225,7 @@
 </style>
 <script>
 (function () {
-  var current = "v1.0.0";
+  var current = "v1.0.1";
   var versionRoot = new URL("./" || "./", window.location.href);
   var siteRoot = new URL("../", versionRoot);
 
@@ -855,7 +855,8 @@ every event; <code class="docutils literal notranslate"><span class="pre">d:1000
 <code class="docutils literal notranslate"><span class="pre">&quot;&quot;</span></code> is off. It needs MadtRex, and is not run for a cluster run or a gridpack.</p>
 </dd>
 <dt><code class="docutils literal notranslate"><span class="pre">cpu_thread_pool_size</span></code> (<code class="docutils literal notranslate"><span class="pre">-1</span></code>), <code class="docutils literal notranslate"><span class="pre">gpu_thread_pool_size</span></code> (<code class="docutils literal notranslate"><span class="pre">1</span></code>), <code class="docutils literal notranslate"><span class="pre">combine_thread_pool_size</span></code> (<code class="docutils literal notranslate"><span class="pre">-1</span></code>)</dt><dd><p>Number of threads for each <code class="docutils literal notranslate"><span class="pre">cpu</span></code> device, each GPU device and for combining the
-channel results. <code class="docutils literal notranslate"><span class="pre">-1</span></code> chooses based on the number of CPUs.</p>
+channel results. <code class="docutils literal notranslate"><span class="pre">-1</span></code> uses the cores available to the run: those of the
+allocation in a batch job, else those of the machine.</p>
 </dd>
 <dt><code class="docutils literal notranslate"><span class="pre">verbosity</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code>)</dt><dd><p>Amount of console output: <code class="docutils literal notranslate"><span class="pre">silent</span></code>, <code class="docutils literal notranslate"><span class="pre">pretty</span></code> or <code class="docutils literal notranslate"><span class="pre">log</span></code>. <code class="docutils literal notranslate"><span class="pre">auto</span></code> is <code class="docutils literal notranslate"><span class="pre">pretty</span></code> in
 a terminal and <code class="docutils literal notranslate"><span class="pre">log</span></code> otherwise.</p>
@@ -923,7 +924,8 @@ the merged gridpack is the result.</p>
 <code class="docutils literal notranslate"><span class="pre">local_parallel</span></code> to run the jobs on this machine. <code class="docutils literal notranslate"><span class="pre">auto</span></code> takes <code class="docutils literal notranslate"><span class="pre">cluster_type</span></code> of
 the MadGraph configuration.</p>
 </dd>
-<dt><code class="docutils literal notranslate"><span class="pre">parallel_jobs</span></code> (<code class="docutils literal notranslate"><span class="pre">-1</span></code>)</dt><dd><p>Jobs running at once with <code class="docutils literal notranslate"><span class="pre">local_parallel</span></code>. <code class="docutils literal notranslate"><span class="pre">-1</span></code> uses every core. The threads of
+<dt><code class="docutils literal notranslate"><span class="pre">parallel_jobs</span></code> (<code class="docutils literal notranslate"><span class="pre">-1</span></code>)</dt><dd><p>Jobs running at once with <code class="docutils literal notranslate"><span class="pre">local_parallel</span></code>. <code class="docutils literal notranslate"><span class="pre">-1</span></code> uses every available core
+(those of the allocation in a batch job, else those of the machine). The threads of
 each job are divided accordingly if <code class="docutils literal notranslate"><span class="pre">cpu_thread_pool_size</span></code> is <code class="docutils literal notranslate"><span class="pre">-1</span></code>.</p>
 </dd>
 <dt><code class="docutils literal notranslate"><span class="pre">train_queue</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;&quot;</span></code>), <code class="docutils literal notranslate"><span class="pre">deploy_queue</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;&quot;</span></code>)</dt><dd><p>The queue (partition) of the jobs. <code class="docutils literal notranslate"><span class="pre">&quot;&quot;</span></code> takes <code class="docutils literal notranslate"><span class="pre">cluster_queue</span></code> of the MadGraph
@@ -1633,7 +1635,7 @@ outputs, softmaxes and Jacobians, stays in double precision.</p>
       
     </aside>
   </div>
-</div><script src="_static/documentation_options.js?v=8d563738"></script>
+</div><script src="_static/documentation_options.js?v=292eb321"></script>
     <script src="_static/doctools.js?v=fd6eb6e6"></script>
     <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/scripts/furo.js?v=46bd48cc"></script>
