@@ -601,13 +601,42 @@ pub unsafe extern "C" fn rusticol_virtual_set_stability_checks(
                 .map(|specification| Rotation::parse(specification))
                 .collect::<RusticolResult<Vec<_>>>()?,
         };
+        let runtime = &mut mutable(handle)?.0;
+        // The floor weight is its own setting: kept.
         let checks = StabilityChecks::new(
             rotations,
             flag(reduction_direction, "reduction_direction")?,
             flag(rescaled, "rescaled")?,
             flag(cross_backend, "cross_backend")?,
-        )?;
-        mutable(handle)?.0.set_stability_checks(checks);
+        )?
+        .with_floor_weight(runtime.stability_checks().floor_weight())?;
+        runtime.set_stability_checks(checks);
+        Ok(())
+    })
+}
+/// The weight of a loop-induced estimate's first-order floor term in the
+/// handle's later evaluations, the Python API's
+/// `VirtualStabilityChecks(floor_weight=)` (additive, ABI version 2 kept):
+/// 1 the calibrated coverage, 0 the checks and the second-order term alone,
+/// NaN the process's default (by its highest-point loop: 2^14 floor units up
+/// to pentagons, 2^8 for hexagons, 4 from heptagons on, the default before
+/// any call); kept by `rusticol_virtual_set_stability_checks`. Another value
+/// that is not a finite non-negative number is
+/// `RUSTICOL_VIRTUAL_INVALID_ARGUMENT` and nothing changes.
+///
+/// # Safety
+///
+/// `handle` is NULL or a live handle of `rusticol_virtual_open` used by no
+/// other thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rusticol_virtual_set_stability_floor_weight(
+    handle: *mut VirtualHandle,
+    weight: f64,
+) -> c_int {
+    guard(|| unsafe {
+        // NaN sets no weight: the process's default again.
+        let weight = (!weight.is_nan()).then_some(weight);
+        mutable(handle)?.0.set_stability_floor_weight(weight)?;
         Ok(())
     })
 }
@@ -693,6 +722,47 @@ pub unsafe extern "C" fn rusticol_virtual_evaluate(
         Ok(())
     })
 }
+/// [`rusticol_virtual_evaluate`] at caller-supplied higher-accuracy
+/// kinematics ([`Runtime::evaluate_refined`]): `corrections` holds `words`
+/// binary64 correction words per momentum component, word-major
+/// (`corrections[w * momentum_count + i]`); NULL only with `words` 0.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rusticol_virtual_evaluate_refined(
+    handle: *mut VirtualHandle,
+    request: *const BatchRequest,
+    corrections: *const f64,
+    words: usize,
+    output: *mut *mut VirtualResult,
+) -> c_int {
+    guard(|| unsafe {
+        let output = mutable(output)?;
+        *output = ptr::null_mut();
+        let request = reference(request)?;
+        if request.resolved > 1 {
+            return Err(bad("resolved must be zero or one"));
+        }
+        let handle = mutable(handle)?;
+        let ids = request_ids(&handle.0, request)?;
+        let count = product(&[words, request.momentum_count])?;
+        let corrections: &[f64] = if words == 0 {
+            &[]
+        } else {
+            values(corrections, count)?
+        };
+        let result = handle.0.evaluate_refined(
+            values(request.momenta, request.momentum_count)?,
+            corrections,
+            words,
+            &ids,
+            values(request.mu_r2, request.scale_count)?,
+            request.resolved == 1,
+            text(request.r2_strategy)?,
+        )?;
+        *output = Box::into_raw(Box::new(VirtualResult(result)));
+        Ok(())
+    })
+}
+
 /// String IDs of a selector array (`count` NUL-terminated strings; a zero
 /// count omits the selector).
 unsafe fn selector_ids(

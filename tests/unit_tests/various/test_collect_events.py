@@ -25,6 +25,7 @@ import threading
 import time
 import traceback
 import unittest
+from unittest import mock
 
 import madgraph.various.collect_events as collect_events
 
@@ -108,6 +109,28 @@ class TestCollectEvents(unittest.TestCase):
             self.assertIn('<init>', text)
             self.assertIn('<MGVersion>', text)
             self.assertTrue(text.rstrip().endswith('</LesHouchesEvents>'))
+
+    def test_pigz_threads(self):
+        """pigz gets the thread limit in both modes: without -p it starts a
+        thread per core of the machine"""
+        pigz = pjoin(self.tmpdir, 'pigz')
+        log = pjoin(self.tmpdir, 'pigz_args')
+        with open(pigz, 'w') as fsock:
+            fsock.write('#!/bin/sh\necho "$@" > "%s"\nexec gzip -c\n' % log)
+        os.chmod(pigz, 0o755)
+        for mode, workers in (('memory', 1), ('memory', 4), ('external', 4)):
+            for threads, options in ((3, '-c -n -6 -p 3'), (None, '-c -n -6')):
+                output = pjoin(self.tmpdir, 'pigz.lhe.gz')
+                with mock.patch.object(collect_events.shutil, 'which',
+                                       return_value=pigz):
+                    collect_events.collect_events(
+                        output=output, header_template=self.banner,
+                        input_files=self.inputs, seed=42, workers=workers,
+                        mode=mode, pigz_threads=threads)
+                with open(log) as fsock:
+                    self.assertEqual(fsock.read().strip(), options)
+                with gzip.open(output, 'rt') as fsock:
+                    self.assertEqual(event_multiset(fsock.read()), self.expected)
 
     def test_worker_count_does_not_change_output(self):
         """the shuffle is set by the seed only, not by the thread count"""

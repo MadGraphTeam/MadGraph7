@@ -560,7 +560,9 @@ class RunResults(list):
                         p.parton.remove(res)
 
         dico = self.info
-        dico['run_span'] = sum([tag.get_nb_line() for tag in self], 1) -1
+        # never 0: rowspan=0 extends the cell to the end of the table, which shifts
+        # all the following runs
+        dico['run_span'] = max(1, sum(tag.get_nb_line() for tag in self))
         dico['tag_data'] = '\n'.join([tag.get_html(self) for tag in self])
         text = """
         <tr>
@@ -1341,7 +1343,7 @@ class OneTagResults(dict):
                     'delphes', 'shower', 'madanalysis5_hadron','rivet']:
             if len(getattr(self, key)):
                 nb_line += 1
-        if nb_line ==0 and not os.path.exists(pjoin(self.me_dir, "Events", self["run_name"], "%(run)s_%(tag)s_banner.txt)" % \
+        if nb_line ==0 and not os.path.exists(pjoin(self.me_dir, "Events", self["run_name"], "%(run)s_%(tag)s_banner.txt" % \
                                     {"run":self["run_name"], 'tag': self["tag"]})):
             return 0
         return max([nb_line,1])
@@ -1595,7 +1597,11 @@ class OneTagResults(dict):
             
             
             
-            subresults_html = sub_part_template_parton % \
+            if os.path.exists(pjoin(self.me_dir,'HTML', self['run_name'],'results.html')):
+                template = sub_part_template_parton
+            else:
+                template = sub_part_template_parton_no_results
+            subresults_html = template % \
                           {'type': '', 
                            'run': self['run_name'],
                            'cross_span': 1,

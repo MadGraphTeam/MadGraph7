@@ -240,7 +240,7 @@ class Banner(dict):
                 break
             pid = int(pid)
             
-            line = "   %+13.7e %+13.7e %+13.7e %i" % \
+            line = "   %+.10e %+.10e %+.10e %i" % \
                 (ratio*float(xsec), ratio* float(xerr), ratio*float(xmax), pid)
             new_data.append(line)
         self['init'] = '\n'.join(new_data)
@@ -388,7 +388,7 @@ class Banner(dict):
                 ratio = 0
             xerr = error[pid] if error is not None else ratio*float(xerr)
             xmax = xmaxup if xmaxup is not None else ratio*float(xmax)
-            line = "   %+13.7e %+13.7e %+13.7e %i" % \
+            line = "   %+.10e %+.10e %+.10e %i" % \
                 (float(cross[pid]), xerr, xmax, pid)
             new_data.append(line)
         self['init'] = '\n'.join(new_data)
@@ -2090,6 +2090,9 @@ class ProcCharacteristic(ConfigFile):
         self.add_param('nb_channel', 0)
         self.add_param('nexternal', 0)
         self.add_param('ninitial', 0)
+        # NLO: decay (1 > N) of a particle with colour. Its radiation is not in
+        # the MC counterterms: fixed order only.
+        self.add_param('colored_decay', False)
         self.add_param('grouped_matrix', True)
         self.add_param('has_loops', False)
         self.add_param('bias_module','None')
@@ -3124,6 +3127,11 @@ class RunCard(ConfigFile):
     def fill_post_set_from_blocks(cls):
         """set the post_set function for any parameter defined in a run_block"""
 
+        # one dictionary per class: the one of the base class is shared by all
+        # the subclasses, and filling it for one card type (e.g. RunCardNLO)
+        # would prevent the post_set of the blocks of another (e.g. RunCardLO)
+        if 'parameter_in_block' not in cls.__dict__:
+            cls.parameter_in_block = {}
         if not cls.parameter_in_block and cls.blocks:
             for block in cls.blocks:
                 for parameter in block.fields:
@@ -4729,6 +4737,16 @@ def get_model_flavour_scheme(proc_def):
     return None
 
 
+def conventional_pdg(proc, pdg):
+    """The pdg code of a leg of ``proc``, with the usual 81/82/83 for merged
+    light quarks/charged leptons/neutrinos: the model gives them other codes
+    when it has a particle with that one (the ghost of loop_sm is 82)."""
+    try:
+        return proc.get('model').get_conventional_merged_pdg(pdg)
+    except (AttributeError, KeyError, TypeError):
+        return pdg
+
+
 def default_max_jet_flavor(nflav, beam_ids):
     """The heaviest quark flavour that is a jet, as madevent sets maxjetflavor:
     the flavour scheme ``nflav`` of the model (4 when unknown), raised to the
@@ -4843,12 +4861,14 @@ def mlm_matching_needed(proc_def):
     # take one of the processes with min_particle
     for procmin in proc_def:
         if len(procmin[0]['legs']) == min_particle:
-            idsmin = [l['id'] for l in procmin[0]['legs']]
+            idsmin = [conventional_pdg(procmin[0], l['id'])
+                      for l in procmin[0]['legs']]
             break
     for procmax in proc_def:
         if len(procmax[0]['legs']) != max_particle:
             continue
-        idsmax = [l['id'] for l in procmax[0]['legs']]
+        idsmax = [conventional_pdg(procmax[0], l['id'])
+                  for l in procmax[0]['legs']]
         for i in idsmin:
             if i in idsmax:
                 idsmax.remove(i)
@@ -5157,6 +5177,7 @@ class RunCardLO(RunCard):
         self.add_param('max_overweight_truncation', -1.0, hidden=True, comment="refine: fraction of the cross-section carried by the events heavier than the maximum weight (they keep their weight), as [generation] max_overweight_truncation in mg7. Negative (default): the maximum weight is the 99% quantile of the event weights of the iteration that decides the last one.")
         self.add_param('enforce_overweight_limit', False, hidden=True, include=False, comment="refine: enforce max_overweight_truncation on all the events of the channels (see overweight_limit_mode), adding refine jobs to the channels whose maximum weight had to rise (needs max_overweight_truncation > 0)")
         self.add_param('overweight_limit_min_events', -1, hidden=True, include=False, comment="enforce_overweight_limit: a channel's overweight budget is max_overweight_truncation times max(its share of nevents, this value). Negative (default): the average share, nevents / number of channels")
+        self.add_param('overweight_limit_max_rounds', 4, hidden=True, include=False, comment="enforce_overweight_limit: rounds of additional refine jobs for the channels left below their share of events. 0: no additional job, the budget is met by raising the maximum weights only (unbiased for every observable, fewer events than requested when a maximum rose)")
         self.add_param('overweight_limit_mode', 'channel', hidden=True, include=False, allowed=['channel', 'process'], comment="enforce_overweight_limit: 'channel' applies the budget to each channel (as mg7), 'process' shares max_overweight_truncation of the cross-section among all channels (fewer additional refine jobs, no bound per channel)")
         self.add_param('small_width_treatment', 1e-6, hidden=True, comment="generation where the width is below VALUE times mass will be replace by VALUE times mass for the computation. The cross-section will be corrected assuming NWA. Not used for loop-induced process")
         #hel recycling
@@ -5559,8 +5580,9 @@ class RunCardLO(RunCard):
                 for oneproc in proc:
                     for i,leg in enumerate(oneproc['legs']):
                         if not leg['state']:
-                            beam_id_split[i].add(leg['id'])
-                            beam_id.add(leg['id'])
+                            pdg = conventional_pdg(oneproc, leg['id'])
+                            beam_id_split[i].add(pdg)
+                            beam_id.add(pdg)
 
             if beam_id_split[0] != beam_id_split[1]:
                 b1 = [abs(x) for x in beam_id_split[0]]
@@ -5753,7 +5775,8 @@ class RunCardLO(RunCard):
                 elif proc[0].get('orders')['QCD'] != 0:
                     no_qcd = False 
                 #misc.sprint(proc.get_order())
-                if any(abs(j.get('id')) not in [11,12,13,14,15,16,22,82] for j in proc[0]['legs'][2:]):
+                if any(abs(conventional_pdg(proc[0], j.get('id')))
+                       not in [11,12,13,14,15,16,22,82] for j in proc[0]['legs'][2:]):
                     pure_lepton = False
                 if any(abs(j.get('id')) not in jet_id for j in proc[0]['legs'][:2]):
                     proton_initial = False
@@ -5813,7 +5836,8 @@ class RunCardLO(RunCard):
         for proc in proc_def:
             for oneproc in proc:
                 one_proc_cut = collections.defaultdict(int)
-                ids = oneproc.get_final_ids_after_decay()
+                ids = [conventional_pdg(oneproc, pdg)
+                       for pdg in oneproc.get_final_ids_after_decay()]
                 if oneproc['decay_chains']:
                     cut_class['d']  = 1
                 for pdg in ids:
@@ -6367,6 +6391,8 @@ class RunCardNLO(RunCard):
         self.add_param('nevents', 10000)
         self.add_param('req_acc', -1.0, include=False)
         self.add_param('nevt_job', -1, include=False)
+        self.add_param('max_overweight_truncation', 0.01,
+            comment="MC@NLO event generation: largest fraction of the cross-section of a channel carried by the events above the upper bound of the unweighting. They keep their true weight. Smaller values give more uniform weights and a slower event generation (as [generation] max_overweight_truncation in mg7). 0 or negative: no limit.")
         self.add_param(
             'vector_size', 1, include=False, hidden=True,
             comment='maximum independent native MINT draws per integration batch')
@@ -6895,7 +6921,7 @@ class RunCardNLO(RunCard):
         FKS momenta come in made the result depend on the subtraction
         partition: +9.5(4)% on p p > w+{0} j [QCD] and +11.3(4)% on
         p p > z{0} j [QCD] when only fks_b changes
-        (docs/nlo_polarisation_boost_plan.md, B13).
+        (dev/plans/nlo_polarisation_boost_plan.md, B13).
 
         Raises InvalidRunCard when the frame contains a leg that an infrared
         limit moves by a finite amount (me_frame_unsafe_legs): a massless
@@ -7162,7 +7188,8 @@ class RunCardNLO(RunCard):
             self['quarkphreco'] = False
 
         matching = False
-        if min_particle != max_particle:
+        # no FxFx merging for a decay
+        if min_particle != max_particle and proc_characteristic['ninitial'] != 1:
             #take one of the process with min_particle
             for procmin in proc_def:
                 if len(procmin['legs']) != min_particle:
@@ -7257,7 +7284,7 @@ DEFAULT_MERGING_PDGS = [21, 1, 2, 3, 4, 5, 6]
 
 
 # the FPTYPEs of [run] validation (madtrex_driver, madmatrix.mk SUPPORTED_FPTYPES)
-VALIDATION_FPTYPES = ('all64', 'all32', 'color32', 'denom64', 'd', 'f', 'm', 'e', 'v')
+VALIDATION_FPTYPES = ('all64', 'all32', 'color32', 'denom64', 'doubledouble', 'd', 'f', 'm', 'v', 'dd')
 
 
 def split_validation(value):
@@ -7538,8 +7565,8 @@ class RunCardMG7(RunCard):
             execution=True,
             comment="SIMD width of the phase-space sampling on cpu devices; simd_128 is ARM only")
         self.add_toml_param('run', 'precision', "denom64", gridpack=True,
-            allowed=['all64', 'all32', 'color32', 'denom64'],
-            comment="matrix element precision: all64, all32, color32 (FP32 color sum) or denom64 (FP64 momenta and propagator denominators)")
+            allowed=['all64', 'all32', 'color32', 'denom64', 'doubledouble'],
+            comment="matrix element precision: all64, all32, color32 (FP32 color sum), denom64 (FP64 momenta and propagator denominators) or doubledouble (double-double reference, cpu, cuda and hip)")
         # The precision check (madgraph/mg7/precision_check.py): a fraction of
         # the events evaluated again in all64, for a precision other than all64.
         # Off by default: it builds every subprocess a second time (in all64);
@@ -7581,7 +7608,7 @@ class RunCardMG7(RunCard):
             allowed=['auto', 'cpu'],
             execution=True,
             comment="where the lhe output is gzipped: auto uses a gpu device when madspace was built with nvCOMP, cpu always uses pigz/gzip")
-        self.add_toml_param('output', 'lhe_gzip_algorithm', 5, gridpack=True,
+        self.add_toml_param('output', 'lhe_gzip_algorithm', 2, gridpack=True,
             allowed=[0, 1, 2, 3, 4, 5],
             execution=True,
             comment="nvCOMP gzip algorithm for gpu compression of the lhe output: 0 fastest to 5 smallest output")
@@ -7646,7 +7673,7 @@ class RunCardMG7(RunCard):
                     "local_parallel runs the jobs on this machine, or the name of a "
                     "plugin's batch system")
         self.add_toml_param('cluster', 'parallel_jobs', -1,
-            comment="jobs run at once with type local_parallel; -1 uses every core")
+            comment="jobs run at once with type local_parallel; -1 uses every available core")
         self.add_toml_param('cluster', 'train_queue', "",
             comment="queue of the training jobs; \"\" takes cluster_queue of the configuration")
         self.add_toml_param('cluster', 'train_walltime', "",
@@ -8046,12 +8073,15 @@ class RunCardMG7(RunCard):
             comment="exponent of the 1/s^p sampling of propagator invariants")
         self.add_toml_param('phasespace', 'adaptive_symmetry_sampling', True,
             comment="sample symmetric channels adaptively")
+        # colour-ordered mapping of the [amplicol] subprocesses, for tests
+        self.add_toml_param('phasespace', 'color_ordered_mass_invariant_power', 0.5,
+            comment="[amplicol] colour-ordered mapping: exponent of the 1/s^p sampling of the composite and rest masses (0.5: flat in the mass)")
         self.hide_toml_params('phasespace', [
             'subprocess_selection', 'mode', 't_channel', 'flat_mode',
             'combine_channel_threshold', 'drop_qcd_s_channel',
             'ew_channel_reduction', 'ew_channel_reduction_mode',
             'channel_reduction_with_vegas', 'invariant_power',
-            'adaptive_symmetry_sampling'])
+            'adaptive_symmetry_sampling', 'color_ordered_mass_invariant_power'])
 
         # ---------------------------- [merging] -----------------------
         # MLM and CKKW-L merging: a section of its own, shown once the sample
@@ -8141,11 +8171,12 @@ class RunCardMG7(RunCard):
             gridpack=True, comment="freeze_max_weight_after of the leading-colour unweighting")
         self.add_toml_param('amplicol', 'prior_partner_share', True,
             comment="divide each flavour's sampling prior by its number of phase-space channels")
-        self.add_toml_param('amplicol', 'lc_flavors', "two_lines_resample",
+        self.add_toml_param('amplicol', 'lc_flavors', "all",
             allowed=["all", "two_lines_resample", "two_lines"],
             comment="flavours at leading colour: all; those with at most two quark "
                     "lines, the full-colour pass switching events to the others "
-                    "(two_lines_resample); or those alone (two_lines)")
+                    "(two_lines_resample, experimental and slow); or those alone "
+                    "(two_lines)")
 
         # ----------------------------- [madnis] -----------------------
         self.add_toml_param('madnis', 'enable', False, allowed=["auto", True, False], auto=True,
@@ -9761,9 +9792,12 @@ class RunCardMG7(RunCard):
 
     def shown_groups(self, groups):
         """The option groups the card shows: those revealed ("update <group>",
-        or shown in the card read), the cluster sections once in use and the
-        custom functions once they have parameters."""
+        or shown in the card read), the cluster sections once in use, the
+        gridpack section once save_gridpack is on and the custom functions
+        once they have parameters."""
         shown = set(self.display_block) & set(groups)
+        if 'gridpack' in groups and self['gridpack.save_gridpack']:
+            shown.add('gridpack')
         if 'cluster' in groups and self.show_cluster_sections():
             shown.add('cluster')
         if 'merging' in groups and self.show_merging_sections():
@@ -9900,7 +9934,7 @@ class RunCardMG7(RunCard):
                 for oneproc in proc:
                     for leg in oneproc['legs']:
                         if not leg['state']:
-                            beam_id.add(leg['id'])
+                            beam_id.add(conventional_pdg(oneproc, leg['id']))
         except (TypeError, KeyError, IndexError):
             beam_id = set()
 
@@ -10094,17 +10128,13 @@ class RunCardMG7(RunCard):
                     return complex(namespace[name])
         raise KeyError(name)
 
-    # MadGraph gives a leg whose flavours were merged one of these codes; the
-    # mg7 runtime resolves them to the same representatives (clean_pids /
-    # _MERGED_PID_REPRESENTATIVE in madgraph/mg7/launch.py), so the
-    # observables have to be written in terms of those.
-    merged_pid_representative = {81: 1, 82: 11, 83: 12}
-
-    @classmethod
-    def _final_states(cls, proc_def):
+    @staticmethod
+    def _final_states(proc_def):
         """([[|pdg|, ...], ...], {|pdg| that stands for merged flavours}): the
         final state of every process, decays resolved (`p p > t t~, t > b w+`
-        is histogrammed as b w+ b~ w-)."""
+        is histogrammed as b w+ b~ w-). A leg whose flavours were merged is
+        given by the member of its group the mg7 runtime builds the
+        observables with (clean_pids in madgraph/mg7/observables.py)."""
 
         out = []
         merged = set()
@@ -10112,13 +10142,15 @@ class RunCardMG7(RunCard):
             for proc in plist:
                 try:
                     legs = proc.get('legs_with_decays') or proc.get('legs')
+                    model = proc.get('model')
+                    members = model.get('merged_particles') if model else None
                     state = []
                     for leg in legs:
                         if not leg.get('state'):
                             continue
                         pdg = abs(leg.get('id'))
-                        if pdg in cls.merged_pid_representative:
-                            pdg = cls.merged_pid_representative[pdg]
+                        if members and pdg in members:
+                            pdg = members[pdg][0]
                             merged.add(pdg)
                         state.append(pdg)
                 except (AttributeError, KeyError, TypeError):

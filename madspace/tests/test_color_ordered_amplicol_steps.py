@@ -10,6 +10,9 @@
   the pt cuts, and pick at random only when both do.
 - The fiducial volume agrees with RAMBO's, whatever the options.
 - The function builder does not fold 0 - x to x.
+- The first peel of a walk samples the colour-adjacent (own beam - peeled)^2,
+  not (own beam - rest)^2; mass_invariant_power sets the sampling of the
+  composite and rest masses (unset: flat in the mass).
 """
 
 import math
@@ -217,6 +220,36 @@ def test_massless_volume(order):
     assert err / volume < 0.01
 
 
+MASS1 = dict(mass_invariant_power=1.0)
+
+
+@pytest.mark.parametrize(
+    "order, options",
+    [
+        ([0, 2, 3, 4, 5, 1], {}),
+        ([0, 1, 2, 3, 4, 5], {}),
+        ([0, 2, 3, 4, 1, 5], {}),
+        ([0, 2, 1, 3, 4, 5], {}),
+        ([0, 2, 3, 4, 5, 1], MASS1),
+        ([0, 2, 3, 1, 4, 5], MASS1),
+        ([0, 2, 3, 4, 1, 5], MASS1),
+    ],
+    ids=["chain", "chain beam 2", "3+1", "1+3", "chain 1/s", "2+2 1/s", "3+1 1/s"],
+)
+def test_massless_volume_first_peel(order, options):
+    """The analytic massless volume of walks with a first peel, and with 1/s
+    masses."""
+    n = len(order) - 2
+    volume = (math.pi / 2) ** (n - 1) * 1000.0 ** (2 * n - 4)
+    volume /= math.factorial(n - 1) * math.factorial(n - 2)
+    w = torch.cat(
+        [sample(order, seed, 1_000_000, **options) for seed in range(410, 414)]
+    )
+    err = w.std(correction=0).item() / math.sqrt(len(w))
+    assert abs(w.mean().item() - volume) < 4.0 * err
+    assert err / volume < 0.02
+
+
 def rambo_acceptance(n_out, n):
     """Fraction of the massless phase space at 1 TeV inside the cuts, from
     RAMBO (a constant weight)."""
@@ -237,8 +270,22 @@ def rambo_acceptance(n_out, n):
         ([0, 2, 3, 4, 1, 5], {}),
         ([0, 2, 3, 1, 4, 5], dict(cut_aware_branch=False)),
         ([0, 2, 3, 4, 5, 1], dict(cut_aware_branch=False, chain_invariant_power=0.7)),
+        ([0, 1, 2, 3, 4, 5], {}),
+        ([0, 2, 3, 4, 5, 1], MASS1),
+        ([0, 2, 3, 1, 4, 5], MASS1),
+        ([0, 2, 3, 4, 1, 5], dict(cut_aware_branch=False, **MASS1)),
     ],
-    ids=["2+2", "chain", "3+1", "2+2 no branch", "chain no branch, 0.7"],
+    ids=[
+        "2+2",
+        "chain",
+        "3+1",
+        "2+2 no branch",
+        "chain no branch, 0.7",
+        "chain beam 2",
+        "chain 1/s",
+        "2+2 1/s",
+        "3+1 no branch 1/s",
+    ],
 )
 def test_cut_volume(order, options):
     """With cuts, the fiducial volume is the massless volume times the
@@ -255,13 +302,23 @@ def test_cut_volume(order, options):
 
 
 @pytest.mark.parametrize(
-    "order", [[0, 2, 3, 1, 4, 5], [0, 2, 3, 4, 5, 1]], ids=["2+2", "chain"]
+    "order, options",
+    [
+        ([0, 2, 3, 1, 4, 5], {}),
+        ([0, 2, 3, 4, 5, 1], {}),
+        ([0, 1, 2, 3, 4, 5], {}),
+        ([0, 2, 3, 4, 1, 5], {}),
+        ([0, 2, 1, 3, 4, 5], MASS1),
+    ],
+    ids=["2+2", "chain", "chain beam 2", "3+1", "1+3 1/s"],
 )
-def test_round_trip_with_cuts(order):
+def test_round_trip_with_cuts(order, options):
     """Forward and inverse agree for the 2->3 steps and the branch choice;
     where only one solution passes, the inverse returns the one taken."""
     n = 200_000
-    mapping = ms.ColorOrderedMapping(ms.ColorOrderedMapping.Options(order), **CUTS)
+    mapping = ms.ColorOrderedMapping(
+        ms.ColorOrderedMapping.Options(order, **options), **CUTS
+    )
     g = generator(21)
     r = rand((n, mapping.random_dim()), generator=g)
     d = randint(0, 2, (n, mapping.discrete_dim()), generator=g, dtype=torch.int32)
@@ -279,3 +336,93 @@ def test_round_trip_with_cuts(order):
         torch.mean((torch.max(torch.abs(r_inv - r), dim=1).values[ok] > 1e-6).double())
         < 1e-4
     )
+
+
+def t_range(p_in1, p_in2, m1, m2):
+    """Range of |t| = -(p_in1 - p_1)^2 in p_in1 p_in2 -> p_1 p_2."""
+    s = lsquare(p_in1 + p_in2)
+    ma2, mb2 = lsquare(p_in1), lsquare(p_in2)
+    m1_2, m2_2 = m1**2, m2**2
+
+    def kallen(x, y, z):
+        return torch.clamp((x - y - z) ** 2 - 4.0 * y * z, min=0.0)
+
+    root_s = torch.sqrt(s)
+    e_a = (s + ma2 - mb2) / (2.0 * root_s)
+    e_1 = (s + m1_2 - m2_2) / (2.0 * root_s)
+    pp = torch.sqrt(kallen(s, ma2, mb2) * kallen(s, m1_2, m2_2)) / (4.0 * s)
+    return 2.0 * (e_a * e_1 - pp) - ma2 - m1_2, 2.0 * (e_a * e_1 + pp) - ma2 - m1_2
+
+
+# order, index of the first peel's |t| random, own beam (0, 1), first peeled
+# particle, and the outgoing particles the other side emits
+FIRST_PEEL_CASES = {
+    "chain": ([0, 2, 3, 4, 5, 1], 3, 0, 2, []),
+    "chain beam 2": ([0, 1, 2, 3, 4, 5], 3, 1, 2, []),
+    "3+1": ([0, 2, 3, 4, 1, 5], 5, 0, 2, [5]),
+}
+
+
+@pytest.mark.parametrize("name", list(FIRST_PEEL_CASES))
+def test_first_peel_invariant(name):
+    """With flat |t| sampling and no cuts, the random number of the first peel
+    is the position of the sampled |t| = -(own beam - peeled)^2 in its range,
+    the other incoming momentum being the opposite beam minus the other side."""
+    order, index, own, first, other = FIRST_PEEL_CASES[name]
+    n = 20_000
+    mapping = ms.ColorOrderedMapping(
+        ms.ColorOrderedMapping.Options(order, chain_invariant_power=0.0)
+    )
+    g = generator(31)
+    r = rand((n, mapping.random_dim()), generator=g)
+    d = randint(0, 2, (n, mapping.discrete_dim()), generator=g, dtype=torch.int32)
+    inputs = [r[:, i].contiguous() for i in range(r.shape[1])]
+    inputs += [d[:, j].contiguous() for j in range(d.shape[1])]
+    conditions = [torch.full((n,), 1000.0)] + [torch.zeros(n)] * (len(order) - 2)
+    *momenta, det = mapping.map_forward(inputs, conditions)
+    beam_own, beam_other = momenta[own], momenta[1 - own]
+    r_side = beam_other - sum((momenta[i] for i in other), torch.zeros_like(beam_own))
+    peeled = momenta[first]
+    rest = [i for i in range(2, len(order)) if i != first and i not in other]
+    m_rest = torch.sqrt(torch.clamp(lsquare(sum(momenta[i] for i in rest)), min=0.0))
+    zero = torch.zeros_like(m_rest)
+    t_abs = -lsquare(beam_own - peeled)
+    t_min, t_max = t_range(beam_own, r_side, zero, m_rest)
+    r_t = (t_abs - t_min) / (t_max - t_min)
+    ok = det > 0
+    assert ok.double().mean() > 0.99
+    off = torch.abs(r_t - r[:, index])[ok]
+    assert torch.mean((off > 1e-6).double()) < 1e-3
+
+
+def forward(order, seed, n, cuts, **options):
+    """Momenta and weights of ColorOrderedMapping at 1 TeV."""
+    mapping = ms.ColorOrderedMapping(
+        ms.ColorOrderedMapping.Options(order, **options), **cuts
+    )
+    g = generator(seed)
+    r = rand((n, mapping.random_dim()), generator=g)
+    d = randint(0, 2, (n, mapping.discrete_dim()), generator=g, dtype=torch.int32)
+    inputs = [r[:, i].contiguous() for i in range(r.shape[1])]
+    inputs += [d[:, j].contiguous() for j in range(d.shape[1])]
+    conditions = [torch.full((n,), 1000.0)] + [torch.zeros(n)] * (len(order) - 2)
+    *momenta, det = mapping.map_forward(inputs, conditions)
+    return torch.stack(momenta, dim=1), det
+
+
+@pytest.mark.parametrize(
+    "order",
+    [[0, 2, 3, 4, 5, 1], [0, 2, 3, 4, 1, 5], [0, 2, 3, 1, 4, 5]],
+    ids=["chain", "3+1", "2+2"],
+)
+def test_mass_invariant_power_default(order):
+    """Unset mass_invariant_power equals an explicit 0.5 bit for bit, and 1
+    changes the mapping."""
+    assert ms.ColorOrderedMapping.Options(order).mass_invariant_power is None
+    p_default, w_default = forward(order, 41, 20_000, CUTS)
+    p_explicit, w_explicit = forward(order, 41, 20_000, CUTS, mass_invariant_power=0.5)
+    # bitwise, NaN at the same places included
+    torch.testing.assert_close(p_default, p_explicit, rtol=0, atol=0, equal_nan=True)
+    torch.testing.assert_close(w_default, w_explicit, rtol=0, atol=0, equal_nan=True)
+    p_mass, _ = forward(order, 41, 20_000, CUTS, mass_invariant_power=1.0)
+    assert not torch.equal(p_default, p_mass)

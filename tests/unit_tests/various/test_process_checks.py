@@ -455,7 +455,7 @@ class TestMatrixElementChecker(unittest.TestCase):
         With the width of an external particle the two gauges cannot agree:
         its momentum sits on the real mass shell, not on the complex one the
         Ward identities need, and every gauge gives another O(width/mass)
-        answer (unitary and Feynman included). See docs/auto-fd-gauge.md.
+        answer (unitary and Feynman included). See dev/notes/auto-fd-gauge.md.
 
         Guards the FD propagator, which contracted the goldstone component
         with the conjugate of -i*m: 6e-7 (w+ w- > w+ w-) and 1e-5
@@ -981,6 +981,37 @@ class TestFlavorCheck(unittest.TestCase):
                          "check_flavor: some flavor subprocesses disagree.\n" +
                          process_checks.output_flavor(result))
 
+
+    def test_check_flavor_chargino_pair(self):
+        """check_flavor for f f~ > x1+ x1- in the MSSM.
+
+        A down-type quark or a charged lepton and the x1+ of a sfermion vertex
+        are both incoming, or both outgoing. The merged vertex must take the
+        flavor from the quark or the lepton, not from the chargino.
+        """
+        model = import_ufo.import_model(
+            'MSSM_SLHA2', options={'apply_flavor_grouping': True})
+        self.assertTrue(model.get('merged_particles'))
+
+        for f_id in sorted(model.get('merged_particles')):
+            proc_def = base_objects.ProcessDefinition({
+                'legs': base_objects.MultiLegList([
+                    base_objects.MultiLeg({'ids': [f_id],  'state': False}),
+                    base_objects.MultiLeg({'ids': [-f_id], 'state': False}),
+                    base_objects.MultiLeg({'ids': [1000024],  'state': True}),
+                    base_objects.MultiLeg({'ids': [-1000024], 'state': True}),
+                ]),
+                'model': model,
+            })
+
+            result = process_checks.check_flavor(proc_def, cmd=process_checks.FakeInterface())
+            # one entry for each of the merged flavors
+            self.assertEqual(len(result), len(model.get('merged_particles')[f_id]))
+
+            fail_count = process_checks.output_flavor(result, output='fail')
+            self.assertEqual(fail_count, 0,
+                             "check_flavor: some flavor subprocesses disagree.\n" +
+                             process_checks.output_flavor(result))
 
     def test_check_language_proclist_merged_expansion(self):
         """check_language with a merged-particle ProcessDefinition.
@@ -1750,6 +1781,38 @@ class TestPrecisionCheck(unittest.TestCase):
                 self.assertGreater(entry['time_mode'], 0., backend)
             finally:
                 shutil.rmtree(output_path, ignore_errors=True)
+
+    def test_check_precision_d_epem_mupmum(self):
+        """Mode d: FPTYPE=d against FPTYPE=dd, a few ulp on e+ e- > mu+ mu-.
+        A dd build that fell back to double precision would give exactly 0."""
+        import shutil
+        import tempfile
+        if not (misc.which('g++') and misc.which('make')):
+            self.skipTest('check precision needs g++ and make')
+        try:
+            import madmatrix.output  # noqa: F401
+        except ImportError:
+            self.skipTest('madmatrix is not available')
+
+        model = import_ufo.import_model('sm', options={'apply_flavor_grouping': False})
+        legs = base_objects.MultiLegList([
+            base_objects.MultiLeg({'ids': [-11], 'state': False}),
+            base_objects.MultiLeg({'ids': [11], 'state': False}),
+            base_objects.MultiLeg({'ids': [-13], 'state': True}),
+            base_objects.MultiLeg({'ids': [13], 'state': True})])
+        procdef = base_objects.ProcessDefinition({'legs': legs, 'model': model})
+
+        output_path = tempfile.mkdtemp(prefix='mg5_test_precision_dd_')
+        try:
+            results = process_checks.check_precision(
+                procdef, ['d'], options={'nb_event': 4096}, output_path=output_path)
+            self.assertEqual([r['mode'] for r in results], ['d'])
+            entry = results[0]
+            self.assertEqual(entry['nb_invalid'], 0)
+            self.assertLess(entry['max'], 1e-13)
+            self.assertGreater(entry['max'], 0.)
+        finally:
+            shutil.rmtree(output_path, ignore_errors=True)
 
 
 

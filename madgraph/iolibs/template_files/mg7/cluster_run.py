@@ -130,7 +130,7 @@ def make_cluster(card, options: dict, queue: str, walltime: str, extra_args: str
     if cluster_type == "local_parallel":
         parallel_jobs = section["parallel_jobs"]
         if parallel_jobs is None or parallel_jobs < 1:
-            parallel_jobs = os.cpu_count() or 1
+            parallel_jobs = misc.available_cores()
         return cluster_module.MultiCore(nb_core=parallel_jobs), cluster_type
     cls = cluster_class(cluster_type)
 
@@ -231,12 +231,12 @@ class ClusterRun:
     # preparation
     # ------------------------------------------------------------------
     def thread_count(self, name: str, cluster_type: str) -> int:
-        """Threads of one job of the pass ``name``: the cores of the machine
-        are shared by the jobs of a local_parallel run."""
+        """Threads of one job of the pass ``name``: the cores this run may
+        use are shared by the jobs of a local_parallel run."""
         threads = self.pass_cards[name]["run"]["cpu_thread_pool_size"]
         if cluster_type == "local_parallel" and threads <= 0:
             jobs = self.cluster_objects["train"][0].nb_core
-            return max(1, (os.cpu_count() or 1) // max(1, jobs))
+            return max(1, misc.available_cores() // max(1, jobs))
         return threads
 
     def build_matrix_elements(self) -> None:

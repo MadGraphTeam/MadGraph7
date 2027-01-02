@@ -1107,28 +1107,20 @@ def test_colour_octet_connections_flip_the_wick_sign(models):
 
 @pytest.mark.loop_fast
 def test_blocks_record_the_compiled_tree_kernel_variant(models):
-    from pyamplicol.loops.v2.catalogue import compile_tree_kernel_variant
-    from pyamplicol.models.external import CompiledUFOModel
-
     compiled, model, _structure = models
     process = _process(compiled, "g g > g g")
-    for variant, tree_model in (
-        ("transverse", model),
-        ("full", CompiledUFOModel(compile_tree_kernel_variant(compiled, "full"))),
-    ):
-        blocks = build_tree_blocks(
-            process, tree_model, born_coupling_orders=QCD, block_coupling_orders=QCD
-        )
-        assert blocks.kernel_variant == variant
-        assert {block.kernel_variant for block in blocks.blocks} == {variant}
+    blocks = build_tree_blocks(
+        process, model, born_coupling_orders=QCD, block_coupling_orders=QCD
+    )
+    assert blocks.kernel_variant == "full"
+    assert {block.kernel_variant for block in blocks.blocks} == {"full"}
 
 
 @pytest.mark.loop_fast
 def test_coloured_widths_select_the_full_tree_kernels(models):
     """Trees that propagate a coloured particle with a width (the top in
-    g g -> t t~ g; WT is a runtime input) take the full kernels on the same
-    DAGs; trees without one (u u~ -> d d~ g: no internal top), or with the
-    width fixed to zero, keep the transverse kernels (design §3.2 item 2)."""
+    g g -> t t~ g; WT is a runtime input) need the full kernels, which every
+    tree is built on: nothing changes for them (design §3.2 item 2)."""
 
     from pyamplicol.loops.v2.blocks import ward_breaking_fields, with_ward_kernels
 
@@ -1147,12 +1139,9 @@ def test_coloured_widths_select_the_full_tree_kernels(models):
     dags = (tops.blocks_dag, tops.born_dag)
     assert ward_breaking_fields(dags, compiled) == {"t", "t~"}
     assert not ward_breaking_fields(dags, compiled, {"WT": "0"})
-    full, full_compiled = with_ward_kernels(tops, compiled)
-    assert full_compiled.ir.tree_kernel_variant == "full"
-    assert full.kernel_variant == "full"
-    assert {block.kernel_variant for block in full.blocks} == {"full"}
-    assert (full.blocks_dag, full.born_dag) == dags
-    assert [block.key for block in full.blocks] == [b.key for b in tops.blocks]
+    assert tops.kernel_variant == "full"
+    assert {block.kernel_variant for block in tops.blocks} == {"full"}
+    assert with_ward_kernels(tops, compiled) == (tops, compiled)
     assert with_ward_kernels(tops, compiled, {"WT": "0"}) == (tops, compiled)
     light = blocks_of("u u~ > d d~ g")
     assert not ward_breaking_fields((light.blocks_dag, light.born_dag), compiled)

@@ -49,6 +49,18 @@ c
      &        isum_hel
       endif
       virt_wgt=0d0
+c The finite part used in the computation is amp_split_finite (separated
+c by coupling orders), not virt_wgt
+      amp_split_finite(1:amp_split_size)=0d0
+c The OLP returns the sum over all the coupling orders. It can only be
+c used if there is a single combination at NLO: the last one of
+c amp_split, which starts with those of the Born.
+      if (amp_split_size-amp_split_size_born.ne.1) then
+         write (*,*) 'ERROR in BinothLHA: an external OLP can only be'//
+     &        ' used with a single combination of coupling orders'//
+     &        ' at NLO, found ',amp_split_size-amp_split_size_born
+         stop 1
+      endif
 c update the ren_scale for the OLP and in the couplings (should be the
 c Ellis-Sexton scale)
       mu_r = sqrt(QES2)
@@ -122,6 +134,7 @@ c example for checking the cancellation of the poles
          endif
       endif
 c======================================================================
+      amp_split_finite(amp_split_size)=virt_wgt
       return
       end
 
@@ -177,6 +190,18 @@ c
      &        isum_hel 
       endif
       virt_wgt=0d0
+c The finite part used in the computation is amp_split_finite (separated
+c by coupling orders), not virt_wgt
+      amp_split_finite(1:amp_split_size)=0d0
+c The OLP returns the sum over all the coupling orders. It can only be
+c used if there is a single combination at NLO: the last one of
+c amp_split, which starts with those of the Born.
+      if (amp_split_size-amp_split_size_born.ne.1) then
+         write (*,*) 'ERROR in BinothLHA: an external OLP can only be'//
+     &        ' used with a single combination of coupling orders'//
+     &        ' at NLO, found ',amp_split_size-amp_split_size_born
+         stop 1
+      endif
 c update the ren_scale for the OLP and in the couplings (should be the
 c Ellis-Sexton scale)
       mu_r = sqrt(QES2)
@@ -250,6 +275,7 @@ c example for checking the cancelation of the poles
          endif
       endif
 c======================================================================
+      amp_split_finite(amp_split_size)=virt_wgt
       return
       end
 

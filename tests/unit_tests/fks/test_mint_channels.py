@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
+import madgraph.various.mcatnlo_weights as mcatnlo_weights
 from tests.unit_tests.fks.mint_fixture import mint_runtime_modules
 
 
@@ -54,6 +55,36 @@ class TestMintChannels(unittest.TestCase):
             self.run_case('envelope_seed', directory)
             self.run_case('envelope_recover', directory)
 
+    def test_limit_on_the_events_above_the_upper_bound(self):
+        rows = self.run_case('overweight')
+        factors = [float(row[0]) for row in rows]
+        # 900 points of |f|/bound = .5 and ten with 2, 3, ..., 11: the points
+        # above the bound carry 65 of 515. The factor is the smallest that keeps
+        # them within the fraction, up to the 2 % width of a bin
+        for factor, expected in zip(factors, (1., 5., 10., 11.)):
+            self.assertGreaterEqual(factor, expected)
+            self.assertLessEqual(factor, expected * 1.0203)
+        # no limit; the points of the first iteration do not count
+        self.assertEqual(factors[4:], [1., 1.])
+
+    def test_rejected_iteration_does_not_raise_the_bound(self):
+        # One point far above the others in the fifth iteration. With 1e5 MINT
+        # does not include the iteration in the results, with 200 it does.
+        for case, rejected in (('bad_rejected', True), ('bad_accepted', False)):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                result = subprocess.run([str(self.path / 'check'), case],
+                                        cwd=directory, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual('Large fluctuation' in result.stdout, rejected)
+                log = pathlib.Path(directory) / 'log_MINT1.txt'
+                log.write_text(result.stdout)
+                factor = mcatnlo_weights.bound_factor(log)
+                if rejected:
+                    self.assertEqual(factor, 1.)
+                else:
+                    self.assertGreater(factor, 20.)
+                    self.assertLess(factor, 200.)
+
     def test_rms_allocation_and_unbiased_channel_compensation(self):
         probability, integral = self.run_case('rms')
         probability = list(map(float, probability))
@@ -92,6 +123,36 @@ class TestMintChannels(unittest.TestCase):
     def test_zero_moments_give_uniform_exploration(self):
         probability, = self.run_case('zero')
         self.assertEqual(list(map(float, probability)), [.5, .5])
+
+    def test_zero_integral_with_a_fixed_number_of_points(self):
+        # Iterations without any contribution cannot be averaged (0/0): the
+        # run has to end with a zero result instead of a NaN.
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run([str(self.path / 'check'), 'zero_integral'],
+                                    cwd=directory, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('THE INTEGRAL APPEARS TO BE ZERO', result.stdout)
+            rows = (pathlib.Path(directory) / 'res.dat').read_text().splitlines()
+            self.assertEqual(len(rows), 3) # the sum and the two channels
+            for row in rows:
+                self.assertEqual(list(map(float, row.split()[:4])), [0.] * 4)
+
+    def test_zero_integral_in_event_generation(self):
+        # The driver writes results.dat after mint: it does not get there
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run([str(self.path / 'check'), 'zero_generation'],
+                                    cwd=directory, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            for name, rows in (('res.dat', 2), ('results.dat', 1)):
+                values = [list(map(float, row.split()))
+                          for row in (pathlib.Path(directory) / name).read_text().splitlines()]
+                self.assertEqual([row[:4] for row in values], [[0.] * 4] * rows)
+
+    def test_no_point_passing_the_cuts_is_not_a_zero_integral(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run([str(self.path / 'check'), 'no_points'],
+                                    cwd=directory, capture_output=True, text=True)
+            self.assertNotIn('THE INTEGRAL APPEARS TO BE ZERO', result.stdout)
 
     def test_automatic_pilot_updates_both_channels(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -149,6 +210,9 @@ logical :: seed_only=.false.
 logical :: envelope_case=.false.,virtual_point=.false.
 integer :: virtual_calls=0
 logical :: saw_three=.false., saw_tail=.false.
+logical :: zero_integrand=.false., cut_all=.false.
+integer :: step1_points=0
+double precision :: bad_point=0d0
 double precision :: virtual_share=0d0
 end module
 
@@ -165,6 +229,7 @@ logical :: hits(3)
 integer, allocatable :: seed(:)
 double precision :: estimate,total,total2,weight,point,error,u
 double precision, external :: integrand
+double precision, parameter :: limits(6)=[.2d0,.1d0,.025d0,.01d0,0d0,.01d0]
 call get_command_argument(1,mode)
 call random_seed(size=nseed)
 allocate(seed(nseed))
@@ -243,6 +308,64 @@ case('virtual_envelope')
  imode=2
  call bootstrap_virtual_envelopes
  if(ymax_virt(1).ne.0d0)error stop 'virtual bootstrap ran during generation'
+case('overweight')
+ fixed_order=.false.
+ nchans=1
+ ichan=1
+ f=0d0
+ do i=1,6
+  overweight_hist=0d0
+  overweight_points=0
+  ymax=1d0
+  ymax_virt=1d0
+  virtual_fraction(1)=.25d0
+  max_overweight=limits(i)
+  if (i.eq.6) then
+   ! far above the bound, but at the beginning
+   f(1)=1d6
+   f(5)=4d6
+   do j=1,1000
+    call monitor_overweight(1d0)
+   enddo
+   call accept_overweight
+   f(1)=.5d0
+   f(5)=2d0
+   do j=1,4000
+    call monitor_overweight(1d0)
+    if (mod(j,2000).eq.0) call accept_overweight
+   enddo
+  else
+   do j=1,910
+    f(1)=.5d0
+    if (j.gt.900) f(1)=dble(j-899)
+    ! the virtual is enhanced by 1/virtual_fraction
+    f(5)=4d0*f(1)
+    call monitor_overweight(1d0)
+   enddo
+   call accept_overweight
+  endif
+  call limit_overweight
+  point=product(ymax(1,1:ndim,1))
+  if (abs(point-ymax_virt(1)).gt.1d-9*point) error stop 'different factors for the two streams'
+  write (*,*) 'CHECK',point
+ enddo
+case('bad_rejected','bad_accepted')
+ fixed_order=.false.
+ nlo_ps=.true.
+ nchans=1
+ wgt_mult=1d0
+ ncalls0=-1
+ itmax=6
+ accuracy=.1d0
+ call mint(integrand)
+ bad_point=200d0
+ if (mode.eq.'bad_rejected') bad_point=1d5
+ max_overweight=.01d0
+ imode=1
+ ncalls0=-1
+ itmax=12
+ accuracy=.02d0
+ call mint(integrand)
 case('envelope_seed','envelope_recover')
  nchans=1
  envelope_case=.true.
@@ -342,6 +465,8 @@ case('fold_and_hit')
  do i=1,3
    call generate_mc_trials(trials,fold_and_hit,i,hits)
    if (any(hits.neqv.[.true.,.false.,.true.])) error stop 'wrong trial accepted'
+   ! |f| is twice the bound: the event must get twice the weight
+   if (any(trials%overweight/=[2d0,1d0,2d0])) error stop 'wrong weight above the bound'
  enddo
  if (any(gen_counters(3:10)/=[9,3,3,6,2,2,2,3])) error stop 'wrong generation accounting'
 case('draw_scalar','draw_cohort')
@@ -361,6 +486,16 @@ case('zero')
  channel_moment=0d0
  call set_channel_probabilities
  write(*,*) 'CHECK ',channel_probability(1:2)
+case('zero_integral','zero_generation','no_points')
+ zero_integrand=.true.
+ cut_all=mode.eq.'no_points'
+ if(mode.eq.'zero_generation')then
+  fixed_order=.false.
+  nchans=1
+  ncalls0=-1
+  accuracy=.03d0
+ endif
+ call mint(integrand)
 case('seed','recover','automatic')
  seed_only=mode.eq.'seed'
  if(mode.eq.'recover') then
@@ -440,6 +575,9 @@ integer :: ifl
 double precision :: x(ndimmax),vol,f(nintegrals),point
 point=1d0+x(1)
 if(seed_only.and.ichan.eq.2) point=0d0
+if(zero_integrand) point=0d0
+if(imode.eq.1.and.ifl.eq.0) step1_points=step1_points+1
+if(bad_point.gt.0d0.and.step1_points.eq.9000) point=bad_point
 f=0d0
 f(1)=point*vol
 f(2)=f(1)
@@ -457,7 +595,7 @@ if(envelope_case.and.imode.eq.1)then
   if(ifl.eq.2)virtual_calls=virtual_calls+1
  endif
 endif
-pass_cuts_check=.true.
+pass_cuts_check=.not.cut_all
 integrand=f(2)
 end function
 '''

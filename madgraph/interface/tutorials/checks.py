@@ -29,6 +29,9 @@ tutorial = Tutorial(
     title='checking a process before you trust it',
     description='the check command family, and what each one can tell you',
     order='sequence',
+    # AI-generated and not yet validated by the developers: kept out of the
+    # menu until it is (then set ai_generated=False and drop hidden)
+    hidden=True,
     see_also=('model', 'bsm', 'syntax'),
     steps=[
 

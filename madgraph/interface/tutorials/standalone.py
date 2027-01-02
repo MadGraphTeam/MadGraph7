@@ -15,7 +15,7 @@
 """The `standalone` tutorial -- the matrix element as a callable.
 
 The longer reference for the flavour-aware API and the f2py linking is
-docs/standalone_flavor_python.md.
+docs/source/standalone_python.md.
 """
 
 from __future__ import absolute_import
@@ -43,6 +43,9 @@ tutorial = Tutorial(
     title='standalone matrix elements',
     description='get |M|^2 as a callable, and link it into Python or C++',
     order='sequence',
+    # AI-generated and not yet validated by the developers: kept out of the
+    # menu until it is (then set ai_generated=False and drop hidden)
+    hidden=True,
     see_also=('syntax', 'checks', 'lo'),
     steps=[
 
@@ -214,7 +217,7 @@ shared library sitting next to it -- so run Python from that directory, or put
 it on `LD_LIBRARY_PATH` (`DYLD_LIBRARY_PATH` on macOS).
 
 **The full reference**, including the flavour tables and every call signature,
-is `docs/standalone_flavor_python.md` in the MG7 source tree.
+is `docs/source/standalone_python.md` in the MG7 source tree.
 
 %(see_also)s
 

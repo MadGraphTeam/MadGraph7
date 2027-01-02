@@ -902,15 +902,15 @@ class ALOHAWriterForFortran(WriteALOHA):
         # a merged multiple coupling routine has one matrix coupling per Lorentz
         # structure (MCOUP1, MCOUP2, ...). They all belong to the same vertex
         # (same particles) so they share the flavour pairing, but a given
-        # flavour can be missing from some of them (vanishing coupling). The
-        # first coupling defines the flavour mapping of the routine, the others
-        # only contribute when they agree with it.
+        # flavour can be missing from any of them, the first one included
+        # (vanishing coupling). The first coupling that has the flavour of the
+        # input defines the pairing, and only the couplings that agree with it
+        # contribute.
         couplings = [name for ftype, name in self.declaration
                                                        if name.startswith('COUP')]
         couplings.sort(key=lambda x: int(x[4:]) if x[4:] else 0)
         if not couplings:
             couplings = ['COUP']
-        main = couplings[0]
 
         if self.outgoing == 0  or self.particles[self.outgoing-1] not in ['F']:
             if not self.outgoing:
@@ -926,7 +926,7 @@ class ALOHAWriterForFortran(WriteALOHA):
                                                         for name in couplings), fail))
             # the flavour of the outgoing particle is fixed by the incoming ones
             for name in couplings:
-                if name == main:
+                if len(couplings) == 1:
                     out.write(' %s = M%s %% VAL(flv_index1) %% p \n' % (name, name))
                 else:
                     out.write(' %s = (0d0,0d0)\n' % name)
@@ -943,13 +943,16 @@ class ALOHAWriterForFortran(WriteALOHA):
         out.write('   flv_index%i = F%i %%flv_index\n' % (incoming, incoming))
         out.write('   if(flv_index%i.eq.0)then\n' %(incoming))
         out.write('        F%i %% W(:) = (0d0,0d0)\n F%i %% flv_index = 0 \n return\n endif\n' %(outgoing, outgoing))
-        out.write('   flv_index%i = M%s %% %s(FLV_INDEX%i)\n' % (out_index, main, partner, incoming))
+        out.write('   flv_index%i = M%s %% %s(FLV_INDEX%i)\n' % (out_index, couplings[0], partner, incoming))
+        for name in couplings[1:]:
+            out.write('   if(flv_index%i.eq.0) flv_index%i = M%s %% %s(FLV_INDEX%i)\n'
+                      % (out_index, out_index, name, partner, incoming))
         out.write('   if(flv_index%i.eq.0)then\n' % out_index)
         out.write('        F%i %% W(:) = (0d0,0d0)\n F%i %% flv_index = 0 \n return\n endif\n' %(outgoing, outgoing))
         out.write('   F%i %% FLV_INDEX = FLV_INDEX%i\n' % (outgoing, out_index))
 
         for name in couplings:
-            if name == main:
+            if len(couplings) == 1:
                 out.write(' %s = M%s %% VAL(flv_index1) %% p \n' % (name, name))
             else:
                 out.write(' %s = (0d0,0d0)\n' % name)
@@ -1573,6 +1576,10 @@ class ALOHAWriterForFortran(WriteALOHA):
                     routine.write("        %(main)s %%W(i) = %(main)s%%W(i) + %(tmp)s%%W(i)\n" %\
                                {'main': main, 'tmp': data['out']})
                     routine.write(' enddo\n')
+                    if prefix and self.particles[self.outgoing-1] == 'F':
+                        # a flavour missing in the previous structures
+                        routine.write(' if(%(main)s%%flv_index.eq.0) %(main)s%%flv_index = %(tmp)s%%flv_index\n' %
+                                      {'main': main, 'tmp': data['out']})
                     self.declaration.add(('int','i'))
 
         self.declaration.discard(('complex','COUP'))
@@ -2388,6 +2395,14 @@ class ALOHAWriterForCPP(WriteALOHA):
 
 
 
+    def get_zero_output(self):
+        """Line setting all the components of the outgoing wavefunction to
+        zero (16 for a tensor)"""
+
+        spin = self.particles[self.outgoing-1]
+        return 'for(int i=0; i<%d; i++){%s%d.W[i] = std::complex<double>(0.,0.);}' % \
+            (self.type_to_size[spin] - 2, spin, self.outgoing)
+
     def get_coupling_def(self):
         """Define the coupling constant"""
         
@@ -2407,7 +2422,7 @@ class ALOHAWriterForCPP(WriteALOHA):
                 if not self.outgoing:
                     fail = "vertex = std::complex<double>(0,0);"
                 else:
-                    fail = 'for(int i=0; i<4; i++){%s%d.W[i] = std::complex<double>(0.,0.);}' % (self.particles[self.outgoing-1], self.outgoing)
+                    fail = self.get_zero_output()
 
                 out.write('   int flv_index1 = F1.flv_index;\n')
                 out.write('   int flv_index2 = F2.flv_index;\n')
@@ -2423,7 +2438,7 @@ class ALOHAWriterForCPP(WriteALOHA):
             if not self.outgoing:
                 fail = "vertex = std::complex<double>(0.,0.);"
             else:
-                fail = 'for(int i=0; i<4; i++){%s%d.W[i] = std::complex<double>(0.,0.);}' % (self.particles[self.outgoing-1], self.outgoing)
+                fail = self.get_zero_output()
 
             out.write('   int flv_index1 = F1.flv_index;\n')
             out.write('   int flv_index2 = F2.flv_index;\n')
@@ -2435,7 +2450,7 @@ class ALOHAWriterForCPP(WriteALOHA):
                 out.write('   if(MCOUP.partner[flv_index1] != flv_index2){ \n %s\n return;\n}\n' %fail)
             else:
                 for i in range(1,nb_coupling+1):
-                    out.write('   if(MCOUP%i.partner[flv_index1] != flv_index2 || MCOUP%i.partner2[flv_index1] != flv_index2){ \n zero_coup%i = 1;\n COUP%i = std::complex<double>(0.,0.); \n}\n' %(i,i,i,i))
+                    out.write('   if(MCOUP%i.partner[flv_index1] != flv_index2){ \n zero_coup%i = 1;\n COUP%i = std::complex<double>(0.,0.); \n}\n' %(i,i,i))
             if nb_coupling ==1:
                 out.write('   COUP = *MCOUP.val[flv_index1];\n')
             else:
@@ -2473,8 +2488,15 @@ class ALOHAWriterForCPP(WriteALOHA):
                 out.write('   F%i.flv_index = flv_index1;\n' % outgoing)                
  
             for ftype, name in self.declaration:
-                if name.startswith('COUP'):
+                if not name.startswith('COUP'):
+                    continue
+                if nb_coupling == 1:
                     out.write(' %s = *M%s.val[flv_index1]; \n' % (name, name))
+                else:
+                    # the outgoing flavor is the one of the first coupling
+                    # which has a partner: the other ones may have none
+                    out.write(' %s = std::complex<double>(0.,0.); \n' % name)
+                    out.write(' if(M%s.partner[flv_index1] == flv_index2){%s = *M%s.val[flv_index1];}\n' % (name, name, name))
         return out.getvalue()   
 
 
@@ -2677,7 +2699,8 @@ class ALOHAWriterForCPP(WriteALOHA):
                            'id': self.outgoing}
         for i, name in enumerate(lor_list):
             data['name'] = name
-            data['coup'] = 'COUP%d' % (i+1)
+            # the routines with the M flag take the table of the flavors
+            data['coup'] = '%sCOUP%d' % ('M' if 'M' in self.tag else '', i+1)
             if i == 0:
                 if  not offshell: 
                     data['out'] = 'vertex'
@@ -2701,6 +2724,10 @@ class ALOHAWriterForCPP(WriteALOHA):
                     routine.write(" %(main)s.W[i] = %(main)s.W[i] + %(tmp)s.W[i];\n i++;\n" %\
                                {'main': main, 'tmp': data['out']})
                     routine.write('}\n')
+                    if 'M' in self.tag and main.startswith('F'):
+                        # the first coupling may have no entry for this flavor
+                        routine.write(' if (%(main)s.flv_index == -1)\n{\n %(main)s.flv_index = %(tmp)s.flv_index;\n}\n' % \
+                               {'main': main, 'tmp': data['out']})
                     self.declaration.add(('int','i'))
         self.declaration.discard(('complex','COUP'))
         self.declaration.discard(('complex', 'denom'))
@@ -3432,6 +3459,10 @@ class ALOHAWriterForPython(WriteALOHA):
                     size = self.type_to_size[self.particles[offshell -1]] - 2
                     text.write("    for i in range(%s):\n" % size)
                     text.write("        %(main)s.W[i] += tmp.W[i]\n" % {'main': main})
+                    if 'M' in self.tag and self.particles[offshell-1] == 'F':
+                        # a flavour missing in the previous structures (0)
+                        text.write("    if not %(main)s.flavor:\n" % {'main': main})
+                        text.write("        %(main)s.flavor = tmp.flavor\n" % {'main': main})
         
         text.write(self.get_foot_txt(combine=True))
 

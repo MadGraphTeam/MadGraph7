@@ -741,10 +741,19 @@ def _copy_allowlisted_source(destination: Path) -> None:
 
 
 def _stage_source_hash(overlay: Path) -> None:
-    """Record the source hash that MadGraph7 compares with its source tree."""
+    """Record the source hash that MadGraph7 compares with its source tree.
 
-    compute = runpy.run_path(str(ROOT / "source_hash.py"))["compute_source_hash"]
+    An sdist carries the hash of the checkout it was made from, and its wheels
+    keep it: Maturin rewrites Cargo.toml files in the sdist, so hashing the
+    unpacked sdist would not give the hash of the MadGraph7 sources.
+    """
+
     target = overlay / "src" / "pyamplicol" / "_source_hash.py"
+    if (ROOT / "PKG-INFO").is_file():
+        if not target.is_file():
+            raise RuntimeError("source archive has no retained source hash")
+        return
+    compute = runpy.run_path(str(ROOT / "source_hash.py"))["compute_source_hash"]
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(f'SOURCE_HASH = "{compute(ROOT)}"\n', encoding="utf-8")
 
@@ -2040,6 +2049,8 @@ def _from_overlay(
                         )
                     _stamp_virtual_selftests(overlay)
                     os.environ["PYAMPLICOL_SDK_STAGING"] = str(sdk)
+                elif retain_release_build_info:
+                    _stage_source_hash(overlay)
                 return operation(*args, **kwargs)
 
 

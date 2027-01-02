@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 import os
 import re
+import weakref
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from decimal import DecimalException
@@ -14,6 +15,7 @@ from typing import TYPE_CHECKING, Literal, TypeAlias, TypeVar
 
 if TYPE_CHECKING:
     from pyamplicol.api.virtual_results import VirtualStabilityChecks
+    from pyamplicol.generation.phase_space_cuts import PhaseSpaceCuts
     from pyamplicol.models.loop_declaration import (
         LoopModelDeclaration,
         LoopSchemeDeclaration,
@@ -95,8 +97,9 @@ class LoopInducedPolicy(StrEnum):
 class ColorAccuracy(StrEnum):
     # Trees: the inherited (non-strict) colour approximation, the colour matrix
     # truncated in N_c while amplitude coefficients, including the 1/3 of
-    # U(1)-subtraction pieces, stay at N_c = 3 (``docs/correlator-conventions.md``,
-    # "Colour accuracy"). One loop: the loop engine's formal-N_c projection
+    # U(1)-subtraction pieces, stay at N_c = 3
+    # (``docs/reference/correlation-conventions.md``, "Color accuracy"). One
+    # loop: the loop engine's formal-N_c projection
     # (U(1)-subtraction pieces graded, each squared coupling-order sector
     # truncated at its own leading degree; ``loops.v2.colour``, "Projection").
     LC = "lc"
@@ -859,7 +862,32 @@ class ProcessConfig:
         )
 
 
-@dataclass(frozen=True, slots=True)
+# The ``ColorConfig`` objects whose accuracy ``RunConfig`` filled in from
+# the request kind's default (``color.accuracy`` unset), by identity.
+_DEFAULTED_COLOR: weakref.WeakValueDictionary[int, ColorConfig] = (
+    weakref.WeakValueDictionary()
+)
+
+
+def color_accuracy_defaulted(color: ColorConfig) -> bool:
+    """Whether ``color.accuracy`` is the request kind's default that a
+    ``RunConfig`` resolved, rather than an accuracy the caller set."""
+
+    return _DEFAULTED_COLOR.get(id(color)) is color
+
+
+def _rebuilt_color(color: ColorConfig, **changes: object) -> ColorConfig:
+    """``replace(color, **changes)`` for a rebuild by the configuration code
+    itself that leaves the accuracy alone: a defaulted accuracy stays
+    defaulted (``color_accuracy_defaulted``)."""
+
+    rebuilt = replace(color, **changes)  # type: ignore[arg-type]
+    if color_accuracy_defaulted(color) and rebuilt.accuracy is color.accuracy:
+        _DEFAULTED_COLOR[id(rebuilt)] = rebuilt
+    return rebuilt
+
+
+@dataclass(frozen=True, slots=True, weakref_slot=True)
 class ColorConfig:
     # None: the request kind's default, resolved by ``RunConfig`` (leading
     # colour for tree requests, full colour for one-loop requests: MadLoop's
@@ -1542,6 +1570,12 @@ class EvaluationStabilityChecksConfig:
     # The reduction-direction check at rescaled inputs (master integrals
     # evaluated again); requires reduction_direction.
     rescaled: bool = field(default=False, metadata=_setting("bool"))
+    # The weight of a loop-induced estimate's first-order floor term
+    # (``VirtualStabilityChecks.floor_weight``; None: the process's default,
+    # by its highest-point loop).
+    floor_weight: float | None = field(
+        default=None, metadata=_setting("float", nullable=True)
+    )
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -1549,6 +1583,17 @@ class EvaluationStabilityChecksConfig:
             "rotations",
             _tuple_of_strings(self.rotations, "evaluation.stability_checks.rotations"),
         )
+        if self.floor_weight is not None:
+            from pyamplicol.loops.v2.stability import checked_floor_weight
+
+            try:
+                weight = checked_floor_weight(self.floor_weight)
+            except (TypeError, ValueError):
+                raise ConfigurationError(
+                    "evaluation.stability_checks.floor_weight must be a finite "
+                    "non-negative number"
+                ) from None
+            object.__setattr__(self, "floor_weight", weight)
         _integer(
             self.rotation_count, "evaluation.stability_checks.rotation_count", minimum=0
         )
@@ -1560,7 +1605,10 @@ class EvaluationStabilityChecksConfig:
         self.to_checks()
 
     def to_checks(self) -> VirtualStabilityChecks | None:
-        """The requested checks, or None when none is requested."""
+        """The requested checks, or None when neither a check nor a floor
+        weight is requested: a floor weight alone gives checks that run
+        nothing but carry the weight to every estimate the evaluation forms
+        (the best-effort pass's recommended checks, a rescue's levels)."""
         from pyamplicol.api.virtual_results import VirtualStabilityChecks
 
         if self.rotations and self.rotation_count:
@@ -1572,10 +1620,11 @@ class EvaluationStabilityChecksConfig:
                 self.rotations or self.rotation_count,
                 self.reduction_direction,
                 self.rescaled,
+                floor_weight=self.floor_weight,
             )
         except (TypeError, ValueError, ZeroDivisionError) as error:
             raise ConfigurationError(f"evaluation.stability_checks: {error}") from error
-        return checks if checks.enabled else None
+        return checks if checks.enabled or self.floor_weight is not None else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1584,20 +1633,51 @@ class EvaluationPhaseSpaceConfig:
     ``evaluation.momenta`` file is given (``cli.flat_points``): ``points``
     of them from ``seed`` (point i from seed + i), flat (RAMBO on diet) in the
     centre-of-mass frame of a 2 -> n scattering at ``sqrt_s`` (None: the
-    artifact's own validation point's energy) or in the rest frame of a
-    decaying particle (1 -> n, at its mass), with the external masses of
-    the artifact's validation point."""
+    generation's convention on the bound masses,
+    ``generation.validation.default_sqrt_s``) or in the rest frame of a
+    decaying particle (1 -> n, at its mass), with the external masses the
+    loaded runtime binds, within ``cuts`` (also ``check``'s)."""
 
     points: int = field(default=2, metadata=_setting("int"))
     seed: int = field(default=1, metadata=_setting("int"))
     sqrt_s: float | None = field(
         default=None, metadata=_setting("float", nullable=True)
     )
+    # Cuts by rejection (``generation.phase_space_cuts``; None: no cut) on the
+    # massless partons, photons and charged leptons of the final state: the
+    # least transverse momentum and the least distance Delta R of every pair
+    # (0 as None, but ``check ARTIFACT`` takes a None from the artifact). A
+    # point is the first of its attempts that passes, at most
+    # ``cut_attempts`` of them (None: ``phase_space_cuts.DEFAULT_ATTEMPTS``).
+    pt_min: float | None = field(
+        default=None, metadata=_setting("float", nullable=True)
+    )
+    delta_r_min: float | None = field(
+        default=None, metadata=_setting("float", nullable=True)
+    )
+    cut_attempts: int | None = field(
+        default=None, metadata=_setting("int", nullable=True)
+    )
 
     def __post_init__(self) -> None:
         object.__setattr__(
             self, "points", _integer(self.points, "evaluation.phase_space.points")
         )
+        object.__setattr__(
+            self,
+            "cut_attempts",
+            _optional_integer(
+                self.cut_attempts, "evaluation.phase_space.cut_attempts", minimum=1
+            ),
+        )
+        for name in ("pt_min", "delta_r_min"):
+            value = getattr(self, name)
+            if value is not None:
+                object.__setattr__(
+                    self,
+                    name,
+                    _finite_float(value, f"evaluation.phase_space.{name}", minimum=0.0),
+                )
         object.__setattr__(
             self,
             "seed",
@@ -1614,6 +1694,12 @@ class EvaluationPhaseSpaceConfig:
                     exclusive=True,
                 ),
             )
+
+    @property
+    def cuts(self) -> PhaseSpaceCuts:
+        from ..generation.phase_space_cuts import PhaseSpaceCuts
+
+        return PhaseSpaceCuts(self.pt_min, self.delta_r_min, self.cut_attempts)
 
 
 # The largest decimal digit count of a carrier (the native u32).
@@ -2002,7 +2088,11 @@ class CheckConfig:
     ``generation.validation._build_particles``) and the digit count of the
     auto ladder's arbitrary-precision rung (``arbitrary_digits``: None
     derives it per row from the double-double shortfall, ``loops.v2.checks.
-    rung_digits``; it needs ``precision`` auto)."""
+    rung_digits``; it needs ``precision`` auto) and the tolerance K of every
+    check row (``tolerance``: a row passes iff R < K S, ``loops.v2.checks.
+    threshold``; None takes the run's requested relative accuracy
+    ``evaluation.reduction_target``, whose default is the native policy's
+    target; the generation-time probes read it too)."""
 
     points: int = field(default=3, metadata=_setting("int"))
     seed: int | None = field(default=None, metadata=_setting("int", nullable=True))
@@ -2017,9 +2107,20 @@ class CheckConfig:
     arbitrary_digits: int | None = field(
         default=None, metadata=_setting("int", nullable=True)
     )
+    tolerance: float | None = field(
+        default=None, metadata=_setting("float", nullable=True)
+    )
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "points", _integer(self.points, "check.points"))
+        if self.tolerance is not None:
+            object.__setattr__(
+                self,
+                "tolerance",
+                _finite_float(
+                    self.tolerance, "check.tolerance", minimum=0.0, exclusive=True
+                ),
+            )
         object.__setattr__(
             self,
             "arbitrary_digits",
@@ -2411,14 +2512,15 @@ class RunConfig:
         if self.color.accuracy is None:
             # The request kind's colour default (user ruling 2026-10-28 Q1):
             # one-loop requests full colour, as MadLoop; tree requests LC.
-            object.__setattr__(
-                self,
-                "color",
-                replace(
-                    self.color,
-                    accuracy=ColorAccuracy.FULL if virtual else ColorAccuracy.LC,
-                ),
+            color = replace(
+                self.color,
+                accuracy=ColorAccuracy.FULL if virtual else ColorAccuracy.LC,
             )
+            # Remembered (not a setting) so that a request kind changed later
+            # by the process expression can tell this default from an
+            # explicit accuracy.
+            _DEFAULTED_COLOR[id(color)] = color
+            object.__setattr__(self, "color", color)
         if virtual and mode not in {
             EvaluatorExecutionMode.AUTO,
             EvaluatorExecutionMode.LOOP_RECURRENCE,
@@ -2545,7 +2647,7 @@ class RunConfig:
                 }
             )
         ):
-            return replace(
+            return _rebuilt_color(
                 color,
                 contraction=ColorContraction.DIRECT,
                 fft_basis=ColorFFTBasis.TRACE,

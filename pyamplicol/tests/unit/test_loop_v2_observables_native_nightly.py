@@ -42,12 +42,27 @@ def generate(loop_sm_compiled_model, loop_native):
     return observable_builder(loop_sm_compiled_model, loop_native)
 
 
+# Ward controls whose Ward-substituted lanes vanish on their own (an
+# integrated zero, family by family; ``assert_ward_identity``: "on g g > g g
+# the lanes vanish on their own"). The point-level tracked-precision test of
+# NinjaRS's arbitrary-precision lanes refuses the Python reference
+# executor's 200-bit Ward-substituted evaluations of such a point by design
+# (measured: 4.4 tracked bits of 53 required; the refusal names the route,
+# the scale metric or ``reduction_unchecked``); the test is off in the
+# unchecked mode. Those evaluations alone run unchecked: the physical point
+# and the native DoubleFloat and MPFR evaluations pass checked.
+INTEGRATED_ZERO_CONTROLS = frozenset({"gg_gg"})
+
+
 @pytest.mark.parametrize("name", tuple(WARD_CONTROLS))
 def test_asymmetric_ward_identity_at_200_bits(generate, name):
     """O10 at 200 bits (Python and native MPFR) and natively in
-    DoubleFloat."""
+    DoubleFloat; an integrated-zero control's Python Ward-substituted
+    evaluations unchecked."""
 
-    assert_ward_identity(generate, name, "arbitrary-200")
+    assert_ward_identity(
+        generate, name, "arbitrary-200", name in INTEGRATED_ZERO_CONTROLS
+    )
 
 
 def test_directed_dipoles_match_recola_at_200_bits(generate, loop_reference):

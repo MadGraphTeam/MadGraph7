@@ -32,7 +32,7 @@ fixed parameters. Their entries are described below.
 Hidden option groups
 --------------------
 
-To keep the card short, some option groups are left out of it by default: ``[gridpack]``,
+To keep the card short, some option groups are left out of it by default: ``[gridpack]`` (shown once ``save_gridpack`` is on),
 ``[cluster]`` (with ``[cluster_train]`` and ``[cluster_deploy]``),
 ``[vegas]``, ``[custom_functions]``, ``[surrogate]``, ``[amplicol]`` (shown for an output with
 ``[amplicol]`` processes), ``[merging]`` (shown for a merged sample) and every ``[madnis]`` option but ``enable`` and ``train_batches``
@@ -77,6 +77,7 @@ settings differs from its default, and ``[custom_functions]`` once a function ha
     single precision throughout. ``color32`` evaluates the color algebra in single precision
     and everything else in double precision. ``denom64``, the default, keeps the momenta and
     propagator denominators in double precision and uses single precision elsewhere.
+    ``doubledouble`` is a double-double reference, built for ``cpu``, ``cuda`` and ``hip`` devices.
 
 ``precision_check`` (``0``)
     Fraction of the events evaluated again with the matrix elements in ``all64``, to check
@@ -101,7 +102,8 @@ settings differs from its default, and ``[custom_functions]`` once a function ha
 
 ``cpu_thread_pool_size`` (``-1``), ``gpu_thread_pool_size`` (``1``), ``combine_thread_pool_size`` (``-1``)
     Number of threads for each ``cpu`` device, each GPU device and for combining the
-    channel results. ``-1`` chooses based on the number of CPUs.
+    channel results. ``-1`` uses the cores available to the run: those of the
+    allocation in a batch job, else those of the machine.
 
 
 ``verbosity`` (``"auto"``)
@@ -119,7 +121,8 @@ Gridpacks are self-contained event generators created after the survey and train
 See :doc:`gridpacks` for details.
 
 ``save_gridpack`` (``false``)
-    Create a gridpack at the end of the run.
+    Create a gridpack at the end of the run. Turning it on with ``set save_gridpack true``
+    raises ``madnis.train_batches`` from its default to 10000, see :doc:`gridpacks`.
 
 ``include_source`` (``false``)
     Ship the process source code instead of the compiled libraries.
@@ -182,7 +185,8 @@ are a hidden option group, left out of the card until ``set cluster.enable true`
     the MadGraph configuration.
 
 ``parallel_jobs`` (``-1``)
-    Jobs running at once with ``local_parallel``. ``-1`` uses every core. The threads of
+    Jobs running at once with ``local_parallel``. ``-1`` uses every available core
+    (those of the allocation in a batch job, else those of the machine). The threads of
     each job are divided accordingly if ``cpu_thread_pool_size`` is ``-1``.
 
 ``train_queue`` (``""``), ``deploy_queue`` (``""``)
@@ -451,6 +455,11 @@ changed (``set`` takes them as any other).
 ``adaptive_symmetry_sampling`` (``true``)
     Learn the probabilities of the permutations of identical particles instead of using
     equal ones.
+
+``color_ordered_mass_invariant_power`` (``0.5``)
+    Colour-ordered mapping of the ``[amplicol]`` subprocesses: exponent :math:`p` of the
+    :math:`1/s^p` sampling of the masses of the groups of particles of each side. ``0.5``
+    is flat in the mass, as in AmpliCol; ``1`` flattens a :math:`1/s` propagator.
 
 [merging]
 ---------
@@ -776,7 +785,7 @@ Training
     Train MadNIS networks.
 
 ``train_batches`` (``1000``)
-    Number of training batches.
+    Number of training batches. ``set save_gridpack true`` raises the default to 10000.
 
 ``batch_size_per_channel`` (``"auto"``)
     Minimum number of training events per active channel.

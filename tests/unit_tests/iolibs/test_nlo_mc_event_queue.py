@@ -41,6 +41,7 @@ module mint_module
   integer,parameter :: ndimmax=3
   type mint_draw
      integer(int64) :: id
+     double precision :: overweight
   end type
   integer :: wave=0,requests(3)=0,outputs(3)=0
 contains
@@ -70,6 +71,7 @@ contains
     wave=wave+1
     do lane=1,3
        draws(lane)%id=3*(wave-1)+lane
+       draws(lane)%overweight=1d0+draws(lane)%id
     enddo
     call evaluate(draws)
     select case(wave)
@@ -150,10 +152,13 @@ program check
   implicit none
   integer unit,i
   character(4),parameter :: kind(6)=['novi','virt','virt','novi','virt','born']
-  integer,parameter :: vn(6)=[2,1,2,2,1,3]
+  integer,parameter :: vn(6)=[2,1,2,2,1,3],draw(6)=[4,7,11,6,8,13]
+  real(8) weight,overweight
   open(newunit=unit,file='served.lhe',status='new')
   do i=1,6
-     call write_requested_event(kind(i),vn(i),3,1d0,.true.,4,unit)
+     call write_requested_event(kind(i),vn(i),3,1d0,.true.,4,unit,weight,overweight)
+     ! a queued event keeps the weight of its own draw
+     if (weight/=1d0.or.overweight/=1d0+draw(i)) error stop 'wrong weight of a queued event'
   enddo
   call finish_native_generation()
   close(unit)

@@ -331,10 +331,15 @@ class UFOModelConverterCPP(object):
                                self.write_set_parameters(self.params_dep)
         replace_dict['set_dependent_couplings'] = \
                                self.write_set_parameters(list(self.coups_dep.values()))
-        # Only independent flavored couplings use the FLV_COUPLING value[] pointer mechanism;
-        # dependent (running-alphas) ones are gathered event-by-event (see model_handling / Step 3).
-        replace_dict['set_flv_couplings'] = \
-                                self.write_flv_couplings(self.coups_flv_indep)
+        # The tables hold pointers to the couplings, so those of the dependent
+        # (running alpha_s) couplings are filled once too: the values behind
+        # them are the ones setDependentCouplings updates. (The madmatrix
+        # converter gathers the dependent ones event by event instead.)
+        replace_dict['set_flv_couplings'] = self.write_flv_couplings(
+            self.coups_flv_indep + self.coups_flv_dep)
+        merged_particles = self.model.get('merged_particles') or {}
+        replace_dict['max_flavor'] = max(
+            [1] + [len(ids) for ids in merged_particles.values()])
 
         replace_dict['register_parameters'] = \
                                self.write_register_parameters(
@@ -490,8 +495,6 @@ class UFOModelConverterCPP(object):
           * a coupling whose table cannot hold its keys (several keys
             needing one slot, see FLV_Coupling.get_shared_partner_slot). The
             Fortran output refuses it too.
-
-        See docs/mg7_merged_flavor_mssm_design.md.
         """
         for coupl in params:
             for key in coupl.flavors:
@@ -502,8 +505,7 @@ class UFOModelConverterCPP(object):
                     "merged-flavor C++ output (mg7/standalone) does not yet "
                     "support this process: flavor coupling %s connects %d "
                     "merged-flavor legs; only one or two are supported. Use "
-                    "'output madevent' or 'output standalone_fortran' for this process. "
-                    "See docs/mg7_merged_flavor_mssm_design.md for details."
+                    "'output madevent' or 'output standalone_fortran' for this process."
                     % (coupl.name, nb_merged))
             coupl.assert_table_representable()
 
@@ -629,6 +631,12 @@ class UFOModelConverterCPP(object):
                 if not line:
                     continue
                 template_file_string += line.strip() + '\n'
+            if any(p.get('spin') in (4, 5) for p in self.model.get('particles')):
+                # the routines write the 16 components of a spin 3/2 or spin 2
+                # particle in the common type of the wavefunctions
+                template_file_string = re.sub(
+                    r'(static const int nw = )\d+;', r'\g<1>16;',
+                    template_file_string)
             template_files.append(template_file_string)
 
         return template_files
@@ -1220,6 +1228,8 @@ class OneProcessExporterCPP(object):
         process_string = process_string.replace('|', '_or_')
         if proc_number != 0:
             process_string = "%d_%s" % (proc_number, process_string)
+        # same particles as another process, see Process.shell_string
+        process_string += self.processes[0].get_flavor_suffix()
 
         #process_string = "Sigma_%s_%s" % (self.model_name,
                                           #process_string)
@@ -1618,6 +1628,12 @@ class OneProcessExporterCPP(object):
         ids_base_init = self._cpp_int_array(tables['ids_base'])
         antipid_base_init = self._cpp_int_array(tables['antipid_base'])
         countable_init = self._cpp_int_array(tables['countable'])
+        # identical factor of the decays per flavor class: z z > e+ e- mu+ mu-
+        # has 1, e+ e- e+ e- has 2 (get_ident_resonance_dict in export_v4)
+        ident_resonance = [
+            matrix_element.get_identical_flavor_factor(flavors[0],
+                                                       decays_only=True)
+            for flavors in matrix_element.get_external_flavors_with_iden()]
         cross_tables_decode = (
             "// Crossing symmetry: flavor_id carries a flavor AND a crossing.\n"
             "//   cross    = flavor_id / nflavors  (a row of the crossing table)\n"
@@ -1659,7 +1675,7 @@ class OneProcessExporterCPP(object):
             "if (cross == 0)\n"
             "    return matrix_element * broken_sym(flavor) / denominator;\n"
             "return matrix_element / "
-            "(spincol_cross(cross) * ident_cross(cross, flavor));")
+            "(spincol_cross(cross) * ident_cross(cross, flav_use, flavor));")
 
         ident_cross_function = (
             "//------------------------------------------------------------------\n"
@@ -1716,10 +1732,11 @@ class OneProcessExporterCPP(object):
             "// when the leg changes side) and the same actual flavor. FLAVOR is\n"
             "// not permuted by the crossing, so input slot k reads the base leg\n"
             "// it is fed to: flavor[pinv[k]]. A decay-block leaf (countable 0) is\n"
-            "// skipped, its resonance-level symmetry being the constant\n"
-            "// %(ident_resonance)d, as in the fortran GET_IDENT_CROSS.\n"
-            "int CPPProcess::ident_cross(int cross, const int* flavor)\n"
+            "// skipped: the identical-particle factor of the decays, which a\n"
+            "// crossing does not change, is ident_resonance, for each flavor.\n"
+            "int CPPProcess::ident_cross(int cross, int iflavor, const int* flavor)\n"
             "{\n"
+            "    static const int ident_resonance[nflavors] = %(ident_resonance)s;\n"
             "    static const int ids_base[nexternal] = %(ids_base)s;\n"
             "    static const int antipid_base[nexternal] = %(antipid_base)s;\n"
             "    static const int countable[nexternal] = %(countable)s;\n"
@@ -1730,7 +1747,7 @@ class OneProcessExporterCPP(object):
             "        bpid[k] = (ic[k] == 1) ? ids_base[perm[k]] : antipid_base[perm[k]];\n"
             "    bool used[nexternal];\n"
             "    for (int k = 0; k < nexternal; k++) used[k] = false;\n"
-            "    int fact = %(ident_resonance)d;\n"
+            "    int fact = ident_resonance[iflavor];\n"
             "    for (int k = %(ninitial)d; k < nexternal; k++)\n"
             "    {\n"
             "        if (used[k] || !countable[perm[k]]) continue;\n"
@@ -1753,7 +1770,7 @@ class OneProcessExporterCPP(object):
              'xpinv': xpinv_init, 'xsgni': xsgni_init,
              'xspincol': xspincol_init, 'ids_base': ids_base_init,
              'antipid_base': antipid_base_init, 'countable': countable_init,
-             'ident_resonance': tables['ident_resonance'],
+             'ident_resonance': self._cpp_int_array(ident_resonance),
              'ninitial': ninitial}
 
         return {
@@ -1774,7 +1791,7 @@ class OneProcessExporterCPP(object):
                 '  bool cross_gather(int cross, int* perm, int* ic);\n'
                 '  bool cross_pinv(int cross, int* pinv, int* sgn);\n'
                 '  int spincol_cross(int cross);\n'
-                '  int ident_cross(int cross, const int* flavor);',
+                '  int ident_cross(int cross, int iflavor, const int* flavor);',
             'ident_cross_function': ident_cross_function,
             # C-parity de-duplication for every call: each extended id scans
             # the shared verdict (ntry_csymx). A crossed call keeps the full sum
@@ -1967,17 +1984,11 @@ class OneProcessExporterCPP(object):
 
     def get_flavor_table(self, matrix_element):
         flavors = list(matrix_element.get_external_flavors_with_iden())
-        flavor_dict = {
-            1: 0, 2: 1, 3: 2, 4: 3, # quarks
-            11: 0, 13: 1, 15: 2,    # charged leptons
-            12: 0, 14: 1, 16: 2,    # neutrinos
-        }
-        flavor_table = []
-        flavor_mirror_table = []
-        for flavor in flavors:
-            aloha_flavor = [flavor_dict.get(abs(f), 0) for f in flavor[0]]
-            flavor_table.append(",".join(str(f) for f in aloha_flavor))
-        full_flavor_table = "{{" + "}, {".join(flavor_table) + "}}"
+        # same rows as the flavor-mask and the FLV_COUPLING tables: the
+        # position of the particle in its merged group
+        flavor_table = self._cpp_flav_rows(matrix_element,
+                                           [flavor[0] for flavor in flavors])
+        full_flavor_table = "{" + ", ".join(flavor_table) + "}"
         flavor_count = len(flavor_table)
         ext_count = len(flavors[0][0])
         return f"""
@@ -2360,8 +2371,10 @@ class OneProcessExporterMatchbox(OneProcessExporterCPP):
         ret_lines = []
         if self.single_helicities:
             ret_lines.append(\
-                "void %s::calculate_wavefunctions(const int perm[], const int hel[]){" % \
+                "void %s::calculate_wavefunctions(const int perm[], const int hel[], const int flavor[]){" % \
                 class_name)
+            ret_lines.append("Parameters_%s& pars = *model_pars;" % \
+                             self.model_name)
             ret_lines.append("// Calculate wavefunctions for all processes")
             ret_lines.append(self.get_calculate_wavefunctions(\
                 self.wavefunctions, self.amplitudes))
@@ -2778,10 +2791,7 @@ class ProcessExporterCPP(VirtualExporter):
         proc_dir_name = "P%d_%s" % (process_exporter_cpp.process_number, 
                                     process_exporter_cpp.process_name)
         dirpath = pjoin(self.dir_path, 'SubProcesses', proc_dir_name)
-        try:
-            os.mkdir(dirpath)
-        except os.error as error:
-            logger.warning(error.strerror + " " + dirpath)
+        self.make_subprocess_directory(dirpath)
     
         with misc.chdir(dirpath):
             logger.info('Creating files in directory %s' % dirpath)
@@ -2966,10 +2976,7 @@ class ProcessExporterMG7(ProcessExporterCPP):
         # substituted from too (via copy_template()'s model parameter).
         model = matrix_element.get('processes')[0].get('model')
 
-        try:
-            os.mkdir(dirpath)
-        except os.error as error:
-            logger.warning(error.strerror + " " + dirpath)
+        self.make_subprocess_directory(dirpath)
         with misc.chdir(dirpath):
             logger.info('Creating files in directory %s' % dirpath)
             process_exporter_mg7.path = dirpath
@@ -3208,6 +3215,8 @@ class ProcessExporterMG7(ProcessExporterCPP):
             merged_subproc_info.append({
                 "incoming": subproc_info["incoming"],
                 "outgoing": subproc_info["outgoing"],
+                # none in the [amplicol] entries, which have real pdg ids
+                "merged_particles": subproc_info.get("merged_particles", {}),
                 "subprocesses": subproc_indices,
                 "channels": channels,
                 "flavors": flavors,
@@ -3523,6 +3532,8 @@ class ProcessExporterMG7(ProcessExporterCPP):
             processes = [list(procs) + (self.folded_crossed_processes(mes[i])
                                         if i < len(mes) else [])
                          for i, procs in enumerate(processes)]
+            # before the site/user defaults, read last there
+            self.default_precision_for_unitary_braces(run_card, processes)
             run_card.create_default_for_process(self.proc_characteristic,
                                                 history, processes)
             if amplicol_procs:
@@ -3543,6 +3554,33 @@ class ProcessExporterMG7(ProcessExporterCPP):
         # can offer "set <param> default" (mirrors run_card_default.dat at LO).
         run_card.write(pjoin(self.dir_path, 'Cards', 'run_card_default.toml'),
                        template=template)
+
+    @staticmethod
+    def default_precision_for_unitary_braces(run_card, processes):
+        """color32 instead of denom64 for a polarised propagator kept in the
+        unitary gauge (helas_objects.unitary_brace), where FPTYPE=v is 1e-2
+        off for w+{0} (issue #603), or for any polarised massive vector
+        propagator of a process not generated in the FD gauge ('set gauge
+        unitary', '--gauge=unitary', 'set auto_gauge False', a model without
+        Goldstones)."""
+
+        session = 'FD' if aloha.unitary_gauge == 3 else 'unitary'
+
+        def unitary_polarised(proc):
+            if helas_objects.keeps_unitary_gauge(proc):
+                return True
+            return proc.get_gauge(session) != 'FD' and any(
+                particle.get('mass').lower() != 'zero' for particle, _ in
+                helas_objects.polarised_vector_propagators(proc))
+
+        if not any(unitary_polarised(proc)
+                   for procs in processes for proc in procs):
+            return
+        run_card['run']['precision'] = 'color32'
+        logger.info('A polarised massive vector propagator outside the FD gauge '
+                    '(or a brace without FD form: {G}, {H}, {Q}, {W}) is in the '
+                    'unitary gauge, where denom64 is not precise enough: the '
+                    'run_card precision defaults to color32.')
 
     @staticmethod
     def me_list(matrix_elements):
@@ -3655,6 +3693,11 @@ class ProcessExporterMG7(ProcessExporterCPP):
                                 for pid in pc['pdg_initial1'] + pc['pdg_initial2'])
             pc['has_fsr'] = any(abs(fid) in colored
                                 for p in procs for fid in p.get_final_ids())
+            # the codes the readers of proc_characteristics know (81, 82, 83)
+            for beam in (1, 2):
+                pc['pdg_initial%d' % beam] = [
+                    banner_mod.conventional_pdg(p, p.get_initial_pdg(beam))
+                    for p in procs if p.get_initial_pdg(beam)]
             # the max_jet_flavor the MLM clustering needs (enforced at launch,
             # RunCardMG7.check_mlm_max_jet_flavor): the same value as the
             # run_card default, unknown (0) for a model with no flavour scheme

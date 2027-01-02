@@ -145,6 +145,8 @@ class TestMomentumMaps(unittest.TestCase):
                      "compute_prefactors_n1body", "set_cms_stuff",
                      "isr_bw_active", "isr_bw_factors", "isr_cdilog"):
             routines.append(fortran_routine(TEMPLATE / "fks_singular.f", name))
+        for name in ("put_on_MC_mshell_Hevin", "getxmss_madfks"):
+            routines.append(fortran_routine(TEMPLATE / "add_write_info.f", name))
         for name in ("dot", "rho", "threedot"):
             routines.append(fortran_routine(
                 ROOT / "Template/NLO/Source/kin_functions.f", name))
@@ -168,6 +170,7 @@ class TestMomentumMaps(unittest.TestCase):
                    str(ROOT / "HELAS/boostx.F"), str(ROOT / "HELAS/rotxxx.F"),
                    str(ROOT / "tests/input_files/check_native_projection.f90"),
                    str(ROOT / "tests/input_files/check_isr_mapping.f90"),
+                   str(ROOT / "tests/input_files/check_mc_mass_shell_boost.f90"),
                    str(ROOT / "tests/input_files/check_momentum_maps.f90"),
                    "-o", str(cls.executable)]
         result = subprocess.run(command, cwd=work, text=True,
@@ -192,6 +195,9 @@ class TestMomentumMaps(unittest.TestCase):
 
     def test_onshell_isr_inverse_boost_at_large_rapidity(self):
         self.check_map("isr_onshell_boost")
+
+    def test_mc_mass_shell_boost_when_isr_takes_all_the_energy(self):
+        self.check_map("mc_mass_shell_boost")
 
     def test_wjet_native_projection_near_radiation_boundary(self):
         self.check_map("wjet_boundary")

@@ -15,6 +15,7 @@ import tempfile
 # bin/gridpack_setup.py, next to this script: also locates madspace
 from gridpack_setup import (
     SOURCE_HASH_MESSAGE,
+    available_cores,
     build_lhe_meta,
     configure_mlm_shower_start,
     load_channels,
@@ -44,15 +45,16 @@ def compress_lhe(path: str, use_pigz="auto", cpu_threads: int = -1) -> None:
     """Compress the completed LHE with pigz, else gzip, else in-process gzip.
 
     A gridpack must be runnable without a MadGraph installation. Its run card
-    carries the compression preference, and positive CPU pool sizes also bound
-    pigz's worker count.
+    carries the compression preference, and the CPU pool size (else the cores
+    this job may use) also bounds pigz's worker count.
     """
     pigz = shutil.which("pigz") if use_pigz is not False else None
     tool = pigz or shutil.which("gzip")
     if tool:
         command = [tool]
-        if pigz and cpu_threads > 0:
-            command += ["-p", str(cpu_threads)]
+        if pigz:
+            command += ["-p", str(cpu_threads if cpu_threads > 0
+                                  else available_cores())]
         subprocess.run(command + ["-f", path], check=True)
         return
 
@@ -130,7 +132,7 @@ def decay_with_madspin(events_path: str, run_path: str, seed: int,
         "--events", os.path.abspath(events_path),
         "--seed", str(madspin_seed(seed)),
         "--output", decayed,
-        "--nb_core", str(threads if threads > 0 else (os.cpu_count() or 1)),
+        "--nb_core", str(threads if threads > 0 else available_cores()),
         "--work_dir", run_path,
     ]
     log_path = os.path.abspath(os.path.join(run_path, "madspin.log"))
@@ -407,7 +409,7 @@ def main() -> None:
         event_generator.combine_to_lhe(
             lhe_path, lhe_completer, build_lhe_meta(event_generator.status(), seed),
             systematics, gzip_device=gzip_device,
-            gzip_algorithm=run_args.get("lhe_gzip_algorithm", 5)
+            gzip_algorithm=run_args.get("lhe_gzip_algorithm", 2)
         )
         if gzip_device is None:
             compress_lhe(lhe_path, run_args.get("use_pigz", "auto"),

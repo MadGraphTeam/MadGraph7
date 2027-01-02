@@ -109,9 +109,11 @@ class TestMakeCluster(unittest.TestCase):
             card(cluster__type='local_parallel', cluster__parallel_jobs=3), {}, '', '', '')
         self.assertEqual(name, 'local_parallel')
         self.assertEqual(cluster.nb_core, 3)
-        cluster, _ = cluster_run.make_cluster(
-            card(cluster__type='local_parallel'), {}, '', '', '')
-        self.assertEqual(cluster.nb_core, os.cpu_count())
+        # by default the cores this process may use, not those of the machine
+        with mock.patch.object(cluster_run.misc, 'available_cores', return_value=5):
+            cluster, _ = cluster_run.make_cluster(
+                card(cluster__type='local_parallel'), {}, '', '', '')
+        self.assertEqual(cluster.nb_core, 5)
 
     def test_the_whole_configuration_is_passed(self):
         options = {'cluster_type': 'condor', 'cluster_queue': 'short',
@@ -390,8 +392,11 @@ class TestPassOverrides(unittest.TestCase):
     def test_threads(self):
         # an override is taken as it is, -1 shares the cores among the jobs
         self.assertEqual(self.run.thread_count('deploy', 'local_parallel'), 6)
-        self.assertEqual(self.run.thread_count('train', 'local_parallel'),
-                         max(1, (os.cpu_count() or 1) // 2))
+        for cores, threads in ((7, 3), (1, 1)):
+            with mock.patch.object(cluster_run.misc, 'available_cores',
+                                   return_value=cores):
+                self.assertEqual(
+                    self.run.thread_count('train', 'local_parallel'), threads)
 
     def test_train_card(self):
         self.run.cluster_type = 'slurm'

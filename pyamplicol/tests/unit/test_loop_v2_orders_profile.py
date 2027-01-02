@@ -404,6 +404,24 @@ def test_the_cli_orders_and_profile_of_a_loop_artifact(uux_ddx, tmp_path):
 
 
 @pytest.mark.loop_physics
+def test_the_profile_runtime_takes_the_configured_threads(tmp_path, monkeypatch):
+    # BenchmarkRunner(config).run(artifact) loads the runtime with the
+    # configuration's evaluation.threads, as Runtime.load(threads=) does.
+    from pyamplicol.api import Runtime
+    from pyamplicol.benchmarking import _profile_runtime
+    from pyamplicol.config import EvaluationConfig, RunConfig
+
+    loads = []
+    monkeypatch.setattr(
+        Runtime, "load", lambda path, **options: loads.append(options) or "runtime"
+    )
+    config = RunConfig(action="benchmark", evaluation=EvaluationConfig(threads=1))
+    assert _profile_runtime(tmp_path, config) == "runtime"
+    assert loads[-1]["threads"] == 1
+    _profile_runtime(tmp_path, RunConfig(action="benchmark"))
+    assert "threads" not in loads[-1]
+
+
 def test_the_runtime_profile_times_distinct_points(uux_ddx, monkeypatch):
     """Every warm-up and timed call of the loop runtime profile takes a new
     batch of distinct flat points at the validation point's energy (no

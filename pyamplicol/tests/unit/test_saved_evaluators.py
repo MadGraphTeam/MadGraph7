@@ -19,6 +19,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from pyamplicol._internal.physics.reservation import load_state
 from pyamplicol.evaluators import symbolica_helpers as helpers
 from pyamplicol.evaluators.native_direct_cpp import (
     NativeDirectCppParameterKind,
@@ -42,6 +43,7 @@ import sys
 from symbolica import Expression, S
 from pyamplicol.evaluators.symbolica_helpers import saved_evaluator
 from pyamplicol.loops.scalar_frontend import scalar_predicates
+from pyamplicol._internal.physics.reservation import load_state
 
 if sys.argv[1] == "history":
     for k in range(3):
@@ -76,8 +78,6 @@ def test_stored_saves_do_not_depend_on_the_process_history() -> None:
     registry numbers the referenced symbols; PyPI 3.0.3 also writes the whole
     state); the stored bytes do not, and they load to the same values."""
 
-    from symbolica import Evaluator
-
     from pyamplicol.loops.scalar_frontend import scalar_predicates
 
     plain_raw, plain = _produce("plain")
@@ -92,8 +92,8 @@ def test_stored_saves_do_not_depend_on_the_process_history() -> None:
     scalar_predicates()
     rows = np.array([[0.75, 1.5], [2.0, 2.0]], dtype=np.complex128)
     assert np.array_equal(
-        np.asarray(Evaluator.load(plain).evaluate_complex(rows)),
-        np.asarray(Evaluator.load(plain_raw).evaluate_complex(rows)),
+        np.asarray(load_state(plain).evaluate_complex(rows)),
+        np.asarray(load_state(plain_raw).evaluate_complex(rows)),
     )
 
 

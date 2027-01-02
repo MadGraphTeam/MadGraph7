@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: 0BSD
+# Sections of the UFO coverage page, the run card and the command-line page.
+"/user/ufo-model-coverage/#colour-structures-and-colour-accuracy": /user/ufo-model-coverage/#color-structures-and-color-accuracy
+"/user/ufo-model-coverage/#one-loop-v2-generation-refusals": /reference/refusals-and-errors/#one-loop-requests-model-and-process
+"/user/ufo-model-coverage/#related-pages": /user/ufo-model-coverage/#see-also
+"/user/configuration/#external-json-or-ufo-model": /user/models/#trusted-ufo-model
+"/user/configuration/#what-restriction-simplification-specialises": /user/models/#what-restriction-simplification-specializes
+"/user/configuration/#model-caches-and-the-one-loop-preparation-cache": /user/models/#model-caches
+"/user/configuration/#processes-and-multiparticles": /user/processes/#multiparticles
+"/user/configuration/#squared-order-sector-selection": /user/processes/#squared-order-sector-selection
+"/user/configuration/#resolve-configuration-from-python": /user/python-api/#generate-an-artifact
+"/user/configuration/#further-reading": /user/configuration/#see-also
+"/user/configuration/#accuracy-of-a-binary64-evaluation": /user/one-loop-stability/#accuracy-of-a-binary64-evaluation
+"/user/configuration/#reduction-backend": /user/one-loop-stability/#reduction-backend
+"/user/configuration/#kinematics-improvement-of-the-input-points": /user/one-loop-stability/#kinematics-improvement
+"/user/configuration/#higher-accuracy-input-kinematics": /development/one-loop-internals/#higher-accuracy-input-kinematics
+"/user/configuration/#what-a-loop-artifact-stores": /development/one-loop-internals/#what-a-loop-artifact-stores
+"/user/command-line-interface/#next-steps": /user/command-line-interface/#see-also
+"/user/command-line-interface/#saved-virtual-artifacts": /user/command-line-interface/#evaluate-a-one-loop-artifact
+"/user/command-line-interface/#correlated-born-quantities": /user/correlations/#declare-generate-evaluate
+"/user/command-line-interface/#mg5_amc-process-syntax": /user/processes/#mg5_amc-process-syntax
+"/user/command-line-interface/#models": /user/models/#model-commands
+"/user/command-line-interface/#group-equivalent-subprocesses": /user/process-grouping/
+"/user/configuration/#the-v2-loop-engine": /user/one-loop/
+"/user/configuration/#ultraviolet-and-infrared-poles": /user/one-loop/#ultraviolet-and-infrared-poles
+"/user/configuration/#what-a-qcd-request-contains": /user/one-loop/#what-a-qcd-request-contains
+"/user/configuration/#parameters-that-select-a-counterterms-form": /user/one-loop/#parameters-that-select-a-counterterms-form
+"/user/configuration/#complex-mass-scheme": /user/one-loop/#complex-mass-scheme
+"/user/configuration/#external-photons-alpha0-per-leg": /user/one-loop/#external-photons-alpha0-per-leg
+"/user/configuration/#run-time-parameters-of-a-loop-artifact": /user/one-loop/#run-time-parameters-of-a-loop-artifact
+"/user/configuration/#leading-colour-helicity-and-colour-flow-selection": /user/one-loop/#helicities-and-color-flows-at-one-loop
+"/user/configuration/#what-the-engine-does-not-admit": /reference/refusals-and-errors/
+"/user/command-line-interface/#check": /user/one-loop/#check-a-one-loop-request
+"/reference/recurrence-export/#consumer-parity-tests": /development/recurrence-export-tests/#consumer-parity-tests

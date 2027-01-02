@@ -246,18 +246,42 @@ def fd_gauge_criterion(amplitudes):
     return any(_fd_gauge_criterion_node(amp, decay=False) for amp in amplitudes)
 
 
-def amplitudes_prefer_fd_gauge(amplitudes):
-    """Whether the amplitudes of one process line want the FD gauge:
-    fd_gauge_criterion, and no polarised leg (the split of a cross section
-    into polarisations is defined in the unitary gauge)."""
+def amplitudes_prefer_fd_gauge(amplitudes, procdef):
+    """Whether the amplitudes of the process line `procdef` want the FD
+    gauge: fd_gauge_criterion, or a polarised massive vector propagator
+    (FPTYPE=v 1e-2 off in the unitary gauge, 3e-5 in FD, for u d~ > w+{0} g,
+    w+ > e+ ve, whose criterion is False; issue #603).  A brace without FD
+    form keeps the unitary gauge (helas_objects.unitary_brace)."""
 
     if not amplitudes:
         return False    # [amplicol]: no diagram
-    for amp in iter_tree_amplitudes(amplitudes):
-        for leg in amp.get('process').get('legs'):
-            if leg.get('polarization'):
-                return False
+    if _fd_gauge_excluded(amplitudes):
+        return False
+    propagators = list(helas_objects.polarised_vector_propagators(procdef))
+    if any(helas_objects.unitary_brace(particle, tag)
+           for particle, tag in propagators):
+        return False
+    if any(particle.get('mass').lower() != 'zero' for particle, _ in propagators):
+        return True
     return fd_gauge_criterion(amplitudes)
+
+
+def _amplitudes_keep_unitary_gauge(amplitudes, decayed=()):
+    """helas_objects.keeps_unitary_gauge for amplitudes: the decays
+    of a DecayChainAmplitude are amplitudes of their own."""
+
+    for amp in amplitudes:
+        if not isinstance(amp, diagram_generation.DecayChainAmplitude):
+            if helas_objects.keeps_unitary_gauge(amp.get('process'), decayed):
+                return True
+            continue
+        chains = amp.get('decay_chains')
+        inner = set(one.get('process').get('legs')[0].get('id')
+                    for chain in chains for one in chain.get('amplitudes'))
+        if _amplitudes_keep_unitary_gauge(amp.get('amplitudes'), inner) \
+                or _amplitudes_keep_unitary_gauge(chains):
+            return True
+    return False
 
 
 def _fd_gauge_excluded(amplitudes):
@@ -363,6 +387,58 @@ def _fd_gauge_criterion_one(amp, decayed, decay):
             if end is not None and not conserved(end, position):
                 return True
     return False
+
+
+def launch_positionals(args, parsers=()):
+    """The arguments of a 'launch' line that are neither an option nor the
+    value of one: the directory and/or the aMC@NLO run mode.
+
+    The options that take a value ('-n NAME') are those of the MadGraph launch
+    and of the given 'launch' option parsers (e.g. the aMC@NLO one)."""
+
+    value_options = set()
+    for parser in [_launch_parser] + list(parsers):
+        for option in parser.option_list:
+            if option.takes_value():
+                value_options.update(option._short_opts + option._long_opts)
+    positionals = []
+    skip_value = False
+    for arg in args:
+        if skip_value:
+            # the value of the previous option, even if it names a directory
+            skip_value = False
+            continue
+        if arg.startswith('--'):
+            # '--name NAME' takes the next argument, '--name=NAME' does not
+            skip_value = arg in value_options
+            continue
+        if arg.startswith('-'):
+            # short options, possibly grouped ('-fn NAME'): the first one that
+            # takes a value takes the rest of the group, or else the next
+            # argument
+            for end, char in enumerate(arg[1:], 2):
+                if '-' + char in value_options:
+                    skip_value = end == len(arg)
+                    break
+            continue
+        positionals.append(arg)
+    return positionals
+
+
+def find_launch_dir(args, parsers=()):
+    """The directory named on a 'launch' line, or None if there is none.
+
+    It is the first positional argument (see launch_positionals) that names a
+    directory, as given or relative to MG5DIR (or MG4DIR). Options may come
+    before it, as in 'launch -f DIR'."""
+
+    for arg in launch_positionals(args, parsers):
+        if os.path.isdir(arg):
+            return os.path.realpath(arg)
+        for root in (MG5DIR, MG4DIR):
+            if root and os.path.isdir(pjoin(root, arg)):
+                return pjoin(root, arg)
+    return None
 
 
 def split_backend_line(line):
@@ -574,11 +650,11 @@ class CmdExtended(cmd.Cmd):
     }
 
     debug_output = 'MG5_debug'
-    error_debug = 'Please report this bug on https://bugs.launchpad.net/mg5amcnlo\n'
+    error_debug = 'Please report this bug on https://github.com/MadGraphTeam/MadGraph7/issues\n'
     error_debug += 'More information is found in \'%(debug)s\'.\n'
     error_debug += 'Please attach this file to your report.'
 
-    config_debug = 'If you need help with this issue please contact us on https://answers.launchpad.net/mg5amcnlo\n'
+    config_debug = 'If you need help with this issue please open an issue on https://github.com/MadGraphTeam/MadGraph7/issues\n'
 
     keyboard_stop_msg = """stopping all operation
             in order to quit mg5 please enter exit"""
@@ -852,8 +928,8 @@ class HelpToCmd(cmd.HelpCmd):
         logger.info("   Install pyAmpliCol, the matrix-element generator of the [amplicol] backend.")
         logger.info("   Without options an interactive installer is launched. Available options:")
         logger.info("     -y/--yes       Re-install non-interactively using saved settings.")
-        logger.info("     --bin          Install pre-compiled package from PyPI (non-interactive;")
-        logger.info("                    only guaranteed to match this checkout in a release tarball).")
+        logger.info("     --bin          Install the pre-compiled package of this MadGraph release")
+        logger.info("                    (non-interactive; only available in a release tarball).")
         logger.info("     --source       Build from source (non-interactive; needs a Rust toolchain,")
         logger.info("                    which is installed locally if rustup is not available).")
         logger.info("     -j N/--jobs=N  Parallel compilation jobs (source build;")
@@ -1043,6 +1119,7 @@ class HelpToCmd(cmd.HelpCmd):
         logger.info("      --zerowidth_tchannel=[True|False]: [standalone_fortran|standalone_rw/msP/msF] drop the width of the spacelike (t-channel) propagators as madevent, for this output (default: the option zerowidth_tchannel)")
         logger.info("      --zerowidth_decay=True|False|<pdg>,<pdg>: [standalone_fortran] write the propagators of the final-state particles (of the decaying particle in a 1>N decay) with a zero width; a pdg list restricts to those.")
         logger.info("      --density=<i>[,<j>...]: [standalone_fortran, also for loop processes] keep the helicities of the external legs i, j, ... open and write their spin-density matrix (the other legs are summed over helicity). In the madevent, mg7 and NLO outputs it only selects the default me_frame of the run_card, as a polarized particle does.")
+        logger.info("      --color_links=<n>[,<m>...]|True: [standalone_fortran|standalone_rw with --prefix] give the matrix elements with n, m, ... external legs (True: all) the eikonal sum of their colour-linked Borns, switched on with the f2py entry set_eikonal(k, 1) (used by the NLO reweighting for the FKS soft counterterms).")
         logger.info("   Examples:",'$MG:color:GREEN')
         logger.info("       output",'$MG:color:GREEN')
         logger.info("       output standalone_fortran MYRUN -f",'$MG:color:GREEN')
@@ -1110,12 +1187,14 @@ class HelpToCmd(cmd.HelpCmd):
         logger.info("   Example: check crossing g u > g u",'$MG:color:GREEN')
         logger.info("   Example: check crossing g u > g u --exporter=standalone --simd=simd_256 --precision=d",'$MG:color:GREEN')
         logger.info("o precision:",'$MG:color:GREEN')
-        logger.info("   syntax: check precision m|f|v [m|f|v ...] process_definition [--nb_event=X] [--energy=] [--backend=]")
+        logger.info("   syntax: check precision MODE [MODE ...] | process_definition [--nb_event=X] [--energy=] [--backend=]")
+        logger.info("   with MODE one of m, f, v, d ('|' may be left out without d).")
         logger.info("   Evaluate the madmatrix standalone output built in each of the given")
         logger.info("   floating point modes (m: colour algebra in single precision,")
         logger.info("   f: single precision everywhere, v: single precision amplitudes")
         logger.info("   with double precision momenta and denominators) against its")
         logger.info("   double precision build, on the same X RAMBO phase-space points")
+        logger.info("   (d: the double precision build itself, against the double-double one)")
         logger.info("   (default 10^6). Reports the mean and maximum relative error and")
         logger.info("   the rate of events with an error above 1%, the time spent in the")
         logger.info("   matrix element by each of the two builds (and the speed-up), and")
@@ -1123,7 +1202,7 @@ class HelpToCmd(cmd.HelpCmd):
         logger.info("   Several modes share one double precision reference and one plot.")
         logger.info("   --backend selects the madmatrix BACKEND of every build (default auto:")
         logger.info("   the widest SIMD flavour of the host): %s." % '|'.join(process_checks.PRECISION_BACKENDS))
-        logger.info("   Example: check precision f m v g g > t t~ g --nb_event=100000",'$MG:color:GREEN')
+        logger.info("   Example: check precision f m v d | g g > t t~ g --nb_event=100000",'$MG:color:GREEN')
         logger.info("o cms:",'$MG:color:GREEN')
         logger.info("   Check the complex mass scheme consistency by comparing")
         logger.info("   it to the narrow width approximation in the off-shell")
@@ -1833,16 +1912,28 @@ class CheckValidForCmd(cmd.CheckCmd):
                                         not args[0].lower().endswith('options'):
             args.insert(0, 'full')
 
-        # check precision takes one or more floating point modes first
+        # check precision takes one or more floating point modes first, ended by
+        # '|'. Without it the leading m, f and v are the modes: d is a quark too.
         precision_mode = None
         if args[0] == 'precision':
-            modes = []
-            while len(args) > 1 and args[1] in process_checks.PRECISION_MODES:
-                modes.append(args.pop(1))
+            words = ' '.join(args[1:])
+            if '|' in words:
+                mode_part, process_part = words.split('|', 1)
+                modes = mode_part.split()
+                args[1:] = process_part.split()
+                unknown = [m for m in modes if m not in process_checks.PRECISION_MODES]
+                if unknown:
+                    raise self.InvalidCmd("\"check precision\": unknown precision mode %s "
+                            "(%s)" % (', '.join(unknown), ', '.join(process_checks.PRECISION_MODES)))
+            else:
+                modes = []
+                while len(args) > 1 and args[1] in process_checks.PRECISION_MODES \
+                        and args[1] not in process_checks.PRECISION_REFERENCE:
+                    modes.append(args.pop(1))
             if not modes or len(args) < 2:
                 self.help_check()
                 raise self.InvalidCmd("\"check precision\" requires at least one precision "
-                        "mode (%s) and a process." % '|'.join(process_checks.PRECISION_MODES))
+                        "mode (%s), '|' and a process." % ', '.join(process_checks.PRECISION_MODES))
             # one token, and no ',' which would read as a decay chain below
             precision_mode = ':'.join(misc.make_unique(modes))
 
@@ -2105,7 +2196,7 @@ class CheckValidForCmd(cmd.CheckCmd):
             #    nothing here is an NLO-specific hazard, and no NLO-specific
             #    restriction applies -- massive or not, whatever the orders.
             #    Verified at runtime on g g > z{0} z{0} [noborn=QCD]: see
-            #    docs/nlo_polarisation_boost_plan.md, M6.
+            #    dev/plans/nlo_polarisation_boost_plan.md, M6.
             loop_induced = nlo_mode in ('noborn', 'sqrvirt')
 
             # 3. The subtracted modes. Here the frame comes from me_frame in
@@ -2133,7 +2224,7 @@ class CheckValidForCmd(cmd.CheckCmd):
             #     initial leg being a spectator find_reals never splits.
             # (b) FINAL state coloured: refused if MASSLESS (untested, and no
             #     daughter carries the mother's identity); massive is measured.
-            # Evidence and caveats: docs/nlo_polarisation_massive_colour.md.
+            # Evidence and caveats: dev/notes/nlo_polarisation_massive_colour.md.
             if subtracted_boost_ok:
                 # A 1 -> N decay: the single particle before the '>' is the
                 # decaying one, never an FKS initial-state splitter.
@@ -3411,6 +3502,8 @@ class CompleteForCmd(cmd.CompleteCmd):
         if len(args) >= 2 and args[1] == 'precision' and \
                 all(a in process_checks.PRECISION_MODES for a in args[2:]):
             remaining = [m for m in process_checks.PRECISION_MODES if m not in args[2:]]
+            if len(args) > 2:
+                remaining.append('|')
             if len(args) == 2:
                 return self.list_completion(text, remaining)
             return self.deal_multiple_categories(
@@ -3752,9 +3845,17 @@ class CompleteForCmd(cmd.CompleteCmd):
 
         return self.list_completion(text, possibility)
 
+    @staticmethod
+    def continues_directory(args, text, line, begidx):
+        """True if the word to complete goes on with the directory which is the
+        last of args ('DIR/te'), and is not a new word after it ('DIR/ te',
+        'DIR/ --op': begidx is before the space for a word with a '-')."""
+
+        return args[-1].endswith(os.path.sep) and \
+               not line[:begidx][-1:].isspace() and not text.startswith('-')
+
     @cmd.debug()
     def complete_output(self, text, line, begidx, endidx,
-                        possible_options = ['f', 'noclean', 'nojpeg'],
                         possible_options_full = ['-f', '-noclean', '-nojpeg', '--noeps=True','--hel_recycling=False', '--hel_recycling=True', '--hel_recycling_chunk=', '--hel_recycling_max=', '--hel_recycling_jamp=', '--hel_recycling_tables=False',
                                                  '--jamp_optim=', '--jamp_orbit=', '--t_strategy=', '--vector_size=4', '--nb_warp=1',
                                                  '--mask=False', '--prefix=', '--use_crossing=True', '--use_crossing=False',
@@ -3781,18 +3882,15 @@ class CompleteForCmd(cmd.CompleteCmd):
                 except Exception as error:
                     print(error)
             if 'standalone_fortran' in args:
-                possible_options_full = list(possible_options_full) + ['--prefix=int', '--prefix=proc', '--density=', '--f2py_per_process=False', '--zerowidth_decay=']
+                possible_options_full = list(possible_options_full) + ['--prefix=int', '--prefix=proc', '--density=', '--f2py_per_process=False', '--zerowidth_decay=', '--zerowidth_tchannel=', '--color_links=']
 
             # Directory continuation
-            if args[-1].endswith(os.path.sep):
+            if self.continues_directory(args, text, line, begidx):
                 return [name for name in self.path_completion(text,
                         pjoin(*[a for a in args if a.endswith(os.path.sep)]),
                         only_dirs = True) if name not in forbidden_names]
-            # options
-            if args[-1][0] == '-' or len(args) > 1 and args[-2] == '-':
-                return self.list_completion(text, possible_options)
-            
-            if len(args) > 2:
+            # options (no directory is read after one)
+            if len(args) > 2 or args[-1].startswith('-'):
                 return self.list_completion(text, possible_options_full)
             # Formats
             if len(args) == 1:
@@ -4816,11 +4914,10 @@ This implies that with decay chains:
                     and not standalone_only:
                 raise self.InvalidCmd("Can not mix processes with different number of initial states.")
 
-            # A polarised line next to an FD gauge chosen automatically: the
-            # automatic choice keeps it in the unitary gauge (amplitudes_
-            # prefer_fd_gauge), so the session leaves the FD gauge now, before
-            # the diagrams of the line are generated, and the line is run
-            # again there (its braces then validated in that gauge)
+            # A line with a brace kept in the unitary gauge, next to an FD
+            # gauge chosen automatically: the session leaves the FD gauge now,
+            # before the diagrams of the line are generated, and the line is
+            # run again in the unitary gauge (its braces validated there)
             if self.polarised_line_leaves_automatic_fd(myprocdef):
                 self.leave_automatic_fd_gauge(raw_line.split(None, 1)[-1])
                 return MadGraphCmd.do_add(self, raw_line, counter=counter)
@@ -4850,6 +4947,7 @@ This implies that with decay chains:
                 
 
             self._curr_proc_defs.append(myprocdef)
+            nb_amps = len(self._curr_amps)
 
             try:
                 # Negative coupling order constraints can be given on at most one
@@ -4879,6 +4977,10 @@ This implies that with decay chains:
                                self.options['ignore_six_quark_processes'] if \
                                "ignore_six_quark_processes" in self.options \
                                else []
+                # an output can generate decay chains again
+                # (_regenerate_decay_chains): with the label used here
+                myprocdef.ignored_six_quarks = \
+                                         list(ignore_six_quark_processes or [])
     
                 try:
                     myproc = diagram_generation.MultiProcess(myprocdef,
@@ -4895,8 +4997,13 @@ This implies that with decay chains:
                         "[treextree]: there is no interference to compute." %
                         myprocdef.nice_string(prefix=False))
     
+                previous_amps = list(self._curr_amps)
                 for amp in amplitudes:
                     if amp not in self._curr_amps:
+                        if amp.shares_flavors(previous_amps):
+                            raise self.InvalidCmd("Duplicate process %s found "
+                                "for some of its flavors. Please check your "
+                                "processes." % amp.nice_string_processes())
                         if warning_duplicate and self._curr_amplicol_defs:
                             check_amplicol_overlap(
                                 amp.get('process'), list(self._curr_amplicol_defs),
@@ -4905,8 +5012,12 @@ This implies that with decay chains:
                     elif warning_duplicate:
                         raise self.InvalidCmd( "Duplicate process %s found. Please check your processes." % \
                                                     amp.nice_string_processes())
+                diagram_generation.MultiProcess.set_flavor_parts(self._curr_amps)
             except Exception:
                 self._curr_proc_defs.pop(-1)
+                # a refused line leaves nothing behind: remove the subprocesses
+                # added before the one that is refused
+                del self._curr_amps[nb_amps:]
                 raise
 
             # Reset _done_export, since we have new process
@@ -4928,7 +5039,8 @@ This implies that with decay chains:
                    self._crossing_summary(self._curr_amps)))
 
             self._line_ranges.append((first_amp, len(self._curr_amps),
-                    amplitudes_prefer_fd_gauge(self._curr_amps[first_amp:])))
+                    amplitudes_prefer_fd_gauge(self._curr_amps[first_amp:],
+                                               myprocdef)))
             if not self._auto_gauge_replay:
                 self._process_lines.append((raw_line, nb_proc))
                 self.apply_automatic_gauge()
@@ -5064,15 +5176,14 @@ This implies that with decay chains:
 
     def line_can_be_fd(self, k):
         """Whether the processes of the k-th process line can be generated
-        in the FD gauge (diagrams, no exclusion, no polarised leg)."""
+        in the FD gauge (diagrams, no exclusion, no polarised propagator
+        keeping the unitary gauge)."""
 
         start, end, wants = self._line_ranges[k]
         amps = self._curr_amps[start:end]
         if not amps or _fd_gauge_excluded(amps):
             return False
-        return not any(leg.get('polarization')
-                       for amp in iter_tree_amplitudes(amps)
-                       for leg in amp.get('process').get('legs'))
+        return not _amplitudes_keep_unitary_gauge(amps)
 
     def refuse_unsupported_mixed_gauge(self, args):
         """Refuse an output of processes in two gauges in a format that
@@ -5199,8 +5310,8 @@ This implies that with decay chains:
                 return
         if gauge == 'FD':
             logger.info('The processes have a massive vector propagator ending on '
-                        'a current that is not conserved: generating them in the '
-                        'FD gauge (Feynman-diagram gauge, arXiv:2203.10440, '
+                        'a current that is not conserved, or polarised: '
+                        'generating them in the FD gauge (Feynman-diagram gauge, arXiv:2203.10440, '
                         '2405.01256), whose precision does not degrade with the '
                         'energy as the unitary gauge does. Type "set gauge '
                         'unitary" (before "generate") to keep the unitary gauge.',
@@ -5209,8 +5320,8 @@ This implies that with decay chains:
             names = [self._process_lines[k][0].split(None, 1)[-1]
                      for k in sorted(tags - self._auto_fd_lines)]
             logger.info('%s: a massive vector propagator ends on a current that '
-                        'is not conserved, generated in the FD gauge '
-                        '(arXiv:2203.10440, 2405.01256), the other processes in '
+                        'is not conserved, or is polarised, generated in the '
+                        'FD gauge (arXiv:2203.10440, 2405.01256), the other processes in '
                         'the unitary gauge. Add "--gauge=unitary" to the line, or '
                         'type "set gauge unitary", to keep the unitary gauge.'
                         % '; '.join(names), '$MG:BOLD')
@@ -5242,30 +5353,28 @@ This implies that with decay chains:
 
     def polarised_line_leaves_automatic_fd(self, procdef):
         """Whether the session leaves an FD gauge chosen automatically for
-        the process definition of a new line: it has a polarised leg (its
-        decays included), which automatic_gauge_target never puts in the FD
-        gauge, and nothing else holds the FD gauge (the user's '--gauge=FD'
-        on the line, an output waiting for its model)."""
-
-        def polarised(one):
-            return any(leg.get('polarization') for leg in one.get('legs')) or \
-                   any(polarised(decay) for decay in one.get('decay_chains'))
+        the process definition of a new line: it has a polarised propagator
+        kept in the unitary gauge (helas_objects.unitary_brace), and nothing else
+        holds the FD gauge (the user's '--gauge=FD' on the line, an output
+        waiting for its model)."""
 
         return not self._auto_gauge_replay and not self._line_gauge and \
                self.options['gauge'] == 'FD' and \
                self.automatic_gauge_in_charge() and \
-               not self.postponed_export_pending() and polarised(procdef)
+               not self.postponed_export_pending() and \
+               helas_objects.keeps_unitary_gauge(procdef)
 
     def leave_automatic_fd_gauge(self, line):
         """Back to the unitary gauge from an FD gauge chosen automatically
         for the lines of the session, which keep it with '--gauge=FD' (as
         apply_automatic_gauge does once a line not wanting it is added),
-        before the polarised process `line` is generated."""
+        before `line`, with a brace kept in the unitary gauge, is generated."""
 
         lines = self._process_lines
         tags = set(k for k, (_, _, wants) in enumerate(self._line_ranges)
                    if wants) if len(self._line_ranges) == len(lines) else set()
-        logger.info('%s: polarised, generated in the unitary gauge%s.'
+        logger.info('%s: a polarised propagator without FD form, '
+                    'generated in the unitary gauge%s.'
                     % (line, ', the other processes in the FD gauge chosen '
                        'automatically for them (--gauge=FD)' if tags else ''),
                     '$MG:BOLD')
@@ -5397,6 +5506,17 @@ This implies that with decay chains:
                 MadGraphCmd.do_add(self, line, counter=nb_proc - nb_history)
         self._process_lines = lines
         self._generate_info = generate_info
+
+    def leave_automatic_gauge_for_loop(self):
+        """Back to the unitary gauge, from the gauge chosen automatically for
+        previous tree-level processes, for a loop process. The loop interfaces
+        have loaded the model for it, in general without flavour grouping
+        (LoopInterface.validate_model): the reload in the other gauge keeps
+        that."""
+
+        with misc.TMP_variable(self.options, 'apply_flavor_grouping',
+                               bool(self._curr_model.merged_particles)):
+            self.switch_gauge_and_regenerate('unitary')
 
     # appended to the process lines of the history (the proc_card) that the
     # automatic choice generates in the FD gauge
@@ -7664,9 +7784,7 @@ This implies that with decay chains:
                 if aloha_gauge in self.UNITARY_PROPAGATOR_GAUGES:
                     continue
                 if fd_gauge:
-                    supported = aloha_writers.FD_MASSLESS_POLARIZED_PROPAGATORS \
-                        if massless else aloha_writers.FD_POLARIZED_PROPAGATORS
-                    if tag in supported:
+                    if helas_objects.fd_gauge_has_propagator(particle, tag):
                         if tag in ('1A', '1S', '1LS'):
                             logger.warning(
                                 "In the FD gauge '%(name)s{%(pol)s}' uses the "
@@ -7779,7 +7897,7 @@ This implies that with decay chains:
             # FD lines chosen automatically next to a loop process: the loop
             # outputs have one gauge, the unitary one
             self.refuse_automatic_gauge_change('a loop process')
-            self.switch_gauge_and_regenerate('unitary')
+            self.leave_automatic_gauge_for_loop()
         if LoopOption != 'tree' and self.options['gauge'] in ['FD','axial']:
             if self.options['gauge'] == 'FD' and self.automatic_fd_gauge_in_use():
                 # ours, for a previous tree-level process: step aside
@@ -7787,7 +7905,7 @@ This implies that with decay chains:
                 logger.info('Loop process: back to the unitary gauge (the FD '
                             'gauge, chosen automatically for a previous process, '
                             'is only supported for tree-level amplitudes).')
-                self.switch_gauge_and_regenerate('unitary')
+                self.leave_automatic_gauge_for_loop()
             else:
                 raise Exception('Gauge %s is only supported/validated for tree level amplitude'% self.options['gauge'])
 
@@ -8704,6 +8822,7 @@ This implies that with decay chains:
                        self.options['ignore_six_quark_processes'] if \
                        "ignore_six_quark_processes" in self.options \
                        else []
+        myprocdef.ignored_six_quarks = list(ignore_six_quark_processes or [])
 
         # Decide here whether one needs a LoopMultiProcess or a MultiProcess
 
@@ -9097,6 +9216,7 @@ This implies that with decay chains:
                 logger.critical("Support for V4 model is deprecated and known to not be fully working in this version of MadGraph7. Please consider to use an older (Long Term Stable) version if you can not use UFO model")
                 self._curr_model, self._model_v4_path = \
                                  import_v4.import_model(args[1], self._mgme_dir)
+                self.forget_EWscheme()
             else:
                 # avoid loading the qcd/qed model twice
                 if (args[1].startswith('loop_qcd_qed_sm') or\
@@ -9134,7 +9254,9 @@ This implies that with decay chains:
                                 raise err
                     else:
                         raise self.InvalidCmd('UFO model is not compatible with Python 3. You can convert it via the command \nconvert model %s\nYou can also type \"set auto_convert_model T\" to automatically convert all python2 module to be python3 compatible in the future.' % model_path)
-                if os.path.sep in args[1] and "import" in self.history[-1]:
+                self.forget_EWscheme()
+                if os.path.sep in args[1] and self.history and \
+                                                 "import" in self.history[-1]:
                     self.history[-1] = 'import model %s' % self._curr_model.get('modelpath+restriction')
 
                 if self.options['gauge'] in ['unitary', 'axial']:
@@ -10437,7 +10559,19 @@ MadGraph7 that supports quadruple precision (typically g++ based on gcc 4.6+).""
             text = text.replace('DELPHES_LIBS = $(shell $(RC) --libs) -lEG $(SYSLIBS)', 
                          'DELPHES_LIBS = $(shell $(RC) --libs) -lEG $(SYSLIBS) -Wl,-rpath,%s/lib/' % rootsys)
             open(pjoin(MG5DIR, 'Delphes','Makefile'),'w').write(text)
-            
+
+        # ExRootSTDHEPReader uses Sun RPC (rpc/xdr.h, xdr_*), which recent glibc
+        # (EL9/lxplus, ...) no longer ships: it comes from libtirpc, whose headers
+        # are in /usr/include/tirpc. pkg-config is evaluated by make and expands
+        # to nothing where libtirpc is absent (macOS, glibc with rpc).
+        if name == 'ExRootAnalysis':
+            makefile = pjoin(MG5DIR, name, 'Makefile')
+            text = open(makefile).read()
+            text = text.replace('LIBS = $(ROOTLIBS)\n',
+                'CXXFLAGS += $(shell pkg-config --cflags libtirpc 2>/dev/null)\n'
+                'LIBS = $(ROOTLIBS) $(shell pkg-config --libs libtirpc 2>/dev/null)\n', 1)
+            open(makefile, 'w').write(text)
+
         # For SysCalc link to lhapdf
         if name == 'SysCalc':
             if self.options['lhapdf']:
@@ -12301,6 +12435,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
             # do not leave the interface with the unrestricted model
             self._curr_model = reference_model
             raise
+        self.forget_EWscheme()
 
     def customize_model(self, model_path, reference_model, name, explain=None,
                                                                    full=False):
@@ -12643,6 +12778,8 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         logger.info("   of the quarks given in multi_part_label.")
         logger.info(" > These processes give negligible contribution to the")
         logger.info("   cross section but have subprocesses/channels.")
+        logger.info(" > With flavor grouping, the label has to hold all the flavors")
+        logger.info("   of a group (e.g. u d s c), or none of them.")
 
     def set2_ignore_six_quark_processes(self, args, log=True):
         """Set the list of quarks to ignore processes with six quarks in the
@@ -12736,6 +12873,20 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         if log:
             logger.info('set output information to level: %s' % level)
 
+    def forget_EWscheme(self):
+        """To call after a model is loaded: it has its default EW scheme, also
+        when the user did not ask to load it (NLO process, automatic gauge, `set
+        gauge`). Remove `set EWscheme` from the history: the reweighting uses
+        the proc card to know the scheme of the sample."""
+
+        lines = [l for l in self.history if re.match(r'set\s+EWscheme\b', l, re.I)]
+        if not lines:
+            return
+        if not self.history[-1].startswith('import'):
+            logger.warning('The model is loaded again, with its default EW scheme: '
+                           '`%s` is lost.', lines[-1])
+        self.history[:] = [l for l in self.history if l not in lines]
+
     def set2_EWscheme(self, args, log=True):
         """Set the electroweak scheme to be used in the model. Options are:
            sm: Standard Model scheme (default)
@@ -12820,9 +12971,12 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         logger.info("   (t-b). Two massless fermions or SM leptons are conserved, external W/Z")
         logger.info("   looked at. In the unitary gauge the diagrams of such a process grow")
         logger.info("   with the energy and digits are lost in their sum; the FD gauge")
-        logger.info("   cancels that diagram by diagram. When every line needs it the whole")
-        logger.info("   output is FD ('set gauge FD' in the proc_card), else only those")
-        logger.info("   lines ('--gauge=FD' on them). 'set gauge X' and '--gauge=X' win.")
+        logger.info("   cancels that diagram by diagram. A polarised W/Z propagator (w+{0},")
+        logger.info("   decayed) is FD too, unless its brace has no FD form ({G}, {H}, {Q},")
+        logger.info("   {W}: unitary gauge, color32 precision).")
+        logger.info("   When every line needs it the whole output is FD ('set gauge FD' in")
+        logger.info("   the proc_card), else only those lines ('--gauge=FD' on them).")
+        logger.info("   'set gauge X' and '--gauge=X' win.")
 
     def set2_auto_gauge(self, args, log=True):
         """Set whether the gauge is chosen automatically, see
@@ -13231,7 +13385,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
     set2_tirust = lambda self, *args, **opts : self.setup_path_for_options('tirust', *args, **opts)
     set2_collier = lambda self,*args, **opts : self.setup_path_for_options('collier' , *args, **opts)
 
-    def set2_lhapdf(self, args, log=True):
+    def set2_lhapdf(self, args, log=True, name='lhapdf'):
         """Set the lhapdf-config path.
         Example: set lhapdf /PATH/TO/lhapdf-config
         or: set lhapdf None
@@ -13239,7 +13393,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         only apply the setting if the python version match the current one
         """
         
-        args = ['lhapdf'] + args
+        args = [name] + args
         self.check_set(args)  
         
         # allow filter for python version  
@@ -13252,6 +13406,14 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                return  
             # remove the --python- argument to not include it in the option/configuration file
             del args[2]
+
+        if args[0] != 'lhapdf' and args[1] == 'None':
+            previous = self.options[args[0]]
+            self.options[args[0]] = None
+            # the path was also stored as lhapdf: do not keep that copy
+            if previous and self.options['lhapdf'] == previous:
+                self.options['lhapdf'] = self.options_configuration['lhapdf']
+            return
 
         to_do = True
         if args[0].endswith('_py2'):
@@ -13267,6 +13429,10 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                 self.options[args[0]] = args[1]
             except Exception:
                 res = 1
+            if res == 0 and log and args[0] == 'lhapdf' and \
+                          self.options['lhapdf_py3'] not in [None, args[1]]:
+                logger.warning('lhapdf_py3 is set to %s and will replace lhapdf in the next session. '
+                    'To avoid this: set lhapdf_py3 None' % self.options['lhapdf_py3'])
             if res != 0 and args[1] != 'None':
                 # the shipped default just means "no LHAPDF here", which the
                 # mg7 output does not need (it downloads the PDF sets itself)
@@ -13278,8 +13444,16 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                         'and the mg7 output downloads its PDF sets without LHAPDF\n' + \
                         ' MadGraph7> set lhapdf /PATH/TO/lhapdf-config\n')
                
-    set2_lhapdf_py2 = set2_lhapdf
-    set2_lhapdf_py3 = set2_lhapdf
+    def set2_lhapdf_py2(self, args, log=True):
+        """Set the lhapdf-config path for Python 2, which is not used anymore."""
+        self.set2_lhapdf(args, log=log, name='lhapdf_py2')
+
+    def set2_lhapdf_py3(self, args, log=True):
+        """Set the lhapdf-config path for Python 3.
+        Example: set lhapdf_py3 /PATH/TO/lhapdf-config
+        or: set lhapdf_py3 None
+        """
+        self.set2_lhapdf(args, log=log, name='lhapdf_py3')
 
 
 
@@ -13767,8 +13941,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         Example: set nb_core 4
         """
         if args[0] in ['None', None, '0', 0]:
-            import multiprocessing
-            self.options['nb_core'] = multiprocessing.cpu_count()
+            self.options['nb_core'] = misc.available_cores()
         else:
             self.options['nb_core'] = int(args[0])
 
@@ -13811,7 +13984,8 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
            - 0: sequential execution of all steps
            - 1: use a job scheduler for cluster execution (set via the cluster_type parameter)
            - 2: parallel execution on the current machine (multi-core) [default]
-                use nb_core option to set the number of cores (default is all)
+                use nb_core option to set the number of cores (default is
+                all the cores this process may use)
         """
         return self.set_default('run_mode', args, log=log)
         
@@ -14658,9 +14832,6 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         else:
             collect_mirror = self.options['group_subprocesses']
 
-        def _fastproc(amp):
-            return tuple(l.get('id') for l in amp.get('process').get('legs'))
-
         folds = self._output_folds_crossings()
         originals = []
         for amp in amps:
@@ -14689,7 +14860,14 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                        sorted(zip(ranks, range(len(entries)), entries))]
 
         expanded = diagram_generation.AmplitudeList()
-        seen = {}   # fast_proc -> amplitude, for mirror fold
+
+        def beam_key(proc, mirror=False):
+            """For the mirror fold, between the processes of one definition:
+            u u > u u of another one is not the mirror of this one"""
+            definition = proc.generation_rank[0] if None not in ranks else None
+            return (definition, proc.get('id'), proc.get_beam_key(mirror))
+
+        seen = {}   # beam_key -> amplitude
         for proc, amp, record, kept in entries:
             if record is None:
                 # a base, with the crossings it still folds
@@ -14697,21 +14875,19 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                 if 'crossed_processes' in amp:
                     amp.set('crossed_processes', kept)
                 expanded.append(amp)
-                seen[_fastproc(amp)] = amp
+                seen[beam_key(proc)] = amp
                 continue
             _proc, base_perm, cross_perm = record
             xamp = diagram_generation.MultiProcess.\
                 cross_amplitude(amp, proc, base_perm, cross_perm)
             xamp.set('crossed_processes', [])
-            fp = _fastproc(xamp)
-            mirror = (fp[1], fp[0]) + fp[2:]
-            if collect_mirror and mirror in seen and \
-                    proc.get_ninitial() == 2:
-                seen[mirror].set('has_mirror_process', True)
+            mirror = seen.get(beam_key(proc, mirror=True))
+            if collect_mirror and mirror is not None:
+                mirror.set('has_mirror_process', True)
                 continue
             xamp.set('has_mirror_process', False)
             expanded.append(xamp)
-            seen[fp] = xamp
+            seen[beam_key(proc)] = xamp
         return expanded
 
     @staticmethod
@@ -14733,12 +14909,9 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                 seen = set()
                 for record in a.get('crossed_processes'):
                     xproc = record[0]
-                    initial = xproc.get_initial_ids()
-                    if len(initial) == 2:
-                        key = (tuple(sorted(initial)), tuple(xproc.get_final_ids()))
-                        if key in seen:
-                            continue
-                        seen.add(key)
+                    if xproc.get_beam_key(mirror=True) in seen:
+                        continue
+                    seen.add(xproc.get_beam_key())
                     pairs.append((a, xproc))
         return pairs
 
@@ -14790,6 +14963,23 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
              for dc in dc_amp.get('decay_chains')]))
         return new
 
+    def _regenerate_decay_chains(self):
+        """The decay chains of the session generated again, with each crossed
+        process as an amplitude of its own (merge_crossing=False), for an output
+        that can not read the recorded crossings. The label of
+        ignore_six_quark_processes is the one each line was generated with: it
+        may have been changed since."""
+
+        if self.options['group_subprocesses'] == 'Auto':
+            collect_mirror = True
+        else:
+            collect_mirror = self.options['group_subprocesses']
+        return [diagram_generation.DecayChainAmplitude(
+                    procdef, collect_mirror, procdef.ignored_six_quarks,
+                    merge_crossing=False)
+                for procdef in self._curr_proc_defs
+                if procdef.get('decay_chains')]
+
     def _expand_crossings_for_ungrouped_output(self):
         """The amplitudes an ungrouped output builds its matrix elements from:
         self._curr_amps, with the folded crossings put back if the output
@@ -14825,15 +15015,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
             non_dc_amps = self._expand_recorded_crossings(non_dc_amps)
 
         if dc_crossed:
-            ign6 = self.options.get('ignore_six_quark_processes', []) or []
-            if self.options['group_subprocesses'] == 'Auto':
-                collect_mirror = True
-            else:
-                collect_mirror = self.options['group_subprocesses']
-            dc_amps = [diagram_generation.DecayChainAmplitude(
-                           procdef, collect_mirror, ign6, merge_crossing=False)
-                       for procdef in self._curr_proc_defs
-                       if procdef.get('decay_chains')]
+            dc_amps = self._regenerate_decay_chains()
 
         new_amps = diagram_generation.AmplitudeList()
         new_amps.extend(non_dc_amps)
@@ -15096,22 +15278,9 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                         # self._curr_amps keeps the recorded ones for the next
                         # output.
                         if self._has_recorded_crossings(dc_amps):
-                            ign6 = self.options.get(
-                                'ignore_six_quark_processes', []) or []
-                            if self.options['group_subprocesses'] == 'Auto':
-                                collect_mirror = True
-                            else:
-                                collect_mirror = \
-                                    self.options['group_subprocesses']
                             regenerated = \
-                                diagram_generation.DecayChainAmplitudeList()
-                            for procdef in self._curr_proc_defs:
-                                if not procdef.get('decay_chains'):
-                                    continue
-                                regenerated.append(
-                                    diagram_generation.DecayChainAmplitude(
-                                        procdef, collect_mirror, ign6,
-                                        merge_crossing=False))
+                                diagram_generation.DecayChainAmplitudeList(
+                                    self._regenerate_decay_chains())
                             # Regenerating walks _curr_proc_defs, so the
                             # diagram-count ordering _curr_amps was sorted into
                             # above is lost -- and that ordering decides the
@@ -15134,9 +15303,16 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                                   group_subprocs.DecayChainSubProcessGroup.\
                                   group_amplitudes(dc_amps, grouping_criteria,
                                       matrix_elements_opts=matrix_elements_opts)
-                        subproc_groups.extend(dc_subproc_group.\
+                        try:
+                            subproc_groups.extend(dc_subproc_group.\
                                     generate_helas_decay_chain_subproc_groups())
+                        except helas_objects.HelasMatrixElement.NoFlavorError:
+                            # none of the decay chains has a flavor: the
+                            # processes without decays can still have one
+                            if not subproc_groups:
+                                raise
 
+                    subproc_groups.remove_groups_without_flavor()
                     ndiags = sum([len(m.get('diagrams')) for m in \
                               subproc_groups.get_matrix_elements()])
                     
@@ -15144,20 +15320,11 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                         subproc_groups = subproc_groups.split_nonidentical_grouping()
 
                     self._curr_matrix_elements = subproc_groups
-                    # assign a unique id number to all groups
-                    uid = 0
-                    last_error = None
-                    for group in subproc_groups:
-                        try:
-                            groupme = group.get('matrix_elements')
-                        except  helas_objects.HelasMatrixElement.NoFlavorError as error:
-                            last_error = error
-                            continue
-                        uid += 1 # update the identification number
-                        for me in groupme:
-                            me.get('processes')[0].set('uid', uid)
-                    if uid == 0 and last_error:
-                        raise last_error
+                    # assign a unique id number to all matrix elements: it is
+                    # part of the names that are too long (shell_string)
+                    for uid, me in enumerate(
+                                      subproc_groups.get_matrix_elements()):
+                        me.get('processes')[0].set('uid', uid + 1)
                 else: # Not grouped subprocesses
                     # Same automatic expansion as the grouped path above: an
                     # ungrouped output (e.g. the ungrouped madevent) cannot read
@@ -15224,6 +15391,11 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         # duplicate diagrams then keep a valid flavor and are not trimmed, while
         # genuinely unphysical diagrams (no flavor at all) are still removed.
         enumerate_all = not getattr(self._curr_exporter, 'use_flavor_mask', True)
+        # Likewise for the two orders of the beams, of which one is left to the
+        # mirror process: an output without mirror processes needs both.
+        keep_beam_orders = getattr(self._curr_exporter,
+                                   'needs_both_beam_orders', False)
+        flavor_policy = (enumerate_all, keep_beam_orders)
         # An output replaces self._curr_amps by the base amplitudes of its
         # matrix elements (end of export), which only have the diagrams that
         # output kept: with merged flavors, those its --mask trimmed are gone,
@@ -15231,17 +15403,17 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         # q q > w+ w- q q QCD=0, q = u d, 183 diagrams of 294 and 3 of its 6
         # flavors wrong). self._trimmed_amps keeps, for an output that
         # trimmed, [those base amplitudes, the amplitudes they were made
-        # from, the --mask of its matrix elements]. Matrix elements kept from
-        # an output with the other --mask are made again (`output
+        # from, the flavor_policy of its matrix elements]. Matrix elements
+        # kept from an output with another policy are made again (`output
         # standalone_fortran A` then `output standalone B --mask=False` used
         # to write B from A's flavors and diagrams), and whenever they are
         # made, from the amplitudes as generated (the base amplitudes of that
         # output may sit in self._curr_amps with processes added since).
         trimmed = getattr(self, '_trimmed_amps', None)
         if trimmed is not None:
-            base_amps, generated_amps, trimmed_all = trimmed
+            base_amps, generated_amps, trimmed_policy = trimmed
             if self._curr_matrix_elements.get_matrix_elements() and \
-                    trimmed_all != enumerate_all:
+                    trimmed_policy != flavor_policy:
                 self._curr_matrix_elements = helas_objects.HelasMultiProcess()
             if not self._curr_matrix_elements.get_matrix_elements() and base_amps:
                 base_ids = set(id(amp) for amp in base_amps)
@@ -15253,13 +15425,15 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
 
         made = not self._curr_matrix_elements.get_matrix_elements()
         generated_amps = self._curr_amps
-        ndiags, cpu_time = generate_matrix_elements(self,group_processes)
+        with misc.TMP_variable(helas_objects.HelasMatrixElement,
+                               'keep_beam_orders', keep_beam_orders):
+            ndiags, cpu_time = generate_matrix_elements(self,group_processes)
         if made:
             self._trimmed_amps = None
             if any(getattr(me, '_flavor_allow_trimming', False) for me in
                    self._curr_matrix_elements.get_matrix_elements()):
                 # the base amplitudes are known at the end of export
-                self._trimmed_amps = [None, generated_amps, enumerate_all]
+                self._trimmed_amps = [None, generated_amps, flavor_policy]
 
         # zerowidth_external: an external (initial/final) particle is an on-shell
         # asymptotic state, so an internal propagator of the same field must not
@@ -15722,6 +15896,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
             modelname = self._curr_model.get('modelpath+restriction')
             with misc.MuteLogger(['madgraph'], ['INFO']):
                 model = import_ufo.import_model(modelname, decay=True)
+            self.forget_EWscheme()
         self._curr_model = model
             
         if not isinstance(model, model_reader.ModelReader):
@@ -16170,7 +16345,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
             if sig not in [signatures[first] for first in unique]:
                 unique.append(number)
         workers = max(1, min(len(unique), 4))
-        cores = max(1, (self.options['nb_core'] or os.cpu_count() or 1) // workers)
+        cores = max(1, (self.options['nb_core'] or misc.available_cores()) // workers)
 
         logger_mg.info('NLO %s width of %d two-body decay(s) with MC@NLO (%d run(s)) ...',
                        '+'.join(corrections), len(channels), len(unique))

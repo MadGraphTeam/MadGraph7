@@ -9,11 +9,15 @@
 //! references. Scalar/SIMD dispatch and descriptor rebinding allocate nothing.
 
 use crate::{RusticolError, RusticolResult};
+use sha2::{Digest, Sha256};
 use std::any::Any;
+use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 #[cfg(any(test, feature = "python-generation-bridge"))]
 use symjit::Compiler;
 use symjit::{
@@ -28,7 +32,7 @@ const MAX_OPTIMIZATION_LEVEL: u8 = 3;
 type PlaneKernelFn = CompiledPlaneFunc<f64>;
 
 /// Logical shape of a plane-oriented SymJIT application.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct SymjitPlaneLayout {
     input_count: usize,
     output_count: usize,
@@ -192,17 +196,302 @@ impl SymjitRawPlane<'static> {
     }
 }
 
-/// Loaded P-kernel code. The `Applet` owns the executable mappings referenced
-/// by the cached function pointers.
-pub(crate) struct SymjitPlaneKernel {
+/// The compiled code of one P-kernel. The `Applet` owns the executable
+/// mappings referenced by the cached function pointers; the code is
+/// read-only after sealing (the kernel reads `applet.params` and writes only
+/// the caller's planes), so one copy serves every loader in the process.
+pub(crate) struct SymjitPlaneCode {
     applet: Applet,
-    display_path: PathBuf,
-    layout: SymjitPlaneLayout,
     optimization_level: u8,
     compression: bool,
     scalar: PlaneKernelFn,
     simd: Option<PlaneKernelFn>,
     simd_lanes: usize,
+}
+
+/// Loaded P-kernel: the shared compiled code and this loader's view of it.
+pub(crate) struct SymjitPlaneKernel {
+    code: Arc<SymjitPlaneCode>,
+    display_path: PathBuf,
+    layout: SymjitPlaneLayout,
+}
+
+impl std::ops::Deref for SymjitPlaneKernel {
+    type Target = SymjitPlaneCode;
+
+    fn deref(&self) -> &SymjitPlaneCode {
+        &self.code
+    }
+}
+
+/// The compiled code of every P-kernel loaded in this process, by the SHA-256
+/// of its storage-v4 bytes and its plane layout.
+///
+/// SymJIT never releases the executable pages of compiled code (its
+/// `Memory` leaks them by design, and each kernel occupies its own pages:
+/// two memory maps), so compiling the same application again at every
+/// artifact load (an on-the-fly artifact loads its model's kernel library,
+/// about a thousand applications for the built-in SM) grew the process by
+/// those pages and maps at every load until it reached `vm.max_map_count`.
+/// The code is a function of these bytes alone: the loader configuration
+/// and the host CPU check are fixed for the process, the parameter values
+/// are inputs at evaluation. Entries are never evicted: the cache holds one
+/// copy per distinct application loaded, which SymJIT keeps anyway.
+///
+/// Each key is compiled at most once at a time and, once it succeeds, never
+/// again: concurrent loaders of the same key wait for the one build and
+/// share it (a second, concurrent compile would leak its pages), loaders of
+/// other keys compile in parallel (no lock is held across a compile). A
+/// failed build leaves the key unbuilt, so the next loader tries again, and a
+/// builder that panics settles its build as failed. A waiter receives the
+/// outcome the slot holds when it wakes: normally its own build's kernel or
+/// error, but a waiter overtaken by a retry that completed before it woke
+/// receives that retry's kernel or its error.
+type PlaneCodeKey = ([u8; 32], SymjitPlaneLayout);
+
+#[derive(Default)]
+struct PlaneCodeSlot {
+    state: Mutex<PlaneCodeState>,
+    settled: Condvar,
+    /// Builds started for this key (successful or not).
+    #[cfg_attr(not(test), allow(dead_code))]
+    attempts: AtomicUsize,
+}
+
+#[derive(Default)]
+struct PlaneCodeState {
+    phase: PlaneCodePhase,
+    /// The latest failed build of this key, by build number.
+    failure: Option<(u64, RusticolError)>,
+}
+
+#[derive(Default)]
+enum PlaneCodePhase {
+    #[default]
+    Empty,
+    Building(u64),
+    Ready(Arc<SymjitPlaneCode>),
+}
+
+type PlaneCodeSlots = Mutex<HashMap<PlaneCodeKey, Arc<PlaneCodeSlot>>>;
+
+fn plane_code_cache() -> &'static PlaneCodeSlots {
+    static CACHE: OnceLock<PlaneCodeSlots> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+static PLANE_CODE_BUILDS: AtomicUsize = AtomicUsize::new(0);
+static PLANE_CODE_BUILD_NUMBER: AtomicU64 = AtomicU64::new(0);
+
+fn plane_code_slot(key: PlaneCodeKey) -> Arc<PlaneCodeSlot> {
+    plane_code_cache()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .entry(key)
+        .or_default()
+        .clone()
+}
+
+impl PlaneCodeSlot {
+    fn settle(&self, build: u64, outcome: Result<Arc<SymjitPlaneCode>, RusticolError>) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        match outcome {
+            Ok(code) => state.phase = PlaneCodePhase::Ready(code),
+            Err(error) => {
+                state.phase = PlaneCodePhase::Empty;
+                state.failure = Some((build, error));
+            }
+        }
+        self.settled.notify_all();
+    }
+}
+
+/// Settles a build as failed if its builder unwinds before settling it.
+struct BuildGuard<'slot> {
+    slot: &'slot PlaneCodeSlot,
+    build: u64,
+    armed: bool,
+}
+
+impl Drop for BuildGuard<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            self.slot.settle(
+                self.build,
+                Err(RusticolError::internal(
+                    "the SymJIT kernel build of another loader panicked",
+                )),
+            );
+        }
+    }
+}
+
+/// The shared compiled code of `key`, built by `build` if no loader has
+/// built it yet (documentation of `PlaneCodeKey`).
+fn shared_plane_code(
+    key: PlaneCodeKey,
+    build: impl FnOnce() -> RusticolResult<SymjitPlaneCode>,
+) -> RusticolResult<Arc<SymjitPlaneCode>> {
+    let slot = plane_code_slot(key);
+    let mut state = slot.state.lock().unwrap_or_else(PoisonError::into_inner);
+    match &state.phase {
+        PlaneCodePhase::Ready(code) => return Ok(code.clone()),
+        PlaneCodePhase::Building(awaited) => {
+            let awaited = *awaited;
+            state = slot
+                .settled
+                .wait_while(state, |state| {
+                    matches!(state.phase, PlaneCodePhase::Building(current) if current == awaited)
+                })
+                .unwrap_or_else(PoisonError::into_inner);
+            if let PlaneCodePhase::Ready(code) = &state.phase {
+                return Ok(code.clone());
+            }
+            // The awaited build failed (the latest failure is its own
+            // unless a later build of this key failed meanwhile).
+            return Err(match &state.failure {
+                Some((_, error)) => error.clone(),
+                None => RusticolError::internal("the awaited SymJIT kernel build failed"),
+            });
+        }
+        // No build yet, or only failed ones: this loader builds.
+        PlaneCodePhase::Empty => {}
+    }
+    let number = PLANE_CODE_BUILD_NUMBER.fetch_add(1, Ordering::Relaxed);
+    state.phase = PlaneCodePhase::Building(number);
+    drop(state);
+    slot.attempts.fetch_add(1, Ordering::Relaxed);
+    PLANE_CODE_BUILDS.fetch_add(1, Ordering::Relaxed);
+    let mut guard = BuildGuard {
+        slot: &slot,
+        build: number,
+        armed: true,
+    };
+    let built = build().map(Arc::new);
+    guard.armed = false;
+    slot.settle(number, built.clone());
+    built
+}
+
+/// Distinct P-kernel applications compiled in this process so far.
+#[cfg(feature = "python-generation-bridge")]
+pub(crate) fn plane_code_cache_len() -> usize {
+    plane_code_cache()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .values()
+        .filter(|slot| {
+            matches!(
+                slot.state
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .phase,
+                PlaneCodePhase::Ready(_)
+            )
+        })
+        .count()
+}
+
+/// Kernels on pages that earlier, executed kernels vacated run their own
+/// code (the self-test of SymJIT's instruction-cache flush for reused code
+/// pages, which matters on aarch64; x86-64 is coherent and passes with or
+/// without it).
+///
+/// Bypasses the process-wide kernel cache: each round compiles a kernel
+/// with SymJIT's own translator (four shapes in turn, a different constant
+/// each round, as upstream's `reused_code_pages` test), executes it,
+/// compares its value bit for bit with the exact one (dyadic inputs) and
+/// drops it, which frees its pages for the next round's kernel. Returns
+/// `(rounds, reused)`, `reused` = the rounds whose kernel ran at an address
+/// an earlier, executed and dropped kernel had used; an error when a value
+/// differs, or when no round ran on a vacated address (then the self-test
+/// would prove nothing).
+#[cfg(any(test, feature = "python-generation-bridge"))]
+pub(crate) fn reused_code_pages_selftest(rounds: usize) -> RusticolResult<(usize, usize)> {
+    use num_complex::Complex;
+    use symjit::{Composer, Slot, Translator};
+
+    let (x, y) = (1.25_f64, -3.5_f64);
+    let mut addresses = std::collections::HashSet::new();
+    let mut reused = 0;
+    for round in 0..rounds {
+        let shape = round % 4;
+        let c = round as f64 + 0.5;
+        let expected = match shape {
+            0 => x * c,
+            1 => x + c,
+            2 => x * y + c,
+            _ => (x + c) * y,
+        };
+        let config = explicit_loader_config()?;
+        let application = guard_symjit_panic(
+            || -> Result<Application, String> {
+                let text = |error: &dyn std::fmt::Display| error.to_string();
+                let mut translator = Translator::new(config);
+                translator.set_num_params(2);
+                let k = Slot::Const(
+                    translator
+                        .append_constant(Complex::new(c, 0.0))
+                        .map_err(|e| text(&e))?,
+                );
+                let (p, q) = (Slot::Param(0), Slot::Param(1));
+                let built = match shape {
+                    0 => translator.append_mul(&Slot::Out(0), &[p, k], 0),
+                    1 => translator.append_add(&Slot::Out(0), &[p, k], 0),
+                    2 => translator
+                        .append_mul(&Slot::Temp(0), &[p, q], 0)
+                        .and_then(|()| {
+                            translator.append_add(&Slot::Out(0), &[Slot::Temp(0), k], 0)
+                        }),
+                    _ => translator
+                        .append_add(&Slot::Temp(0), &[p, k], 0)
+                        .and_then(|()| {
+                            translator.append_mul(&Slot::Out(0), &[Slot::Temp(0), q], 0)
+                        }),
+                };
+                built.map_err(|e| text(&e))?;
+                translator.compile().map_err(|e| text(&e))
+            },
+            || format!("compile reused-code-pages kernel {round}"),
+        )?
+        .map_err(|error| {
+            RusticolError::internal(format!(
+                "could not compile reused-code-pages kernel {round}: {error}"
+            ))
+        })?;
+        let address = application
+            .as_applet()
+            .scalar_ptr()
+            .map(|kernel| kernel as usize)
+            .ok_or_else(|| {
+                RusticolError::internal("reused-code-pages kernel has no machine code")
+            })?;
+        if !addresses.insert(address) {
+            reused += 1;
+        }
+        let got = application.evaluate_single(&[x, y]);
+        if got.to_bits() != expected.to_bits() {
+            return Err(RusticolError::evaluation(format!(
+                "kernel {round} (shape {shape}) at {address:#x} computed {got:e}, \
+                 expected {expected:e}: stale instructions on a reused code page?"
+            )));
+        }
+        drop(application);
+    }
+    if reused == 0 {
+        return Err(RusticolError::internal(format!(
+            "no reused-code-pages kernel ran at an address an earlier kernel had \
+             vacated ({rounds} rounds): the self-test proved nothing"
+        )));
+    }
+    Ok((rounds, reused))
+}
+
+/// P-kernel builds started in this process so far (each compiles a kernel:
+/// with the cache, one per distinct application, plus retries of failures).
+#[cfg(feature = "python-generation-bridge")]
+pub(crate) fn plane_code_builds() -> usize {
+    PLANE_CODE_BUILDS.load(Ordering::Relaxed)
 }
 
 impl std::fmt::Debug for SymjitPlaneKernel {
@@ -211,6 +500,17 @@ impl std::fmt::Debug for SymjitPlaneKernel {
             .debug_struct("SymjitPlaneKernel")
             .field("display_path", &self.display_path)
             .field("layout", &self.layout)
+            .field("optimization_level", &self.optimization_level)
+            .field("compression", &self.compression)
+            .field("simd_lanes", &self.simd_lanes)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for SymjitPlaneCode {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SymjitPlaneCode")
             .field("optimization_level", &self.optimization_level)
             .field("compression", &self.compression)
             .field("simd_lanes", &self.simd_lanes)
@@ -229,9 +529,27 @@ impl SymjitPlaneKernel {
         authenticate_storage_v4(bytes, &display_path)?;
         require_symjit_host_cpu(&display_path)?;
 
+        let key: PlaneCodeKey = (Sha256::digest(bytes).into(), layout);
+        let code = shared_plane_code(key, || Self::compile_code(bytes, &display_path, layout))?;
+        Ok(Self {
+            code,
+            display_path,
+            layout,
+        })
+    }
+
+    /// Recompiles and seals an authenticated storage-v4 P-kernel.
+    fn compile_code(
+        bytes: &[u8],
+        display_path: &Path,
+        layout: SymjitPlaneLayout,
+    ) -> RusticolResult<SymjitPlaneCode> {
+        let display_path = display_path.to_path_buf();
         let mut loader_config = explicit_loader_config()?;
         loader_config.set_defuns(scalar_primitive_defuns()?);
-        let mut input = bytes;
+        // Never on huge pages (`crate::symjit_huge_pages`).
+        let stored = crate::symjit_huge_pages::without_huge_pages(bytes);
+        let mut input = stored.as_ref();
         let mut application = guard_symjit_panic(
             || Application::load(&mut input, &loader_config),
             || format!("load plane application {}", display_path.display()),
@@ -289,10 +607,8 @@ impl SymjitPlaneKernel {
         };
         validate_simd_lane_width(simd.is_some(), simd_lanes, &display_path)?;
 
-        Ok(Self {
+        Ok(SymjitPlaneCode {
             applet,
-            display_path,
-            layout,
             optimization_level,
             compression,
             scalar,
@@ -315,7 +631,7 @@ impl SymjitPlaneKernel {
 
     /// Points per SIMD call (1 without a SIMD kernel).
     #[cfg(any(test, feature = "loop-v2"))]
-    pub(crate) const fn simd_lanes(&self) -> usize {
+    pub(crate) fn simd_lanes(&self) -> usize {
         self.simd_lanes
     }
 
@@ -827,16 +1143,52 @@ pub(crate) fn compile_symbolica_evaluator_to_plane_application_bytes(
     let (inputs, outputs) = (exported.input_count, exported.output_count);
     let program = InlinedProgram::of(&exported)?;
     Ok((
-        compile_inlined_program(&program, (inputs, outputs), opt_level, compress, true)?,
+        compile_inlined_program_bounded(&program, (inputs, outputs), opt_level, compress)?,
         inputs,
         outputs,
     ))
 }
 
+/// [`compile_inlined_program`] (canonical) whatever the size of the
+/// expressions: as composed first, and when SymJIT refuses that translation
+/// again with every operand of a call, of a power with a slot exponent and of
+/// a branch condition held in memory ([`hold_operands`]); the first refusal
+/// when the second translation fails too.
+///
+/// SymJIT folds an intermediate read once into the expression tree of its
+/// reader and bounds the register need of an assignment's tree by splitting
+/// it (`Block::trim`, at its scratch registers: five complex ones on x86-64
+/// and AArch64 below level 3), but not that of the argument trees of a call
+/// through memory (every function that is not one of its intrinsics: `log`
+/// and `sqrt` through the cut canonicalisation [`canonical_cut_row`],
+/// pyAmpliCol's scalar primitives), of a branch condition, nor the pair of a
+/// two-argument call: such a tree whose balanced sums and products need more
+/// registers ("the expression is too large (not enough scratch registers)";
+/// already `log` of a sum of 32 inputs) is refused. An operand read twice is
+/// not folded: SymJIT computes it as an assignment, whose tree it splits,
+/// and the call reads it from memory. The arithmetic is the same; a program
+/// SymJIT translates as composed is compiled as before.
+#[cfg(all(
+    feature = "symbolica-runtime",
+    any(test, feature = "python-generation-bridge")
+))]
+fn compile_inlined_program_bounded(
+    program: &InlinedProgram,
+    shape: (usize, usize),
+    opt_level: u8,
+    compress: bool,
+) -> RusticolResult<Vec<u8>> {
+    compile_inlined_program(program, shape, opt_level, compress, true, false).or_else(|first| {
+        compile_inlined_program(program, shape, opt_level, compress, true, true).map_err(|_| first)
+    })
+}
+
 /// [`compile_symbolica_evaluator_to_plane_application_bytes`] of an inlined
 /// program of `shape` (inputs, outputs); `canonical`: with the cut
 /// arguments canonicalised ([`canonical_cut_row`]; production), else as
-/// SymJIT translates them (the tests' control). Jumps and labels are
+/// SymJIT translates them (the tests' control); `hold`: with the operands of
+/// calls, powers and branches held in memory ([`hold_operands`]; the retry
+/// of [`compile_inlined_program_bounded`]). Jumps and labels are
 /// translated as they are: SymJIT 2.28.3 carries the fix of its
 /// common-subexpression elimination across branches (siravan/symjit#31,
 /// `upstream/symjit-cse-across-branches`), for which the translation used to
@@ -851,8 +1203,12 @@ fn compile_inlined_program(
     opt_level: u8,
     compress: bool,
     canonical: bool,
+    hold: bool,
 ) -> RusticolResult<Vec<u8>> {
     use symjit::{Composer, Translator};
+    // The held operands' slot: past the program's temporaries and those of
+    // the cut canonicalisation (`temporaries + position`).
+    let held = symbolica::evaluate::Slot::Temp(program.temporaries + operand_arity(&program.rows));
     let layout = SymjitPlaneLayout::complex(inputs, outputs);
     let config = explicit_plane_config(true, opt_level, compress)?;
     let application = guard_symjit_panic(
@@ -864,6 +1220,9 @@ fn compile_inlined_program(
                     .map_err(|error| error.to_string())?;
             }
             for row in &program.rows {
+                if hold {
+                    hold_operands(&mut translator, row, held)?;
+                }
                 match canonical
                     .then(|| canonical_cut_row(&mut translator, row, program.temporaries))
                     .transpose()?
@@ -1255,6 +1614,62 @@ fn canonical_cut_row(
         }
         _ => None,
     })
+}
+
+/// The retry of [`compile_inlined_program_bounded`]: each temporary or
+/// output slot that `row` reads as an operand of a call, of a power with a
+/// slot exponent or as a branch condition read once more, into `held` (a
+/// slot nothing reads), before `row`. Read twice, SymJIT keeps the operand in
+/// memory instead of folding its expression into the call's argument, the
+/// condition or the two-argument call (whose trees it does not split): the
+/// operand's own assignment is split at SymJIT's register bound. Symbolica
+/// also uses output slots as intermediates, which SymJIT folds like
+/// temporaries (only an output's last value is kept); inputs and constants
+/// need nothing.
+#[cfg(all(
+    feature = "symbolica-runtime",
+    any(test, feature = "python-generation-bridge")
+))]
+fn hold_operands(
+    translator: &mut symjit::Translator,
+    row: &symbolica::evaluate::Instruction,
+    held: symbolica::evaluate::Slot,
+) -> Result<(), String> {
+    use symbolica::evaluate::{Instruction as I, Slot};
+    use symjit::Composer;
+    let operands: Vec<Slot> = match row {
+        I::Fun(_, call, _) => call.2.clone(),
+        I::Powf(_, base, exponent, _) => vec![*base, *exponent],
+        I::IfElse(condition, _) => vec![*condition],
+        _ => Vec::new(),
+    };
+    for slot in &operands {
+        if matches!(slot, Slot::Temp(_) | Slot::Out(_)) {
+            translator
+                .append_assign(&symjit_slot(&held), &symjit_slot(slot))
+                .map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+/// The most operands a row of `rows` passes through [`canonical_cut_row`]
+/// (a call's arguments, a power's base): its temporaries are
+/// `temporaries + position` below it.
+#[cfg(all(
+    feature = "symbolica-runtime",
+    any(test, feature = "python-generation-bridge")
+))]
+fn operand_arity(rows: &[symbolica::evaluate::Instruction]) -> usize {
+    use symbolica::evaluate::Instruction as I;
+    rows.iter()
+        .map(|row| match row {
+            I::Fun(_, call, _) => call.2.len(),
+            I::Powf(..) => 1,
+            _ => 0,
+        })
+        .max()
+        .unwrap_or(0)
 }
 
 /// Whether a call's value is the same at -0 and +0 in every argument
@@ -1985,9 +2400,15 @@ mod tests {
                 let values: Vec<f64> = point.iter().flat_map(|&v| [v, 0.0]).collect();
                 for level in [0, 2] {
                     for is_canonical in [true, false] {
-                        let bytes =
-                            compile_inlined_program(&program, (5, 1), level, false, is_canonical)
-                                .expect("compiles");
+                        let bytes = compile_inlined_program(
+                            &program,
+                            (5, 1),
+                            level,
+                            false,
+                            is_canonical,
+                            false,
+                        )
+                        .expect("compiles");
                         let got = evaluate_plane_application_bytes(&bytes, 5, 1, &values, 1)
                             .expect("evaluates");
                         let agrees =
@@ -2022,6 +2443,75 @@ mod tests {
             control_misses.iter().all(|&(text, ..)| text != texts[5]),
             "{control_misses:?}"
         );
+    }
+
+    #[cfg(feature = "symbolica-runtime")]
+    #[test]
+    fn large_call_arguments_are_held_in_memory() {
+        // SymJIT does not split the argument tree of a call through memory
+        // (the cut canonicalisation of log and sqrt, a scalar primitive): a
+        // balanced sum of 23 products of distinct inputs (nothing to factor)
+        // read once by its call needs six
+        // complex registers, one more than it has, and is refused as
+        // composed (the control). Held in memory, the operand is an
+        // assignment SymJIT splits: the plane equals Symbolica's binary64
+        // evaluator, at levels 0 and 2. A program SymJIT translates as
+        // composed compiles to the same bytes as before.
+        use symbolica::atom::AtomCore;
+        use symbolica::domains::float::Complex;
+        let _unlock = crate::licence::unlock();
+        // Inputs bound0 ... bound47; a chain multiplies the even input 2i
+        // (i < 23, so 2i <= 44) by the input 2i + step (step odd, at most
+        // 47): 23 products, each input at most once per chain.
+        const WIDTH: usize = 48;
+        const PRODUCTS: usize = 23;
+        let name = |i: usize| format!("pyamplicol_symjit_tests::bound{i}");
+        let symbols: Vec<_> = (0..WIDTH).map(|i| symbolica::parse!(&name(i))).collect();
+        let chain = |step: usize| {
+            (0..PRODUCTS)
+                .map(|i| format!("{}*{}", name(2 * i), name((2 * i + step) % WIDTH)))
+                .collect::<Vec<_>>()
+                .join("+")
+        };
+        let texts = [
+            format!("log({})", chain(1)),
+            format!("sqrt({})*{}", chain(3), name(0)),
+            format!("exp({})*log({}/{})", name(0), name(1), name(2)),
+        ];
+        let point: Vec<f64> = (0..WIDTH).map(|i| 0.5 + i as f64 / WIDTH as f64).collect();
+        let values: Vec<f64> = point.iter().flat_map(|&v| [v, 0.0]).collect();
+        let input: Vec<Complex<f64>> = point.iter().map(|&v| Complex::new(v, 0.0)).collect();
+        for (index, text) in texts.iter().enumerate() {
+            let evaluator = symbolica::parse!(text)
+                .evaluator(&symbols)
+                .build()
+                .expect("an evaluator");
+            let mut binary64 = evaluator.map_coeff(&|r| Complex::new(r.re.to_f64(), r.im.to_f64()));
+            let mut expected = [Complex::new(0.0, 0.0)];
+            binary64.evaluate(&input, &mut expected);
+            let expected = expected[0];
+            let scale = expected.re.abs().max(expected.im.abs());
+            let program = InlinedProgram::of(&binary64.export_instructions()).expect("inlined");
+            let shape = (WIDTH, 1);
+            for level in [0, 2] {
+                let composed = compile_inlined_program(&program, shape, level, false, true, false);
+                let bounded = compile_inlined_program_bounded(&program, shape, level, false)
+                    .expect("compiles");
+                if index < 2 {
+                    let error = composed.expect_err("the control is refused").to_string();
+                    assert!(error.contains("not enough scratch registers"), "{error}");
+                } else {
+                    assert_eq!(composed.expect("compiles as composed"), bounded);
+                }
+                let got = evaluate_plane_application_bytes(&bounded, WIDTH, 1, &values, 1)
+                    .expect("evaluates");
+                assert!(
+                    (got[0] - expected.re).abs() <= 1e-12 * scale
+                        && (got[1] - expected.im).abs() <= 1e-12 * scale,
+                    "{text}, level {level}: plane {got:?}, exact {expected:?}"
+                );
+            }
+        }
     }
 
     const MODEL: &str = "
@@ -3135,5 +3625,201 @@ mod tests {
         let error = compile_symbolica_program_to_plane_application_bytes(&program, 2, 7, 2, false)
             .unwrap_err();
         assert!(error.message().contains("unknown"), "{}", error.message());
+    }
+
+    fn real_code() -> SymjitPlaneCode {
+        SymjitPlaneKernel::compile_code(
+            &application_bytes(false, 3),
+            Path::new("coordination.symjit"),
+            SymjitPlaneLayout::real(2, 1),
+        )
+        .unwrap()
+    }
+
+    fn fake_key(tag: u8) -> PlaneCodeKey {
+        let mut digest = [0xa5; 32];
+        digest[0] = tag;
+        (digest, SymjitPlaneLayout::real(2, 1))
+    }
+
+    fn attempts(key: PlaneCodeKey) -> usize {
+        plane_code_slot(key).attempts.load(Ordering::Relaxed)
+    }
+
+    #[test]
+    fn concurrent_loads_of_one_key_build_it_once() {
+        let key = fake_key(1);
+        let builds = AtomicUsize::new(0);
+        let start = std::sync::Barrier::new(8);
+        let codes: Vec<_> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        shared_plane_code(key, || {
+                            builds.fetch_add(1, Ordering::Relaxed);
+                            std::thread::sleep(std::time::Duration::from_millis(100));
+                            Ok(real_code())
+                        })
+                        .unwrap()
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        assert_eq!(builds.load(Ordering::Relaxed), 1);
+        assert_eq!(attempts(key), 1);
+        assert!(codes.iter().all(|code| Arc::ptr_eq(code, &codes[0])));
+        // Later loads share it too.
+        let later = shared_plane_code(key, || panic!("no second build")).unwrap();
+        assert!(Arc::ptr_eq(&later, &codes[0]));
+    }
+
+    #[test]
+    fn different_keys_build_in_parallel() {
+        let (to_second, from_first) = std::sync::mpsc::channel::<()>();
+        let (to_first, from_second) = std::sync::mpsc::channel::<()>();
+        let timeout = std::time::Duration::from_secs(10);
+        std::thread::scope(|scope| {
+            let first = scope.spawn(move || {
+                shared_plane_code(fake_key(2), || {
+                    to_second.send(()).unwrap();
+                    from_second
+                        .recv_timeout(timeout)
+                        .expect("the other key's build ran meanwhile");
+                    Ok(real_code())
+                })
+            });
+            let second = scope.spawn(move || {
+                shared_plane_code(fake_key(3), || {
+                    to_first.send(()).unwrap();
+                    from_first
+                        .recv_timeout(timeout)
+                        .expect("the other key's build ran meanwhile");
+                    Ok(real_code())
+                })
+            });
+            first.join().unwrap().unwrap();
+            second.join().unwrap().unwrap();
+        });
+    }
+
+    #[test]
+    fn a_failed_build_reaches_every_waiter_and_a_later_load_retries() {
+        let key = fake_key(4);
+        let builds = AtomicUsize::new(0);
+        let start = std::sync::Barrier::new(8);
+        let outcomes: Vec<_> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        shared_plane_code(key, || {
+                            builds.fetch_add(1, Ordering::Relaxed);
+                            std::thread::sleep(std::time::Duration::from_millis(300));
+                            Err(RusticolError::compatibility("the bytes do not load"))
+                        })
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        assert_eq!(builds.load(Ordering::Relaxed), 1);
+        for outcome in &outcomes {
+            let error = outcome.as_ref().expect_err("every waiter sees the failure");
+            assert_eq!(error.kind(), RusticolErrorKind::Compatibility);
+            assert_eq!(error.message(), "the bytes do not load");
+        }
+        // No stranded entry: the next load builds again, and succeeds.
+        let code = shared_plane_code(key, || Ok(real_code())).unwrap();
+        assert_eq!(attempts(key), 2);
+        let again = shared_plane_code(key, || panic!("no third build")).unwrap();
+        assert!(Arc::ptr_eq(&code, &again));
+    }
+
+    #[test]
+    fn a_panicking_build_releases_its_waiters() {
+        let key = fake_key(5);
+        let (building, is_building) = std::sync::mpsc::channel::<()>();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        std::thread::scope(|scope| {
+            let builder = scope.spawn(move || {
+                shared_plane_code(key, || -> RusticolResult<SymjitPlaneCode> {
+                    building.send(()).unwrap();
+                    released.recv().unwrap();
+                    panic!("builder failure");
+                })
+            });
+            is_building.recv().unwrap();
+            let waiter =
+                scope.spawn(|| shared_plane_code(key, || panic!("the waiter never builds")));
+            // The waiter is waiting for the build (or arrives after it).
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            release.send(()).unwrap();
+            assert!(
+                builder.join().is_err(),
+                "the builder's panic reaches its caller"
+            );
+            let error = waiter.join().unwrap().unwrap_err();
+            assert_eq!(error.kind(), RusticolErrorKind::Internal);
+            assert!(error.message().contains("panicked"), "{}", error.message());
+        });
+        assert!(shared_plane_code(key, || Ok(real_code())).is_ok());
+        assert_eq!(attempts(key), 2);
+    }
+
+    #[test]
+    fn concurrent_cold_loads_of_real_bytes_compile_once() {
+        let bytes = application_bytes(false, 2);
+        let layout = SymjitPlaneLayout::real(2, 1);
+        let key: PlaneCodeKey = (Sha256::digest(&bytes).into(), layout);
+        let start = std::sync::Barrier::new(8);
+        let kernels: Vec<_> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        SymjitPlaneKernel::load_bytes(&bytes, "cold.symjit", layout).unwrap()
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        assert_eq!(attempts(key), 1);
+        assert!(
+            kernels
+                .iter()
+                .all(|kernel| Arc::ptr_eq(&kernel.code, &kernels[0].code))
+        );
+    }
+
+    #[test]
+    fn a_plane_application_that_asks_for_huge_pages_loads_on_ordinary_pages() {
+        let bytes = crate::symjit_huge_pages::with_huge_pages(&application_bytes(false, 2));
+        assert!(crate::symjit_huge_pages::asks_for_huge_pages(&bytes));
+        let kernel =
+            SymjitPlaneKernel::load_bytes(&bytes, "huge.symjit", SymjitPlaneLayout::real(2, 1))
+                .unwrap();
+        assert!(!kernel.applet.config.huge());
+        let len = 5;
+        let mut x = guarded_plane(len, |i| i as f64 + 0.5);
+        let mut y = guarded_plane(len, |i| 2.0 * i as f64);
+        let mut out = guarded_plane(len, |_| 0.0);
+        let table = kernel
+            .build_table(vec![&mut x[1..=len], &mut y[1..=len], &mut out[1..=len]])
+            .unwrap();
+        execute_forced_scalar(&kernel, &table, len);
+        drop(table);
+        for i in 0..len {
+            let xi = i as f64 + 0.5;
+            assert_eq!(out[i + 1], xi * xi + 2.0 * i as f64);
+        }
+    }
+
+    #[test]
+    fn kernels_on_reused_code_pages_run_their_own_code() {
+        let (rounds, reused) = reused_code_pages_selftest(400).unwrap();
+        assert_eq!(rounds, 400);
+        assert!(reused > 0);
     }
 }

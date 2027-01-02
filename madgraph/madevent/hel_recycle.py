@@ -344,6 +344,21 @@ class Dialect:
         that one opening (HelicityRecycler.join_calls).'''
         return None
 
+    def amplitude_flavour_mask(self, line):
+        '''The grouped flavours an amplitude call contributes to, None for all
+        of them (the only case of a language without flavour masks).'''
+        return None
+
+    def amplitude_flavour_words(self, line):
+        '''The number of 64-bit words of that mask.'''
+        return 1
+
+    def copy_guard(self, mask, nwords):
+        '''The opening of the block of the copies of a wavefunction that only
+        the grouped flavours of mask need (HelicityRecycler.copy_masks), or
+        None when the language does not guard them.'''
+        return None
+
     # -- the amplitude split (P1N) -------------------------------------------
     def render_amplitudes(self, line, new_amps, gauge, amp_splt):
         '''The whole text one amplitude call turns into once unfolded over the
@@ -1029,6 +1044,17 @@ class CppDialect(Dialect):
         nwords = max(1, (len(mask) - 2 + 15) // 16)
         return self.flavour_guard(int(mask, 16), nwords)
 
+    def copy_guard(self, mask, nwords):
+        '''A copy of a wavefunction is guarded with the flavours its own
+        consumers run for (HelicityRecycler.copy_masks), which can be fewer
+        than the //HRWF mask of its call: that mask is the OR over the plain
+        call's consumers at every helicity, and a copy is the call at one
+        helicity of its legs. The copy of an external leg's helicity, or of
+        an internal one built on it, that only a masked diagram reads was
+        computed at every flavour (u c > u c of p p > j j: the leg-3
+        helicity -1 copy, half of the 1.12x of its dedicated matrix element).'''
+        return self.flavour_guard(mask, nwords)
+
     def render_external(self, line, wav):
         '''One copy of an external: the call, then -- under crossing -- the NSF
         blend that finishes it, told which helicity this copy is and which slot
@@ -1180,9 +1206,14 @@ class MathsObject:
         self.dead = False
         self.nb_used = 0
         self.linkdag = []
-        # (call, opening) of the block the copies of one guarded internal call
-        # share (Dialect.internal_guard), None outside one
+        # (key, opening) of the block the copies of one guarded call share
+        # (Dialect.internal_guard, HelicityRecycler.copy_masks), None outside one
         self.guard = None
+        # the call this object is a copy of (HelicityRecycler.nb_guarded_calls)
+        self.call = 0
+        # the grouped flavours this object runs for (HelicityRecycler.copy_masks):
+        # an amplitude's own mask, -1 (every bit set) for all of them
+        self.flv = -1
 
     def set_name(self, *args):
         # what the name was made of, which is more than the name itself can
@@ -1490,9 +1521,11 @@ class HelicityRecycler():
         Internal.num_internals = 0
 
         Amplitude.max_amp_num = 0
-        # the internal calls read so far, which tells the guard blocks of two
-        # of them apart (unfold_helicities, join_calls)
+        # the wavefunction calls read so far, which tells the guard blocks of
+        # two of them apart (unfold_helicities, copy_masks, join_calls)
         self.nb_guarded_calls = 0
+        # the 64-bit words of the widest amplitude flavour mask (copy_masks)
+        self.flv_words = 1
         self.last_category = None
         self.good_elements = good_elements
         # Only ever asked "is it in there": sets, not the lists the callers
@@ -1725,8 +1758,10 @@ class HelicityRecycler():
         
         if nature == 'external':
             new_objs = External.generate_wavfuncs(line, self.dag)
+            self.nb_guarded_calls += 1
             for obj in new_objs:
                 obj.line = self.dialect.render_external(line, obj)
+                obj.call = self.nb_guarded_calls
         else:
             deps = Amplitude.get_deps(line, self.dag)
             name2dep = dict([(d.name,d) for d in sum(deps,[])])
@@ -1744,6 +1779,7 @@ class HelicityRecycler():
             for obj in new_objs:
                 obj.line = self.dialect.render_internal(line, obj)
                 obj.guard = guard
+                obj.call = self.nb_guarded_calls
                 obj.linkdag = []
                 for name in obj.args:
                     if name in name2dep:
@@ -1756,6 +1792,12 @@ class HelicityRecycler():
             if nb_diag not in self.bad_amps:
                 new_objs = Amplitude.generate_amps(line, self.dag, self.all_hel, self.bad_amps_perhel)
                 out_line = self.apply_amps(line, new_objs)
+                mask = self.dialect.amplitude_flavour_mask(line)
+                if mask is not None:
+                    self.flv_words = max(self.flv_words,
+                                         self.dialect.amplitude_flavour_words(line))
+                    for obj in new_objs:
+                        obj.flv = mask
                 for i,obj in enumerate(new_objs):
                     if i == 0: 
                         obj.line = out_line
@@ -1893,8 +1935,39 @@ class HelicityRecycler():
 
         
         
+        self.copy_masks(self.template_dict['helas_calls'])
         self.template_dict['helas_calls'] = self.join_calls(
             self.template_dict['helas_calls'])
+
+    def copy_masks(self, objs):
+        '''Guard every wavefunction copy with the grouped flavours that read it.
+        A copy runs for the OR of what its consumers run for: an amplitude for
+        its own mask (all flavours when untagged), a wavefunction for what this
+        pass gives it. objs is in call order, so a consumer comes after what it
+        reads and one backward pass is enough, over the copies the pruning
+        above kept. The copies of one call that need the same flavours share a
+        block (key: the call and the mask), as in join_calls. A copy needed at
+        every flavour an amplitude has keeps the guard of its call, if any: the
+        recycler does not know the number of flavours, and a flavour no
+        amplitude has is a vanishing matrix element anyway.'''
+        every = 0
+        for obj in objs:
+            if obj.nature != 'amplitude':
+                obj.flv = 0
+            elif obj.nb_used > 0:
+                every |= obj.flv
+        for obj in reversed(objs):
+            if obj.nb_used <= 0:
+                continue
+            for dep in obj.linkdag:
+                dep.flv |= obj.flv
+        for obj in objs:
+            if obj.nature == 'amplitude' or obj.nb_used <= 0 or not obj.flv \
+                    or obj.flv & every == every:
+                continue
+            opening = self.dialect.copy_guard(obj.flv, self.flv_words)
+            if opening is not None:
+                obj.guard = ((obj.call, obj.flv), opening)
 
     def join_calls(self, objs):
         '''The text of the recycled calls, the pruned ones left out. The
@@ -1915,7 +1988,10 @@ class HelicityRecycler():
                     indent = re.match(r'\s*', obj.line).group(0)
                     out.append(indent + guard[1])
             text = '%s %s' % (obj.line.rstrip(), comment('count %d' % obj.nb_used))
-            out.append(text if guard is None else '  ' + text)
+            if guard is not None:
+                # an external under crossing is the call and its NSF blend
+                text = '\n'.join('  ' + part for part in text.split('\n'))
+            out.append(text)
         if guard is not None:
             out.append('%s}' % indent)
         return '\n'.join(out)

@@ -21,7 +21,7 @@ namespace madmatrix
                     fptype_denom sign_a, fptype_denom sign_b,
                     fptype_denom_sv result )
   {
-#if defined(MADMATRIX_FPTYPE_DOUBLE) && !defined(MADMATRIX_SIMD_DENOM64)
+#if defined(MADMATRIX_FPTYPE_DOUBLE) && !defined(MADMATRIX_SIMD_DENOM64) && !defined(MADMATRIX_DOUBLEDOUBLE)
     const fptype_denom_sv scale = p[0]*p[0] + p[1]*p[1] + p[2]*p[2] + p[3]*p[3] + mass*mass;
 #ifdef MADMATRIX_HAS_VECTORS_H
     for( int lane = 0; lane < neppV; ++lane )

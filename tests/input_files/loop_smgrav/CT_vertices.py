@@ -574,14 +574,14 @@ V_UV1eps3G = CTVertex(name = 'V_UV1eps3G',
               type = 'UV')
 
 # gggg
-V_UV4G = CTVertex(name = 'V_UV1eps4G',
+V_UV1eps4G = CTVertex(name = 'V_UV1eps4G',
               particles = [ P.G, P.G, P.G, P.G ],
               color = [ 'f(-1,1,2)*f(3,4,-1)', 'f(-1,1,3)*f(2,4,-1)', 'f(-1,1,4)*f(2,3,-1)' ],
               lorentz = [ L.VVVV1, L.VVVV3, L.VVVV4 ],
               loop_particles = [[[P.u],[P.d],[P.s]],[[P.c]],[[P.b]],[[P.t]],[[P.G]]],
-              couplings = {(0,0,0):C.UV_4Gq,(0,0,1):C.UV_4Gc,(0,0,2):C.UV_4Gb,(0,0,3):C.UV_4Gt,(0,0,4):C.UV_4Gg,
-                           (1,1,0):C.UV_4Gq,(1,1,1):C.UV_4Gc,(1,1,2):C.UV_4Gb,(1,1,3):C.UV_4Gt,(1,1,4):C.UV_4Gg,
-                           (2,2,0):C.UV_4Gq,(2,2,1):C.UV_4Gc,(2,2,2):C.UV_4Gb,(2,2,3):C.UV_4Gt,(2,2,4):C.UV_4Gg},
+              couplings = {(0,0,0):C.UV_4Gq,(0,0,1):C.UV_4Gc,(0,0,2):C.UV_4Gb,(0,0,3):C.UV_4Ggt,(0,0,4):C.UV_4Gg,
+                           (1,1,0):C.UV_4Gq,(1,1,1):C.UV_4Gc,(1,1,2):C.UV_4Gb,(1,1,3):C.UV_4Ggt,(1,1,4):C.UV_4Gg,
+                           (2,2,0):C.UV_4Gq,(2,2,1):C.UV_4Gc,(2,2,2):C.UV_4Gb,(2,2,3):C.UV_4Ggt,(2,2,4):C.UV_4Gg},
               type = 'UV')
 
 # gdd~
@@ -761,6 +761,24 @@ V_R2_1139 = CTVertex(name = 'V_R2_1139',
                type = 'R2')
 
 
+V_R2_1082 = CTVertex(name = 'V_R2_1082',
+              particles = [ P.c__tilde__, P.d, P.G__plus__ ],
+              color = [ 'Identity(1,2)' ],
+              lorentz = [ L.FFS3 ],
+              loop_particles = [[[P.G,P.c,P.d]]],
+              couplings = {(0,0,0):C.GC_R2_1016},
+              type = 'R2')
+
+
+V_R2_1083 = CTVertex(name = 'V_R2_1083',
+              particles = [ P.t__tilde__, P.d, P.G__plus__ ],
+              color = [ 'Identity(1,2)' ],
+              lorentz = [ L.FFS3 ],
+              loop_particles = [[[P.G,P.t,P.d]]],
+              couplings = {(0,0,0):C.GC_R2_1017},
+              type = 'R2')
+
+
 V_R2_1084 = CTVertex(name = 'V_R2_1084',
               particles = [ P.c__tilde__, P.s, P.G__plus__ ],
               color = [ 'Identity(1,2)' ],
@@ -886,6 +904,24 @@ V_UV_1139 = CTVertex(name = 'V_UV_1139',
                loop_particles = [[[P.G,P.t]]],
                couplings = {(0,0,0):C.GC_UV_1095},
                type = 'UV')
+
+V_UV_1082 = CTVertex(name = 'V_UV_1082',
+              particles = [ P.c__tilde__, P.d, P.G__plus__ ],
+              color = [ 'Identity(1,2)' ],
+              lorentz = [ L.FFS3 ],
+              loop_particles = [[[P.G,P.c,P.d]]],
+              couplings = {(0,0,0):C.GC_UV_1016},
+              type = 'UV')
+
+
+V_UV_1083 = CTVertex(name = 'V_UV_1083',
+              particles = [ P.t__tilde__, P.d, P.G__plus__ ],
+              color = [ 'Identity(1,2)' ],
+              lorentz = [ L.FFS3 ],
+              loop_particles = [[[P.G,P.t,P.d]]],
+              couplings = {(0,0,0):C.GC_UV_1017},
+              type = 'UV')
+
 
 V_UV_1084 = CTVertex(name = 'V_UV_1084',
               particles = [ P.c__tilde__, P.s, P.G__plus__ ],

@@ -33,6 +33,16 @@ else:
     import madgraph.various.misc as misc
     from madgraph import MadGraph5Error
 
+
+def format_result(value):
+    """Write a results.dat real with 17 significant digits, so that it reads
+    back as the same double (also through gridpacks)."""
+    # Preserve the historical handling of NaNs in combined results.
+    if math.isnan(value):
+        value = 0.0
+    return '%.16E' % value
+
+
 # Version 1 is retained for unmarked historical files. Format 2 retires
 # PJFry and gives NinjaRS one units digit; precision uses dedicated counters.
 MADLOOP_LEGACY_UNIT_BACKENDS = (
@@ -565,8 +575,17 @@ class Combine_results(list, OneResult):
             else:
                 self.subprocess_weights = sources[-1].subprocess_weights
 
+    # compute_average: a job this close (relative) to the mean is never
+    # inconsistent, however small its error
+    min_inconsistency = 1e-3
+
     def compute_average(self, error=None):
-        """compute the value associate to this combination"""
+        """compute the value associate to this combination.
+        A job far below the mean compared to its own error (it missed a part of
+        the phase-space) is removed, and its events with it. The error alone can
+        not decide this: with a flat matrix-element (any 1 > 2 decay) it is only
+        1e-10 of the cross-section, less than the 1e-7 by which the jobs differ,
+        and all the jobs but one were removed."""
 
         nbjobs = len(self)
         if not nbjobs:
@@ -602,7 +621,8 @@ class Combine_results(list, OneResult):
         #check full consistency
         onefail = False
         for one in list(self):
-            if one.xsec < (self.xsec - 25* one.xerru):
+            if one.xsec < self.xsec - max(25* one.xerru,
+                                          self.min_inconsistency * abs(self.xsec)):
                 if not onefail:
                     logger.debug('multi run are inconsistent: %s < %s - 25* %s: assign error %s', one.xsec, self.xsec, one.xerru, error if error else max_xsec-min_xsec)
                 onefail = True
@@ -767,16 +787,7 @@ class Combine_results(list, OneResult):
     def write_results_dat(self, output_path):
         """write a correctly formatted results.dat"""
 
-        def fstr(nb):
-            data = '%E' % nb
-            if data == 'NAN':
-                nb, power = 0,0
-            else:
-                nb, power = data.split('E')
-                nb = float(nb) /10
-            power = int(power) + 1
-            return '%.5fE%+03i' %(nb,power)
-
+        fstr = format_result
         line = '%s %s %s %i %i %i %i %s %s %s %s %s %i\n' % (fstr(self.axsec), fstr(self.xerru), 
                 fstr(self.xerrc), self.nevents, self.nw, self.maxit, self.nunwgt,
                  fstr(self.luminosity), fstr(self.wgt), fstr(self.xsec), fstr(self.maxwgt),

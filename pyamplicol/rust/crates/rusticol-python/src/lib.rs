@@ -18,7 +18,8 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyBool, PyBytes, PyDict, PyInt, PyList, PyTuple};
 use rusticol_core::__private::{
     build_recurrence_bootstrap_image_v1, compile_symbolica_program_to_plane_application_bytes,
-    evaluate_plane_application_bytes, symjit_host_cpu,
+    evaluate_plane_application_bytes, symjit_host_cpu, symjit_plane_code_builds,
+    symjit_plane_code_cache_len, symjit_reused_code_pages_selftest,
 };
 use rusticol_core::{
     ColorAccuracy, ColorComponent as CoreColorComponent, ModelParameter as CoreModelParameter,
@@ -1861,6 +1862,33 @@ fn _symjit_host_cpu() -> (Vec<&'static str>, bool) {
     symjit_host_cpu()
 }
 
+/// The distinct SymJIT P-kernel applications compiled in this process (one
+/// copy per distinct application, shared by every load).
+#[pyfunction]
+fn _symjit_plane_code_cache_len() -> usize {
+    let _unlock = pyamplicol::unlock();
+    symjit_plane_code_cache_len()
+}
+
+/// The SymJIT P-kernel builds started in this process (one per distinct
+/// application, whatever the concurrency of the loads).
+#[pyfunction]
+fn _symjit_plane_code_builds() -> usize {
+    let _unlock = pyamplicol::unlock();
+    symjit_plane_code_builds()
+}
+
+/// `rounds` SymJIT kernels compiled, executed and dropped outside the kernel
+/// cache, alternating four shapes, each value compared bit for bit:
+/// `(rounds, reused)`, `reused` = the kernels that ran at an address an
+/// earlier, executed and dropped kernel had used. Raises when a value differs
+/// or when no reuse was observed.
+#[pyfunction]
+fn _symjit_reused_code_pages_selftest(rounds: usize) -> PyResult<(usize, usize)> {
+    let _unlock = pyamplicol::unlock();
+    symjit_reused_code_pages_selftest(rounds).map_err(python_error)
+}
+
 #[pyfunction]
 fn _build_recurrence_bootstrap_v1(
     py: Python<'_>,
@@ -2463,6 +2491,12 @@ fn _rusticol(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module
     )?)?;
     module.add_function(wrap_pyfunction!(_symjit_host_cpu, module)?)?;
+    module.add_function(wrap_pyfunction!(_symjit_plane_code_cache_len, module)?)?;
+    module.add_function(wrap_pyfunction!(_symjit_plane_code_builds, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        _symjit_reused_code_pages_selftest,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(_build_recurrence_bootstrap_v1, module)?)?;
     module.add_function(wrap_pyfunction!(_eager_direct_descriptor_v1, module)?)?;
     module.add_function(wrap_pyfunction!(_load_eager_reduction_groups_v1, module)?)?;
@@ -2569,7 +2603,7 @@ mod tests {
     #[test]
     fn process_physics_maps_the_canonical_python_metadata_fields() {
         let mut physics = CoreProcessPhysics {
-            schema_version: 1,
+            schema_version: rusticol_core::RUNTIME_PHYSICS_SCHEMA_VERSION,
             kind: "pyamplicol-resolved-physics".to_string(),
             process_id: "p0".to_string(),
             process: "d d~ > z".to_string(),

@@ -201,6 +201,12 @@ namespace madmatrix
     return t != 0;
   }
 
+#ifdef MADMATRIX_DOUBLEDOUBLE
+  // FPTYPE=dd: a normalized double-double is zero, infinite or NaN through its high word.
+  __device__ inline bool
+  selectable_total( const fptype total ) { return selectable_total( total.hi() ); }
+#endif
+
   // Identical-final-state factor of the crossed process: the device copy of
   // backend/cpu ident_cross (see there).
   __device__ int
@@ -214,7 +220,7 @@ namespace madmatrix
       bpid[k] = ( ic[k] == 1 ) ? ids_base[perm[k]] : antipid_base[perm[k]];
     bool used[npar];
     for( int k = 0; k < npar; k++ ) used[k] = false;
-    int fact = ident_resonance;
+    int fact = ident_resonance_tab[iflavor];
     for( int k = npari; k < npar; k++ )
     {
       if( used[k] || !countable_tab[perm[k]] ) continue;

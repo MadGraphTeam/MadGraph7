@@ -105,3 +105,32 @@ def test_lab_frame_on_shell(masses):
     assert torch.max(off_shell) < 1e-11
     violation = torch.abs(torch.sum(p[:, 2:], dim=1) - torch.sum(p[:, :2], dim=1))
     assert torch.max(violation) < 1e-14 * cm_energy
+
+
+@pytest.mark.parametrize(
+    "masses,dr_max",
+    [([0.0] * 4, 1e-9), ([173.0, 173.0, 0.0, 0.0], 1e-10)],
+    ids=["massless", "t tbar g g"],
+)
+def test_inverse_precision(masses, dr_max):
+    """The blocks of the inverse take the masses of the forward map. The 2->3
+    blocks then get the ranges of their invariants as the forward map has them,
+    and |t| from light-cone components. With the squared momenta, which are off
+    by about eps E^2 also for massless particles, the random number of |t| of
+    the last block was off by up to 7e-8 in 99.9% of the points (massless) and
+    the weight by up to 7e-7."""
+    n = 20000
+    mapping = ms.ColorOrderedMapping(ms.ColorOrderedMapping.Options([0, 2, 3, 4, 5, 1]))
+    g = generator(2)
+    r = rand((n, mapping.random_dim()), generator=g)
+    d = randint(0, 2, (n, mapping.discrete_dim()), generator=g, dtype=torch.int32)
+    inputs = [r[:, i].contiguous() for i in range(r.shape[1])]
+    inputs += [d[:, j].contiguous() for j in range(d.shape[1])]
+    conditions = [torch.full((n,), 1000.0)] + [torch.full((n,), m) for m in masses]
+    *momenta, det = mapping.map_forward(inputs, conditions)
+    out = mapping.map_inverse(momenta, conditions)
+    r_inv = torch.stack(out[: mapping.random_dim()], dim=1)
+    ok = det > 0
+    dr = torch.max(torch.abs(r_inv - r), dim=1).values[ok]
+    assert torch.quantile(dr, 0.999) < dr_max
+    assert torch.quantile(torch.abs(det * out[-1] - 1.0)[ok], 0.999) < 1e-8

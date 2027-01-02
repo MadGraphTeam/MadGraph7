@@ -378,8 +378,9 @@ impl Runtime {
     /// combine (no reduction check, or the rescaled one), else the call's
     /// and the recommended set as two runs whose larger estimate counts.
     fn best_effort_checks(&self) -> RusticolResult<(Vec<StabilityChecks>, &'static str)> {
-        let recommended = StabilityChecks::with_default_rotations(1, true, true, false)?;
         let call = self.checks.without_cross_backend();
+        let recommended = StabilityChecks::with_default_rotations(1, true, true, false)?
+            .with_floor_weight(call.floor_weight())?;
         if !call.enabled() {
             return Ok((vec![recommended], "recommended-checks"));
         }
@@ -395,7 +396,10 @@ impl Runtime {
             rotations.push(rotation.clone());
         }
         Ok((
-            vec![StabilityChecks::new(rotations, true, true, false)?],
+            vec![
+                StabilityChecks::new(rotations, true, true, false)?
+                    .with_floor_weight(call.floor_weight())?,
+            ],
             "stability-and-recommended-checks",
         ))
     }
@@ -468,6 +472,9 @@ impl Runtime {
             let (runs, source) = self.best_effort_checks()?;
             let saved = (self.unchecked, self.checks.clone());
             self.unchecked = true;
+            // NinjaRS keeps its cancellation rescue in this pass and serves
+            // a lane it refused for missing its target from its best value.
+            self.best_effort_pass = true;
             let mut results = Vec::with_capacity(runs.len());
             for checks in runs {
                 self.checks = checks;
@@ -480,6 +487,7 @@ impl Runtime {
                 }
             }
             (self.unchecked, self.checks) = saved;
+            self.best_effort_pass = false;
             let mut runs = results.into_iter().collect::<RusticolResult<Vec<R>>>()?;
             // Per run, each served point's estimate (the larger counts).
             let mut estimates: HashMap<u64, Option<f64>> = HashMap::new();
@@ -547,6 +555,75 @@ impl Runtime {
                 base.merge_rows(&extra, &served, &order)?;
                 for id in &served {
                     reasons.remove(id);
+                }
+            }
+            // A point whose run fails only in the rows of the checks that
+            // estimate its uncertainty (a check row the backend refuses while
+            // the point's own rows are served: TIRust refuses a triangle below
+            // its fixed-precision floor at any gate, the gate-0 last resort
+            // included, so without the lane rescue a rotated or rescaled row
+            // can fail where the direct one is served) keeps the unchecked
+            // value: the same reduction without checks, without an
+            // uncertainty. A point that fails without checks too stays failed.
+            let left: Vec<usize> = failed
+                .iter()
+                .copied()
+                .filter(|&index| base.statuses()[index] == PointStatus::Failed)
+                .collect();
+            if !left.is_empty() {
+                let saved = (self.unchecked, self.checks.clone());
+                self.unchecked = true;
+                self.best_effort_pass = true;
+                self.checks = StabilityChecks::default();
+                let (points, selected) = subset(inputs, selection, &left);
+                let result = rerun(self, points, selected);
+                (self.unchecked, self.checks) = saved;
+                self.best_effort_pass = false;
+                if let Ok(mut plain) = result {
+                    let plain_diagnostics: serde_json::Value =
+                        serde_json::from_str(plain.diagnostics_mut())
+                            .map_err(crate::serialization)?;
+                    let index_of: HashMap<u64, usize> = requested
+                        .iter()
+                        .enumerate()
+                        .map(|(index, &id)| (id, index))
+                        .collect();
+                    let mut bare = Vec::new();
+                    for &id in plain.successful() {
+                        let index = *index_of.get(&id).ok_or_else(|| {
+                            RusticolError::internal(format!("best-effort rows: no point {id}"))
+                        })?;
+                        base.statuses_mut()[index] = PointStatus::BestEffort;
+                        base.uncertainties_mut()[index] = f64::NAN;
+                        let (deviation, conditioning) = measures_of(&diagnostics, id);
+                        best.insert(
+                            id,
+                            serde_json::json!({
+                                "refusal": joined(&reasons, id),
+                                "uncertainty": serde_json::Value::Null,
+                                "source": "none",
+                                "backend_deviation": deviation,
+                                "gram_conditioning": conditioning,
+                                "detail": "no uncertainty could be estimated (the rows of its \
+                                           checks failed; the value is the unchecked reduction's \
+                                           without checks)",
+                                "reduction": plain_diagnostics.get("reduction"),
+                            }),
+                        );
+                        bare.push(id);
+                    }
+                    if !bare.is_empty() {
+                        let order: Vec<u64> = requested
+                            .iter()
+                            .zip(base.statuses().iter())
+                            .filter(|(_, status)| **status != PointStatus::Failed)
+                            .map(|(&id, _)| id)
+                            .collect();
+                        base.merge_rows(&plain, &bare, &order)?;
+                        for id in &bare {
+                            reasons.remove(id);
+                        }
+                    }
                 }
             }
         }

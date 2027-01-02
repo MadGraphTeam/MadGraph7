@@ -1,6 +1,7 @@
 from __future__ import division
 from __future__ import absolute_import
 import collections
+import itertools
 import codecs
 import random
 import re
@@ -1833,7 +1834,7 @@ class MultiEventFile(EventFile):
                 % misc.get_pkg_info()['version']
         
         # cross_information:
-        cross_info = "%(cross)e %(error)e %(wgt)e %(id)i"
+        cross_info = "%(cross).10e %(error).10e %(wgt).10e %(id)i"
         init_information["cross_info"] = []
         for id in grouped_cross:
             conv = {"id": int(id), "cross": grouped_cross[id], "error": math.sqrt(grouped_error[id]),
@@ -2692,6 +2693,101 @@ def _collapse_newlines(text):
     return _newline_runs.sub('\n', text) if '\n\n' in text else text
 
 
+class AmbiguousDecays(Exception):
+    """An event (the argument) without the resonances that would tell which
+    particles come from which decay of the matrix element"""
+
+    def __str__(self):
+        return ("two different matrix-element have the same initial/final "
+                "state. Leading to an ambiguity: this event does not have the "
+                "lines of the decaying particles, and its particles can come "
+                "from different decays. For the reweighting: if your events "
+                "are ALWAYS written in the correct-order (look at the numbering in the Feynman "
+                "Diagram). Then you can add inside your reweight_card the line "
+                "'change keep_ordering True'.\n%s" % self.args[0])
+
+
+class LegOrder(tuple):
+    """The (initial, final) leg codes of a matrix element, as asked to
+    Event.get_mapping, with what the codes do not say when several legs have
+    the same one:
+    decays: {prefix: [(pdg of the decaying particle, positions of its products
+        in initial + final)]}, one entry for each matrix element with these
+        codes;
+    flavors: with flavor grouping, {prefix: the pdgs on the grouped legs for
+        each flavor of this matrix element, 0 for the other legs}; None: not
+        known.
+    The reweighting also sets
+    slot: the position in get_pdg_order, from 1;
+    procid: the process number that the library knows it by;
+    number: the process number (@N) in the banner of the events;
+    prefixes: all the matrix elements with these codes and this number
+        (None: not known);
+    states: the helicity states of each leg (None: not known);
+    shared: whether another slot has the same particles."""
+
+    slot = procid = number = prefixes = states = None
+    shared = False
+
+    def __new__(cls, order, decays=None, flavors=None):
+        obj = super().__new__(cls, (list(order[0]), list(order[1])))
+        obj.decays = decays or {}
+        obj.flavors = flavors
+        return obj
+
+    def with_codes(self, codes):
+        """This matrix element with other codes on its legs"""
+
+        new = LegOrder(codes, self.decays)
+        new.slot, new.procid = self.slot, self.procid
+        new.number, new.prefixes = self.number, self.prefixes
+        new.states = self.states
+        return new
+
+    @classmethod
+    def conjugate(cls, order, conj, event):
+        """The charge conjugate of `order` for the external particles (conj)
+        and for the resonances of `event`"""
+
+        found = set(part.pid for part in event)
+        decays = dict(
+            (prefix, [(pdg if pdg in found and -pdg not in found else -pdg,
+                       slots) for pdg, slots in all_decays])
+            for prefix, all_decays in (getattr(order, 'decays', None)
+                                       or {}).items())
+        flavors = getattr(order, 'flavors', None)
+        if flavors:
+            flavors = dict((prefix, set(tuple(-pdg for pdg in row)
+                                        for row in rows))
+                           for prefix, rows in flavors.items())
+        return cls([[conj(pdg) for pdg in side] for side in order], decays,
+                   flavors)
+
+    def get_decay_content(self, prefix, row=None):
+        """The products of each decay of the matrix element `prefix` for one of
+        its flavors (default: the codes of the legs), without the order of the
+        products or of the decays"""
+
+        codes = self[0] + self[1]
+        row = row or codes
+
+        def content(slots, decays):
+            found = []
+            while decays:
+                (mother, products), rest = decays[0], decays[1:]
+                inside = [decay for decay in rest if decay[1] <= products]
+                decays = [decay for decay in rest if decay not in inside]
+                found.append((mother, content(products, inside)))
+                slots = slots - products
+            return (tuple(sorted(row[slot] or codes[slot] for slot in slots)),
+                    tuple(sorted(found)))
+
+        # a decay comes before those of its products
+        return content(set(range(len(codes))), sorted(
+            ((mother, set(slots)) for mother, slots in self.decays[prefix]),
+            key=lambda decay: -len(decay[1])))
+
+
 class Event(list):
     """Class storing a single event information (list of particles + global information)"""
 
@@ -3352,6 +3448,24 @@ class Event(list):
         
         at_rest = R < thres
 
+        # The mass of this_particle is only known up to the rounding of its
+        # momentum in the event file (1e-4 relative for a tau of a few TeV),
+        # the one of the decay is exact. If the two agree within this rounding
+        # the decay products are boosted with the mass of the decay: their sum
+        # has then the three-momentum of this_particle, and its energy.
+        decay_4mom = FourMomentum(decay_particle)
+        target = decay_4mom.with_momentum_of(this_4mom)
+        mass = decay_4mom.mass
+        to_rest = FourMomentum(E=decay_4mom.E, px=-decay_4mom.px,
+                               py=-decay_4mom.py, pz=-decay_4mom.pz)
+
+        if R > thres and D > thres and target:
+            # a decay boosted with the rounded mass is a multiple of this_particle
+            ratio = decay_particle.E / this_particle.E
+            D = max(abs(decay_particle.px - ratio * this_particle.px),
+                    abs(decay_particle.py - ratio * this_particle.py),
+                    abs(decay_particle.pz - ratio * this_particle.pz))
+
         if R > thres and D > thres:
             raise AssertionError(
                 "inconsistent decay boost: "
@@ -3387,7 +3501,13 @@ class Event(list):
                 # the parent becomes status 2 and only EW jets remain.
                 self.matched_scale_data.append(decay_scale)
             # compute and assign the new four_momenta
-            if at_rest:
+            if target:
+                new_momentum = FourMomentum(new_particle)
+                if not at_rest:
+                    new_momentum = new_momentum.boost(to_rest, mass)
+                new_momentum = new_momentum.boost(target, mass)
+            elif at_rest:
+                # really another virtuality
                 new_momentum = FourMomentum(new_particle).boost(this_4mom)
             else:
                 new_momentum = FourMomentum(new_particle) 
@@ -3810,13 +3930,15 @@ class Event(list):
         # The helas sign flip is applied to locals rather than to a copy of the
         # boost momentum, which saves the copy and leaves the caller's object
         # untouched exactly as the copy did.
+        selected = []
         if isinstance(filter, FourMomentum):
             bpx, bpy, bpz, bE = -filter.px, -filter.py, -filter.pz, filter.E
         else:
             pboost = FourMomentum()
             for p in self:
-                if list(filter(p)):
+                if filter(p):
                     pboost += p
+                    selected.append(p)
             bpx, bpy, bpz, bE = -pboost.px, -pboost.py, -pboost.pz, pboost.E
 
         pnorm = bpx * bpx + bpy * bpy + bpz * bpz
@@ -3838,9 +3960,13 @@ class Event(list):
                 p.px = px + bpx * lf
                 p.py = py + bpy * lf
                 p.pz = pz + bpz * lf
-        elif not pnorm:
-            for p in self:
-                p.E, p.px, p.py, p.pz = bE, bpx, bpy, bpz
+            if len(selected) == 1:
+                # exactly at rest: its helicity axis would be the direction of
+                # the rounding error (about 1e-14 GeV) otherwise
+                p = selected[0]
+                p.E, p.px, p.py, p.pz = mass, 0., 0., 0.
+        # else: the system is at rest already, and the boost is the identity
+        # (as in FourMomentum.boost)
 
         return self
             
@@ -4331,7 +4457,7 @@ class Event(list):
         sequential accept/reject that is a failure to *report*: the caller owns
         the retry policy (redraw one decay's mass, or trash the whole set), so
         the resampling recursion inside reshuffle_production must not fire here.
-        See doc/madspin_sequential_plan.md.
+        See dev/notes/madspin_sequential_plan.md.
 
         Resonance aware, by construction: it runs the real code on a copy. In a
         production like ``p p > t t~ j`` where an onshell resonance decays into
@@ -4367,7 +4493,12 @@ class Event(list):
         be redrawn in place. A mass set redrawn after an infeasible one is
         held to the same floor.
 
-        It applies only when a massless particle recoils: one of the
+        Returns 0 also if a resonance of the event cannot decay to the new
+        masses (a production with h2 > t t~, both tops off their mass shell),
+        whatever _allow_retry says: only the caller can draw the masses again.
+        The event is left untouched in that case too.
+
+        min_recoil applies only when a massless particle recoils: one of the
         particles RAMBO rescales -- the top-level final state, see
         split_event_by_onshell_propagator -- carries no virtuality of its own
         and is massless by recoil_massless(particle) (default: its LHE mass is
@@ -4398,11 +4529,14 @@ class Event(list):
         # new_mass attribute so callers fall back to the original momenta,
         # and return jac = 1 (treat as narrow-width approximation at the
         # production-determined virtuality, i.e. equivalent to running with
-        # density_do_reshuffle=False for this event).
-        if len(old_momenta) <= 1:
+        # density_do_reshuffle=False for this event). The decay products of
+        # that particle (g g > h2 > t t~) can still have a new mass.
+        single = len(old_momenta) <= 1
+        if single:
             for p in production:
                 if hasattr(p, 'new_mass'):
                     del p.new_mass
+        if single and not any(hasattr(p, 'new_mass') for p in self):
             if not Event._warned_2to1_reshuffle:
                 import logging as _logging
                 _logging.getLogger('decay.stdout').info(
@@ -4413,7 +4547,9 @@ class Event(list):
                 Event._warned_2to1_reshuffle = True
             return 1
 
-        if sum(new_masses,0) <=  sqrts:
+        if single:
+            new_mom, jac = old_momenta, 1.
+        elif sum(new_masses,0) <=  sqrts:
             # apply the RAMBO algo
             new_mom, jac, chi = self.mass_shuffle(old_momenta, sqrts,
                                                   new_masses, return_chi=True)
@@ -4442,6 +4578,11 @@ class Event(list):
                                              recoil_massless=recoil_massless)
 
         
+        # a decay can turn out to be impossible once some particles are moved
+        before = []
+        if any(p.status == 2 for p in self):
+            before = [(p, p.E, p.px, p.py, p.pz, p.mass) for p in self]
+
         #modify the momenta of the particles:
         ind =0
         for part in production:
@@ -4449,17 +4590,20 @@ class Event(list):
                 continue
             if part.event_id in mapping: # means that particle is itself decaying
                 decay = mapping[part.event_id]
-                decaying = part
                 if getattr(part, 'new_mass', False):
-                    # Need to reshugffle the decay part
-                    old_p = FourMomentum(part)
-                    jac *= self.reshuffle_decay(decay, new_mom[ind], part.new_mass, mapping)
-                    assert part.E == new_mom[ind][0]
-                    ind+=1
+                    # Need to reshuffle the decay part
+                    jac_decay = self.reshuffle_decay(decay, new_mom[ind], part.new_mass, mapping)
                 else:
-                    # Need to rotate/boost the decay part
-                    self.rotateboost_decay(decay, new_mom[ind], mapping)
-                    ind+=1
+                    # Need to rotate/boost the decay part (and to reshuffle it
+                    # if some of its particles have a new mass)
+                    jac_decay = self.rotateboost_decay(decay, new_mom[ind], mapping)
+                if jac_decay == 0:
+                    for p, E, px, py, pz, mass in before:
+                        p.E, p.px, p.py, p.pz, p.mass = E, px, py, pz, mass
+                    return 0
+                jac *= jac_decay
+                assert part.E == new_mom[ind][0]
+                ind+=1
             elif part.status == 1.0:
                 part.E, part.px, part.py, part.pz, part.mass = \
                 new_mom[ind].E, new_mom[ind].px, new_mom[ind].py, new_mom[ind].pz,new_mom[ind].mass
@@ -4515,10 +4659,13 @@ class Event(list):
         # only the subsequent boost to new_incoming is applied.
         new_mom, jac = Event.mass_shuffle(old_momenta, old_sqrts, masses, new_sqrts=offshellmass)
 
+        # Zero Jacobian means that the reshuffling failed
+        # (the new mass set is kinematically impossible).
+        # Return 0 to the caller so it can retry with a new mass set.
+        if jac == 0:
+            return 0
         check = sum([FourMomentum(p) for p in new_mom], FourMomentum())
         transformation = check.get_lorentz_map(new_incoming)
-   
-
         all_final = [p for p in subdiag[1:] if not isinstance(p, list)]
 
         #modify the momenta of the final state particles:
@@ -4526,6 +4673,8 @@ class Event(list):
             pnew = FourMomentum(new_mom[ind]).apply_lorentzmap(transformation)
             if particle.event_id in mapping:
                 jac *= Event.rotateboost_decay(mapping[particle.event_id], pnew, mapping)
+                if jac == 0:
+                    return 0
             else:
                 particle.set_momentum(pnew)
                 particle.mass = pnew.mass
@@ -4540,40 +4689,46 @@ class Event(list):
     @staticmethod
     def reshuffle_decay_final(subdiag, new_decay_mom, mapping):
         """reshuffle the decay part since some final state mass needs to be 
-           modified. If needed apply boost/rotation such that the production
-           momentum match new_decay_mom (note that the invariant mass of that 
-           particle should be preserve)"""
+           modified, and boost/rotate it such that the momentum of the decaying
+           particle is new_decay_mom (note that the invariant mass of that
+           particle should be preserved).
+           Return the jacobian, 0 if the decay to the new masses is impossible
+           (the momenta are then meaningless)."""
 
         final = [p for p in subdiag[1:] if not isinstance(p, list)]
         new_masses = [getattr(p, 'new_mass', p.mass) for p in final]
         old_momenta = [FourMomentum(p) for p in final]
         sqrts = subdiag[0].mass
-        
-
 
         # apply the RAMBO algo
         new_mom, jac = Event.mass_shuffle(old_momenta, sqrts, new_masses)
-        
+        if jac == 0:
+            return 0
+
+        # RAMBO keeps the momentum that the decaying particle has in the event
+        lor = sum(new_mom, FourMomentum()).get_lorentz_map(new_decay_mom)
+
         #modify the momenta of the particles:
-        ind =0
-        for part in final:
+        for part, mass, mom in zip(final, new_masses, new_mom):
+            mom = mom.apply_lorentzmap(lor)
             if part.event_id in mapping: # means that particle is itself decaying
                 decay = mapping[part.event_id]
-                decaying = part
                 if getattr(part, 'new_mass', False):
-                    # Need to reshugffle the decay part
-                    jac *= Event.reshuffle_decay(decay, new_mom[ind], part.new_mass, mapping)
-                    ind+=1
+                    # Need to reshuffle the decay part
+                    jac *= Event.reshuffle_decay(decay, mom, part.new_mass, mapping)
                 else:
                     # Need to rotate/boost the decay part
-                    jac *= Event.rotateboost_decay(decay, new_mom[ind], mapping)
-                    ind+=1
-            elif part.status == 1.0:
-                part.E, part.px, part.py, part.pz, part.mass = \
-                new_mom[ind].E, new_mom[ind].px, new_mom[ind].py, new_mom[ind].pz,new_mom[ind].mass
-                ind+=1
+                    jac *= Event.rotateboost_decay(decay, mom, mapping)
+                if jac == 0:
+                    return 0
+            else:
+                part.set_momentum(mom)
+                part.mass = mass
 
-        return jac       
+        # the decaying particle itself
+        subdiag[0].set_momentum(new_decay_mom)
+
+        return jac
 
     @staticmethod
     def rotateboost_decay(subdiag, new_mom, mapping):
@@ -4603,6 +4758,8 @@ class Event(list):
                 particle.mass = new_p.mass
             else:
                 jac *= Event.rotateboost_decay(mapping[particle.event_id], new_p, mapping)
+                if jac == 0:
+                    return 0
         # set initial decay
         decay_particle.set_momentum(new_mom)
         decay_particle.mass = new_mom.mass
@@ -4880,8 +5037,10 @@ class Event(list):
 
             With decay_chain, identical final-state particles coming from
             different resonances are dealt their slots so that the decay
-            products of every resonance of the event sit on consecutive slots
-            (see _follow_decay_chains) instead of in the event's line order.
+            products of every resonance of the event sit on the slots of a
+            decay of get_order (see LegOrder and _follow_decays), or on
+            consecutive slots if it has no decays (see _follow_decay_chains),
+            instead of in the event's line order.
         """
 
         if not merged_map:
@@ -4933,8 +5092,7 @@ class Event(list):
                     # fits it).
                     pids = set(map(p.pid) for p in self if abs(p.status) == 1)
                     conj = lambda i: i if (i in pids and -i not in pids) else -i
-                    order = [[conj(i) for i in get_order[0]],
-                             [conj(i) for i in get_order[1]]]
+                    order = LegOrder.conjugate(get_order, conj, self)
                     try:
                         return self.get_mapping(order, False, allow_crossing,
                                                 merged_map, decay_chain)
@@ -4954,11 +5112,243 @@ class Event(list):
             out1[curr_pos] = position   
             out2[position] = curr_pos
         if decay_chain:
-            out1 = self._follow_decay_chains(out1)
+            out1 = self._follow_decays(out1, map, get_order)
             out2 = dict((v, k) for k, v in out1.items())
         return out1, out2
 
            
+
+    def _follow_decays(self, event_pos2order, map_pdg, order):
+        """Re-deal the slots of the final-state particles with the same leg
+        code (map_pdg(pdg): with flavor grouping, the c of a decay and the u of
+        the production) so that the products of each resonance (status 2 line)
+        are on the slots of a decay of the same particle in `order`.
+
+        For an event without the resonances of the matrix element, the flavors
+        that it has can tell. If several assignments are possible:
+        AmbiguousDecays. The mapping is not changed when nothing is known on
+        the decays of `order`: there are none, and the legs with the same code
+        are exchangeable."""
+
+        flavors = getattr(order, 'flavors', None) or {}
+        first = None
+        for prefix, decays in (getattr(order, 'decays', None) or {}).items():
+            for groups in self._fill_decays(event_pos2order, map_pdg, decays):
+                mapping = self._deal_slots(event_pos2order, map_pdg, groups,
+                                           flavors.get(prefix))
+                if mapping:
+                    return mapping
+                first = first or self._deal_slots(event_pos2order, map_pdg,
+                                                  groups)
+        if flavors:
+            # also for a resonance with the wrong charge (w- > u d~)
+            return self._find_flavors(event_pos2order, map_pdg, order) or \
+                first or event_pos2order
+        return self._follow_decay_chains(event_pos2order)
+
+    def has_decays(self, order, merged_map=None):
+        """Whether the event has the resonances of the matrix element `order`
+        (a LegOrder), with products that fit its legs (and its flavors, when
+        they are known)"""
+
+        if merged_map:
+            map_pdg = lambda pdg: merged_pdg(pdg, merged_map)
+        else:
+            map_pdg = lambda pdg: pdg
+        try:
+            mapping, _ = self.get_mapping(order, allow_reversed=False,
+                                          merged_map=merged_map)
+        except ValueError:
+            return False
+        flavors = order.flavors or {}
+        return any(prefix not in flavors or
+                   self._fit_flavors(mapping, map_pdg, groups, flavors[prefix])
+                   for prefix, decays in order.decays.items()
+                   for groups in self._fill_decays(mapping, map_pdg, decays))
+
+    def has_order(self, order, merged_map=None):
+        """Whether the final state of the event is written in the order of
+        `order` (a LegOrder with the codes of the event), for its flavors when
+        they are known"""
+
+        if merged_map:
+            map_pdg = lambda pdg: merged_pdg(pdg, merged_map)
+        else:
+            map_pdg = lambda pdg: pdg
+        if order[1] != [map_pdg(part.pid) for part in self
+                        if part.status == 1]:
+            return False
+        flavors = getattr(order, 'flavors', None)
+        if not flavors:
+            return True
+        mapping, _ = self.get_mapping(order, allow_reversed=False,
+                                      merged_map=merged_map)
+        row = self._get_flavor(mapping, map_pdg)
+        return any(row in rows for rows in flavors.values())
+
+    def _get_movable(self, event_pos2order):
+        """(external particles, positions among them of the final-state ones
+        that are on a final-state slot: the others are crossed)"""
+
+        externals = [part for part in self if abs(part.status) == 1]
+        ninitial = sum(1 for part in externals if part.status == -1)
+        return externals, [pos for pos, part in enumerate(externals)
+                           if part.status == 1 and
+                           event_pos2order[pos] >= ninitial]
+
+    def _get_resonances(self, externals):
+        """[(pdg, positions in externals of the final-state descendants)] of
+        the resonances (status 2 lines)"""
+
+        def ancestors(part):
+            seen, todo = [], [part]
+            while todo:
+                last = todo.pop()
+                for mother in (last.mother1, last.mother2):
+                    if hasattr(mother, 'status') and \
+                                          not any(mother is m for m in seen):
+                        seen.append(mother)
+                        todo.append(mother)
+            return seen
+
+        lineage = [ancestors(part) if part.status == 1 else []
+                   for part in externals]
+        return [(resonance.pid, set(pos for pos, mothers in enumerate(lineage)
+                                    if any(resonance is m for m in mothers)))
+                for resonance in self if resonance.status == 2]
+
+    def _fill_decays(self, event_pos2order, map_pdg, decays):
+        """The ways to give to each of the `decays` [(pdg of the decaying
+        particle, slots)] a resonance of the event, none if the event does not
+        have all of them: each is a list of (external particles, slots) that go
+        together, one for each leg code of each decay and of the production.
+        The first one follows the line order of the event."""
+
+        externals, movable = self._get_movable(event_pos2order)
+        code = dict((pos, map_pdg(externals[pos].pid)) for pos in movable)
+        slot_code = dict((event_pos2order[pos], code[pos]) for pos in movable)
+        # a decay comes before those of its products
+        decays = sorted(((mother, set(slots)) for mother, slots in decays),
+                        key=lambda decay: -len(decay[1]))
+        if not decays or \
+                    not all(slots.issubset(slot_code) for _, slots in decays):
+            return
+        resonances = sorted(((pdg, products) for pdg, products
+                             in self._get_resonances(externals)
+                             if products and products.issubset(movable)),
+                            key=lambda resonance: min(event_pos2order[pos]
+                                                      for pos in resonance[1]))
+
+        def choose(chosen):
+            """The products for each decay, from those of the first ones"""
+            if len(chosen) == len(decays):
+                yield chosen
+                return
+            mother, slots = decays[len(chosen)]
+            codes = sorted(slot_code[slot] for slot in slots)
+            for pdg, products in resonances:
+                if pdg == mother and \
+                   sorted(code[pos] for pos in products) == codes and \
+                   all(products < others if slots < other_slots
+                       else products.isdisjoint(others)
+                       for others, (_, other_slots) in zip(chosen, decays)):
+                    for found in choose(chosen + [products]):
+                        yield found
+
+        def innermost(pos, groups):
+            return max([i for i, group in enumerate(groups) if pos in group],
+                       default=None)
+
+        for chosen in choose([]):
+            groups = {}
+            for slot in sorted(slot_code):
+                key = innermost(slot, [slots for _, slots in decays])
+                groups.setdefault((key, slot_code[slot]), ([], []))[1].append(
+                                                                         slot)
+            for pos in movable:
+                groups[innermost(pos, chosen), code[pos]][0].append(pos)
+            yield list(groups.values())
+
+    def _get_flavor(self, mapping, map_pdg):
+        """The pdgs that the mapping puts on the grouped legs, 0 for the other
+        ones: a row of LegOrder.flavors. A crossed particle is the antiparticle
+        of the one of the leg."""
+
+        externals = [part for part in self if abs(part.status) == 1]
+        ninitial = sum(1 for part in externals if part.status == -1)
+        row = [0] * len(externals)
+        for pos, part in enumerate(externals):
+            if map_pdg(part.pid) != part.pid:
+                slot = mapping[pos]
+                crossed = (part.status == -1) != (slot < ninitial)
+                row[slot] = -part.pid if crossed else part.pid
+        return tuple(row)
+
+    def _fit_flavors(self, event_pos2order, map_pdg, groups, flavors):
+        """The rows of `flavors` (see LegOrder) that the event can have when
+        the particles of each group [(external particles, slots)] go on the
+        slots of this group"""
+
+        current = self._get_flavor(event_pos2order, map_pdg)
+        dealt = set(slot for _, slots in groups for slot in slots)
+        fixed = [slot for slot in range(len(current)) if slot not in dealt]
+        groups = [(slots, sorted(current[event_pos2order[pos]]
+                                 for pos in positions))
+                  for positions, slots in groups]
+        return [row for row in flavors
+                if all(row[slot] == current[slot] for slot in fixed) and
+                all(sorted(row[slot] for slot in slots) == pdgs
+                    for slots, pdgs in groups)]
+
+    def _deal_slots(self, event_pos2order, map_pdg, groups, flavors=None):
+        """The mapping with the particles of each group on its slots: in the
+        line order of the event if this is one of the `flavors` or if they are
+        not known, else as the first of them that fits (None: no one does)"""
+
+        mapping = dict(event_pos2order)
+        for positions, slots in groups:
+            mapping.update(zip(positions, slots))
+        if not flavors or self._get_flavor(mapping, map_pdg) in flavors:
+            return mapping
+        rows = self._fit_flavors(event_pos2order, map_pdg, groups, flavors)
+        if not rows:
+            return None
+        row = min(rows)
+        current = self._get_flavor(event_pos2order, map_pdg)
+        for positions, slots in groups:
+            free = list(slots)
+            for pos in positions:
+                slot = next(slot for slot in free
+                            if row[slot] == current[event_pos2order[pos]])
+                free.remove(slot)
+                mapping[pos] = slot
+        return mapping
+
+    def _find_flavors(self, event_pos2order, map_pdg, order):
+        """The mapping that gives one of the flavors of `order` (a LegOrder),
+        None when there is none. AmbiguousDecays if they do not all have the
+        same decays: u u~ d d~ can be z > u u~ with d d~ and z > d d~ with
+        u u~."""
+
+        externals, movable = self._get_movable(event_pos2order)
+        groups = {}
+        for pos in movable:
+            positions, slots = groups.setdefault(map_pdg(externals[pos].pid),
+                                                 ([], []))
+            positions.append(pos)
+            slots.append(event_pos2order[pos])
+        groups = list(groups.values())
+        found = {}
+        for prefix, flavors in order.flavors.items():
+            for row in self._fit_flavors(event_pos2order, map_pdg, groups,
+                                         flavors):
+                found.setdefault(order.get_decay_content(prefix, row), prefix)
+        if len(found) > 1:
+            raise AmbiguousDecays(str(self))
+        for prefix in found.values():
+            return self._deal_slots(event_pos2order, map_pdg, groups,
+                                    order.flavors[prefix])
+        return None
 
     def _follow_decay_chains(self, event_pos2order, max_trials=5040):
         """Re-deal the slots of identical final-state particles that come from
@@ -5121,10 +5511,10 @@ class Event(list):
         p = self.get_momenta(get_order, allow_reversed, merged_map=merged_map,
                              decay_chain=decay_chain)
 
-        # When the ME legs use merged-particle IDs, event PDGs need the same
-        # remap before being looked up in get_order[1]; otherwise
-        # final.index(raw_pdg) raises ValueError.
-        if merged_map:
+        # Particles of different flavors are not identical, even when the ME
+        # legs use merged-particle IDs. But without decay_chain, which of them
+        # sits on the legs of a decay is not known: try all the assignments.
+        if merged_map and not decay_chain:
             map_pdg = lambda x: merged_pdg(x, merged_map)
         else:
             map_pdg = lambda x: x
@@ -5527,18 +5917,21 @@ class FourMomentum(object):
     def __getitem__(self, item):
          return getattr(self, {0:'E', 1:'px',2:'py',3:'pz'}[item])
     
-    def boost(self, mom):
+    def boost(self, mom, mass=None):
         """mom 4-momenta is suppose to be given in the rest frame of this 4-momenta.
         the output is the 4-momenta in the frame of this 4-momenta
         function copied from HELAS routine.
         if the current momenta is (E,\vec{p}), in order to go to the rest frame
         of the current particle, mom should be (E, -\vec{p})
+        mass is the mass of mom if it is known: the one computed from an
+        energetic momentum is not precise.
         """
 
         pnorm = mom.px**2 + mom.py**2 + mom.pz**2
         if pnorm:
             s3product = self.px * mom.px + self.py * mom.py + self.pz * mom.pz
-            mass = mom.mass
+            if mass is None:
+                mass = mom.mass
             lf = (self.E + (mom.E - mass) * s3product / pnorm ) / mass
             return FourMomentum(E=(self.E*mom.E+s3product)/mass,
                            px=self.px + mom.px * lf,
@@ -5710,6 +6103,17 @@ class FourMomentum(object):
 
         return a[0]*b[0]+a[1]*b[1]+a[2]*b[2]
 
+
+    def with_momentum_of(self, other: "FourMomentum") -> "FourMomentum | None":
+        """The momentum with the mass of self and the three-momentum of other,
+        a momentum read from an event file (11 digits). None if the two masses
+        differ by more than the rounding of other."""
+        mass_sqr = self.mass_sqr
+        allowed = max(1e-6 * mass_sqr, 4e-10 * other.E**2)
+        if mass_sqr <= 0 or abs(mass_sqr - other.mass_sqr) > allowed:
+            return None
+        return FourMomentum(E=math.sqrt(mass_sqr + other.norm_sq),
+                            px=other.px, py=other.py, pz=other.pz)
 
     def get_lorentz_map(self, p2: "FourMomentum", tol: float = 1e-6) -> "LorentzMap":
         """
@@ -5903,7 +6307,14 @@ class LorentzMap:
         m1_2 = float(p1.mass_sqr)
         m2_2 = float(p2.mass_sqr)
 
-        if abs(m1_2 - m2_2) > tol * max(abs(m1_2), abs(m2_2)):
+        # the mass of a light and energetic particle (tau of a few hundred GeV)
+        # is only known up to the rounding of its momentum, 10 digits in a LHEF.
+        # It has no meaning if it is smaller than this rounding (electron).
+        allowed = tol * max(abs(m1_2), abs(m2_2))
+        rounding = 4e-10 * max(p1.E, p2.E)**2
+        if min(m1_2, m2_2) > max(tol, rounding):
+            allowed = max(allowed, rounding)
+        if abs(m1_2 - m2_2) > allowed:
             misc.sprint(abs(abs(m1_2 - m2_2))/max(abs(m1_2), abs(m2_2)), tol)
             raise ValueError("No Lorentz transformation exists: p1^2 != p2^2.")
 
@@ -5911,7 +6322,11 @@ class LorentzMap:
         if m1_2 > tol:
             # β = p/E
             beta1 = p1._beta()
-            beta2 = p2._beta()
+            # with the mass of p1: the three-momentum of p2 is then exact, and
+            # the rounding of the mass only enters its energy
+            v2 = p2._spatial_vec()
+            e2 = math.sqrt(m1_2 + v2[0]**2 + v2[1]**2 + v2[2]**2)
+            beta2 = [x / e2 for x in v2]
             steps = [
                 ("boost_beta", (-beta1[0], -beta1[1], -beta1[2])),
                 ("boost_beta", ( beta2[0],  beta2[1],  beta2[2])),
@@ -6482,7 +6897,8 @@ class NLO_PARTIALWEIGHT(object):
             p = momenta[size_momenta*(key-1):key*size_momenta]
             evt = self.BasicEvent(p, wgts, self.event, self.real_type) 
             if len(evt) == size_momenta: #real type 
-                for wgt in wgts:
+                # a copy: moving a weight to its Born removes it from wgts
+                for wgt in list(wgts):
                     if not wgt.type in self.real_type:
                         continue
                     if evt.check_fks_singularity(wgt.to_merge_pdg[0]-1,

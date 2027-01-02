@@ -294,6 +294,15 @@ c packed group lists, scale weights, and any optional legacy snapshots.
          nspare_lines=0
          end subroutine release_spare_weight_lines
 
+         logical function real_kinematics_type(type)
+! The contributions whose scales and kinematics are those of the real
+! emission: the real emission (types 1 and 11) and the MC terms (12 and
+! 13). systematics.py reads the same types as real_type.
+         integer, intent(in) :: type
+         real_kinematics_type=type.eq.1 .or. type.eq.11 .or.
+     $        type.eq.12 .or. type.eq.13
+         end function real_kinematics_type
+
          integer function event_owner(ict)
          integer, intent(in) :: ict
          event_owner=nFKS(ict)

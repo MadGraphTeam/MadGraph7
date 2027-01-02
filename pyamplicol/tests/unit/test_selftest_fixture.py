@@ -764,10 +764,17 @@ def test_source_selftest_compiled_model_matches_active_compiler_sources() -> Non
     # The portable source template is retargeted to the concrete candidate or
     # release version by the wheel overlay. The full compiler-source hash is
     # provenance rather than a compatibility boundary, just as it is for the
-    # packaged prepared-model store.
-    for provenance_field in ("pyamplicol", "model_compiler_sha256"):
-        expected_producer.pop(provenance_field)
-        actual_producer.pop(provenance_field)
+    # packaged prepared-model store; so is the code identity of the build that
+    # wrote it (every first-party source and the native build), which any
+    # development edit changes.
+    for provenance_field in (
+        "pyamplicol",
+        "model_compiler_sha256",
+        "sources_sha256",
+        "native_build_inputs_sha256",
+    ):
+        expected_producer.pop(provenance_field, None)
+        actual_producer.pop(provenance_field, None)
 
     assert compiled["kind"] == loading.COMPILED_MODEL_KIND
     assert compiled["schema_version"] == loading.COMPILED_MODEL_SCHEMA_VERSION

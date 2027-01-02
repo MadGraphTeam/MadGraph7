@@ -544,6 +544,11 @@ def resolve_config(
         raw_card = {}
         root = Path.cwd() if base_dir is None else Path(base_dir)
         root = root.expanduser().resolve(strict=False)
+    # The card's own paths are relative to the card; the paths the caller
+    # states directly (dedicated options, overrides, the action) to the
+    # working directory (``base_dir``, if given).
+    direct = Path.cwd() if base_dir is None else Path(base_dir)
+    direct = direct.expanduser().resolve(strict=False)
 
     values = default_values()
     card_errors: list[str] = []
@@ -560,18 +565,21 @@ def resolve_config(
     if action is not None:
         action_item = FIELD_REGISTRY["action"]
         _apply_value(
-            values, "action", _coerce(action_item, action, base_dir=root), base_dir=root
+            values,
+            "action",
+            _coerce(action_item, action, base_dir=direct),
+            base_dir=direct,
         )
 
     if dedicated:
         dedicated_errors: list[str] = []
         dedicated_fields = _normalize_dedicated(dedicated, _errors=dedicated_errors)
         dedicated_flat = _coerce_flat(
-            dedicated_fields, base_dir=root, _errors=dedicated_errors
+            dedicated_fields, base_dir=direct, _errors=dedicated_errors
         )
         _raise_errors(dedicated_errors)
         for path, value in dedicated_flat.items():
-            _apply_value(values, path, value, base_dir=root)
+            _apply_value(values, path, value, base_dir=direct)
         explicit_paths.update(dedicated_flat)
 
     override_errors: list[str] = []
@@ -580,11 +588,11 @@ def resolve_config(
             parsed_override = (
                 raw_override
                 if isinstance(raw_override, ConfigOverride)
-                else parse_override(raw_override, base_dir=root)
+                else parse_override(raw_override, base_dir=direct)
             )
             item, _dynamic_key = _field_for_path(parsed_override.path)
-            normalized = _coerce(item, parsed_override.value, base_dir=root)
-            _apply_value(values, parsed_override.path, normalized, base_dir=root)
+            normalized = _coerce(item, parsed_override.value, base_dir=direct)
+            _apply_value(values, parsed_override.path, normalized, base_dir=direct)
             explicit_paths.add(parsed_override.path)
         except ConfigurationError as exc:
             _extend_errors(override_errors, exc)

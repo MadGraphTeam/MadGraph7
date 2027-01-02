@@ -63,6 +63,13 @@ finally:
         _os.environ.pop("SYMBOLICA_HIDE_BANNER", None)
     else:
         _os.environ["SYMBOLICA_HIDE_BANNER"] = _previous_banner
+if _symbolica is not None and _os.environ.get("PYAMPLICOL_SYMBOL_AUDIT"):
+    # The test runs' audit of symbol creation (``_internal.symbol_audit``),
+    # before any module of the package imports Symbolica's S and E.
+    from ._internal import symbol_audit as _symbol_audit
+
+    _symbol_audit.install()
+    del _symbol_audit
 del _os, _suppress, _previous_banner, _symbolica, _set_library_key
 
 if TYPE_CHECKING:
@@ -100,16 +107,23 @@ if TYPE_CHECKING:
         ModelParameter,
         ModelSource,
         NativePlatformError,
+        NoTreeDiagramError,
         PhysicsReduction,
         ProcessAlias,
+        ProcessIdCollisionError,
         ProcessPhysics,
         ProcessRequest,
+        ProcessSelectionError,
         ProcessSet,
         PyAmpliColError,
         ReductionGroup,
         ReductionUnavailable,
+        RequestFilterError,
         ResolvedEvaluation,
+        ResourceExhaustedError,
         Runtime,
+        SymbolTableError,
+        SymbolTableForkError,
         TreeGradedEvaluation,
         TreeOrderEvaluation,
         WarmUpResult,
@@ -117,6 +131,7 @@ if TYPE_CHECKING:
         generate,
         group_processes,
         load,
+        reserve_symbols,
     )
     from .api.virtual_results import (
         LaurentCoefficients,
@@ -207,23 +222,30 @@ __all__ = [
     "ModelParameter",
     "ModelSource",
     "NativePlatformError",
+    "NoTreeDiagramError",
     "NumericalAccuracyWarning",
     "PhysicsReduction",
     "ProcessAlias",
+    "ProcessIdCollisionError",
     "ProcessPhysics",
     "ProcessRequest",
+    "ProcessSelectionError",
     "ProcessSet",
     "PyAmpliColError",
     "R2Strategy",
     "ReductionBackend",
     "ReductionGroup",
     "ReductionUnavailable",
+    "RequestFilterError",
     "ResolvedEvaluation",
     "ResolvedVirtualEvaluation",
+    "ResourceExhaustedError",
     "ResultWarning",
     "RunConfig",
     "Runtime",
     "SplitGluon",
+    "SymbolTableError",
+    "SymbolTableForkError",
     "TreeGradedEvaluation",
     "TreeOrderEvaluation",
     "VirtualArithmeticSpec",
@@ -245,6 +267,7 @@ __all__ = [
     "generate",
     "group_processes",
     "load",
+    "reserve_symbols",
 ]
 
 _ERROR_EXPORTS = (
@@ -256,8 +279,15 @@ _ERROR_EXPORTS = (
     "GenerationError",
     "ModelError",
     "NativePlatformError",
+    "NoTreeDiagramError",
+    "ProcessIdCollisionError",
+    "ProcessSelectionError",
     "PyAmpliColError",
     "ReductionUnavailable",
+    "RequestFilterError",
+    "ResourceExhaustedError",
+    "SymbolTableError",
+    "SymbolTableForkError",
 )
 _REQUEST_EXPORTS = (
     "ModelSource",
@@ -305,6 +335,7 @@ _SERVICE_EXPORTS = (
     "benchmark",
     "generate",
     "load",
+    "reserve_symbols",
 )
 _CONFIG_EXPORTS = (
     "BenchmarkConfig",
