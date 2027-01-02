@@ -58,6 +58,7 @@ from __future__ import absolute_import
 import os
 import re
 import shutil
+import tarfile
 import sys
 import tempfile
 
@@ -457,6 +458,12 @@ class TestLoopInducedOutput(unittest.TestCase):
         text = open(pjoin(out_dir, 'Source', 'setrun.f')).read().upper()
         self.assertIn('SUBROUTINE SETRUN', text)
         self.assertNotIn('FUNCTION DDILOG', text)
+        # and the archive has the files of the directory
+        with tarfile.open(pjoin(out_dir, 'madevent.tar.gz')) as archive:
+            for name in ('Source/setrun.f', 'SubProcesses/global_specs.inc'):
+                with open(pjoin(out_dir, name), 'rb') as stream:
+                    self.assertEqual(archive.extractfile(name).read(),
+                                     stream.read())
 
     def channels(self, out_dir):
         """The diagrams of the channels in configs.inc, the colour flows of each
@@ -482,8 +489,8 @@ class TestLoopInducedOutput(unittest.TestCase):
     def test_ungrouped_channels(self):
         """Each channel has the colour flows of its own diagram (the rows were
         those of all the diagrams, and the loops were numbered together with
-        their R2 counterterms) and a symmetry factor, also where tree diagrams
-        come before the loops ([LIxtree=]: gensym stopped)."""
+        their R2 counterterms) and a symmetry factor. The tree diagrams of an
+        interference ([LIxtree=]) are no channels: gensym stopped."""
 
         for name, process, diagrams, expected in (
                 # the three triangles of each quark and orientation, no boxes
@@ -497,6 +504,29 @@ class TestLoopInducedOutput(unittest.TestCase):
             self.assertEqual([configs[i] for i in sorted(configs)], diagrams)
             self.assertEqual(flows, dict((i, expected) for i in configs))
             self.assertEqual(symfact, diagrams)
+        self.assertEqual(self.channels_of_amplitudes(out_dir),
+                         [1, 3, 0, 0, 0, 1, 2, 3, 4])
+
+        # the four loops share one channel with grouping
+        out_dir = pjoin(self.tmpdir, 'grouped')
+        get_interface(process, group_subprocesses=True).exec_cmd(
+            'output madevent %s -f' % out_dir, printcmd=False, precmd=True)
+        self.assertEqual(self.channels_of_amplitudes(out_dir),
+                         [1, 1, 0, 0, 0, 1, 1, 1, 1])
+
+    def channels_of_amplitudes(self, out_dir):
+        """CONFIG_MAP, the channel to whose weight (AMP2) each amplitude goes:
+        two R2, three trees and four loops for g g > h > t t~ [LIxtree=QCD].
+        The trees were left out, which shifted the loops after them."""
+
+        sub = pjoin(out_dir, 'SubProcesses')
+        path, = [pjoin(sub, name, 'compute_color_flows.f') for name in
+                 os.listdir(sub) if name.startswith('PV')]
+        with open(path) as stream:
+            text = stream.read().upper().replace('\n     $', '')
+        return [int(i) for row in
+                re.findall(r'DATA\s*\(CONFIG_MAP\(I\)[^/]*/([^/]*)/', text)
+                for i in row.split(',')]
 
     def test_color_flows_of_grouped_channels(self):
         """The same with grouping. The channels of u g > h u g are those of the
