@@ -44,7 +44,7 @@ test = [
 wheel.expand-macos-universal-tags = true
 minimum-version = "build-system.requires"
 cmake.build-type="Release"
-cmake.define.ENABLE_SIMD="OFF"
+cmake.define.ENABLE_SIMD="ON"
 cmake.define.CMAKE_EXPORT_COMPILE_COMMANDS="1"
 
 [tool.scikit-build.metadata.version]

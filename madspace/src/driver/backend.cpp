@@ -88,7 +88,7 @@ std::pair<std::vector<std::string>, std::string> simd_mode_support() {
 #ifdef SIMD_AVAILABLE
 #if defined(__aarch64__) || defined(_M_ARM64)
     supported_modes.push_back("simd_128");
-    // auto stays scalar: the vectorized mode is currently slower on ARM
+    auto_mode = "simd_128";
 #elif defined(__x86_64__) || defined(_M_X64)
     if (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma")) {
         supported_modes.push_back("simd_256");

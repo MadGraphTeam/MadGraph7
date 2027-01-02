@@ -94,7 +94,8 @@ std::string SystematicsCalculator::dyn_scale_name(int dyn) {
 double SystematicsCalculator::dynamical_scale(
     int dyn, const std::vector<std::array<double, 4>>& momenta
 ) {
-    // same definitions as kernels/scale.hpp (incoming particles are the first two)
+    // same definitions as kernelgen/kernels/scale.py (incoming particles are the first
+    // two)
     switch (dyn) {
     case 1: {
         double et_sum = 0.;

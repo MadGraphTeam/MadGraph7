@@ -5,8 +5,7 @@ The vectorized kernels load and store the lanes of a vector contiguously, so
 they only run if every batched argument has batch stride one or is a literal
 stored padded to the vector size; everything else (row-major inputs from numpy
 or torch, broadcast tensors from fb.full, large literal arrays) is handled by
-the scalar kernels. Inputs marked single in the instruction set have their own
-kernel type. These tests run in every SIMD mode (tests/run_simd_modes.py) and
+the scalar kernels. These tests run in every SIMD mode (tests/run_simd_modes.py) and
 compare against numpy, so all of these paths have to agree. They also cover the
 constant folding rules that keep broadcast tensors away from the kernels.
 

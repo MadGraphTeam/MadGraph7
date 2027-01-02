@@ -4,7 +4,7 @@ import re
 
 import pytest
 import torch
-from madspace_testing import ON_GPU, generator, new_context, rand, randn
+from madspace_testing import generator, new_context, rand, randn
 
 import madspace as ms
 from madspace.torch import FunctionModule
@@ -176,8 +176,10 @@ ACTIVATIONS = ("relu", "leaky_relu", "elu", "gelu", "sigmoid", "softplus")
 @pytest.mark.parametrize("activation", ACTIVATIONS)
 def test_matmul_activation(activation, precision, monkeypatch):
     """An MLP with fused activations agrees with the unfused one. The two round
-    alike, except that the CPU runs the fused activation with the scalar instead of
-    the SIMD functions, which differ for the transcendental ones."""
+    alike for the piecewise linear activations. For the others, the CPU runs the
+    fused activation with the scalar instead of the SIMD functions, and on the GPU
+    the generated unfused kernels place FMAs where the compiler of the hand-written
+    fused ones may not (one ulp apart on HIP)."""
     g = generator(31)
     dtype = getattr(ms.DataType, precision)
     torch_dtype = getattr(torch, precision)
@@ -212,7 +214,7 @@ def test_matmul_activation(activation, precision, monkeypatch):
                 xs.grad,
                 *(p.grad.clone() for p in module.global_params.values()),
             ]
-    exact = ON_GPU or activation in ("relu", "leaky_relu")
+    exact = activation in ("relu", "leaky_relu")
     tol = 0 if exact else (1e-5 if torch_dtype == torch.float32 else 1e-12)
     for fused_t, ref_t in zip(results[True], results[False]):
         torch.testing.assert_close(fused_t, ref_t, rtol=tol, atol=tol)

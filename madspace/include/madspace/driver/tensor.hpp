@@ -122,9 +122,6 @@ struct PackedTensorView {
     T* data;
     Sizes stride;
     Sizes shape;
-    /// Whether the data is a literal stored padded to the CPU SIMD vector size
-    /// (see @ref Tensor::is_simd_padded).
-    bool simd_padded = false;
 };
 
 /**
@@ -139,7 +136,6 @@ class TensorView {
 public:
     using DType = T;
     static const int dim = _dim;
-    static constexpr bool is_scalar_view = false;
 
     TensorView(T* data, std::size_t* stride, std::size_t* shape) :
         _data(data), _stride(stride), _shape(shape) {}
@@ -208,16 +204,6 @@ public:
     T* data() const { return _data; }
     std::size_t* stride() const { return _stride; }
     std::size_t* shape() const { return _shape; }
-    T gather(me_int_t index) const
-        requires(_dim == 1)
-    {
-        return (*this)[index];
-    }
-    void scatter_add(me_int_t index, T value)
-        requires(_dim == 1)
-    {
-        (*this)[index] += value;
-    }
 
 private:
     T* _data;
@@ -557,7 +543,7 @@ public:
         T* data = static_cast<T*>(impl->data);
         if (flatten_count <= 1) {
             check_view_dim(dim, impl->shape.size());
-            return {data, impl->stride, impl->shape, impl->simd_padded};
+            return {data, impl->stride, impl->shape};
         }
         if (flatten_count > impl->contiguous_dims) {
             throw std::invalid_argument("can only flatten contiguous dimensions");

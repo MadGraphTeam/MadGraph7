@@ -16,21 +16,40 @@
 #include <thrust/iterator/constant_iterator.h>
 #include <thrust/iterator/zip_iterator.h>
 #include <thrust/sequence.h>
-#include <thrust/tuple.h> // CUDA 13 (CCCL 3): no longer included by zip_iterator.h
 #include <thrust/sort.h>
+#include <thrust/tuple.h> // CUDA 13 (CCCL 3): no longer included by zip_iterator.h
 
 #include "../kernels/kernels.hpp"
 #include "../kernels/operations.hpp"
 #include "device.hpp"
+#include "kernelgen.cuh"
+#include "kernelgen_kernels.hpp"
 #include "madspace/util.hpp"
 #include "random.cuh"
 #include "tensor.cuh"
+
+// the kernels that only exist hand-written, called as the generated ones
+#include "kernelgen_handwritten.cuh"
+namespace madspace::gpu::handwritten_kernels {
+#include "handwritten_kernels.inc"
+}
 
 using namespace madspace;
 using namespace madspace::gpu;
 using namespace madspace::kernels;
 
 namespace {
+
+// Kernels whose backward is only generated stop the gradient in builds without
+// it (KERNELGEN_EXTRA_BACKWARD=OFF)
+bool has_backward_kernel(int opcode) {
+    switch (opcode) {
+#include "runtime_no_backward.inc"
+        return false;
+    default:
+        return true;
+    }
+}
 
 void op_matrix_element(
     const GpuRuntime::Instruction& instruction,
@@ -75,9 +94,14 @@ void op_matrix_element(
         );
         output_ptrs[i] = output.data();
         if (me_index != 0xBADCAFE && output_keys[i] == UMAMI_OUT_SQUARED_ORDERS &&
-            (shape.size() != 2 || static_cast<std::size_t>(shape[1]) !=
-                instruction.runtime.context().matrix_element(me_index).squared_order_count())) {
-            throw std::invalid_argument("squared order output extent differs from the provider");
+            (shape.size() != 2 ||
+             static_cast<std::size_t>(shape[1]) !=
+                 instruction.runtime.context()
+                     .matrix_element(me_index)
+                     .squared_order_count())) {
+            throw std::invalid_argument(
+                "squared order output extent differs from the provider"
+            );
         }
         if (me_index == 0xBADCAFE) {
             // flat dummy matrix element for testing
@@ -311,7 +335,7 @@ __global__ void kernel_bias_activation(
     if (i < total) {
         F value = linear[i] + bias[i / batch_size];
         linear[i] = value;
-        y[i] = Act::template forward<GpuTypesT<F>>(value);
+        y[i] = Act::template forward<ValueTypes<F>>(value);
     }
 }
 
@@ -448,7 +472,7 @@ __global__ void kernel_bias_grad_activation(
     for (std::size_t i = threadIdx.x; i < batch_size; i += BIAS_GRAD_THREADS) {
         std::size_t k = offset + i;
         F value = linear_grad[k] +
-            Act::template backward<GpuTypesT<F>>(linear[k], y[k], y_grad[k]);
+            Act::template backward<ValueTypes<F>>(linear[k], y[k], y_grad[k]);
         linear_grad[k] = value;
         sum += value;
     }
@@ -691,6 +715,12 @@ void op_nonzero(
     output_tmp.reset(device);
 }
 
+// the element operation of batch_gather and batch_scatter
+template <typename T>
+__device__ void copy_element(const GpuTensorView<T, 0> in, GpuTensorView<T, 0> out) {
+    out = in;
+}
+
 template <int dim>
 __global__ void batch_gather_kernel(
     std::size_t batch_size,
@@ -700,7 +730,7 @@ __global__ void batch_gather_kernel(
 ) {
     std::size_t i = blockDim.x * blockIdx.x + threadIdx.x;
     if (i < batch_size) {
-        recursive_for<kernel_copy<GpuTypes>, dim - 1>(values[indices[i]], selection[i]);
+        recursive_for<copy_element<double>, dim - 1>(values[indices[i]], selection[i]);
     }
 }
 
@@ -713,7 +743,7 @@ __global__ void batch_gather_kernel_int(
 ) {
     std::size_t i = blockDim.x * blockIdx.x + threadIdx.x;
     if (i < batch_size) {
-        recursive_for<kernel_copy_int<GpuTypes>, dim - 1>(
+        recursive_for<copy_element<me_int_t>, dim - 1>(
             values[indices[i]], selection[i]
         );
     }
@@ -794,7 +824,7 @@ __global__ void batch_scatter_kernel(
 ) {
     std::size_t i = blockDim.x * blockIdx.x + threadIdx.x;
     if (i < batch_size) {
-        recursive_for<kernel_copy<GpuTypes>, dim - 1>(source[i], output[indices[i]]);
+        recursive_for<copy_element<double>, dim - 1>(source[i], output[indices[i]]);
     }
 }
 
@@ -807,9 +837,7 @@ __global__ void batch_scatter_kernel_int(
 ) {
     std::size_t i = blockDim.x * blockIdx.x + threadIdx.x;
     if (i < batch_size) {
-        recursive_for<kernel_copy_int<GpuTypes>, dim - 1>(
-            source[i], output[indices[i]]
-        );
+        recursive_for<copy_element<me_int_t>, dim - 1>(source[i], output[indices[i]]);
     }
 }
 
@@ -2084,13 +2112,24 @@ GpuRuntime::GpuRuntime(const Function& function_arg, ContextPtr context) :
             output_shapes,
             batch_size_index,
             *this,
-            instr.instruction->differentiable(),
+            instr.instruction->differentiable() &&
+                has_backward_kernel(instr.instruction->opcode()),
             instr.stream_index,
             wait_events,
             -1,
             bw_wait_events,
             bw_record_event,
         });
+        for (auto& in : instr.inputs) {
+            auto& local = function.locals().at(in.local_index);
+            bool is_literal =
+                !std::holds_alternative<std::monostate>(local.literal_value);
+            bool is_int_intermediate = local.type.dtype == DataType::dt_int32 &&
+                !is_input.at(in.local_index) && !is_global.at(in.local_index);
+            _instructions.back().discard_input_grad.push_back(
+                is_literal || is_int_intermediate
+            );
+        }
 
         SizeVec locals_to_free = last_use.local_indices(instr_index);
         free_queue.insert(
