@@ -44,6 +44,22 @@ overrides in order, then recorded license/resource clamping.
 - `selected_source_helicities: table[str, int] = {}`
 - `flavor_blind: bool = false`
 - `flavor_blind_strict: bool = false`
+- `flavor_unions: bool = false` (requires `flavor_blind_strict`, LC or full colour,
+  the recurrence execution mode and, for LC, the topology-replay layout; in
+  development). MadGraph7 turns it on for its `[amplicol]` outputs (option
+  `amplicol_flavor_unions`).
+- `flavor_union_crossing: bool = false` (requires `flavor_unions` and
+  `color.accuracy = "lc"`, or `"full"` with `generation.selector_only_full_colour`
+  or `generation.pattern_resolved_companion`, and refuses selected source
+  helicities and colour sectors; in development). Unions of quark and gluon
+  processes are keyed by all-outgoing content, so one template serves every
+  crossing (process-groups schema 2). Full-colour crossed members run on the
+  template's pattern-resolved companion, which requires the runtime capability
+  `rusticol.recurrence-companion-crossing.v1`. At its default the key is omitted
+  from serialized configs, so existing config TOML bytes are unchanged. MadGraph7
+  turns it on with the option `amplicol_flavor_union_crossing` (on by default):
+  for its leading-colour artifact, and for its full-colour one whenever
+  `amplicol_selector_only_full_colour` is on (also the default).
 - `consider_charge_conjugation: bool = true`
 - `only_unit_multiplier: bool = false`
 - `analyze_process_groups: none | numerical = none`
@@ -145,6 +161,22 @@ process has a smaller basis or faster runtime.
 - `mode: error | append | replace = error`
 - `workers: auto | int = auto`
 - `emit_api_bundle: bool = true`
+- `selector_only_full_colour: bool = false` (NLC/full recurrence: generate
+  each eligible process with its helicity-selector companion only, without the
+  main contracted-colour schedule. Such processes evaluate one helicity per
+  point (`helicities=[h]` or `helicity_by_point`); helicity sums, resolved
+  output, colour selectors and multi-order partials are refused. Requires
+  `evaluator.execution_mode = "recurrence"` and
+  `generation.relation_discovery.mode = "off"`; ignored for LC. Full-colour
+  flavour-union templates get a pattern-resolved companion and are selector-only
+  too; with `process.flavor_union_crossing` their crossed members run on that
+  companion. MadGraph7 turns it on for its
+  full-colour artifact with the option `amplicol_selector_only_full_colour`, on
+  by default.)
+- `pattern_resolved_companion: bool = false` (full-colour flavour-union
+  templates also get a pattern-resolved helicity-selector companion beside the
+  main schedule; union members evaluated one helicity per point use it. Implied
+  for union templates by `selector_only_full_colour`.)
 - `particle_veto: list[str] = []`, `allow_anomalous_veto: bool = false`
   (particles kept out of one-loop loops)
 - `loop_induced_probes: bool = false`, `allow_failed_probes: bool = false`

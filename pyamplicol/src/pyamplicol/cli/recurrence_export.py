@@ -39,6 +39,59 @@ def provider_process_ids(artifact: Path) -> tuple[str, ...]:
     return tuple(identifiers)
 
 
+def crossed_member_templates(artifact: Path) -> dict[str, str]:
+    """Crossed flavour-union members and their templates: no runtime loads them."""
+
+    from pyamplicol.artifacts.process_groups import read_process_groups
+
+    try:
+        groups = read_process_groups(artifact)
+    except ArtifactError:
+        # Loading the requested processes reports an unreadable artifact.
+        return {}
+    if groups is None:
+        return {}
+    return {
+        member.process_id: template
+        for template, group in getattr(groups, "groups", {}).items()
+        for member in group.members
+        if getattr(member, "crossing_momentum_signs", None) is not None
+    }
+
+
+# Export layout; what a reader must implement is listed in required_features.
+_SCHEMA_VERSION = 3
+# Features whose fields this combiner rewrites; intrinsics are copied verbatim.
+_KNOWN_FEATURES = frozenset(
+    (
+        "batched-f64.v1",
+        "crossed-members.v1",
+        "pattern-resolved-unions.v1",
+        "weyl-energy-sign-helicity.v1",
+    )
+)
+_INTRINSIC_FEATURE_PREFIX = "intrinsic:"
+
+
+def _required_features(export: Mapping[str, object], process_id: str) -> list[str]:
+    """The export's features, refused when one is unknown (the reader rule)."""
+    features = [
+        str(feature) for feature in cast(Sequence[object], export["required_features"])
+    ]
+    unknown = [
+        feature
+        for feature in features
+        if feature not in _KNOWN_FEATURES
+        and not feature.startswith(_INTRINSIC_FEATURE_PREFIX)
+    ]
+    if unknown:
+        raise ArtifactError(
+            f"recurrence export of {process_id!r} requires unknown features "
+            f"{', '.join(unknown)}; update pyamplicol"
+        )
+    return features
+
+
 def _plural(count: int, noun: str) -> str:
     return f"{count:,} {noun}" + ("" if count == 1 else "s")
 
@@ -99,10 +152,14 @@ def _program_reference(program: Mapping[str, object]) -> tuple[str, str] | None:
     return representative, str(program["representative_colour_id"])
 
 
+_PER_PROCESS_KEYS = frozenset({"programs", "kernels", "parameters"})
+
+
 def _member_reference(program: Mapping[str, object]) -> dict[str, object]:
     target = _program_reference(program)
     if target is None:
         return dict(program)
+    # A flavour-union member reruns its template with its own pattern signs.
     metadata = (
         "process_key",
         "process",
@@ -113,6 +170,7 @@ def _member_reference(program: Mapping[str, object]) -> dict[str, object]:
         "crossing",
         "group_factor",
         "helicity_outputs",
+        "pattern_signs",
         "reference_values",
     )
     return {
@@ -227,7 +285,10 @@ class RecurrenceExportInvocation:
         )
         if len(set(processes)) != len(processes):
             raise ConfigurationError("--process IDs must be unique")
+        crossed = crossed_member_templates(Path(self.artifact))
+        templates: dict[str, Any] = {}
         combined: dict[str, object] | None = None
+        features: set[str] = set()
         programs: dict[tuple[str, str], Mapping[str, object]] = {}
         owners: dict[tuple[str, str], str] = {}
         kernels: dict[str, object] = {}
@@ -252,14 +313,29 @@ class RecurrenceExportInvocation:
                 with reporter.phase(
                     f"process:{process_id}", f"Exporting {process_id}"
                 ) as phase:
+                    member = process_id if process_id in crossed else None
+                    # A crossed member is an assignment of its loaded template,
+                    # which serves all of them (and its own export).
+                    owner = process_id if member is None else crossed[member]
                     with step("load", "Loading the process"):
-                        runtime = Runtime.load(
-                            self.artifact,
-                            process=process_id,
-                            model_parameters=parameters,
-                        )
+                        if owner in templates:
+                            runtime = templates[owner]
+                        else:
+                            runtime = Runtime.load(
+                                self.artifact,
+                                process=owner,
+                                model_parameters=parameters,
+                            )
+                            if owner in crossed.values():
+                                templates[owner] = runtime
                     with step("export", "Exporting its recurrence programs"):
-                        export = runtime.export_recurrence(color_flows=colours)
+                        export = (
+                            runtime.export_recurrence(color_flows=colours)
+                            if member is None
+                            else runtime.export_recurrence(
+                                color_flows=colours, crossed_member=member
+                            )
+                        )
                     phase.summary = _plural(
                         len(cast(Sequence[object], export["programs"])), "program"
                     )
@@ -285,13 +361,25 @@ class RecurrenceExportInvocation:
                                 f"{process_key!r} must be a JSON momentum batch"
                             )
                     export = attach_reference_points(
-                        export, runtime, cast("Momenta", points)
+                        export,
+                        runtime,
+                        cast("Momenta", points),
+                        crossed_member=member,
                     )
+                schema_version = int(export["schema_version"])
+                if schema_version != _SCHEMA_VERSION:
+                    raise ArtifactError(
+                        f"recurrence export schema_version {schema_version} differs "
+                        f"for {process_id!r} (expected {_SCHEMA_VERSION})"
+                    )
+                features.update(_required_features(export, process_id))
                 identity = {
                     key: value
                     for key, value in export.items()
-                    if key not in {"programs", "kernels", "parameters"}
+                    if key not in _PER_PROCESS_KEYS
                 }
+                # The union is set after the loop, keeping the key's position.
+                identity["required_features"] = None
                 if combined is None:
                     combined = identity
                 elif identity != combined:
@@ -337,6 +425,7 @@ class RecurrenceExportInvocation:
                 }
         if combined is None:
             raise ArtifactError("artifact has no processes to export")
+        combined["required_features"] = sorted(features)
         combined["parameters"] = [
             resolved_parameters[name] for name in sorted(resolved_parameters)
         ]

@@ -110,6 +110,11 @@ print(tree.evaluate([point(0.0)])[0])
 # (9.46764566762281+0j)
 ```
 
+Momenta are physical: every entry point, binary64 or exact (higher
+precision), refuses a point whose energies are not finite and positive, since
+a massless quark source fed a negated momentum is the crossed state rather
+than zero.
+
 For an artifact with several processes, name the one you want with
 `process=`: its name, its identifier, or its expression, also with the
 particles of each side in another order. `model_parameters={...}` sets model
@@ -306,6 +311,10 @@ orders, the automatic catalog and precision.
 | keep the warm state of an on-the-fly runtime | `runtime.save(path)`, then `runtime.load_cache(path)` in a later program | [Execution modes and backends](generation-modes-and-evaluators.md#saving-an-otf-warm-cache) |
 | export the recurrence programs of a leading-color process | `runtime.export_recurrence()` | [Recurrence export format](../reference/recurrence-export.md) |
 | time a runtime | `BenchmarkRunner(BenchmarkConfig(...)).run(runtime, points=...)` | [Profiling](profiling-and-benchmarking.md) |
+
+A crossed flavour-union member cannot be loaded; export it from its loaded
+template with `export_recurrence(crossed_member=member_id)`
+([crossed members](../reference/recurrence-export.md#crossed-flavor-union-members)).
 
 For example, timing the tree-level runtime `tree` of "Evaluate a tree-level
 process" at its point `point(0.0)` for about half a second:

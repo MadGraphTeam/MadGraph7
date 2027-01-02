@@ -6,6 +6,42 @@
 
 ## 1.1.0 (XX/01/27)
 
+### Changes of behaviour
+
+- **`[amplicol]`: the flavours that differ only in massless quark flavours share one program.**
+  TH: this is the MG option `amplicol_flavor_unions`, on by default. The events are
+  statistically equivalent to those of one program per flavour class. For unmerged VEGAS runs
+  with the same seed (with `amplicol_flavor_union_crossing` turned off) they are the same up to
+  rounding. `set amplicol_flavor_unions False` before `output` turns it off.
+- **The pyAmpliCol recurrence export (`pyamplicol export-recurrence`) writes schema_version 3.**
+  TH: it is used for every file, and now describes the layout only. A sorted
+  `required_features` list says what a reader must implement (`batched-f64.v1`,
+  `weyl-energy-sign-helicity.v1`, `pattern-resolved-unions.v1`, `crossed-members.v1` and
+  `intrinsic:<name>` per named vertex or propagator); a reader refuses a file with an unknown
+  feature. `execution_semantics` is removed: `rusticol-batched-f64-v1` is `batched-f64.v1`, v2 is
+  `batched-f64.v1` + `weyl-energy-sign-helicity.v1`.
+
+### Performance
+
+- **`[amplicol]`: fewer leading-colour programs, by joining the crossings of a flavour union.**
+  TH: for example `q g > q g` with `g g > q q~`: 4 programs instead of 10 for `p p > j j j j` and
+  5 instead of 14 for 6j, so a shorter leading-colour generation and a lower run memory (the
+  full-colour artifact follows it with selector-only full colour, see the next entry). With the
+  full-colour artifact uncrossed, the CPU time per weighted event is not higher: 5-8% lower at 4j
+  and 6j, within noise to 4% lower at 5j (with and without MLM merging). The events are
+  statistically equivalent to those without it. This is the MG option
+  `amplicol_flavor_union_crossing`, on by default; `set amplicol_flavor_union_crossing False`
+  before `output` turns it off.
+- **`[amplicol]`: the full-colour artifact keeps only the programs that evaluate one helicity per
+  point**, all that the full-colour pass needs.
+  TH: the full-colour generation is shorter (summed process time 64% lower at `p p > 5j` and 83%
+  lower at 6j, with 0.7 instead of 4.1 GiB peak memory at 6j), with the same matrix elements up to
+  rounding. The CPU time per weighted event is the same within noise at 4j and 5j and 1-5% lower
+  at 6j; the peak memory of a run is 2-27% lower. With `amplicol_flavor_union_crossing` its unions
+  then also join crossed flavours, e.g. 4 full-colour programs instead of 10 for `p p > j j j j`
+  and 4 instead of 11 for 5j. This is the MG option `amplicol_selector_only_full_colour`, on by
+  default; `set amplicol_selector_only_full_colour False` before `output` keeps the
+  helicity-summed programs and the uncrossed full-colour unions.
 
 ## 1.0.1 (01/01/27)
 

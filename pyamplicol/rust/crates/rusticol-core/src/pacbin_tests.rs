@@ -469,9 +469,18 @@ fn member_contract_path_bounds_and_utf8_are_strict() {
     assert_error(kind, RusticolErrorKind::Compatibility, "member kind");
 
     let mut flags = golden.clone();
-    put_u16(&mut flags, entry + 6, 1);
+    put_u16(&mut flags, entry + 6, 2);
     rewrite_index_digest(&mut flags);
     assert_error(flags, RusticolErrorKind::Compatibility, "member flags");
+
+    let mut compressed = golden.clone();
+    put_u16(&mut compressed, entry + 6, PACBIN_MEMBER_ZSTD);
+    rewrite_index_digest(&mut compressed);
+    assert_error(
+        compressed,
+        RusticolErrorKind::Compatibility,
+        "payload containers",
+    );
 
     let mut path_bound = golden.clone();
     put_u32(&mut path_bound, entry, u32::MAX);
@@ -929,4 +938,62 @@ fn writer_preflight_rejects_invalid_options_and_colliding_paths() {
     assert!(case_collision.to_string().contains("case-colliding"));
     assert!(!destination.exists());
     fs::remove_dir_all(directory).unwrap();
+}
+
+/// A container whose one member is stored zstd-compressed (flag 1, digest of the raw bytes).
+fn compressed_container(path: &str, raw: &[u8]) -> Vec<u8> {
+    let stored = compress_member(raw).unwrap();
+    let mut bytes = build_container(&[TestMember {
+        path,
+        kind: PacbinMemberKind::DeclaredPayload,
+        payload: &stored,
+    }]);
+    let entry = entry_offsets(&bytes)[0];
+    put_u16(&mut bytes, entry + 6, PACBIN_MEMBER_ZSTD);
+    bytes[entry + 24..entry + 56].copy_from_slice(&Sha256::digest(raw));
+    rewrite_index_digest(&mut bytes);
+    bytes
+}
+
+#[test]
+fn file_reader_decompresses_and_authenticates_compressed_members() {
+    static NEXT_PATH: AtomicU64 = AtomicU64::new(0);
+    let path = std::env::temp_dir().join(format!(
+        "rusticol-pacbin-zstd-{}-{}.pacbin",
+        std::process::id(),
+        NEXT_PATH.fetch_add(1, Ordering::Relaxed)
+    ));
+    let raw: Vec<u8> = (0..20_000_u32)
+        .flat_map(|value| (value % 97).to_le_bytes())
+        .collect();
+    let bytes = compressed_container("p/schedule.bin", &raw);
+    fs::write(&path, &bytes).unwrap();
+    let reader = PacbinFileReader::open_file(File::open(&path).unwrap(), &path).unwrap();
+    let member = reader.member("p/schedule.bin").unwrap();
+    assert!(member.is_compressed() && member.length() < raw.len() as u64);
+    assert_eq!(reader.read_member("p/schedule.bin").unwrap(), raw);
+    let sized = reader.read_member_sized("p/schedule.bin", Some(raw.len() as u64));
+    assert_eq!(sized.unwrap(), raw);
+    let error = reader
+        .read_member_sized("p/schedule.bin", Some(raw.len() as u64 + 1))
+        .unwrap_err();
+    assert_eq!(error.kind(), RusticolErrorKind::Integrity);
+    assert!(error.to_string().contains("disagrees with its declaration"));
+
+    // a stored frame of other bytes fails the digest of the decompressed member
+    let mut other = compressed_container("p/schedule.bin", &raw[1..]);
+    let entry = entry_offsets(&other)[0];
+    other[entry + 24..entry + 56].copy_from_slice(&Sha256::digest(&raw));
+    rewrite_index_digest(&mut other);
+    fs::write(&path, &other).unwrap();
+    let reader = PacbinFileReader::open_file(File::open(&path).unwrap(), &path).unwrap();
+    let error = reader.read_member("p/schedule.bin").unwrap_err();
+    assert!(error.to_string().contains("member digest mismatch"));
+
+    // trailing bytes after the frame are refused before decompression
+    let mut stored = compress_member(&raw).unwrap();
+    stored.push(0);
+    let error = decompress_member(&stored, None, "p").unwrap_err();
+    assert!(error.to_string().contains("exactly one zstd frame"));
+    fs::remove_file(path).unwrap();
 }

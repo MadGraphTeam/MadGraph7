@@ -45,6 +45,8 @@ symbolica = { version = "=3.0.2", default-features = false, features = ["bincode
 symjit = { version = "=2.28.5", default-features = false }
 thiserror = "2.0"
 wide = "1.7"
+# zstd 1.5.7 (MIT/Apache-2.0 crates; libzstd BSD-3-Clause): compressed pacbin members
+zstd = { version = "=0.13.3", default-features = false }
 
 # Symbolica: symbolica-dev/symbolica's `community` branch d0424f9e (main
 # 238dc613 plus the author's community-only commits; the Python Community

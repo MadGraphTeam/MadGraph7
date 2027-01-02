@@ -14,7 +14,7 @@ import shutil
 import subprocess
 import tempfile
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +53,20 @@ RUST_SDK_SOURCE = "src/pyamplicol/_sdk/rust/rusticol.rs"
 ARCHIVE_COMPRESSION = "xz"
 ARCHIVE_XZ_PRESET = 9
 RUST_SDK_WORKSPACE_MEMBER = "rust/crates/rusticol-capi"
+# The tree-only archive (rusticol-config --tree): the C API without its default
+# `loop` feature, so no loop SDK, Symbolica or library key is linked.
+TREE_ARCHIVE_FEATURES = ("--no-default-features",)
+TREE_ARCHIVE_ABSENT_EXPORTS = frozenset({"rusticol_runtime_set_options"})
+TREE_ARCHIVE_FORBIDDEN_MEMBERS = (
+    "symbolica",
+    "oneloop",
+    "spenso",
+    "idenso",
+    "feynkit",
+    "ninjars",
+    "gmp_mpfr",
+    "rusticol_loop",
+)
 NATIVE_MARKER = "native-static-libs:"
 _UNDEFINED_SYMBOL_TYPES = frozenset("UuWwVv")
 FORBIDDEN_UNDEFINED_SYMBOL_PREFIXES = (
@@ -429,10 +443,12 @@ def _validate_archive_linkage(
     link: Mapping[str, Any],
     target: str,
     virtual_header: Path | None = None,
+    absent: frozenset[str] = frozenset(),
 ) -> None:
-    """Link and execute a probe that references every declared C ABI export."""
+    """Link and execute a probe that references every declared C ABI export
+    (but ``absent``)."""
 
-    exports = _c_api_exports(header)
+    exports = tuple(name for name in _c_api_exports(header) if name not in absent)
     includes = '#include "rusticol.h"'
     version_check = "rusticol_abi_version() == RUSTICOL_ABI_VERSION"
     if virtual_header is not None:
@@ -495,6 +511,77 @@ int main(void) {{
             raise RuntimeError(
                 "Rusticol static archive failed the C ABI execution probe" + suffix
             )
+
+
+def _check_tree_archive_members(archive: Path) -> None:
+    """Refuse a tree-only archive that carries loop or Symbolica objects."""
+
+    completed = subprocess.run(
+        ["ar", "t", str(archive)], check=False, capture_output=True, text=True
+    )
+    if completed.returncode != 0:
+        raise RuntimeError(f"could not list the tree-only archive: {completed.stderr}")
+    forbidden = sorted(
+        name
+        for name in completed.stdout.split()
+        if name.lower().startswith(TREE_ARCHIVE_FORBIDDEN_MEMBERS)
+    )
+    if forbidden:
+        raise RuntimeError(
+            "the tree-only Rusticol archive links loop or Symbolica objects: "
+            + ", ".join(forbidden[:8])
+        )
+
+
+def _cargo_archive(
+    root: Path,
+    environment: Mapping[str, str],
+    sdk_contract: Mapping[str, Any],
+    target: str,
+    features: Sequence[str] = (),
+) -> tuple[Path, dict[str, Any]]:
+    """Build one static archive of the SDK package; return it and its link needs."""
+
+    profile = str(sdk_contract["profile"])
+    profile_arguments = (
+        ["--release"] if profile == "release" else ["--profile", profile]
+    )
+    completed = subprocess.run(
+        [
+            "cargo",
+            "rustc",
+            "--locked",
+            "--offline",
+            *profile_arguments,
+            "--package",
+            str(sdk_contract["package"]),
+            *features,
+            "--target",
+            target,
+            "--message-format=json-render-diagnostics",
+            "--",
+            "--print",
+            "native-static-libs",
+            *[str(value) for value in sdk_contract["rustc-codegen-arguments"]],
+        ],
+        cwd=root,
+        env=dict(environment),
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if completed.returncode != 0:
+        detail = _subprocess_excerpt(completed.stdout, completed.stderr)
+        suffix = f"\n{detail}" if detail else ""
+        raise RuntimeError(
+            "Rusticol C SDK cargo build failed with exit code "
+            f"{completed.returncode}{suffix}"
+        )
+    messages = _cargo_messages(completed.stdout)
+    archive = _static_library(messages)
+    if not archive.is_file():
+        raise RuntimeError(f"cargo reported a missing static archive: {archive}")
+    return archive, _typed_link_arguments(_native_tokens(completed.stderr), target)
 
 
 def _compressed_archive(archive: Path, destination: Path) -> dict[str, Any]:
@@ -592,6 +679,18 @@ def _ensure_sdk_workspace_member(root: Path) -> None:
     )
 
 
+def _stage_archive(
+    archive: Path, library: Path, compress: bool
+) -> tuple[Path, dict[str, Any] | None]:
+    """Copy ``archive`` to ``library``, xz-compressed when ``compress``."""
+
+    if not compress:
+        shutil.copy(archive, library)
+        return library, None
+    library = library.with_name(f"{library.name}.{ARCHIVE_COMPRESSION}")
+    return library, _compressed_archive(archive, library)
+
+
 def _update_staging(fresh: Path, staging: Path) -> None:
     """Make ``staging`` hold exactly the files of ``fresh`` and remove ``fresh``.
 
@@ -648,47 +747,21 @@ def build_sdk(
     host = _host_target(root)
     target = _requested_target(host)
     sdk_contract = load_native_build_contract(root)["sdk"]
-    profile = str(sdk_contract["profile"])
-    profile_arguments = (
-        ["--release"] if profile == "release" else ["--profile", profile]
-    )
     environment = dict(os.environ, CARGO_TARGET_DIR=str(target_dir))
     _cargo_fetch(root, target_dir, target)
-    completed = subprocess.run(
-        [
-            "cargo",
-            "rustc",
-            "--locked",
-            "--offline",
-            *profile_arguments,
-            "--package",
-            str(sdk_contract["package"]),
-            "--target",
-            target,
-            "--message-format=json-render-diagnostics",
-            "--",
-            "--print",
-            "native-static-libs",
-            *[str(value) for value in sdk_contract["rustc-codegen-arguments"]],
-        ],
-        cwd=root,
-        env=environment,
-        check=False,
-        capture_output=True,
-        text=True,
+    header = root / "rust/crates/rusticol-capi/include/rusticol.h"
+    # Both builds uplift the same file name, so each is copied away at once.
+    tree_archive, tree_link = _cargo_archive(
+        root, environment, sdk_contract, target, TREE_ARCHIVE_FEATURES
     )
-    if completed.returncode != 0:
-        detail = _subprocess_excerpt(completed.stdout, completed.stderr)
-        suffix = f"\n{detail}" if detail else ""
-        raise RuntimeError(
-            "Rusticol C SDK cargo build failed with exit code "
-            f"{completed.returncode}{suffix}"
-        )
-    messages = _cargo_messages(completed.stdout)
-    archive = _static_library(messages)
-    if not archive.is_file():
-        raise RuntimeError(f"cargo reported a missing static archive: {archive}")
-    link = _typed_link_arguments(_native_tokens(completed.stderr), target)
+    tree_archive = _stripped_archive(
+        tree_archive,
+        target_dir.parent
+        / "sdk-archive"
+        / tree_archive.name.replace("rusticol_capi", "rusticol_capi_tree"),
+        target,
+    )
+    archive, link = _cargo_archive(root, environment, sdk_contract, target)
     archive = _stripped_archive(
         archive, target_dir.parent / "sdk-archive" / archive.name, target
     )
@@ -696,10 +769,25 @@ def build_sdk(
     _scan_archive_symbols(archive)
     _validate_archive_linkage(
         archive,
-        header=root / "rust/crates/rusticol-capi/include/rusticol.h",
+        header=header,
         virtual_header=root / "rust/loop-reduction/sdk/include/rusticol_virtual.h",
         link=link,
         target=target,
+    )
+    _scan_archive(tree_archive)
+    _scan_archive_symbols(tree_archive)
+    _check_tree_archive_members(tree_archive)
+    if not (
+        set(tree_link["system_libraries"]) <= set(link["system_libraries"])
+        and set(tree_link["frameworks"]) <= set(link["frameworks"])
+    ):
+        raise RuntimeError("the tree-only archive needs native libraries the SDK lacks")
+    _validate_archive_linkage(
+        tree_archive,
+        header=header,
+        link=link,
+        target=target,
+        absent=TREE_ARCHIVE_ABSENT_EXPORTS,
     )
 
     staging = target_dir.parent / "wheel-data" / "_sdk"
@@ -725,14 +813,14 @@ def build_sdk(
     archive_name = (
         "rusticol_capi.lib" if archive.suffix == ".lib" else "librusticol_capi.a"
     )
-    library = fresh / "lib" / archive_name
-    library.parent.mkdir(parents=True, exist_ok=True)
-    compression: dict[str, Any] | None = None
-    if compress_archive:
-        library = library.with_name(f"{archive_name}.{ARCHIVE_COMPRESSION}")
-        compression = _compressed_archive(archive, library)
-    else:
-        shutil.copy(archive, library)
+    tree_archive_name = archive_name.replace("rusticol_capi", "rusticol_capi_tree")
+    (fresh / "lib").mkdir(parents=True, exist_ok=True)
+    library, compression = _stage_archive(
+        archive, fresh / "lib" / archive_name, compress_archive
+    )
+    tree_library, tree_compression = _stage_archive(
+        tree_archive, fresh / "lib" / tree_archive_name, compress_archive
+    )
     (fresh / "link.json").write_text(
         json.dumps(link, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
@@ -743,10 +831,13 @@ def build_sdk(
         "version": _package_version(root),
         "target": target,
         "archive": f"lib/{library.name}",
+        "tree_archive": f"lib/{tree_library.name}",
         "rust_source": "rust/rusticol.rs",
     }
     if compression is not None:
         metadata["archive_compression"] = compression
+    if tree_compression is not None:
+        metadata["tree_archive_compression"] = tree_compression
     (fresh / "metadata.json").write_text(
         json.dumps(metadata, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",

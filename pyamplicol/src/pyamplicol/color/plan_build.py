@@ -92,6 +92,29 @@ def build_color_plan(
     )
 
 
+def color_plan_inputs(
+    process: CanonicalProcessIR,
+    *,
+    color_accuracy: str = "lc",
+    fold_trace_reflections: bool = False,
+) -> tuple[object, ...]:
+    """Everything ``build_color_plan`` reads without a reference order, a cap,
+    line-trace partitions or the adjoint basis: two such plans with equal
+    inputs differ in their ``process`` alone."""
+
+    if not isinstance(process, CanonicalProcessIR):
+        raise TypeError("color planning requires a model-resolved CanonicalProcessIR")
+    return (
+        color_accuracy,
+        process.color_accuracy,
+        process.fundamental_labels,
+        process.antifundamental_labels,
+        process.adjoint_labels,
+        process.singlet_labels,
+        fold_trace_reflections,
+    )
+
+
 def _reference_sector_index(
     plan: GenericColorPlan, named: LCColorSector, word: tuple[int, ...]
 ) -> int | None:

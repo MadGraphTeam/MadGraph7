@@ -2,23 +2,31 @@
 from __future__ import annotations
 
 import copy
+import gzip
+import hashlib
 import json
+import re
 from dataclasses import replace
 from fractions import Fraction
-from itertools import permutations
+from itertools import permutations, product
 from types import SimpleNamespace
 
 import pytest
 
 from pyamplicol.artifacts.umami import (
     FLAVOR_BLIND_ASSUMPTION,
+    UMAMI_GZIP_HEADER,
     UmamiProcessInput,
     _channel_pattern,
     _identical_orbit,
     _leg_classes,
+    _picker,
+    _product_columns,
     build_umami_metadata,
+    load_umami_documents,
     umami_bundle_payloads,
 )
+from pyamplicol.artifacts.umami_c import helicity_export
 from pyamplicol.artifacts.umami_otf import (
     build_umami_on_the_fly_physics,
     restore_umami_on_the_fly_input,
@@ -34,6 +42,11 @@ from pyamplicol.processes.ir import (
     ColorEndpointSummary,
     ProcessLegIR,
 )
+
+
+def document(content: bytes):
+    """A provider document as the exporter writes it (gzip-compressed JSON)."""
+    return json.loads(gzip.decompress(content))
 
 
 def model():
@@ -227,6 +240,9 @@ def test_fixed_metadata_and_overlapping_selections_split_providers():
     index = json.loads(payloads["API/umami/metadata.json"].content)
     assert index["kind"] == "pyamplicol-umami-provider-index"
     assert len(index["providers"]) == 2
+    for entry in index["providers"]:
+        assert entry["metadata"] == f"providers/{entry['id']}/metadata.json.gz"
+        assert document(payloads[f"API/umami/{entry['metadata']}"].content)
     assert b"UMAMI_SINGLE_PROVIDER := 0" in payloads["API/umami/providers.mk"].content
 
 
@@ -292,7 +308,8 @@ def test_orders_differing_by_equal_mass_final_labels_share_a_channel():
     (data,) = export(process(pdgs=(990, 990, 994, 990), words=words),
                      compiled_model=extended)
     assert len(data["channels"]) == 1
-    first, second = entries(data)
+    # entries in their physical order: the relabelled one first
+    second, first = entries(data)
     pdgs = [data["pdg_ids"][e["matrix_elements"][0]["pdg_ids"]] for e in (first, second)]
     assert pdgs == [[990, 990, 994, 990], [990, 990, 990, 994]]
     assert second["runtime"]["permutation"] == [0, 1, 3, 2]
@@ -424,7 +441,8 @@ def test_identical_open_chains_allow_cyclic_block_rotation():
     assert len(row["members"]) == 2
     # The two outgoing quarks exchange; each directed chain and both beams
     # remain intact, while the complete chain blocks rotate cyclically.
-    assert row["members"][1]["runtime"]["permutation"] == [0, 1, 3, 2, 4]
+    permutations = [m["runtime"]["permutation"] for m in row["members"]]
+    assert permutations == [[0, 1, 3, 2, 4], [0, 1, 2, 3, 4]]
 
 
 @pytest.mark.parametrize("pdgs", [(990,) * 5, (995, 995, 990, 990, 990)])
@@ -463,6 +481,9 @@ def test_identical_orbit_matches_full_key_minimum(pdgs):
         [[1] * 5],
         [[1, 1, -1, 1, -1], [1, -1, 1, 1, -1]],
         [[-1, 1, 1, -1, 1], [1, 1, -1, -1, 1], [1, -1, 1, 1, 1]],
+        # product sets, compared through the columns they pick
+        [list(v) for v in product((-1, 1), repeat=5)],
+        [list(v) for v in product((1,), (-1, 1), (-1, 0, 1), (1,), (-1, 1))],
     ]
     for word in permutations(coloured):
         flow = [[0, 0] for _ in pdgs]
@@ -474,6 +495,23 @@ def test_identical_orbit_matches_full_key_minimum(pdgs):
             assert _identical_orbit(
                 order, flow, pdgs, 2, helicities, len(word)
             ) == full_key_minimum(order, flow, 2, helicities, len(word))
+
+
+def test_product_columns_decide_slot_map_invariance():
+    # A slot map keeps a product set iff it keeps its columns.
+    sets = [
+        {tuple(v) for v in product((-1, 1), repeat=4)},
+        {tuple(v) for v in product((1,), (-1, 1), (-1, 1), (-1, 0, 1))},
+    ]
+    for helicities in sets:
+        columns = _product_columns(helicities)
+        assert columns is not None
+        for perm in permutations(range(4)):
+            moved = any(columns[p] != columns[i] for i, p in enumerate(perm))
+            assert moved == (set(map(_picker(perm), helicities)) != helicities)
+    assert _product_columns([(1, 1), (-1, -1)]) is None
+    assert _product_columns([(1, 1), (1, 1)]) is None
+    assert _product_columns([]) is None
 
 
 def test_equal_mass_distinct_final_species_are_not_identical():
@@ -602,15 +640,19 @@ def test_payloads_have_sdk_roles_and_generated_c_matches_json():
             processes=[with_replay()], compiled_model=model()
         )
     }
-    data = json.loads(payloads["API/umami/metadata.json"].content)
+    data = document(payloads["API/umami/metadata.json.gz"].content)
     header = payloads["API/umami/provider_p0.h"].content.decode()
     assert "#define UMAMI_HAS_ALPHA_S 1" in header
     assert "static const UmamiProvider umami_provider" in header
-    assert "umami_c0_f0_permutation[] = {0, 1, 2, 3}" in header
-    assert "umami_c1_f0_permutation" not in header
+    # per-entry arrays are interned: one channel, one flavour, one permutation
+    assert "static const size_t umami_perm0[] = {0, 1, 2, 3};" in header
+    assert "umami_perm1" not in header and "umami_c1_flavours" not in header
+    assert "{1, &umami_contributions[0]}," in header
     assert entries(data)[0]["members"][1]["runtime"]["permutation"] == [0, 1, 3, 2]
     assert data["provider"]["library"] == "libumami.so"
-    assert payloads["API/umami/metadata.json"].role == "sdk-metadata"
+    assert payloads["API/umami/metadata.json.gz"].role == "sdk-metadata"
+    assert payloads["API/umami/metadata.json.gz"].media_type == "application/gzip"
+    assert "API/umami/metadata.json" not in payloads
 
 
 def test_provider_reuses_existing_runtime_artifact_identity():
@@ -622,7 +664,7 @@ def test_provider_reuses_existing_runtime_artifact_identity():
             artifact_id="existing-id",
         )
     }
-    data = json.loads(payloads["API/umami/metadata.json"].content)
+    data = document(payloads["API/umami/metadata.json.gz"].content)
     assert data["provider"]["artifact_id"] == "existing-id"
     assert (
         b'#define UMAMI_ARTIFACT_ID "existing-id"'
@@ -673,18 +715,20 @@ def test_only_certified_helicity_equivalences_are_reused(representative):
     h.update(id="h:all-minus", values=[-1] * 4, representative_id=representative)
     p.physics["helicities"].append(h)
     (data,) = export(p)
-    assert entries(data)[0]["helicities"] == (
+    assert data["helicity_groups"][entries(data)[0]["helicities"]] == (
         [[0, 1]] if representative == "h:all-plus" else [[0], [1]]
     )
-    assert entries(data)[0]["helicity_mappings"] == [
-        {
-            "helicity": index,
-            "representative_id": "h:all-plus" if index == 0 else representative,
-            "coefficient": 1,
-            "structural_zero": False,
-        }
-        for index in range(2)
-    ]
+    mappings = data["helicity_mappings"][entries(data)[0]["helicity_mappings"]]
+    # schema 6: one column per field, representative ids by index
+    assert mappings == {
+        "helicity": [0, 1],
+        "representative": [
+            data["helicity_ids"].index(r) for r in ("h:all-plus", representative)
+        ],
+        "coefficient": [1, 1],
+        "structural_zero": [False, False],
+    }
+    assert set(data["helicity_ids"]) == {"h:all-plus", representative}
 
 
 @pytest.mark.parametrize("accuracy,flows", [("lc", 6), ("full", 1)])
@@ -781,6 +825,7 @@ def test_writer_append_recovers_old_compact_otf_sdk(tmp_path, monkeypatch):
         read_staged=lambda path: (tmp_path / path).read_bytes(),
         payload_records=lambda: [],
         add_bytes=lambda path, content, **kwargs: written.setdefault(path, content),
+        discard_payloads=lambda path, recursive=False: None,
     )
     _write_umami_bundle(
         builder,
@@ -796,7 +841,7 @@ def test_writer_append_recovers_old_compact_otf_sdk(tmp_path, monkeypatch):
         ],
         compiled_model=SimpleNamespace(to_dict=model),
     )
-    recovered = json.loads(written["API/umami/metadata.json"])
+    recovered = document(written["API/umami/metadata.json.gz"])
     assert recovered["provider"]["helicity_count"] == 1
     assert recovered["color_flows"] == data["color_flows"]
     assert len(entries(recovered)) == 1
@@ -890,7 +935,7 @@ def test_flavor_blind_member_with_swapped_incoming_legs_maps_axes():
         runtime = physical["runtime"]
         assert runtime["process_id"] == "a" and runtime["process_index"] == 0
         assert runtime["permutation"] == [1, 0, 2, 3]
-        assert [data["helicities"][i] for i in runtime["helicity_export"]] == [
+        assert [data["helicities"][i] for i in helicity_export(data, runtime)] == [
             [v[1], v[0], *v[2:]] for v in runtime_values
         ]
     # The relabelled tags are those of the member exported on its own.
@@ -1006,6 +1051,7 @@ def test_writer_exports_only_ungenerated_group_members(tmp_path):
         read_staged=lambda path: (tmp_path / path).read_bytes(),
         payload_records=lambda: [],
         add_bytes=lambda path, content, **kwargs: written.setdefault(path, content),
+        discard_payloads=lambda path, recursive=False: None,
     )
     _write_umami_bundle(
         builder,
@@ -1014,7 +1060,7 @@ def test_writer_exports_only_ungenerated_group_members(tmp_path):
         compiled_model=SimpleNamespace(to_dict=model),
         process_groups=groups,
     )
-    data = json.loads(written["API/umami/metadata.json"])
+    data = document(written["API/umami/metadata.json.gz"])
     assert [p["id"] for p in data["runtime_processes"]] == ["a", "b"]
     runtimes = {
         m["process_id"]: m["runtime"]["process_id"]
@@ -1022,3 +1068,341 @@ def test_writer_exports_only_ungenerated_group_members(tmp_path):
         for m in row["members"]
     }
     assert runtimes == {"a": "a", "b": "b", "m": "a"}
+
+
+# Crossed flavour-union members: g g > u u~ through the template u g > u g.
+def _all_helicities(p, count):
+    template = p.physics["helicities"][0]
+    vectors = [
+        [1 - 2 * ((index >> (count - 1 - leg)) & 1) for leg in range(count)]
+        for index in range(2**count)
+    ]
+    p.physics["helicities"][:] = [
+        {
+            **template,
+            "id": "h:" + ",".join(f"{v:+d}" for v in values),
+            "representative_id": "h:" + ",".join(f"{v:+d}" for v in values),
+            "values": values,
+        }
+        for values in vectors
+    ]
+    return p
+
+
+def crossed_member(identifier, pdgs, permutation, sigma, rho):
+    return GroupMember(
+        process_id=identifier,
+        expression=identifier,
+        pdgs=tuple(pdgs),
+        initial_count=2,
+        permutation=tuple(permutation),
+        basis=GroupingBasis.FLAVOUR_UNION,
+        generated=False,
+        patterns=(0,),
+        pattern_signs=(1,),
+        crossing_momentum_signs=tuple(sigma),
+        crossing_helicity_signs=tuple(rho),
+    )
+
+
+CROSSED_GG = dict(
+    pdgs=(990, 990, 991, -991),
+    permutation=(3, 0, 2, 1),
+    sigma=(-1, 1, 1, -1),
+    rho=(-1, 1, 1, 1),
+)
+
+
+def crossed_template(**member):
+    a = _all_helicities(quark_gluon(), 4)
+    m = crossed_member("m", **{**CROSSED_GG, **member})
+    return replace(a, group_members=(m,), union_pattern_count=1), m
+
+
+def _runtimes(data, process_id):
+    return [
+        m["runtime"]
+        for row in entries(data)
+        for m in row["members"]
+        if m["process_id"] == process_id
+    ]
+
+
+def test_crossed_union_member_carries_momentum_signs_and_its_own_labels():
+    a, m = crossed_template()
+    (data,) = export(a)  # one provider: the template's helicity domain is m's
+    assert data["schema_version"] == 6
+    runtime_values = [h["values"] for h in a.physics["helicities"]]
+    member_runtimes = _runtimes(data, "m")
+    assert len(member_runtimes) == 2
+    for runtime in member_runtimes:
+        assert runtime["momentum_signs"] == [-1, 1, 1, -1]
+        assert runtime["permutation"] == [3, 0, 2, 1]
+        assert runtime["assignment"] == 1 and runtime["assignment_key"] == "m"
+        assert "_helicity_signs" not in runtime
+        # lambda_M[pi_r] = rho_r lambda_T[r]
+        expected = []
+        for values in runtime_values:
+            vector = [0] * 4
+            for slot, leg in enumerate(m.permutation):
+                vector[leg] = m.crossing_helicity_signs[slot] * values[slot]
+            expected.append(vector)
+        exported = helicity_export(data, runtime)
+        assert [data["helicities"][i] for i in exported] == expected
+    for row in entries(data):
+        signs = [row["runtime"].get("momentum_signs")]
+        signs += [x["runtime"].get("momentum_signs") for x in row["members"]]
+        assert len(set(map(str, signs))) == 1  # never merged across crossings
+    assert all(
+        "momentum_signs" not in runtime for runtime in _runtimes(data, "a")
+    )
+    # the member's colour tags are those of g g > u u~ exported on its own
+    reference = _all_helicities(
+        process("m", pdgs=m.pdgs, words=((3, 1, 2, 4), (3, 2, 1, 4))), 4
+    )
+    assert physical_flows(data, "m") == physical_flows(export(reference)[0], "m")
+    header = umami_bundle_payloads(processes=[a], compiled_model=model())
+    text = next(p.content for p in header if p.path.endswith("provider_p0.h")).decode()
+    # sign arrays are interned like the other per-entry arrays
+    assert re.search(r"umami_sgn\d+\[\] = \{-1, 1, 1, -1\};", text)
+    assert len(re.findall(r"umami_sgn\d+\}", text)) == 2
+
+
+def test_uncrossed_union_metadata_has_no_momentum_signs():
+    a = _all_helicities(quark_gluon(), 4)
+    member = replace(
+        crossed_member("d", (992, 990, 992, 990), (0, 1, 2, 3), (-1,) * 4, (1,) * 4),
+        crossing_momentum_signs=None,
+        crossing_helicity_signs=None,
+    )
+    (data,) = export(replace(a, group_members=(member,), union_pattern_count=1))
+    assert data["schema_version"] == 6
+    assert "momentum_signs" not in json.dumps(data)
+
+
+def test_crossed_member_refusals():
+    with pytest.raises(ValueError, match="disagree with its legs"):
+        export(crossed_template(sigma=(-1, 1, -1, 1), rho=(1, 1, 1, 1))[0])
+    resonant, _ = crossed_template()
+    resonant.physics["extensions"]["s_channel_resonances"] = [
+        {"pdg": 995, "labels": [3, 4], "color": 1}
+    ]
+    with pytest.raises(ValueError, match="s-channel resonances"):
+        export(resonant)
+    a = _all_helicities(quark_gluon(), 4)
+    side_changing = blind_member("x", CROSSED_GG["pdgs"], CROSSED_GG["permutation"])
+    with pytest.raises(ValueError, match="must keep initial legs initial"):
+        export(replace(a, group_members=(side_changing,)))
+
+
+def test_crossed_member_does_not_reuse_a_replay_across_its_sides():
+    # u g > u g g with a proven swap of the final gluons; g g > u u~ g takes
+    # one of them from its initial state, the other from its final state
+    words = ((3, 2, 4, 5, 1), (3, 2, 5, 4, 1))
+    a = _all_helicities(process("a", pdgs=(991, 990, 991, 990, 990), words=words), 5)
+    sectors = tuple(
+        {"id": index, "kind": "single-line", "word_labels": list(word)}
+        for index, word in enumerate(words)
+    )
+    a.physics["extensions"]["lc_topology_replay"] = {
+        "partitions": [
+            {
+                "representative_sector_id": 0,
+                "active_sector_ids": [0, 1],
+                "label_permutations": [
+                    [[1, 1], [2, 2], [3, 3], [4, 4], [5, 5]],
+                    [[1, 1], [2, 2], [3, 3], [4, 5], [5, 4]],
+                ],
+                "replay_weights": [1, 1],
+                "proof": {"status": "proven"},
+            }
+        ]
+    }
+    m = crossed_member(
+        "m",
+        (990, 990, 991, -991, 990),
+        (3, 0, 2, 1, 4),
+        (-1, 1, 1, -1, 1),
+        (-1, 1, 1, 1, 1),
+    )
+    a = replace(a, color_sectors=sectors, group_members=(m,), union_pattern_count=1)
+    (data,) = export(a)
+    template = {r["color_id"] for r in _runtimes(data, "a")}
+    assert template == {"flow:3,2,4,5,1"}  # the template replays its swap
+    member = {r["color_id"]: r["permutation"] for r in _runtimes(data, "m")}
+    assert member == {
+        "flow:3,2,4,5,1": [3, 0, 2, 1, 4],
+        "flow:3,2,5,4,1": [3, 0, 2, 1, 4],
+    }
+
+
+def test_otf_restore_and_append_keep_crossed_records(tmp_path):
+    from pyamplicol.generation.artifact_writer import _write_umami_bundle
+
+    a, m = crossed_template()
+    (data,) = export(a)
+    assert export(restore_umami_on_the_fly_input(a, [data])) == (data,)
+    # the writer: a stored process-group map, then an append of compact physics
+    groups = ProcessGroupMap()
+    groups.add_group(
+        [GroupMember.identity(GroupingProcess("a", "a", a.external_pdgs, 2)), m],
+        (((2, 0),),),
+    )
+    stored = ProcessGroupMap.from_json(groups.to_json())
+    path = tmp_path / "processes/a/physics.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(a.physics), encoding="utf-8")
+    record = {
+        "id": "a",
+        "expression": "a",
+        "color_accuracy": "lc",
+        "external_pdgs": list(a.external_pdgs),
+        "physics_path": "processes/a/physics.json",
+    }
+    written = {}
+    builder = SimpleNamespace(
+        staged_path=lambda p: tmp_path / p,
+        read_staged=lambda p: (tmp_path / p).read_bytes(),
+        payload_records=lambda: [],
+        add_bytes=lambda p, content, **kwargs: written.__setitem__(p, content),
+        discard_payloads=lambda p, recursive=False: None,
+    )
+    calls = []
+    for compact in (False, True):
+        if compact:
+            (tmp_path / "API/umami").mkdir(parents=True)
+            (tmp_path / "API/umami/metadata.json.gz").write_bytes(
+                written["API/umami/metadata.json.gz"]
+            )
+            physics = {
+                k: v
+                for k, v in a.physics.items()
+                if k not in {"helicities", "color_components"}
+            }
+            physics["kind"] = "pyamplicol-on-the-fly-public-metadata"
+            path.write_text(json.dumps(physics), encoding="utf-8")
+        _write_umami_bundle(
+            builder,
+            processes=(),
+            process_records=[record],
+            compiled_model=SimpleNamespace(to_dict=model),
+            process_groups=stored,
+        )
+        calls.append(document(written["API/umami/metadata.json.gz"]))
+    assert calls[0]["schema_version"] == 6
+    assert _runtimes(calls[1], "m") == _runtimes(calls[0], "m")
+    assert calls[1] == calls[0]
+
+
+def test_kept_replays_must_fix_a_members_signed_pattern_selection() -> None:
+    from pyamplicol.artifacts.umami import _replay_keeps_signs
+
+    # (fundamental, antifundamental) slot pairs of two pairing patterns
+    pairs = (((0, 1), (2, 3)), ((2, 1), (0, 3)))
+    swap = (2, 1, 0, 3)  # exchanges slots 0 and 2: pattern 0 <-> pattern 1
+    assert _replay_keeps_signs((0, 1, 2, 3), pairs, (0,), (1,))
+    assert _replay_keeps_signs(swap, pairs, (0, 1), (1, 1))
+    assert not _replay_keeps_signs(swap, pairs, (0,), (1,))
+    assert not _replay_keeps_signs(swap, pairs, (0, 1), (1, -1))
+    # an image outside the table is no symmetry either
+    assert not _replay_keeps_signs((1, 0, 2, 3), pairs, (0, 1), (1, 1))
+
+
+def test_provider_documents_are_deterministic_gzip_members():
+    def payloads():
+        return {
+            p.path: p
+            for p in umami_bundle_payloads(
+                processes=[process("a"), process("b")], compiled_model=model()
+            )
+        }
+
+    first, second = payloads(), payloads()
+    index = json.loads(first["API/umami/metadata.json"].content)
+    for entry in index["providers"]:
+        member = first[f"API/umami/{entry['metadata']}"]
+        assert member.media_type == "application/gzip"
+        assert member.content == second[member.path].content
+        # fixed header (no name, mtime 0, OS 255) whatever zlib writes
+        assert member.content[:10] == UMAMI_GZIP_HEADER
+        assert UMAMI_GZIP_HEADER[3] == 0 and UMAMI_GZIP_HEADER[4:8] == bytes(4)
+        assert document(member.content)["provider"]["id"] == entry["id"]
+
+
+def test_uncompressed_metadata_opt_out(monkeypatch):
+    monkeypatch.setenv("PYAMPLICOL_PAYLOAD_COMPRESSION", "off")
+    single = {
+        p.path: p
+        for p in umami_bundle_payloads(processes=[process()], compiled_model=model())
+    }
+    assert "API/umami/metadata.json.gz" not in single
+    assert single["API/umami/metadata.json"].media_type == "application/json"
+    assert json.loads(single["API/umami/metadata.json"].content)["provider"]["id"]
+    several = {
+        p.path: p
+        for p in umami_bundle_payloads(
+            processes=[process("a"), process("b")], compiled_model=model()
+        )
+    }
+    index = json.loads(several["API/umami/metadata.json"].content)
+    assert [e["metadata"] for e in index["providers"]] == [
+        f"providers/{e['id']}/metadata.json" for e in index["providers"]
+    ]
+    assert not any(path.endswith(".gz") for path in several)
+
+
+@pytest.mark.parametrize("compression", ["on", "off"])
+@pytest.mark.parametrize("count", [1, 2])
+def test_umami_documents_are_read_in_either_layout(
+    tmp_path, monkeypatch, compression, count
+):
+    monkeypatch.setenv("PYAMPLICOL_PAYLOAD_COMPRESSION", compression)
+    inputs = [process("a"), process("b")][:count]
+    payloads = umami_bundle_payloads(processes=inputs, compiled_model=model())
+    for payload in payloads:
+        path = tmp_path / payload.path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(payload.content)
+    expected = json.loads(json.dumps(export(*inputs)))
+    assert load_umami_documents(tmp_path / "API/umami") == expected
+
+
+def test_umami_documents_stay_below_their_directory(tmp_path):
+    root = tmp_path / "API/umami"
+    root.mkdir(parents=True)
+    (tmp_path / "metadata.json").write_text("{}", encoding="utf-8")
+    index = {
+        "kind": "pyamplicol-umami-provider-index",
+        "providers": [{"id": "p0", "metadata": "../metadata.json"}],
+    }
+    (root / "metadata.json").write_text(json.dumps(index), encoding="utf-8")
+    with pytest.raises(ValueError, match="leaves"):
+        load_umami_documents(root)
+
+
+class _Abort(Exception):
+    pass
+
+
+def test_manifest_records_the_compressed_metadata(tmp_path):
+    from pyamplicol.artifacts.writer import ArtifactBuilder
+
+    with pytest.raises(_Abort), ArtifactBuilder(tmp_path / "artifact") as builder:
+        for payload in umami_bundle_payloads(
+            processes=[process()], compiled_model=model()
+        ):
+            builder.add_bytes(
+                payload.path,
+                payload.content,
+                role=payload.role,
+                media_type=payload.media_type,
+            )
+        records = {r.path: r for r in builder.payload_records()}
+        record = records["API/umami/metadata.json.gz"]
+        data = builder.staged_path(record.path).read_bytes()
+        assert "API/umami/metadata.json" not in records
+        assert (record.role, record.media_type) == ("sdk-metadata", "application/gzip")
+        assert record.sha256 == hashlib.sha256(data).hexdigest()
+        assert record.size_bytes == len(data)
+        assert document(data) == json.loads(json.dumps(export(process())[0]))
+        raise _Abort

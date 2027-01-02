@@ -55,7 +55,9 @@ The distributed `pyamplicol._rusticol` extension and the C SDK archive
 `librusticol_capi.a` statically link pyAmpliCol's own Rust crates (0BSD) with
 their Rust dependencies: Symbolica's Rust crates, Rug and its `gmp-mpfr-sys`
 bindings, SymJIT, NinjaRS, oneloopmaster, TIRust, GammaLoop's FeynKit, Spenso,
-Idenso and linnet crates, and published crates.io crates.
+Idenso and linnet crates, and published crates.io crates. The SDK's
+tree-only archive `librusticol_capi_tree.a` links a subset of them, without
+Symbolica, GMP, MPFR, MPC and the one-loop crates.
 Higher-precision Python evaluation additionally loads the separately installed
 Symbolica Python package, which remains subject to Symbolica's terms.
 
@@ -65,6 +67,13 @@ has a `LICENSE-NOTE` there; `tools/release/rust_licence_inventory.py` checks
 this against the crates linked on every release target. The crates
 distributed under the Mozilla Public License 2.0 (`colored`, `option-ext`,
 `smartstring`) are used unmodified; their sources are published on crates.io.
+
+### Zstandard
+
+The Zstandard library 1.5.7 (`libzstd`), compiled from the sources bundled by
+the crate `zstd-sys` 2.0.16, is linked into the extension and both SDK archives
+under its BSD-3-Clause license (it is dual-licensed with the GNU General Public
+License version 2); its texts are in `licenses/rust/zstd-sys-2.0.16+zstd.1.5.7/`.
 
 ### GMP, MPFR and MPC
 

@@ -16,9 +16,10 @@
 
 pyamplicol generates the colour-ordered matrix elements of a process definition
 in SubProcesses/A<n>_<name>: a leading-colour artifact (lc), a full-colour one
-(full), the sources of the UMAMI library returning their ratio (reweight), and
-the leading-colour artifact of the denominator of that ratio, with the layout
-that evaluates all colour flows at one helicity at once (lc_all_flows).
+(full), the sources of the UMAMI library returning their ratio (reweight), and,
+unless the selector-only full-colour artifact gives the leading colour of the
+denominator of that ratio itself, a leading-colour artifact with the layout that
+evaluates all colour flows at one helicity at once (lc_all_flows).
 Its makefile builds the libraries into lib/. Every UMAMI channel of every
 provider becomes one entry of subprocesses.json: the colour orderings sampled
 by one colour-ordered phase-space channel, each weighted by its density over
@@ -30,6 +31,7 @@ relabelling that is a symmetry of the allowed vertices are generated once
 representative.
 """
 
+import gzip
 import hashlib
 import json
 import logging
@@ -44,22 +46,34 @@ logger = logging.getLogger('madgraph.export_amplicol')
 pjoin = os.path.join
 
 MODEL_FILE = 'amplicol_model.pyamplicol-model'
+# JIT optimisation level of the evaluators of the compiled model
+MODEL_JIT_OPTIMIZATION = 2
+# directory of the compiled models shared by all outputs, 'off' to disable it
+MODEL_CACHE_ENV = 'MG7_AMPLICOL_MODEL_CACHE'
 # the pyamplicol that generated the output, checked before compiling
 PYAMPLICOL_RECORD = 'amplicol_pyamplicol.json'
 
 MAKEFILE = """\
-# Builds the AmpliCol matrix elements of this process into ../../lib.
+# Builds the AmpliCol matrix elements of this process directly into ../../lib.
 RUSTICOL_CONFIG ?= $(CURDIR)/../rusticol-config
-BUILD := $(CURDIR)/build
+LIBDIR := $(CURDIR)/../../lib
 
 all:
 \t$(CURDIR)/../check-pyamplicol
-\t$(MAKE) -C lc/API/umami shared BUILD_DIR=$(BUILD)/lc RUSTICOL_CONFIG=$(RUSTICOL_CONFIG)
-\t$(MAKE) -C reweight shared BUILD_DIR=$(BUILD)/reweight RUSTICOL_CONFIG=$(RUSTICOL_CONFIG)
-%(copies)s
+\t$(MAKE) -C lc/API/umami shared UMAMI_LIBRARY_DIR=$(LIBDIR) \\
+\t  UMAMI_LIBRARY_NAME=%(library)s RUSTICOL_CONFIG=$(RUSTICOL_CONFIG)
+\t$(MAKE) -C reweight shared UMAMI_LIBRARY_DIR=$(LIBDIR) \\
+\t  UMAMI_LIBRARY_NAME=%(ratio_library)s RUSTICOL_CONFIG=$(RUSTICOL_CONFIG)
+
 clean:
-\trm -rf $(BUILD)
+\trm -f %(libraries)s
 """
+
+
+def library_names(name):
+    """The UMAMI_LIBRARY_NAME of the leading-colour and the ratio libraries of
+    a process directory (% is the provider id), as subprocesses.json names them."""
+    return 'libamplicol_%s_%%.so' % name, 'libamplicol_%s_%%_ratio.so' % name
 
 
 # rusticol-config of the pyamplicol in pyamplicol/install, for the makefiles
@@ -107,17 +121,27 @@ def write_rusticol_config(subproc_dir, pyamplicol):
         json.dump(pyamplicol, stream, indent=2)
 
 
+def read_metadata_file(path):
+    """One UMAMI metadata file, gunzipped when it is named *.gz."""
+    with (gzip.open if path.endswith('.gz') else open)(path, 'rt', encoding='utf-8') as stream:
+        return json.load(stream)
+
+
 def load_metadata(artifact):
-    """The UMAMI metadata documents of an artifact, one per provider."""
-    root = pjoin(artifact, 'API', 'umami')
-    with open(pjoin(root, 'metadata.json')) as stream:
-        data = json.load(stream)
+    """The UMAMI metadata documents of an artifact, one per provider: the
+    document is metadata.json.gz, or metadata.json (an index with several
+    providers, or a document of an older or uncompressed artifact)."""
+    root = os.path.realpath(pjoin(artifact, 'API', 'umami'))
+    path = pjoin(root, 'metadata.json.gz')
+    data = read_metadata_file(path if os.path.isfile(path) else pjoin(root, 'metadata.json'))
     if data.get('kind') != 'pyamplicol-umami-provider-index':
         return [data]
     documents = []
     for provider in data['providers']:
-        with open(pjoin(root, provider['metadata'])) as stream:
-            documents.append(json.load(stream))
+        path = os.path.realpath(pjoin(root, provider['metadata']))
+        if os.path.commonpath([root, path]) != root:
+            raise ValueError('UMAMI metadata path %r leaves %s' % (provider['metadata'], root))
+        documents.append(read_metadata_file(path))
     return documents
 
 
@@ -259,8 +283,10 @@ def max_matched_jets(proc_defs, model):
 
 def model_job(model, cache_path, pyamplicol=None):
     """The UFO model of the output with its restriction, compiled for
-    pyamplicol once per output and again when the model, its restriction or
-    pyamplicol change: the cache is keyed by a sidecar json file."""
+    pyamplicol once per model, restriction, pyamplicol and compile settings:
+    shared by the outputs through the cache of model_cache_dir and copied into
+    the output, whose sidecar json file records the key."""
+    import platform
     path = model.get('modelpath')
     reference = model.get('name')
     # the suffix after the UFO directory name, which may itself contain '-'
@@ -274,13 +300,68 @@ def model_job(model, cache_path, pyamplicol=None):
     sources = {'model': os.path.realpath(path), 'restriction': restriction,
                'restriction_card': file_hash(pjoin(path, 'restrict_default.dat')
                                              if restriction == 'default' else restriction),
+               'model_files': ufo_hash(path),
+               'jit_optimization_level': MODEL_JIT_OPTIMIZATION,
+               'platform': '%s-%s' % (sys.platform, platform.machine()),
                'pyamplicol': pyamplicol}
     key = hashlib.sha256(json.dumps(sources, sort_keys=True).encode()).hexdigest()
     key_file = os.path.splitext(cache_path)[0] + '.json'
-    if not (os.path.exists(cache_path) and cached_model_key(key_file) == key):
+    shared = model_cache_dir()
+    if not (os.path.exists(cache_path) and cached_model_key(key_file) == key) and \
+            not (shared and shared_model(shared, key)):
         logger.info('Compiling the model %s for AmpliCol' % reference)
     return {'path': path, 'restriction': restriction, 'cache': cache_path,
-            'key': key, 'key_file': key_file, 'sources': sources}
+            'key': key, 'key_file': key_file, 'sources': sources,
+            'shared_cache': shared,
+            'jit_optimization_level': MODEL_JIT_OPTIMIZATION}
+
+
+def model_cache_dir():
+    """The directory of the compiled models shared by the outputs:
+    $MG7_AMPLICOL_MODEL_CACHE, None if that is 'off', by default mg7_models in
+    the cache of pyamplicol ($PYAMPLICOL_CACHE_DIR or the user cache directory)."""
+    configured = os.environ.get(MODEL_CACHE_ENV)
+    if configured:
+        if configured.strip().lower() in ('off', 'none', 'no', 'false', '0'):
+            return None
+        return os.path.abspath(os.path.expanduser(configured))
+    root = os.environ.get('PYAMPLICOL_CACHE_DIR')
+    if root:
+        root = os.path.expanduser(root)
+    else:
+        try:
+            from platformdirs import user_cache_path
+            root = str(user_cache_path('pyamplicol'))
+        except ImportError:
+            root = os.path.join(os.path.expanduser('~'), '.cache', 'pyamplicol')
+    return os.path.abspath(pjoin(root, 'mg7_models'))
+
+
+def shared_model(cache_dir, key):
+    """The compiled model of ``key`` in the shared cache, None unless its
+    sidecar json file records that key and the size of the model file."""
+    path = pjoin(cache_dir, key + '.pyamplicol-model')
+    try:
+        with open(pjoin(cache_dir, key + '.json')) as stream:
+            record = json.load(stream)
+        if record.get('key') == key and os.path.getsize(path) == record.get('size'):
+            return path
+    except (OSError, ValueError, AttributeError):
+        pass
+    return None
+
+
+def ufo_hash(path):
+    """The sha256 of the python files of a UFO model."""
+    digest = hashlib.sha256()
+    try:
+        names = sorted(name for name in os.listdir(path) if name.endswith('.py'))
+    except OSError:
+        return None
+    for name in names:
+        with open(pjoin(path, name), 'rb') as stream:
+            digest.update(name.encode() + b'\0' + stream.read() + b'\0')
+    return digest.hexdigest()
 
 
 def file_hash(path):
@@ -382,6 +463,34 @@ def switch_lines(procdef, model):
     return SWITCH_LINES if len(initial) == 2 and partons else None
 
 
+class SwitchTargets(object):
+    """The targets of a flavour-switch sidecar (hundreds of MB at 7j), read only
+    when iterated: whether it has any is read from the first bytes of the file,
+    which json.dumps writes as {"switch_lines": ..., "targets": [...], ...}."""
+
+    def __init__(self, path):
+        self.path = path
+        self.loaded = None
+
+    def __bool__(self):
+        if self.loaded is not None:
+            return bool(self.loaded)
+        with open(self.path) as stream:
+            head = stream.read(256)
+        match = re.match(r'\{"switch_lines": [^,]*, "targets": \[(.)', head)
+        if match is None:
+            return bool(list(self))
+        return match.group(1) != ']'
+
+    __nonzero__ = __bool__
+
+    def __iter__(self):
+        if self.loaded is None:
+            with open(self.path) as stream:
+                self.loaded = json.load(stream)['targets']
+        return iter(self.loaded)
+
+
 def subprocess_entries(metadata, model, rel_dir, me_path, ratio_path, qcd_power,
                        initial_legs, switch=None):
     """One subprocesses.json entry per channel of a UMAMI provider; initial_legs
@@ -459,6 +568,33 @@ def subprocess_entries(metadata, model, rel_dir, me_path, ratio_path, qcd_power,
     return entries
 
 
+def share_color_flows(entries):
+    """The subprocesses.json entries with each [amplicol] colour table written
+    once: an entry with the table (the same object) of an earlier one refers to
+    that entry by its index, "color_flows_of", see resolve_color_flows."""
+    holders = {}
+    shared = []
+    for index, entry in enumerate(entries):
+        flows = entry.get('color_flows')
+        if entry.get('backend') == 'amplicol' and flows:
+            if id(flows) in holders:
+                entry = {key: value for key, value in entry.items() if key != 'color_flows'}
+                entry['color_flows_of'] = holders[id(flows)]
+            else:
+                holders[id(flows)] = index
+        shared.append(entry)
+    return shared
+
+
+def resolve_color_flows(entries):
+    """The subprocesses.json entries as read, with the colour tables written once
+    by share_color_flows put back in every entry (shared, not copied)."""
+    for entry in entries:
+        if 'color_flows_of' in entry:
+            entry['color_flows'] = entries[entry.pop('color_flows_of')]['color_flows']
+    return entries
+
+
 def clustering_model(model):
     """The particles and 3-point vertices of the model without its flavour
     grouping, for the MLM clustering of [amplicol] events
@@ -522,9 +658,24 @@ def export_amplicol_processes(*args, **kwargs):
 
 
 def _export_amplicol_processes(dir_path, proc_defs, model, multiparticles=None,
-                               interactive=None, jobs=None):
+                               interactive=None, jobs=None, flavor_unions=True,
+                               flavor_union_crossing=False,
+                               selector_only_full_colour=False):
     """The body of export_amplicol_processes. ``interactive`` and ``jobs`` are
-    those of the pyamplicol installation, see bootstrap.ensure_pyamplicol."""
+    those of the pyamplicol installation, see bootstrap.ensure_pyamplicol;
+    ``flavor_unions`` generates the LC and full-colour artifacts with flavour-union
+    templates (option amplicol_flavor_unions); ``flavor_union_crossing`` also joins
+    crossed flavours in the LC artifact, and in the full-colour one when it is
+    selector-only (option amplicol_flavor_union_crossing, which needs the unions);
+    ``selector_only_full_colour`` generates the full-colour artifact with only its
+    one-helicity-per-point programs (option amplicol_selector_only_full_colour).
+    The keyword defaults of the crossing and selector-only options are off; the MG
+    defaults are in MadGraphCmd.options_madgraph, which ProcessExporterMG7 passes."""
+    if flavor_union_crossing and not flavor_unions:
+        # debug: the crossing default makes this the usual unions-off case
+        logger.debug('amplicol_flavor_union_crossing has no effect without '
+                    'amplicol_flavor_unions')
+        flavor_union_crossing = False
     pyamplicol = check_pyamplicol(interactive, jobs)
     subproc_dir = pjoin(dir_path, 'SubProcesses')
     write_rusticol_config(subproc_dir, pyamplicol)
@@ -544,10 +695,16 @@ def _export_amplicol_processes(dir_path, proc_defs, model, multiparticles=None,
                               sorted(leg_pdgs(leg, model))
                               for leg in procdef.get('legs') if not leg.get('state')]})
     from madgraph.iolibs import amplicol_generation
+    job = {'model': model_job(model, pjoin(subproc_dir, MODEL_FILE), pyamplicol),
+           'processes': processes,
+           'flavor_unions': bool(flavor_unions)}
+    # only when set, so that jobs without crossing keep their keys
+    if flavor_union_crossing:
+        job['flavor_union_crossing'] = True
+    if selector_only_full_colour:
+        job['selector_only_full_colour'] = True
     try:
-        providers = amplicol_generation.generate({
-            'model': model_job(model, pjoin(subproc_dir, MODEL_FILE), pyamplicol),
-            'processes': processes})
+        providers = amplicol_generation.generate(job)
     except Exception as error:
         logger.error('pyamplicol failed to generate the [amplicol] matrix elements')
         raise madgraph.InvalidCmd('pyamplicol failed to generate the [amplicol] '
@@ -562,25 +719,23 @@ def _export_amplicol_processes(dir_path, proc_defs, model, multiparticles=None,
         qcd_power = amplitude_qcd_power(procdef, orders)
         initial_legs = [set(leg_pdgs(leg, model))
                         for leg in procdef.get('legs') if not leg.get('state')]
-        copies = []
+        library, ratio_library = library_names(name)
+        libraries = []
         for provider_id, metadata in zip(provider_ids, load_metadata(pjoin(path, 'lc'))):
-            library = metadata['provider']['library']
-            me_path = pjoin('lib', 'libamplicol_%s_%s.so' % (name, provider_id))
-            ratio_path = pjoin('lib', 'libamplicol_%s_%s_ratio.so' %
-                               (name, provider_id))
-            copies.append('\tcp $(BUILD)/lc/%s ../../%s' % (library, me_path))
-            copies.append('\tcp $(BUILD)/reweight/libreweight_%s.so ../../%s' %
-                          (provider_id, ratio_path))
+            me_path = pjoin('lib', library.replace('%', provider_id))
+            ratio_path = pjoin('lib', ratio_library.replace('%', provider_id))
+            libraries += ['$(LIBDIR)/' + os.path.basename(p) for p in (me_path, ratio_path)]
             switch_file = 'flavor_switch_%s.json' % provider_id
             switch = None
             if os.path.isfile(pjoin(path, 'reweight', switch_file)):
-                with open(pjoin(path, 'reweight', switch_file)) as stream:
-                    switch = (pjoin(rel_dir, 'reweight', switch_file), json.load(stream))
+                switch = (pjoin(rel_dir, 'reweight', switch_file),
+                          {'targets': SwitchTargets(pjoin(path, 'reweight', switch_file))})
             entries.extend(subprocess_entries(metadata, model, rel_dir, me_path,
                                               ratio_path, qcd_power, initial_legs,
                                               switch))
         with open(pjoin(path, 'makefile'), 'w') as stream:
-            stream.write(MAKEFILE % {'copies': '\n'.join(copies)})
+            stream.write(MAKEFILE % {'library': library, 'ratio_library': ratio_library,
+                                     'libraries': ' '.join(libraries)})
         with open(pjoin(path, 'process.json'), 'w') as stream:
             json.dump({'process': procdef.nice_string(prefix=False),
                        'expression': process['expression'],

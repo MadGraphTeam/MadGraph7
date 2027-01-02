@@ -321,6 +321,25 @@ class AmplicolExportTest(unittest.TestCase):
             3, [partons, partons], switch)[0]
         self.assertEqual(entry['flavor_switch'], switch[0])
         self.assertEqual(entry['switch_resonance_pdgs'], [[[24]], [[-24]], [[0]]])
+        # the sidecar as the export reads it: its targets loaded only when needed
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, 'flavor_switch_p0.json')
+            for targets in (switch[1]['targets'], []):
+                with open(path, 'w') as stream:
+                    json.dump({'switch_lines': 3, 'targets': targets,
+                               'color_flow_offset': 0, 'color_flows': []}, stream)
+                lazy = export_amplicol.SwitchTargets(path)
+                self.assertEqual(bool(lazy), bool(targets))
+                lazy_entry = export_amplicol.subprocess_entries(
+                    metadata, self.cmd._curr_model, 'SubProcesses/A1', 'me.so',
+                    'ratio.so', 3, [partons, partons],
+                    (switch[0], {'targets': lazy}))[0]
+                if targets:
+                    self.assertEqual(lazy_entry, entry)
+                else:
+                    self.assertNotIn('flavor_switch', lazy_entry)
 
 
 class AmplicolLaunchResonancesTest(unittest.TestCase):
@@ -489,6 +508,47 @@ class AmplicolLeadingColourFlavoursTest(unittest.TestCase):
             self.assertEqual(self.module.lc_flavor_mode(process.run_card), 'all')
             self.assertEqual(self.module.event_flavors(meta, process), flavors)
 
+    def test_switch_targets_are_built_once_for_all_subprocesses(self):
+        import json
+        import os
+        import tempfile
+        from types import SimpleNamespace
+        flavors = self.meta['flavors'] + [{
+            'index': 5, 'options': [[2, -2, 1, -1, 3, -3]], 'factor': 1.,
+            'mirror': True, 'channels': [0]}]
+        process = SimpleNamespace(run_card={'amplicol': {
+            'lc_flavors': 'two_lines_resample', 'color_accuracy': 'full'}})
+        targets = [[2, -2, 1, -1, 3, -3], [2, -2, 1, -1, -3, 3], [1, -1, 2, -2, 3, -3]]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'flavor_switch_p0.json')
+            with open(path, 'w') as stream:
+                json.dump({'switch_lines': 3, 'targets': targets,
+                           'color_flow_offset': 0, 'color_flows': []}, stream)
+            # two channels of one provider: other flavours, the same switch file
+            metas = [{'backend': 'amplicol', 'flavors': flavors, 'flavor_switch': path},
+                     {'backend': 'amplicol', 'flavors': flavors[1:],
+                      'flavor_switch': path}]
+            first = [self.module.event_flavors(meta, process) for meta in metas]
+            again = [self.module.event_flavors(meta, process) for meta in metas]
+            # a new output into the same directory is read again
+            with open(path, 'w') as stream:
+                json.dump({'switch_lines': 3, 'targets': targets[:1],
+                           'color_flow_offset': 0, 'color_flows': []}, stream)
+            rewritten = self.module.event_flavors(metas[0], process)
+            self.assertEqual([f['options'] for f in rewritten[5:]], [targets[:1]])
+            self.assertEqual(self.module.flavor_switch(metas[0], process)['targets'],
+                             targets[:1])
+        # as the dicts built on every call before
+        for meta, events in zip(metas, first):
+            kept = self.module.lc_flavors(meta, 'two_lines_resample')['flavors']
+            self.assertEqual(events, kept + [
+                {'index': -1, 'options': [pdgs], 'weights': [1.0]} for pdgs in targets])
+        self.assertEqual(first, again)
+        # built once and shared by the subprocesses
+        for one, two in zip(first[0][5:], first[1][4:]):
+            self.assertIs(one, two)
+        self.assertIs(first[0][-1], again[0][-1])
+
     def test_switched_events_keep_the_channel_of_their_diagram(self):
         meta = {'switch_resonance_pdgs': [[[24], [24]], [[-24], [0]]]}
         diagrams = [(0, (24,)), (1, (24,))]
@@ -504,6 +564,37 @@ class AmplicolLeadingColourFlavoursTest(unittest.TestCase):
              'flavors': [], 'switch_resonance_pdgs': [[[24]]]},
             lambda pid: 0.0, lambda pid: 0.0)
         self.assertEqual(resonances['switch_resonance_pdgs'], [[[]]])
+
+    def test_mlm_clustering_classes_follow_lc_flavors(self):
+        """One clustering class per flavour of the leading-colour pass, in the
+        order the events index them, also when built before lc_flavors."""
+        from types import SimpleNamespace
+        from unittest import mock
+        module = self.module
+        flavors = [dict(f, color_index=0) for f in self.meta['flavors']]
+        flavors.insert(1, {'index': 5, 'options': [[2, -2, 1, -1, 3, -3]],
+                           'factor': 1., 'mirror': True, 'channels': [0],
+                           'color_index': 0})
+        meta = {'flavors': flavors, 'color_flows': [[[0, 0]] * 4],
+                'incoming': [21, 21], 'outgoing': [21, 21], 'path': 'P1'}
+        for mode, count in [('two_lines_resample', 5), ('all', 6)]:
+            subprocess = SimpleNamespace(meta=meta, process=SimpleNamespace(
+                run_card={'amplicol': {'lc_flavors': mode, 'color_accuracy': 'full'},
+                          'beam': {'clustering_history': 'all_diagrams'},
+                          'scale.dynamical_scale_choice': 'mlm'}),
+                incoming_masses=[0., 0.], outgoing_masses=[0., 0.])
+            with mock.patch.object(module.os.path, 'exists', return_value=True), \
+                    mock.patch.object(module, 'vertex_table'), \
+                    mock.patch.object(module, 'max_coupling_orders', return_value=()), \
+                    mock.patch.object(module, 'clustering_diagrams', return_value=[()]), \
+                    mock.patch.object(module, 'madspace_lines', return_value=[]), \
+                    mock.patch.object(module, 'ms') as ms:
+                module.AmplicolSubprocess.build_mlm_clustering(subprocess, {})
+            flavor_classes = ms.MLMClustering.call_args[0][1]
+            self.assertEqual(flavor_classes, list(range(count)))
+            pdgs = [call[0][0] for call in ms.ClusteringClass.call_args_list]
+            self.assertEqual(pdgs, [[abs(p) for p in f['options'][0]] for f in
+                                    module.lc_flavors(meta, mode)['flavors']])
 
     def test_subprocesses_without_lc_flavours_are_skipped(self):
         from types import SimpleNamespace

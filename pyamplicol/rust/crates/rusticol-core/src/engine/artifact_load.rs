@@ -495,7 +495,20 @@ fn validate_loaded_execution_references(
         }
         #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
         LoadedExecutionManifest::Recurrence(manifest) => {
-            let schedule = artifact.payload(&manifest.plan.runtime_schedule.path)?;
+            // Selector-only processes reference the companion schedule alone.
+            let plan = manifest
+                .plan
+                .as_ref()
+                .or_else(|| {
+                    manifest
+                        .helicity_selector_companion
+                        .as_ref()
+                        .map(|companion| &companion.plan)
+                })
+                .ok_or_else(|| {
+                    RusticolError::integrity("recurrence process references no schedule")
+                })?;
+            let schedule = artifact.payload(&plan.runtime_schedule.path)?;
             if schedule.role != PayloadRole::EvaluatorState || schedule.process_id.is_some() {
                 return Err(RusticolError::security(
                     "recurrence root schedule is not an unbound evaluator-state payload",
@@ -504,7 +517,7 @@ fn validate_loaded_execution_references(
             let relative_root = evaluator_root.strip_prefix(artifact.root()).map_err(|_| {
                 RusticolError::security("recurrence process root escapes the verified artifact")
             })?;
-            let binding = relative_root.join(&manifest.plan.process_binding.path);
+            let binding = relative_root.join(&plan.process_binding.path);
             let binding = binding.to_str().ok_or_else(|| {
                 RusticolError::security("recurrence process-binding path is not valid UTF-8")
             })?;
@@ -1027,7 +1040,7 @@ pub(super) fn charge_conjugate_color_id(id: &str) -> Cow<'_, str> {
     }
 }
 
-fn canonical_helicity_id(values: &[i32]) -> String {
+pub(super) fn canonical_helicity_id(values: &[i32]) -> String {
     format!(
         "h:{}",
         values
@@ -1068,7 +1081,7 @@ pub(crate) fn split_line_trace_color_id(id: &str) -> RusticolResult<Option<LineT
 }
 
 /// Closed traces re-anchored at their minimum label, ordered by first label.
-fn canonical_closed_traces(traces: Vec<Vec<usize>>) -> Vec<Vec<usize>> {
+pub(super) fn canonical_closed_traces(traces: Vec<Vec<usize>>) -> Vec<Vec<usize>> {
     let mut traces = traces
         .into_iter()
         .map(|mut trace| {
@@ -1087,7 +1100,7 @@ fn canonical_closed_traces(traces: Vec<Vec<usize>>) -> Vec<Vec<usize>> {
     traces
 }
 
-fn line_trace_color_id(open: &[usize], traces: &[Vec<usize>]) -> String {
+pub(super) fn line_trace_color_id(open: &[usize], traces: &[Vec<usize>]) -> String {
     let join = |word: &[usize]| {
         word.iter()
             .map(usize::to_string)
@@ -1111,7 +1124,7 @@ fn line_trace_color_word(open: &[usize], traces: &[Vec<usize>]) -> Vec<usize> {
         .collect()
 }
 
-fn canonical_color_id(word: &[usize]) -> String {
+pub(super) fn canonical_color_id(word: &[usize]) -> String {
     if word.is_empty() {
         return "flow:singlet".to_string();
     }

@@ -3619,10 +3619,32 @@ def _terminating_fraction_decimal(value: Fraction) -> Decimal:
 
 
 def _canonical_sha256(value: object) -> str:
+    if _is_plain_json(value):
+        # json.dumps writes the same bytes for these types, without a generator per node
+        return hashlib.sha256(_canonical_json_bytes(value)).hexdigest()
     digest = hashlib.sha256()
     for chunk in _iter_canonical_json_chunks(value):
         digest.update(chunk)
     return digest.hexdigest()
+
+
+def _is_plain_json(value: object) -> bool:
+    """Whether ``value`` holds only dicts with str keys, lists, tuples, str,
+    int, bool and None (exact types): those _iter_canonical_json_chunks and
+    json.dumps encode alike."""
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        kind = type(item)
+        if kind is dict:
+            if not all(type(key) is str for key in item):
+                return False
+            stack.extend(item.values())
+        elif kind is list or kind is tuple:
+            stack.extend(item)
+        elif item is not None and kind not in (str, int, bool):
+            return False
+    return True
 
 
 def _canonical_json_bytes(value: object) -> bytes:

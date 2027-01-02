@@ -508,10 +508,11 @@ pyamplicol export-recurrence artifacts/uu_gg -o recurrence.json \
   --color-flow flow:2,4,3,1 --reference-points point.json --indent 2
 ```
 
-By default it exports every process, alias, group member and color flow;
-`--process` and `--color-flow` select some, `--model-parameters` changes
-parameters first, and `--reference-points` adds binary64 reference values.
-An artifact at NLC or full color is refused. The format is on
+By default it exports every process, alias, group member (a crossed
+flavour-union member through its template) and color flow; `--process` and
+`--color-flow` select some, `--model-parameters` changes parameters first,
+and `--reference-points` adds binary64 reference values. An artifact at NLC
+or full color is refused. The format is on
 [Recurrence export format](../reference/recurrence-export.md).
 
 ## Limits

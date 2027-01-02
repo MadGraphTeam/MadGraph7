@@ -15,7 +15,7 @@ import runpy
 import shlex
 import tempfile
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -90,11 +90,21 @@ class SdkInfo:
     rust_source: Path
     system_libraries: tuple[str, ...]
     frameworks: tuple[str, ...]
+    # The tree-only archive (no loop SDK, no Symbolica), if the SDK ships one.
+    tree_archive: SdkArchive | None = None
     # The resolved archive path, once known (functools.cached_property would
     # serialize every instance's first use behind one lock on Python 3.11).
     _resolved: dict[str, Path] = field(
         default_factory=dict, init=False, repr=False, compare=False, hash=False
     )
+
+    def tree(self) -> SdkInfo:
+        """This SDK with the tree-only archive as its library (the full archive
+        when there is none). It lacks rusticol_runtime_set_options."""
+
+        if self.tree_archive is None:
+            return self
+        return replace(self, archive=self.tree_archive, tree_archive=None)
 
     @property
     def library(self) -> Path:
@@ -321,11 +331,13 @@ def _confined(root: Path, relative: str) -> Path:
     return path
 
 
-def _sdk_archive(root: Path, metadata: dict[str, Any], version: str) -> SdkArchive:
+def _sdk_archive(
+    root: Path, metadata: dict[str, Any], version: str, key: str = "archive"
+) -> SdkArchive:
     """The shipped archive: plain, or compressed with its unpacked digest."""
 
-    relative = str(metadata["archive"])
-    compression = metadata.get("archive_compression")
+    relative = str(metadata[key])
+    compression = metadata.get(f"{key}_compression")
     if compression is None:
         return SdkArchive(_confined(root, relative), version)
     if (
@@ -369,6 +381,11 @@ def load_sdk_info() -> SdkInfo:
             "Rusticol SDK metadata version does not match pyamplicol"
         )
     archive = _sdk_archive(root, metadata, package_version)
+    tree_archive = (
+        _sdk_archive(root, metadata, package_version, "tree_archive")
+        if "tree_archive" in metadata
+        else None
+    )
     for required in (
         "include/rusticol.h",
         "include/rusticol.hpp",
@@ -389,6 +406,7 @@ def load_sdk_info() -> SdkInfo:
         ),
         system_libraries=tuple(map(str, link.get("system_libraries", []))),
         frameworks=tuple(map(str, link.get("frameworks", []))),
+        tree_archive=tree_archive,
     )
 
 
@@ -408,8 +426,12 @@ def prune_other_versions(info: SdkInfo) -> tuple[Path, ...]:
     import shutil
 
     root = sdk_cache_root()
-    own = info.archive.cache_path
-    keep = None if own is None else own.parent
+    owned = (info.archive, *(() if info.tree_archive is None else (info.tree_archive,)))
+    keep = {
+        archive.cache_path.parent.resolve()
+        for archive in owned
+        if archive.cache_path is not None
+    }
     removed = []
     if not root.is_dir():
         return ()
@@ -417,7 +439,7 @@ def prune_other_versions(info: SdkInfo) -> tuple[Path, ...]:
         version, _sep, digest = entry.name.rpartition("-")
         if not (entry.is_dir() and version and _SHA256.fullmatch(digest)):
             continue
-        if keep is not None and entry.resolve() == keep.resolve():
+        if entry.resolve() in keep:
             continue
         shutil.rmtree(entry)
         removed.append(entry)
@@ -442,6 +464,12 @@ def _parser() -> argparse.ArgumentParser:
     group.add_argument("--rustflags", action="store_true")
     group.add_argument("--cargo-rustflags", action="store_true")
     group.add_argument("--json", action="store_true")
+    parser.add_argument(
+        "--tree",
+        action="store_true",
+        help="report the tree-only archive (no loop SDK or Symbolica) for "
+        "--library, --libs, --rustflags and --json",
+    )
     group.add_argument(
         "--prune-other-versions",
         action="store_true",
@@ -483,7 +511,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
         # A compressed archive is unpacked here by the outputs that name it.
-        output = _output(args, load_sdk_info())
+        info = load_sdk_info()
+        tree = args.tree and not args.prune_other_versions
+        output = _output(args, info.tree() if tree else info)
     except SdkUnavailableError as error:
         _parser().error(str(error))
     print(output)

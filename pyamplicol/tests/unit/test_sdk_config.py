@@ -538,3 +538,30 @@ def test_standalone_compressed_sdk_cli_unpacks_into_the_override(
     assert shlex.split(query("--libs"))[0] == str(expected)
     assert json.loads(query("--json"))["library"] == str(expected)
     assert expected.read_bytes() == _ARCHIVE
+
+
+def test_tree_option_selects_the_tree_only_archive(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = _sdk(tmp_path)
+    monkeypatch.setattr(config, "_resource_root", lambda: root)
+    monkeypatch.setattr(config, "_package_version", lambda: "0.1.0")
+    # without a tree archive, --tree reports the full one
+    assert config.main(["--library", "--tree"]) == 0
+    assert capsys.readouterr().out.strip() == str(root / "lib" / "librusticol_capi.a")
+
+    (root / "lib" / "librusticol_capi_tree.a").write_bytes(b"tree archive")
+    metadata = json.loads((root / "metadata.json").read_text(encoding="utf-8"))
+    metadata["tree_archive"] = "lib/librusticol_capi_tree.a"
+    (root / "metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
+    info = config.load_sdk_info()
+    assert info.library == root / "lib" / "librusticol_capi.a"
+    tree = info.tree()
+    assert tree.library == root / "lib" / "librusticol_capi_tree.a"
+    assert tree.link_flags[1:] == info.link_flags[1:]
+    assert config.main(["--libs", "--tree"]) == 0
+    assert shlex.split(capsys.readouterr().out)[0] == str(tree.library)
+    assert config.main(["--library"]) == 0
+    assert capsys.readouterr().out.strip() == str(info.library)

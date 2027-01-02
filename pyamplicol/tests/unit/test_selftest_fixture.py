@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: 0BSD
 from __future__ import annotations
 
+import gzip
 import hashlib
 import importlib.util
 import io
@@ -26,6 +27,11 @@ SELFTEST_API_DRIVERS = (
     Path("cpp/check_standalone.cpp"),
     Path("fortran/check_standalone.f90"),
     Path("rust/check_standalone.rs"),
+    # The UMAMI bundle is copied verbatim from the templates as well.
+    Path("umami/umami.c"),
+    Path("umami/umami.h"),
+    Path("umami/umami_provider.h"),
+    Path("umami/umami_driver.c"),
 )
 
 
@@ -361,10 +367,14 @@ def test_source_selftest_umami_provider_names_the_artifact_identity() -> None:
 
 
 def _umami_provider_artifact(
-    root: Path, provider_ids: dict[str, str | None], artifact_id: str
+    root: Path,
+    provider_ids: dict[str, str | None],
+    artifact_id: str,
+    suffix: str = "",
 ) -> dict[str, object]:
     """Write the exporter's files for ``provider_ids`` (id -> recorded identity)
-    from the shipped provider record; return the manifest."""
+    from the shipped provider record, gzip-compressed for ``suffix`` ".gz";
+    return the manifest."""
 
     from pyamplicol.artifacts.umami_c import provider_header
 
@@ -381,10 +391,11 @@ def _umami_provider_artifact(
             "API/umami/metadata.json"
             if single
             else f"API/umami/providers/{identifier}/metadata.json"
-        )
-        files[relative] = (
+        ) + suffix
+        data = (
             json.dumps(document, indent=2, sort_keys=True, allow_nan=False) + "\n"
         ).encode()
+        files[relative] = gzip.compress(data, mtime=0) if suffix else data
         files[f"API/umami/provider_{identifier}.h"] = provider_header(document).encode()
     if not single:
         files["API/umami/metadata.json"] = (
@@ -414,19 +425,22 @@ def _umami_provider_artifact(
     return {"artifact_id": artifact_id, "payloads": payloads}
 
 
+@pytest.mark.parametrize("suffix", ("", ".gz"), ids=("plain", "gzip"))
 @pytest.mark.parametrize(
     "provider_ids",
     ({"p0": "e" * 64}, {"p0": "e" * 64, "p1": None, "p2": "c" * 64}),
     ids=("one-provider", "provider-index"),
 )
 def test_umami_identity_refresh_rebinds_every_provider(
-    tmp_path: Path, provider_ids: dict[str, str | None]
+    tmp_path: Path, provider_ids: dict[str, str | None], suffix: str
 ) -> None:
+    from pyamplicol.artifacts.umami import _document_payload
     from pyamplicol.artifacts.umami_c import provider_header
 
     module = _module()
-    manifest = _umami_provider_artifact(tmp_path, provider_ids, "c" * 64)
-    index = (tmp_path / "API/umami/metadata.json").read_bytes()
+    manifest = _umami_provider_artifact(tmp_path, provider_ids, "c" * 64, suffix)
+    several = len(provider_ids) > 1
+    index = (tmp_path / "API/umami/metadata.json").read_bytes() if several else None
 
     changed = module.refresh_umami_artifact_identity(tmp_path, manifest)
 
@@ -437,9 +451,12 @@ def test_umami_identity_refresh_rebinds_every_provider(
             "API/umami/metadata.json"
             if len(provider_ids) == 1
             else f"API/umami/providers/{identifier}/metadata.json"
-        )
-        document = json.loads((tmp_path / relative).read_text(encoding="utf-8"))
+        ) + suffix
+        data = (tmp_path / relative).read_bytes()
+        document = json.loads(gzip.decompress(data) if suffix else data)
         assert document["provider"]["artifact_id"] == "c" * 64
+        if suffix and provider_ids[identifier] != "c" * 64:  # rebound: exporter bytes
+            assert data == _document_payload("x", document, True).content
         header = (tmp_path / f"API/umami/provider_{identifier}.h").read_text(
             encoding="utf-8"
         )

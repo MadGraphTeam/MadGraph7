@@ -35,6 +35,8 @@ _STORAGE_EXPANDED = 1
 _STORAGE_REPEATED = 2
 _STORAGE_CONVOLUTION_KERNELS = 3
 _ACCURACY = {1: "nlc", 2: "full"}
+# Accuracy 0: the companion's LC-extraction kernel, decoded only on request.
+_LC_ACCURACY_ID = 0
 _FACTOR_NONE = 0
 _FACTOR_KLEIN_FOUR = 1
 _FACTOR_ELEMENTARY_ABELIAN = 2
@@ -314,6 +316,8 @@ def _load_recurrence_color_contraction(
 
 def _decode_recurrence_color_contraction(
     payload: bytes,
+    *,
+    lc_extraction: bool = False,
 ) -> _RecurrenceColorContraction:
     if len(payload) < _HEADER.size:
         raise ArtifactError("recurrence color-contraction payload is truncated")
@@ -352,7 +356,13 @@ def _decode_recurrence_color_contraction(
     if flags & ~_KNOWN_FLAGS:
         raise ArtifactError("recurrence color-contraction payload has unknown flags")
     try:
-        accuracy = _ACCURACY[accuracy_id]
+        accuracy = (
+            "lc"
+            if lc_extraction and accuracy_id == _LC_ACCURACY_ID
+            else _ACCURACY[accuracy_id]
+        )
+        if lc_extraction and accuracy != "lc":
+            raise KeyError(accuracy_id)
     except KeyError as exc:
         raise ArtifactError(
             "recurrence color-contraction payload has invalid color accuracy"
@@ -570,6 +580,13 @@ def _decode_recurrence_color_contraction(
                 else None
             )
 
+    if lc_extraction and (
+        storage != "convolution-kernels" or not flags & _FLAG_INCLUDES_COLOR_FACTOR
+    ):
+        raise ArtifactError(
+            "an LC-extraction color payload must be a symmetric-group kernel with "
+            "its color factor"
+        )
     return _RecurrenceColorContraction(
         color_accuracy=accuracy,
         storage=storage,

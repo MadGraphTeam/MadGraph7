@@ -298,6 +298,8 @@ def _native_exact_sections_loader(artifact_root: Path, process_id: str) -> objec
 def _parse_exact_sections(
     raw: object,
     process_id: str,
+    *,
+    pattern_resolved: bool = False,
 ) -> _RecurrenceExactSectionsV1:
     root = _mapping(raw, "recurrence exact sections")
     if root.get("abi") != RECURRENCE_EXACT_SECTIONS_ABI:
@@ -337,14 +339,10 @@ def _parse_exact_sections(
         contributions=_rows(root, "contributions", 8, _Contribution),
         finalizations=_rows(root, "finalizations", 6, _Finalization),
         closures=_rows(root, "closures", 10, _Closure),
-        closure_amplitude_orders=tuple(
-            _integer(value, f"closure amplitude order {index}")
-            for index, value in enumerate(
-                _sequence(
-                    root.get("closure_amplitude_orders", ()),
-                    "closure amplitude orders",
-                )
-            )
+        closure_amplitude_orders=_integer_tuple(
+            root.get("closure_amplitude_orders", ()),
+            "closure amplitude orders",
+            "closure amplitude order",
         ),
         row_groups=_rows(root, "row_groups", 6, _RowGroup),
         momentum_forms=_rows(root, "momentum_forms", 2, _MomentumForm),
@@ -352,26 +350,19 @@ def _parse_exact_sections(
             root, "momentum_terms", 2, _MomentumTerm, signed_fields={1}
         ),
         replay_targets=_rows(root, "replay_targets", 9, _ReplayTarget),
-        source_permutations=tuple(
-            _integer(value, f"source permutation {index}")
-            for index, value in enumerate(
-                _sequence(root.get("source_permutations"), "source permutations")
-            )
+        source_permutations=_integer_tuple(
+            root.get("source_permutations"), "source permutations", "source permutation"
         ),
-        replay_momentum_signs=tuple(
-            _integer(value, f"replay momentum sign {index}", minimum=-1)
-            for index, value in enumerate(
-                _sequence(
-                    root.get("replay_momentum_signs"),
-                    "replay momentum signs",
-                )
-            )
+        replay_momentum_signs=_integer_tuple(
+            root.get("replay_momentum_signs"),
+            "replay momentum signs",
+            "replay momentum sign",
+            minimum=-1,
         ),
-        replay_helicity_map=tuple(
-            _integer(value, f"replay helicity map {index}")
-            for index, value in enumerate(
-                _sequence(root.get("replay_helicity_map"), "replay helicity map")
-            )
+        replay_helicity_map=_integer_tuple(
+            root.get("replay_helicity_map"),
+            "replay helicity map",
+            "replay helicity map",
         ),
         amplitude_destinations=_rows(
             root, "amplitude_destinations", 6, _AmplitudeDestination
@@ -410,11 +401,8 @@ def _parse_exact_sections(
                 _sequence(root.get("exact_factors"), "exact factors")
             )
         ),
-        public_flow_ids=tuple(
-            _integer(value, f"public flow {index}")
-            for index, value in enumerate(
-                _sequence(root.get("public_flow_ids"), "public flow IDs")
-            )
+        public_flow_ids=_integer_tuple(
+            root.get("public_flow_ids"), "public flow IDs", "public flow"
         ),
         executors=tuple(
             _parse_executor(row, index)
@@ -423,7 +411,7 @@ def _parse_exact_sections(
             )
         ),
     )
-    _validate_sections(sections)
+    _validate_sections(sections, pattern_resolved=pattern_resolved)
     return sections
 
 
@@ -443,8 +431,18 @@ def _rows(
     signed_fields: set[int] | None = None,
 ) -> tuple[_RowT, ...]:
     signed = signed_fields or set()
+    unsigned = [field for field in range(width) if field not in signed]
     parsed = []
     for index, raw in enumerate(_sequence(root.get(name), f"recurrence {name}")):
+        # rows of plain ints skip the per-value error contexts
+        if (
+            type(raw) in (list, tuple)
+            and len(raw) == width
+            and all(type(value) is int for value in raw)
+            and (min(raw) >= 0 if not signed else all(raw[f] >= 0 for f in unsigned))
+        ):
+            parsed.append(row_type(*raw))
+            continue
         values = _row(raw, width, f"recurrence {name}[{index}]")
         parsed.append(
             row_type(
@@ -457,6 +455,22 @@ def _rows(
             )
         )
     return tuple(parsed)
+
+
+def _integer_tuple(
+    raw: object, context: str, label: str, *, minimum: int = 0
+) -> tuple[int, ...]:
+    """The integers (>= ``minimum``) of a sequence, as _integer checks them;
+    the per-value error contexts are built only for a bad value."""
+    values = _sequence(raw, context)
+    if all(type(value) is int for value in values) and (
+        not values or min(values) >= minimum
+    ):
+        return tuple(values)
+    return tuple(
+        _integer(value, f"{label} {index}", minimum=minimum)
+        for index, value in enumerate(values)
+    )
 
 
 def _signed_integer(value: object, context: str) -> int:
@@ -548,7 +562,9 @@ def _digest(value: object, context: str) -> str:
     return value
 
 
-def _validate_sections(sections: _RecurrenceExactSectionsV1) -> None:
+def _validate_sections(
+    sections: _RecurrenceExactSectionsV1, *, pattern_resolved: bool = False
+) -> None:
     if tuple(row.semantic_id for row in sections.currents) != tuple(
         range(len(sections.currents))
     ):
@@ -564,7 +580,7 @@ def _validate_sections(sections: _RecurrenceExactSectionsV1) -> None:
     if sections.strategy == "topology-replay":
         _validate_replay_sections(sections)
     elif sections.strategy == "all-flow-union":
-        _validate_union_sections(sections)
+        _validate_union_sections(sections, pattern_resolved=pattern_resolved)
     else:
         _validate_contracted_sections(sections)
 
@@ -627,7 +643,9 @@ def _validate_replay_tables(sections: _RecurrenceExactSectionsV1) -> None:
         )
 
 
-def _validate_union_sections(sections: _RecurrenceExactSectionsV1) -> None:
+def _validate_union_sections(
+    sections: _RecurrenceExactSectionsV1, *, pattern_resolved: bool = False
+) -> None:
     if (
         sections.replay_targets
         or sections.source_permutations
@@ -765,7 +783,15 @@ def _validate_union_sections(sections: _RecurrenceExactSectionsV1) -> None:
                     f"resolved helicity {index} source selection is inconsistent"
                 )
 
-    sectors = [row.target_sector_id for row in sections.amplitude_destinations]
+    # Only a pattern-resolved companion repeats a sector, consecutively per pattern.
+    sectors = [
+        row.target_sector_id
+        for index, row in enumerate(sections.amplitude_destinations)
+        if not pattern_resolved
+        or index == 0
+        or row.target_sector_id
+        != sections.amplitude_destinations[index - 1].target_sector_id
+    ]
     if any(
         row.target_helicity_id != DIRECT_NONE_U32
         for row in sections.amplitude_destinations
@@ -822,9 +848,19 @@ def _validate_contracted_sections(sections: _RecurrenceExactSectionsV1) -> None:
                 f"contracted resolved helicity {index} source rows are not ordered"
             )
 
+    # A flavour-union template repeats a (sector, helicity) consecutively per pattern.
     actual = [
-        (row.target_sector_id, row.target_helicity_id)
-        for row in sections.amplitude_destinations
+        key
+        for index, key in enumerate(
+            (row.target_sector_id, row.target_helicity_id)
+            for row in sections.amplitude_destinations
+        )
+        if index == 0
+        or key
+        != (
+            sections.amplitude_destinations[index - 1].target_sector_id,
+            sections.amplitude_destinations[index - 1].target_helicity_id,
+        )
     ]
     if (
         len(set(actual)) != len(actual)

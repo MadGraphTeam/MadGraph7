@@ -31,6 +31,11 @@ const HEADER_MAGIC: &[u8; 8] = b"PACBIN\0\0";
 const INDEX_MAGIC: &[u8; 8] = b"PACIDX\0\0";
 const FOOTER_MAGIC: &[u8; 8] = b"PACEND\0\0";
 const SUPPORTED_FLAGS: u32 = 0;
+/// Member flag: the stored bytes are one zstd frame of the member; length is
+/// the stored size, the digest that of the decompressed member.
+pub const PACBIN_MEMBER_ZSTD: u16 = 1;
+/// zstd level of compressed members (payload containers only).
+pub const PACBIN_ZSTD_LEVEL: i32 = 3;
 const HEADER_SIZE: usize = 64;
 const INDEX_HEADER_SIZE: usize = 32;
 const INDEX_ENTRY_SIZE: usize = 56;
@@ -189,6 +194,7 @@ pub struct PacbinMember {
     offset: u64,
     length: u64,
     sha256: [u8; 32],
+    compressed: bool,
 }
 
 impl PacbinMember {
@@ -210,6 +216,11 @@ impl PacbinMember {
 
     pub fn sha256(&self) -> &[u8; 32] {
         &self.sha256
+    }
+
+    /// Whether the stored bytes are a zstd frame ([`PACBIN_MEMBER_ZSTD`]).
+    pub fn is_compressed(&self) -> bool {
+        self.compressed
     }
 }
 
@@ -533,6 +544,12 @@ impl PacbinReader {
         Self::from_storage(PacbinStorage::Owned(bytes.into_boxed_slice()), true)
     }
 
+    /// Own container bytes whose whole image the caller already checked
+    /// against a digest: the frame is validated, member digests are not redone.
+    pub(crate) fn from_authenticated_bytes(bytes: Vec<u8>) -> RusticolResult<Self> {
+        Self::from_storage(PacbinStorage::Owned(bytes.into_boxed_slice()), false)
+    }
+
     #[cfg_attr(target_vendor = "apple", unsafe(link_section = crate::rcl_load_section!()))]
     #[cfg_attr(target_vendor = "apple", inline(never))]
     fn from_storage(bytes: PacbinStorage, verify_payloads: bool) -> RusticolResult<Self> {
@@ -638,7 +655,7 @@ impl PacbinFileReader {
             frame.index_offset,
             frame.index_length,
         )?;
-        let (members, index_sha256) = parse_index(&index_bytes, &frame)?;
+        let (members, index_sha256) = parse_index(&index_bytes, &frame, true)?;
         // Padding is never handed out, so it is not read back here.
         validate_canonical_payload_layout(&members, frame.index_offset, |_, _| Ok(()))?;
         Ok(Self {
@@ -675,13 +692,27 @@ impl PacbinFileReader {
 
     /// Copy one member out of the container and authenticate the copy.
     pub fn read_member(&self, logical_path: &str) -> RusticolResult<Vec<u8>> {
+        self.read_member_sized(logical_path, None)
+    }
+
+    /// [`Self::read_member`] with the decompressed size a compressed member must have.
+    pub(crate) fn read_member_sized(
+        &self,
+        logical_path: &str,
+        expected_size: Option<u64>,
+    ) -> RusticolResult<Vec<u8>> {
         let member = self.member(logical_path)?;
-        let bytes = {
+        let stored = {
             let mut file = self
                 .file
                 .lock()
                 .map_err(|_| RusticolError::artifact("pacbin container file handle is poisoned"))?;
             read_file_range(&mut file, &self.display_path, member.offset, member.length)?
+        };
+        let bytes = if member.compressed {
+            decompress_member(&stored, expected_size, &member.logical_path)?
+        } else {
+            stored
         };
         let digest: [u8; 32] = Sha256::digest(&bytes).into();
         if digest != member.sha256 {
@@ -931,6 +962,7 @@ fn write_pacbin_file(
             offset,
             length,
             sha256,
+            compressed: false,
         });
     }
 
@@ -959,7 +991,7 @@ fn write_pacbin_file(
         let mut entry = [0_u8; INDEX_ENTRY_SIZE];
         encode_u32(&mut entry, 0, path_length);
         encode_u16(&mut entry, 4, member.kind as u16);
-        encode_u16(&mut entry, 6, SUPPORTED_FLAGS as u16);
+        encode_u16(&mut entry, 6, 0);
         encode_u64(&mut entry, 8, member.offset);
         encode_u64(&mut entry, 16, member.length);
         entry[24..56].copy_from_slice(&member.sha256);
@@ -1187,7 +1219,7 @@ fn parse_and_validate(bytes: &[u8], verify_payloads: bool) -> RusticolResult<Pac
             .map_err(|_| integrity("pacbin index size exceeds platform bounds"))?,
         "pacbin index",
     )?;
-    let (members, actual_index_digest) = parse_index(index_bytes, &frame)?;
+    let (members, actual_index_digest) = parse_index(index_bytes, &frame, false)?;
     validate_canonical_payload_layout(&members, frame.index_offset, |offset, length| {
         validate_zero_region(bytes, offset, length, "pacbin payload padding")
     })?;
@@ -1283,9 +1315,12 @@ fn parse_frame(header: &[u8], footer: &[u8], file_size: u64) -> RusticolResult<P
 }
 
 /// The members of an index region, authenticated against the footer digest.
+/// Compressed members are accepted only where `allow_compressed` (members read
+/// whole, by [`PacbinFileReader`]).
 fn parse_index(
     index_bytes: &[u8],
     frame: &PacbinFrame,
+    allow_compressed: bool,
 ) -> RusticolResult<(Vec<PacbinMember>, [u8; 32])> {
     let member_count = frame.member_count;
     let actual_index_digest: [u8; 32] = Sha256::digest(index_bytes).into();
@@ -1330,11 +1365,20 @@ fn parse_index(
         let path_length = u32_at(entry, 0, "pacbin member path length")?;
         let kind = PacbinMemberKind::parse(u16_at(entry, 4, "pacbin member kind")?)?;
         let entry_flags = u16_at(entry, 6, "pacbin member flags")?;
-        if entry_flags != SUPPORTED_FLAGS as u16 {
-            return Err(compatibility(format!(
-                "unknown pacbin member flags: {entry_flags}"
-            )));
-        }
+        let compressed = match entry_flags {
+            0 => false,
+            PACBIN_MEMBER_ZSTD if allow_compressed => true,
+            PACBIN_MEMBER_ZSTD => {
+                return Err(compatibility(
+                    "compressed pacbin members are supported only in payload containers",
+                ));
+            }
+            _ => {
+                return Err(compatibility(format!(
+                    "unknown pacbin member flags: {entry_flags}"
+                )));
+            }
+        };
         let offset = u64_at(entry, 8, "pacbin member offset")?;
         let length = u64_at(entry, 16, "pacbin member length")?;
         let sha256: [u8; 32] = entry[24..56]
@@ -1396,6 +1440,7 @@ fn parse_index(
             offset,
             length,
             sha256,
+            compressed,
         });
     }
     if cursor != index_bytes.len() {
@@ -1518,6 +1563,48 @@ fn verify_payload_digests(bytes: &[u8], members: &[PacbinMember]) -> RusticolRes
         }
     }
     Ok(())
+}
+
+/// Compress one member for a payload container ([`PACBIN_MEMBER_ZSTD`]).
+pub fn compress_member(payload: &[u8]) -> RusticolResult<Vec<u8>> {
+    zstd::bulk::compress(payload, PACBIN_ZSTD_LEVEL).map_err(|error| {
+        RusticolError::artifact(format!("could not compress pacbin member: {error}"))
+    })
+}
+
+/// Decompress one stored zstd member: exactly one frame that records its
+/// content size, which must equal `expected_size` when given.
+pub fn decompress_member(
+    stored: &[u8],
+    expected_size: Option<u64>,
+    logical_path: &str,
+) -> RusticolResult<Vec<u8>> {
+    let invalid =
+        |detail: &str| integrity(format!("compressed pacbin member {logical_path}: {detail}"));
+    if zstd::zstd_safe::find_frame_compressed_size(stored).ok() != Some(stored.len()) {
+        return Err(invalid("not exactly one zstd frame"));
+    }
+    let size = match zstd::zstd_safe::get_frame_content_size(stored) {
+        Ok(Some(size)) => size,
+        _ => return Err(invalid("the zstd frame does not record its content size")),
+    };
+    if expected_size.is_some_and(|expected| expected != size) {
+        return Err(invalid("decompressed size disagrees with its declaration"));
+    }
+    let capacity = usize::try_from(size).map_err(|_| invalid("too large for this platform"))?;
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(capacity).map_err(|error| {
+        RusticolError::artifact(format!(
+            "could not allocate {capacity} bytes for pacbin member {logical_path}: {error}"
+        ))
+    })?;
+    let written = zstd::bulk::Decompressor::new()
+        .and_then(|mut decompressor| decompressor.decompress_to_buffer(stored, &mut bytes))
+        .map_err(|error| invalid(&format!("invalid zstd frame: {error}")))?;
+    if written != capacity || bytes.len() != capacity {
+        return Err(invalid("decompressed size disagrees with the zstd frame"));
+    }
+    Ok(bytes)
 }
 
 fn member_slice(bytes: &[u8], offset: u64, length: u64) -> RusticolResult<&[u8]> {

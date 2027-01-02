@@ -19,13 +19,13 @@ use super::direct_helicity_dispatch::{
 use super::direct_plan::{
     DIRECT_CONTRIBUTION_FLAG_CERTIFIED_REUSE, DIRECT_CONTRIBUTION_FLAG_INITIALIZE_DESTINATION,
     DIRECT_NONE_U32, DirectAmplitudeDestinationDescriptor, DirectAmplitudeOrders, DirectClosureRow,
-    DirectContributionRow, DirectCurrentDescriptor, DirectDestinationOperation, DirectExecutorRole,
-    DirectFinalizationRow, DirectMomentumFormDescriptor, DirectMomentumTerm, DirectNodeKind,
-    DirectRecurrencePlan, DirectRecurrencePlanParts, DirectReplayTargetDescriptor,
-    DirectResolvedHelicityDescriptor, DirectResolvedSourceSelection, DirectRowGroupDescriptor,
-    DirectSelectorDomainDescriptor, DirectSourceDispatchVariantDescriptor,
-    DirectSourceEmbeddingRow, DirectSourceProjectionRow, DirectSourceRow,
-    DirectSourceStateAssignment,
+    DirectContributionRow, DirectCurrentDescriptor, DirectDestinationOperation,
+    DirectDestinationPatterns, DirectExecutorRole, DirectFinalizationRow,
+    DirectMomentumFormDescriptor, DirectMomentumTerm, DirectNodeKind, DirectRecurrencePlan,
+    DirectRecurrencePlanParts, DirectReplayTargetDescriptor, DirectResolvedHelicityDescriptor,
+    DirectResolvedSourceSelection, DirectRowGroupDescriptor, DirectSelectorDomainDescriptor,
+    DirectSourceDispatchVariantDescriptor, DirectSourceEmbeddingRow, DirectSourceProjectionRow,
+    DirectSourceRow, DirectSourceStateAssignment,
 };
 use super::helicity_support::{
     AllFlowHelicityMask, AllFlowHelicitySupportProjection, project_all_flow_helicity_support,
@@ -404,6 +404,29 @@ pub(crate) fn order_contributions_for_runtime_fanout_by<T, Tie>(
 ) where
     Tie: Ord,
 {
+    let multiplicity = contribution_fanout_multiplicity(drafts, &parts);
+    drafts.sort_by_key(|draft| contribution_fanout_sort_key(&multiplicity, parts(draft)));
+}
+
+/// `order_contributions_for_runtime_fanout_by` with each row's key computed
+/// once, for whole-program lowering at generation (the key looks up a map;
+/// launch-time persisted families keep the per-comparison sort). Both sorts
+/// are stable and share their key, so the permutation is the same.
+fn order_contributions_for_runtime_fanout_cached_by<T, Tie>(
+    drafts: &mut [T],
+    parts: impl Fn(&T) -> (u32, u32, DirectContributionRow, Tie),
+) where
+    Tie: Ord,
+{
+    let multiplicity = contribution_fanout_multiplicity(drafts, &parts);
+    drafts.sort_by_cached_key(|draft| contribution_fanout_sort_key(&multiplicity, parts(draft)));
+}
+
+/// How many non-copy rows with an executor share each fanout key.
+fn contribution_fanout_multiplicity<T, Tie>(
+    drafts: &[T],
+    parts: &impl Fn(&T) -> (u32, u32, DirectContributionRow, Tie),
+) -> BTreeMap<ContributionFanoutOrderKey, usize> {
     let mut multiplicity = BTreeMap::<ContributionFanoutOrderKey, usize>::new();
     for draft in drafts.iter() {
         let (stage, executor_id, row, _) = parts(draft);
@@ -415,32 +438,40 @@ pub(crate) fn order_contributions_for_runtime_fanout_by<T, Tie>(
                 .or_default() += 1;
         }
     }
-    drafts.sort_by_key(|draft| {
-        let (stage, executor_id, row, tie) = parts(draft);
-        let key = contribution_fanout_order_key_parts(stage, executor_id, row);
-        let certified_copy = row.flags & DIRECT_CONTRIBUTION_FLAG_CERTIFIED_REUSE != 0;
-        let reusable = executor_id != DIRECT_NONE_U32
-            && !certified_copy
-            && multiplicity.get(&key).copied().unwrap_or(0) > 1;
-        (
-            stage,
-            executor_id,
-            row.selector_domain_id,
-            !reusable,
-            (!certified_copy).then_some((
-                key.parent0_component_base,
-                key.parent1_component_base_or_sentinel,
-                key.parent0_momentum_form_id,
-                key.parent1_momentum_form_id_or_sentinel,
-                row.exact_factor_id,
-                tie,
-            )),
-        )
-    });
+    multiplicity
+}
+
+type ContributionFanoutSortKey<Tie> = (u32, u32, u32, bool, Option<(u32, u32, u32, u32, u32, Tie)>);
+
+/// The sort key of one row (see `order_contributions_for_runtime_fanout_by`).
+#[inline(always)]
+fn contribution_fanout_sort_key<Tie>(
+    multiplicity: &BTreeMap<ContributionFanoutOrderKey, usize>,
+    (stage, executor_id, row, tie): (u32, u32, DirectContributionRow, Tie),
+) -> ContributionFanoutSortKey<Tie> {
+    let key = contribution_fanout_order_key_parts(stage, executor_id, row);
+    let certified_copy = row.flags & DIRECT_CONTRIBUTION_FLAG_CERTIFIED_REUSE != 0;
+    let reusable = executor_id != DIRECT_NONE_U32
+        && !certified_copy
+        && multiplicity.get(&key).copied().unwrap_or(0) > 1;
+    (
+        stage,
+        executor_id,
+        row.selector_domain_id,
+        !reusable,
+        (!certified_copy).then_some((
+            key.parent0_component_base,
+            key.parent1_component_base_or_sentinel,
+            key.parent0_momentum_form_id,
+            key.parent1_momentum_form_id_or_sentinel,
+            row.exact_factor_id,
+            tie,
+        )),
+    )
 }
 
 fn order_contributions_for_runtime_fanout(drafts: &mut [ContributionDraft]) {
-    order_contributions_for_runtime_fanout_by(drafts, |draft| {
+    order_contributions_for_runtime_fanout_cached_by(drafts, |draft| {
         (
             u32::from(draft.stage),
             draft.executor_id,
@@ -1865,6 +1896,7 @@ fn build_direct_parts(
             &closure_term_orders,
             &closure_drafts,
         )?,
+        destination_patterns: lower_destination_patterns(program)?,
         line_trace_sectors: program.line_trace_sectors().to_vec(),
     };
     Ok((parts, relation_report, lowered_helicity_support))
@@ -3604,6 +3636,37 @@ fn intern_closure_factor_block(
     let block = (start, count);
     blocks.insert(coefficients.to_vec(), block);
     Ok(block)
+}
+
+fn lower_destination_patterns(
+    program: &RecurrenceProgram,
+) -> RusticolResult<DirectDestinationPatterns> {
+    let destinations = program.amplitude_destinations();
+    let Some(pattern_count) = program.pattern_count() else {
+        if destinations
+            .iter()
+            .any(|destination| destination.pattern_id().is_some())
+        {
+            return Err(invalid(
+                "pattern-resolved destinations require a program pattern count",
+            ));
+        }
+        return Ok(DirectDestinationPatterns::default());
+    };
+    Ok(DirectDestinationPatterns {
+        pattern_count,
+        replay_pattern_maps: program
+            .replay_pattern_maps()
+            .map_or_else(Vec::new, <[u32]>::to_vec),
+        destination_patterns: destinations
+            .iter()
+            .map(|destination| {
+                destination
+                    .pattern_id()
+                    .ok_or_else(|| invalid("pattern-resolved destination lacks its pattern"))
+            })
+            .collect::<RusticolResult<_>>()?,
+    })
 }
 
 fn lower_amplitude_destinations(

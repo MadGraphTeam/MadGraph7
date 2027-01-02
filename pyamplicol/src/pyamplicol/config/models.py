@@ -350,13 +350,17 @@ def _setting(
     nullable: bool = False,
     choices: Sequence[object] = (),
     dynamic_kind: str | None = None,
+    omit_default: bool = False,
 ) -> dict[str, object]:
+    # omit_default: left out of serialized configs at its default, so adding the
+    # field keeps existing config TOML (and artifact) bytes
     return {
         "config": {
             "kind": kind,
             "nullable": nullable,
             "choices": tuple(choices),
             "dynamic_kind": dynamic_kind,
+            "omit_default": omit_default,
         }
     }
 
@@ -729,6 +733,10 @@ class ProcessConfig:
     )
     flavor_blind: bool = field(default=False, metadata=_setting("bool"))
     flavor_blind_strict: bool = field(default=False, metadata=_setting("bool"))
+    flavor_unions: bool = field(default=False, metadata=_setting("bool"))
+    flavor_union_crossing: bool = field(
+        default=False, metadata=_setting("bool", omit_default=True)
+    )
     consider_charge_conjugation: bool = field(default=True, metadata=_setting("bool"))
     only_unit_multiplier: bool = field(default=False, metadata=_setting("bool"))
     analyze_process_groups: ProcessGroupAnalysis = field(
@@ -846,11 +854,30 @@ class ProcessConfig:
         for name in (
             "flavor_blind",
             "flavor_blind_strict",
+            "flavor_unions",
+            "flavor_union_crossing",
             "consider_charge_conjugation",
             "only_unit_multiplier",
         ):
             if not isinstance(getattr(self, name), bool):
                 raise ConfigurationError(f"process.{name} must be a boolean")
+        if self.flavor_unions and not self.flavor_blind_strict:
+            raise ConfigurationError(
+                "process.flavor_unions requires process.flavor_blind_strict"
+            )
+        if self.flavor_union_crossing and not self.flavor_unions:
+            raise ConfigurationError(
+                "process.flavor_union_crossing requires process.flavor_unions"
+            )
+        if self.flavor_union_crossing and (
+            self.selected_source_helicities
+            or self.selected_color_sector_ids
+            or self.max_color_sectors is not None
+        ):
+            raise ConfigurationError(
+                "process.flavor_union_crossing does not support selected source "
+                "helicities, selected colour sectors or max_color_sectors"
+            )
         object.__setattr__(
             self,
             "analyze_process_groups",
@@ -1176,6 +1203,12 @@ class GenerationConfig:
     )
     workers: AutoInt = field(default="auto", metadata=_setting("auto_int"))
     emit_api_bundle: bool = field(default=True, metadata=_setting("bool"))
+    # NLC/full recurrence: keep only the helicity-selector companion (no main
+    # contracted-colour schedule); such processes evaluate one helicity per point.
+    selector_only_full_colour: bool = field(default=False, metadata=_setting("bool"))
+    # Full-colour flavour-union templates also get a pattern-resolved companion
+    # (implied for union templates under selector_only_full_colour).
+    pattern_resolved_companion: bool = field(default=False, metadata=_setting("bool"))
     # store per-process payloads and schedules in one payloads.pacbin
     pack_payloads: bool = field(default=False, metadata=_setting("bool"))
     # Particles (model names; a particle vetoes its antiparticle too) removed
@@ -1226,6 +1259,14 @@ class GenerationConfig:
         )
         if not isinstance(self.emit_api_bundle, bool):
             raise ConfigurationError("generation.emit_api_bundle must be a boolean")
+        if not isinstance(self.selector_only_full_colour, bool):
+            raise ConfigurationError(
+                "generation.selector_only_full_colour must be a boolean"
+            )
+        if not isinstance(self.pattern_resolved_companion, bool):
+            raise ConfigurationError(
+                "generation.pattern_resolved_companion must be a boolean"
+            )
         if not isinstance(self.pack_payloads, bool):
             raise ConfigurationError("generation.pack_payloads must be a boolean")
         object.__setattr__(
@@ -2561,6 +2602,52 @@ class RunConfig:
             )
         if self.color.nc_graded:
             self._validate_nc_expansion(virtual=virtual)
+        if self.process.flavor_unions and (
+            self.color.accuracy not in (ColorAccuracy.LC, ColorAccuracy.FULL)
+            or self.resolved_execution_mode is not EvaluatorExecutionMode.RECURRENCE
+        ):
+            raise ConfigurationError(
+                "process.flavor_unions requires color.accuracy='lc' or 'full' and "
+                "evaluator.execution_mode='recurrence'"
+            )
+        if (
+            self.process.flavor_unions
+            and self.color.accuracy is ColorAccuracy.LC
+            and self.color.lc_flow_layout is not LCFlowLayout.TOPOLOGY_REPLAY
+        ):
+            raise ConfigurationError(
+                "process.flavor_unions requires color.lc_flow_layout='topology-replay'"
+            )
+        if (
+            self.generation.selector_only_full_colour
+            and self.color.accuracy in (ColorAccuracy.NLC, ColorAccuracy.FULL)
+            and (
+                self.resolved_execution_mode is not EvaluatorExecutionMode.RECURRENCE
+                or self.generation.relation_discovery.mode
+                is not RelationDiscoveryMode.OFF
+            )
+        ):
+            raise ConfigurationError(
+                "generation.selector_only_full_colour requires "
+                "evaluator.execution_mode='recurrence' and "
+                "generation.relation_discovery.mode='off'"
+            )
+        if self.process.flavor_union_crossing and not (
+            self.color.accuracy is ColorAccuracy.LC
+            or (
+                self.color.accuracy is ColorAccuracy.FULL
+                and (
+                    self.generation.selector_only_full_colour
+                    or self.generation.pattern_resolved_companion
+                )
+            )
+        ):
+            # Crossed full-colour members run only on the pattern-resolved companion.
+            raise ConfigurationError(
+                "process.flavor_union_crossing requires color.accuracy='lc', or "
+                "color.accuracy='full' with generation.selector_only_full_colour or "
+                "generation.pattern_resolved_companion"
+            )
         if (
             self.color.contraction is ColorContraction.SYMMETRIC_GROUP_FFT
             and self.resolved_execution_mode

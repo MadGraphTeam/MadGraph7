@@ -23,6 +23,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeVar, cast
 
 from pyamplicol._internal.versions import (
+    RECURRENCE_SELECTOR_ONLY_FC_RUNTIME_CAPABILITY,
     SYMMETRIC_GROUP_FFT_COLOR_RUNTIME_CAPABILITY,
     active_source_revision,
     verify_native_module,
@@ -60,6 +61,7 @@ from pyamplicol.reporting import (
     ProgressStart,
 )
 
+from ..color.contraction_types import ColorContractionPlan
 from ..color.fft_basis_strategy import best_general_fft_basis
 from ..color.nc_expansion import (
     STRICT_COLOR_ACCURACIES,
@@ -78,6 +80,7 @@ from ..color.plan_build import (
     _canonical_cycle,
     _reference_lc_color_sectors,
     _sector_tensor_key,
+    color_plan_inputs,
     validate_reference_color_order,
 )
 from ..models.adjoint_color_certificate import adjoint_tree_color_basis_is_proven
@@ -120,6 +123,7 @@ from .artifact_writer import (
     RecurrenceHelicitySelectorPlanArtifact,
     RecurrenceProcessArtifact,
     _GenerationConfigProvenance,
+    recurrence_pattern_pairs_sha256,
     write_schema_v3_artifact,
 )
 from .born_orders import (
@@ -143,6 +147,7 @@ from .dag_algorithms import (
     prune_global_helicity_flip_equivalent_roots,
     request_coupling_order_limits,
 )
+from .dag_color import ColorEngine
 from .dag_compiler import _restrict_color_plan, compile_generic_dag
 from .dag_equivalence import (
     NUMERICAL_CURRENT_RELATION_WARNING,
@@ -150,6 +155,13 @@ from .dag_equivalence import (
     dynamic_color_projection_not_applicable_report,
     project_rectangular_dynamic_color_classes,
 )
+from .dag_ordering import (
+    _closure_candidate_splits,
+    _known_color_representation,
+    _known_fermion_statistics,
+    _lc_color_order_reachable_masks,
+)
+from .dag_reachability import ClosureSweepTables
 from .dag_types import GenericDAG
 from .eager_columnar import (
     EAGER_LOWERING_INPUT_ABI,
@@ -184,13 +196,19 @@ from .on_the_fly_seed import (
 )
 from .physics_metadata import build_resolved_physics_from_dag, public_color_accuracy
 from .process_grouping import (
+    FlavourUnion,
     GroupingBasis,
     GroupingParticle,
     GroupingProcess,
     GroupMember,
     LegMapping,
+    PatternPairs,
+    UnionCrossingRelation,
+    crossing_signs,
     flavor_blind_classes,
     flavor_blind_mapping,
+    flavour_unions,
+    is_union_quark_type,
     particle_table,
     profile_mappings,
 )
@@ -199,6 +217,7 @@ from .recurrence_color import (
     RECURRENCE_COLOR_CONTRACTION_CODEC_ABI,
     encode_recurrence_color_contraction,
     recurrence_color_contraction_digest,
+    sorted_unique,
 )
 from .recurrence_columnar import (
     RECURRENCE_BUILDER_INPUT_ABI,
@@ -222,6 +241,7 @@ from .recurrence_numerical_current_warmup import (
     validate_recurrence_numerical_evidence_fallback,
 )
 from .recurrence_physics import (
+    _possible_helicities,
     build_on_the_fly_color_contraction,
     build_on_the_fly_public_metadata,
     build_on_the_fly_runtime_metadata,
@@ -229,13 +249,16 @@ from .recurrence_physics import (
     build_recurrence_normalization,
     build_recurrence_physics,
     build_recurrence_runtime_metadata,
+    build_recurrence_selector_color_contraction,
     recurrence_color_contraction_destinations,
     recurrence_color_sector_owner_map,
     recurrence_exact_color_coefficients,
     recurrence_referenced_kernel_ids,
+    recurrence_selector_owner_sector_ids,
 )
 from .recurrence_projection import (
     RecurrenceGenerationSliceV1,
+    project_external_source_legs,
     project_recurrence_process_v1,
 )
 from .recurrence_projection import (
@@ -246,6 +269,7 @@ from .recurrence_schedule_sharing import (
     RecurrenceScheduleLoweringCache,
     _recurrence_schedule_semantic_digests,
     build_recurrence_process_executor_pack,
+    external_crossing_relation,
     recurrence_helicity_selector_schedule_digest,
 )
 from .recurrence_template_columnar import (
@@ -2202,15 +2226,16 @@ def _validate_rust_recurrence_lowering_result(
     ):
         raise GenerationError("Rust recurrence amplitude destinations must be a list")
     amplitude_destinations = []
+    destination_keys: list[tuple[int, ...]] = []
     for destination_id, raw_row in enumerate(raw_destinations):
         if (
             isinstance(raw_row, str | bytes)
             or not isinstance(raw_row, Sequence)
-            or len(raw_row) != 2
+            or len(raw_row) not in {2, 3}
         ):
             raise GenerationError(
                 "Rust recurrence amplitude destination rows must be "
-                "[sector_id, helicity_id-or-null]"
+                "[sector_id, helicity_id-or-null(, pattern_id)]"
             )
         sector_id = _result_integer(
             raw_row[0],
@@ -2228,7 +2253,26 @@ def _validate_rust_recurrence_lowering_result(
             )
         )
         amplitude_destinations.append((sector_id, helicity_id))
-    if len(set(amplitude_destinations)) != len(amplitude_destinations):
+        # Pattern-resolved templates keep one destination per pairing rule.
+        destination_keys.append(
+            (
+                sector_id,
+                helicity_id,
+                *(
+                    ()
+                    if len(raw_row) == 2
+                    else (
+                        _result_integer(
+                            raw_row[2],
+                            f"Rust recurrence amplitude destination {destination_id} "
+                            "pattern ID",
+                            minimum=0,
+                        ),
+                    )
+                ),
+            )
+        )
+    if len(set(destination_keys)) != len(destination_keys):
         raise GenerationError(
             "Rust recurrence amplitude destinations repeat a sector/helicity pair"
         )
@@ -2796,6 +2840,10 @@ class _ExpandedProcess:
     source_request: ProcessRequest | None = None
     # Flavour-blind members represented by this process, never generated.
     group_members: tuple[GroupMember, ...] = ()
+    # Pattern-resolved flavour-union template: members select pairing patterns.
+    flavour_union_template: bool = False
+    # Its pattern table (endpoint pairs per pattern), stored in process-groups.json.
+    flavour_union_pattern_pairs: PatternPairs | None = None
 
 
 # The execution modes that build "lines-and-traces" colour sectors (the
@@ -3134,6 +3182,206 @@ class _CompiledProcess:
     coverage: Mapping[str, object]
     filters: Mapping[str, object]
     validation_points: tuple[ValidationPointRecord, ...]
+
+
+def _encode_selector_local_color_contraction(
+    logical: RecurrenceBuilderLogicalInputV1,
+    color_plan: GenericColorPlan,
+    color_contraction: ColorContractionPlan,
+    owner_sector_ids: tuple[int, ...],
+) -> tuple[bytes, dict[str, object]]:
+    """Encode the one-component contraction over the owner sectors.
+
+    ``storage`` with ``factorization.kind`` names the runtime reducer, as in
+    default mode: convolution-kernels = SG-FFT, repeated + Walsh kind = Walsh,
+    repeated/expanded without one = direct. The rectangular builder is a fast
+    path to the same SG-FFT plan, so it records nothing of its own.
+    """
+
+    import numpy as np
+
+    group_count = color_contraction.group_count
+    destination_count = len(owner_sector_ids)
+    if group_count != destination_count:
+        raise GenerationError(
+            "selector-local color contraction does not cover every owner sector"
+        )
+    destination_by_group = np.asarray(
+        range(group_count)
+        if color_contraction.destination_by_group is None
+        else color_contraction.destination_by_group,
+        dtype=np.int64,
+    )
+    if sorted(destination_by_group.tolist()) != list(range(destination_count)):
+        raise GenerationError(
+            "selector-local color plan has an invalid destination projection"
+        )
+    group_sector_ids = np.asarray(owner_sector_ids, dtype=np.int64)[
+        destination_by_group
+    ]
+    group_component_ids = np.zeros(group_count, dtype=np.int64)
+    repeated = color_contraction.repeated_block
+    symmetric_group = color_contraction.symmetric_group_block
+    ordered_group_ids = (
+        repeated.component_group_ids
+        if repeated is not None
+        else symmetric_group.component_group_ids
+        if symmetric_group is not None
+        else tuple(range(group_count))
+    )
+    sector_count = len(logical.physical_sectors)
+    payload = encode_recurrence_color_contraction(
+        color_contraction,
+        sector_count=sector_count,
+        component_count=1,
+        ordered_group_ids=ordered_group_ids,
+        destination_by_group=destination_by_group,
+        destination_count=destination_count,
+        group_sector_ids=group_sector_ids,
+        group_component_ids=group_component_ids,
+        sector_owner_ids=recurrence_color_sector_owner_map(
+            logical, set(owner_sector_ids), set()
+        ),
+        exact_coefficients=recurrence_exact_color_coefficients(
+            color_plan,
+            color_contraction,
+            group_sector_ids.tolist(),
+        ),
+    )
+    summary: dict[str, object] = {
+        "abi": RECURRENCE_COLOR_CONTRACTION_CODEC_ABI,
+        "color_accuracy": color_contraction.color_accuracy,
+        "storage": (
+            "convolution-kernels"
+            if symmetric_group is not None
+            else "expanded"
+            if repeated is None
+            else "repeated"
+        ),
+        "includes_color_factor": color_contraction.includes_color_factor,
+        "group_count": group_count,
+        "sector_count": sector_count,
+        "active_sector_count": destination_count,
+        "component_count": 1,
+        "destination_count": destination_count,
+        "entry_count": (
+            symmetric_group.stored_entry_count
+            if symmetric_group is not None
+            else len(color_contraction.entries)
+            if repeated is None
+            else len(repeated.entries)
+        ),
+        "logical_entry_count": color_contraction.logical_entry_count,
+        "semantic_digest": recurrence_color_contraction_digest(payload),
+        "factorization": (
+            {
+                "kind": "symmetric-group-fourier",
+                "rank": symmetric_group.degree,
+                "coset_count": symmetric_group.channel_count,
+            }
+            if symmetric_group is not None
+            else None
+            if repeated is None or repeated.factorized_block is None
+            else {
+                "kind": repeated.factorized_block.kind,
+                "rank": (
+                    2
+                    if repeated.factorized_block.kind == "klein-four-walsh"
+                    else repeated.factorized_block.rank
+                ),
+                "coset_count": len(repeated.factorized_block.cosets),
+            }
+        ),
+    }
+    if symmetric_group is not None:
+        summary["fft_provenance"] = {
+            "method": "symmetric-group-fourier",
+            "degree": symmetric_group.degree,
+            "channel_count": symmetric_group.channel_count,
+            "covered_local_group_count": (
+                symmetric_group.channel_count * math.factorial(symmetric_group.degree)
+            ),
+            "residual_group_count": len(symmetric_group.residual_local_group_indices),
+            "residual_entry_count": len(symmetric_group.residual_entries),
+            "raw_kernel_bytes": len(symmetric_group.kernel_entries) * 16,
+            "transformed_kernel_bytes": len(symmetric_group.kernel_entries) * 8,
+            "capability": SYMMETRIC_GROUP_FFT_COLOR_RUNTIME_CAPABILITY,
+        }
+    return payload, summary
+
+
+def _companion_lc_extraction_kind(
+    color_plan: GenericColorPlan,
+    *,
+    selector_only: bool,
+    color_contraction: ColorContractionPlan | None = None,
+) -> str | None:
+    """How a selector-only companion yields LC(h) from its FC owner planes.
+
+    Owner sum: unfolded, untruncated colour-flow (trace) basis without closed
+    traces (diagonal L). Colour kernel: the DDM basis reduced by the
+    symmetric-group FFT (degree >= 2), needing the FC ``color_contraction``.
+    """
+
+    if not selector_only or color_plan.truncated:
+        return None
+    if color_plan.basis == "trace":
+        if color_plan.trace_reflections_folded or any(
+            sector.kind == "lines-and-traces" for sector in color_plan.sectors
+        ):
+            return None
+        return "owner-sum"
+    block = (
+        None if color_contraction is None else color_contraction.symmetric_group_block
+    )
+    if color_plan.basis == "adjoint" and block is not None and block.degree >= 2:
+        return "color-kernel"
+    return None
+
+
+def _companion_lc_kernel(
+    logical: RecurrenceBuilderLogicalInputV1,
+    color_plan: GenericColorPlan,
+    color_contraction: ColorContractionPlan,
+    owner_sector_ids: tuple[int, ...],
+    *,
+    contraction: str,
+) -> tuple[bytes, dict[str, object]]:
+    """The LC DDM kernel M_LC on the FC companion's own FFT orbits and channels."""
+
+    lc_contraction = build_recurrence_selector_color_contraction(
+        logical,
+        color_plan,
+        contraction=contraction,
+        factor_accuracy="lc",
+    )
+    fc_block = color_contraction.symmetric_group_block
+    lc_block = lc_contraction.symmetric_group_block
+    if (
+        fc_block is None
+        or lc_block is None
+        or lc_contraction.color_accuracy != "lc"
+        or not lc_contraction.includes_color_factor
+        or lc_contraction.group_count != color_contraction.group_count
+        or lc_contraction.destination_by_group != color_contraction.destination_by_group
+        or any(
+            getattr(lc_block, name) != getattr(fc_block, name)
+            for name in (
+                "degree",
+                "component_count",
+                "component_group_ids",
+                "local_sector_ids",
+                "channel_cosets",
+                "residual_local_group_indices",
+            )
+        )
+    ):
+        raise GenerationError(
+            "companion LC kernel does not share the FC kernel's FFT orbits"
+        )
+    return _encode_selector_local_color_contraction(
+        logical, color_plan, lc_contraction, owner_sector_ids
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -3689,6 +3937,7 @@ def _initial_process_groups(
 ) -> ProcessGroupMap:
     """Each written process with the members recorded at expansion."""
 
+    expanded = tuple(expanded)
     members = {entry.request.name: entry.group_members for entry in expanded}
     return initial_process_groups(
         (
@@ -3696,6 +3945,11 @@ def _initial_process_groups(
             for process in artifact_processes
         ),
         members,
+        pattern_pairs={
+            entry.request.name: entry.flavour_union_pattern_pairs
+            for entry in expanded
+            if entry.flavour_union_pattern_pairs is not None
+        },
     )
 
 
@@ -5266,6 +5520,8 @@ class GenerationBackend:
                 relation_warning=self._flavor_blind_relation_warning(resolved, table),
                 strict=self._flavor_blind_strict,
             )
+            if self._flavor_unions:
+                result = self._flavour_union_entries(result, resolved, table)
         # The aliases of the call bound to the concrete processes that carry
         # them, checked before any lane runs or anything is written.
         ProcessSet(
@@ -5286,12 +5542,18 @@ class GenerationBackend:
             {parameter.name: parameter for parameter in model.parameters},
         )
 
-    def _flavor_blind_relation_warning(
+    def _grouping_symmetry(
         self,
         resolved: _ResolvedModel,
-        table: Mapping[int, GroupingParticle],
-    ) -> _RelationWarning:
-        """Check relations against the vertices each representative is built from."""
+    ) -> tuple[
+        Any,
+        Callable[
+            [str, CanonicalProcessIR | Callable[[], CanonicalProcessIR]],
+            Mapping[str, int],
+        ],
+    ]:
+        """Vertex symmetry table and the coupling-order limits of a process,
+        as generation applies them (cached per process ID)."""
 
         from .process_grouping_symmetry import VertexSymmetryTable
 
@@ -5305,16 +5567,15 @@ class GenerationBackend:
         explicit = self._coupling_order_limits
         run = self._run_config
         minimal = run is not None and run.process.coupling_order_policy == "minimal"
-        limits_by_representative: dict[str, Mapping[str, int]] = {}
+        limits_by_process: dict[str, Mapping[str, int]] = {}
 
-        def warning(
-            member: GroupingProcess,
-            representative: GroupingProcess,
-            mapping: LegMapping,
-            representative_ir: CanonicalProcessIR,
-        ) -> str | None:
+        def limits_for(
+            process_id: str,
+            ir: CanonicalProcessIR | Callable[[], CanonicalProcessIR],
+        ) -> Mapping[str, int]:
+            # ``ir`` may be a thunk: only the minimal policy needs the process IR.
             nonlocal model
-            limits = limits_by_representative.get(representative.process_id)
+            limits = limits_by_process.get(process_id)
             if limits is None:
                 limits = explicit
                 if minimal:
@@ -5328,17 +5589,252 @@ class GenerationBackend:
                         active,
                         policy="minimal",
                         infer=lambda bounds: infer_minimal_coupling_order_limits(
-                            representative_ir,
+                            ir() if callable(ir) else ir,
                             model=active,
                             max_coupling_orders=bounds or None,
                         ),
                     )
-                limits_by_representative[representative.process_id] = limits
+                limits_by_process[process_id] = limits
+            return limits
+
+        return symmetry, limits_for
+
+    def _flavor_blind_relation_warning(
+        self,
+        resolved: _ResolvedModel,
+        table: Mapping[int, GroupingParticle],
+    ) -> _RelationWarning:
+        """Check relations against the vertices each representative is built from."""
+
+        symmetry, limits_for = self._grouping_symmetry(resolved)
+
+        def warning(
+            member: GroupingProcess,
+            representative: GroupingProcess,
+            mapping: LegMapping,
+            representative_ir: CanonicalProcessIR,
+        ) -> str | None:
+            limits = limits_for(representative.process_id, representative_ir)
             return symmetry.relation_warning(
                 member, representative, mapping, table, limits=limits
             )
 
         return warning
+
+    def _flavour_union_entries(
+        self,
+        entries: list[_ExpandedProcess],
+        resolved: _ResolvedModel,
+        table: Mapping[int, GroupingParticle],
+    ) -> list[_ExpandedProcess]:
+        """Merge flavour classes that differ only in union-quark flavours into
+        pattern-resolved templates whose members select pairing patterns."""
+
+        from .recurrence_fermion_pairing import (
+            build_recurrence_fermion_pairing_catalog_v1,
+        )
+
+        model = resolved.model
+        if model is None:
+            if resolved.compiled is None:
+                raise GenerationError(
+                    "flavour unions require a resolved generation model"
+                )
+            from ..models.external import CompiledUFOModel
+
+            model = CompiledUFOModel(cast(_CompiledModelPayload, resolved.compiled))
+        catalog = self._recurrence_model_inputs(resolved).catalog
+        symmetry, limits_for = self._grouping_symmetry(resolved)
+        by_name = {entry.request.name: entry for entry in entries}
+        irs: dict[str, CanonicalProcessIR] = {}
+
+        def process_ir(template: GroupingProcess) -> CanonicalProcessIR:
+            ir = irs.get(template.process_id)
+            if ir is None:
+                entry = by_name.get(template.process_id)
+                if entry is not None and _grouping_process(entry).pdgs == template.pdgs:
+                    ir = entry.process_ir
+                else:
+                    expanded = self._expand_request(
+                        ProcessRequest.parse(
+                            template.expression, name=template.process_id
+                        ),
+                        resolved,
+                    )
+                    if len(expanded) != 1 or tuple(
+                        leg.pdg for leg in expanded[0].legs
+                    ) != tuple(template.pdgs):
+                        raise GenerationError(
+                            f"flavour-union process {template.expression!r} does "
+                            "not expand to its own legs"
+                        )
+                    ir = expanded[0]
+                irs[template.process_id] = ir
+            return ir
+
+        template_ir = process_ir
+
+        def pairing_rules(template: GroupingProcess) -> Sequence[Any]:
+            return build_recurrence_fermion_pairing_catalog_v1(
+                template_ir(template),
+                catalog.current_states,
+                quantum_flows=catalog.quantum_flows,
+            ).rules
+
+        def union_warning(
+            template: GroupingProcess, flavours: frozenset[int], conjugated: bool
+        ) -> str | None:
+            limits = limits_for(template.process_id, template_ir(template))
+            return symmetry.flavour_union_warning(
+                template, flavours, table, limits=limits, conjugated=conjugated
+            )
+
+        def same_orders(template: GroupingProcess, process: GroupingProcess) -> bool:
+            # A member needs the template's coupling orders (e.g. no EW-only flows).
+            return limits_for(
+                process.process_id, lambda: process_ir(process)
+            ) == limits_for(template.process_id, lambda: template_ir(template))
+
+        processes = [_grouping_process(entry) for entry in entries] + [
+            member.process for entry in entries for member in entry.group_members
+        ]
+        crossing = self._flavor_union_crossing
+        crossing_relation = (
+            self._union_crossing_relation(
+                model, catalog, table, processes, process_ir, limits_for
+            )
+            if crossing
+            else None
+        )
+        # Alias classes are discovered too; _apply_flavour_unions rejects them.
+        unions = flavour_unions(
+            processes,
+            table,
+            pairing_rules=pairing_rules,
+            normalization=model.external_state_normalization,
+            union_warning=union_warning,
+            consider_charge_conjugation=self._consider_charge_conjugation,
+            member_filter=same_orders,
+            classes={
+                member.process_id: (entry.request.name, member)
+                for entry in entries
+                for member in entry.group_members
+            },
+            crossing=crossing,
+            crossing_relation=crossing_relation,
+        )
+        if crossing_relation is not None:
+            refused = getattr(crossing_relation, "refused", 0)
+            _LOGGER.debug(
+                "Flavour-union crossing: %d crossed member%s, %d refused "
+                "(their content keeps side-aware unions)",
+                sum(member.crossed for union in unions for member in union.members),
+                "" if refused == 1 else "s",
+                refused,
+            )
+        return _apply_flavour_unions(entries, unions, template_ir)
+
+    def _union_crossing_relation(
+        self,
+        model: Model,
+        catalog: Any,
+        table: Mapping[int, GroupingParticle],
+        processes: Sequence[GroupingProcess],
+        process_ir: Callable[[GroupingProcess], CanonicalProcessIR],
+        limits_for: Callable[..., Mapping[str, int]],
+    ) -> UnionCrossingRelation:
+        """Signs of a crossed union member from its source states: per slot,
+        the member with the template's union flavours must have the template's
+        all-outgoing source states (as exact schedule sharing matches them).
+
+        Stage 1 refuses (``None``) crossed quark slots outside the Weyl family
+        and s-channel resonances within the coupling orders generated, of the
+        template, the substituted member and the member's own flavours."""
+
+        selection = self._process_selection
+        if (
+            selection.selected_source_helicities is not None
+            or selection.selected_color_sector_ids is not None
+            or selection.max_color_sectors is not None
+        ):
+            raise GenerationError(
+                "flavour-union crossing does not support generation-selected "
+                "helicities or colour sectors"
+            )
+        known = {
+            (process.pdgs, process.initial_count): process for process in processes
+        }
+        resonant: dict[tuple[tuple[int, ...], int], tuple[Any, bool]] = {}
+        legs: dict[tuple[tuple[int, ...], int], Any] = {}
+
+        def resonances(pdgs: tuple[int, ...], initial_count: int) -> tuple[Any, bool]:
+            key = (pdgs, initial_count)
+            if key not in resonant:
+                process = known.get(key)
+                if process is None:
+                    names = [table[pdg].name for pdg in pdgs]
+                    process = GroupingProcess(
+                        "crossing_"
+                        + "_".join(str(pdg).replace("-", "m") for pdg in pdgs),
+                        " ".join(names[:initial_count])
+                        + " > "
+                        + " ".join(names[initial_count:]),
+                        pdgs,
+                        initial_count,
+                    )
+                ir = process_ir(process)
+                limits = limits_for(process.process_id, ir) or None
+                resonant[key] = (ir, bool(s_channel_resonances(ir, model, limits)))
+            return resonant[key]
+
+        def external(pdgs: tuple[int, ...], initial_count: int) -> Any:
+            key = (pdgs, initial_count)
+            if key not in legs:
+                ir, refused = resonances(pdgs, initial_count)
+                legs[key] = (
+                    None if refused else project_external_source_legs(ir, catalog)
+                )
+            return legs[key]
+
+        def relation(
+            template: GroupingProcess,
+            member: GroupingProcess,
+            permutation: tuple[int, ...],
+        ) -> tuple[tuple[int, ...], tuple[int, ...]] | None:
+            sigma = crossing_signs(
+                permutation, template.initial_count, member.initial_count
+            )
+            flavour = {
+                table[pdg].type: abs(pdg)
+                for pdg in template.pdgs
+                if is_union_quark_type(table[pdg].type)
+            }
+            if any(
+                sign == -1
+                and is_union_quark_type(table[member.pdgs[leg]].type)
+                and not model.is_chiral_eligible(member.pdgs[leg])
+                for sign, leg in zip(sigma, permutation, strict=True)
+            ) or resonances(member.pdgs, member.initial_count)[1]:
+                # a member with its own s-channel resonance keeps its routing
+                result = None
+            else:
+                # the member with the template's flavours, particle/antiparticle kept
+                substituted = tuple(
+                    (1 if pdg > 0 else -1) * flavour[table[pdg].type]
+                    if is_union_quark_type(table[pdg].type)
+                    else pdg
+                    for pdg in member.pdgs
+                )
+                root = external(template.pdgs, template.initial_count)
+                target = external(substituted, member.initial_count)
+                result = (
+                    None
+                    if root is None or target is None
+                    else external_crossing_relation(root, target, permutation)
+                )
+            return result
+
+        return _CountingRelation(relation)
 
     def _compile_for_generation(
         self,
@@ -5910,11 +6406,18 @@ class GenerationBackend:
         *,
         process_id: str,
         progress_callback: Callable[[Mapping[str, object]], None] | None = None,
+        keep_lowering_outputs: bool = False,
+        pattern_pairs: PatternPairs | None = None,
+        selector_only: bool = False,
     ) -> RecurrenceHelicitySelectorPlanArtifact:
         """Lower and bind one persisted physical-colour/runtime-H schedule.
 
         The native lowering emits the authenticated dispatch sidecar together
         with the ordinary Direct plan; no OTF seed or query family is built.
+        ``pattern_pairs`` (a flavour-union template's member pattern table) makes
+        the companion pattern-resolved over that same pairing catalogue.
+        A selector-only owner-sum companion is marked for LC extraction here;
+        the DDM colour kernel follows with the FC contraction.
         """
 
         if logical.layout != "all-flow-union" or logical.replay_partitions:
@@ -5931,6 +6434,29 @@ class GenerationBackend:
             raise GenerationError(
                 "recurrence helicity-selector lowering has no evaluator config"
             )
+        pattern_resolution: dict[str, object] | None = None
+        if pattern_pairs is not None:
+            catalog = logical.fermion_pairing_catalog
+            companion_pairs = (
+                ()
+                if catalog is None
+                else tuple(
+                    tuple((int(f), int(a)) for f, a in rule.endpoint_pairings)
+                    for rule in catalog.rules
+                )
+            )
+            # Member (pattern, sign) tables apply only over the same catalogue.
+            if companion_pairs != tuple(pattern_pairs):
+                raise GenerationError(
+                    "pattern-resolved companion pairing catalogue differs from the "
+                    "flavour-union template's pattern table"
+                )
+            pattern_resolution = {
+                "pattern_count": len(companion_pairs),
+                "pairing_catalog_sha256": recurrence_pattern_pairs_sha256(
+                    companion_pairs
+                ),
+            }
         recurrence_evaluator = run.evaluator.recurrence
         builder_input = build_recurrence_builder_input_v1(logical)
         native_schedule_digest, base_schedule_digest, sharing_domain_digest = (
@@ -6045,7 +6571,13 @@ class GenerationBackend:
         expected_destinations = tuple(
             (sector_id, None) for sector_id in range(len(logical.physical_sectors))
         )
-        if destinations != expected_destinations:
+        # Pattern-resolved: consecutive realised patterns per owner, every owner.
+        owner_destinations = (
+            destinations
+            if pattern_resolution is None
+            else _pattern_group_destinations(destinations)
+        )
+        if owner_destinations != expected_destinations:
             raise GenerationError(
                 "recurrence helicity-selector destinations are not dense "
                 "runtime-helicity physical owners"
@@ -6094,7 +6626,7 @@ class GenerationBackend:
             ),
             # A certified zero colour flow keeps a destination without
             # closure terms and has no primary local colour group.
-            physical_destination_count=len(destinations)
+            physical_destination_count=len(owner_destinations)
             - (
                 0
                 if output.structural_zero_physical_sector_certificate is None
@@ -6105,6 +6637,25 @@ class GenerationBackend:
             referenced_kernel_ids=recurrence_referenced_kernel_ids(logical),
             recurrence_process_remap=shared.remap,
             recurrence_process_executor_pack=process_executor_pack,
+            # Only selector-only processes read these; default mode frees them here.
+            exact_sections=output.exact_sections if keep_lowering_outputs else None,
+            generation_profile=(
+                {
+                    "schema_version": 1,
+                    "native_passes": {"final": dict(output.generation_profile)},
+                }
+                if keep_lowering_outputs
+                else None
+            ),
+            pattern_resolution=pattern_resolution,
+            lc_extraction=(
+                {"kind": "owner-sum"}
+                if _companion_lc_extraction_kind(
+                    color_plan, selector_only=selector_only
+                )
+                == "owner-sum"
+                else None
+            ),
         )
 
     def _coupling_order_request_text(self) -> str:
@@ -6382,26 +6933,102 @@ class GenerationBackend:
         # the process itself: an entry keeps its key's object alive, so no
         # other process of the call (the members a cut removed are built for
         # one request and dropped after it) can reuse that identity.
-        color_plans: dict[int, tuple[CanonicalProcessIR, GenericColorPlan]] = {}
+        color_plans: dict[int, tuple[CanonicalProcessIR, GenericColorPlan, int]] = {}
         all_totals: dict[
             int, tuple[CanonicalProcessIR, tuple[dict[str, int], ...]]
         ] = {}
+        # Members with equal plan inputs share one plan but for its process:
+        # the same sector objects (their cached words) and one index.
+        plans_by_inputs: dict[tuple[object, ...], tuple[GenericColorPlan, int]] = {}
+        # The model lookups of the closure sweep, shared by every member.
+        sweep_tables = None if model is None else ClosureSweepTables(model)
 
-        def color_plan(process: CanonicalProcessIR) -> GenericColorPlan:
+        def planned(
+            process: CanonicalProcessIR,
+        ) -> tuple[CanonicalProcessIR, GenericColorPlan, int]:
             assert model is not None
             found = color_plans.get(id(process))
             if found is None or found[0] is not process:
-                found = color_plans[id(process)] = (
+                fold = model.lc_trace_reflection_equivalence_is_proven(process)
+                inputs = color_plan_inputs(
                     process,
-                    build_color_plan(
+                    color_accuracy=self._color_accuracy,
+                    fold_trace_reflections=fold,
+                )
+                shared = plans_by_inputs.get(inputs)
+                if shared is None:
+                    plan = build_color_plan(
                         process,
                         color_accuracy=self._color_accuracy,
-                        fold_trace_reflections=(
-                            model.lc_trace_reflection_equivalence_is_proven(process)
-                        ),
-                    ),
+                        fold_trace_reflections=fold,
+                    )
+                    shared = plans_by_inputs[inputs] = (plan, len(plans_by_inputs))
+                else:
+                    plan = replace(shared[0], process=process)
+                found = color_plans[id(process)] = (process, plan, shared[1])
+            return found
+
+        def color_plan(process: CanonicalProcessIR) -> GenericColorPlan:
+            return planned(process)[1]
+
+        # The LC segment masks read only the sectors (their plan inputs'
+        # index), the labels and their colour representations.
+        order_masks: dict[tuple[object, ...], frozenset[int] | None] = {}
+
+        def color_order_masks(
+            process: CanonicalProcessIR, plan: GenericColorPlan, model: Model
+        ) -> frozenset[int] | None:
+            _process, known_plan, index = planned(process)
+            if known_plan is not plan:
+                return _lc_color_order_reachable_masks(process, plan, model)
+            key = (
+                index,
+                tuple(
+                    (
+                        leg.label,
+                        None
+                        if leg.outgoing_pdg is None
+                        else _known_color_representation(model, int(leg.outgoing_pdg)),
+                    )
+                    for leg in process.legs
+                ),
+            )
+            if key not in order_masks:
+                order_masks[key] = _lc_color_order_reachable_masks(process, plan, model)
+            return order_masks[key]
+
+        # The closure splits read the sectors (their index), the label order,
+        # the legs' colour representations and fermion statistics, and two
+        # engine flags (``_closure_candidate_splits``, no reference order).
+        splits_memo: dict[tuple[object, ...], tuple[tuple[int, int], ...]] = {}
+
+        def closure_splits(
+            process: CanonicalProcessIR, model: Model, engine: ColorEngine
+        ) -> tuple[tuple[int, int], ...]:
+            _process, known_plan, index = planned(process)
+            if known_plan is not engine.color_plan:
+                return _closure_candidate_splits(process, model, engine)
+            key = (
+                index,
+                tuple(
+                    (leg.label,)
+                    if leg.outgoing_pdg is None
+                    else (
+                        leg.label,
+                        _known_color_representation(model, int(leg.outgoing_pdg)),
+                        _known_fermion_statistics(model, int(leg.outgoing_pdg)),
+                    )
+                    for leg in process.legs
+                ),
+                engine.shared_lc_fixed_sink_label,
+                engine.shared_single_trace,
+            )
+            found = splits_memo.get(key)
+            if found is None:
+                found = splits_memo[key] = _closure_candidate_splits(
+                    process, model, engine
                 )
-            return found[1]
+            return found
 
         def has_diagram(
             process: CanonicalProcessIR, limits: Mapping[str, int] | None
@@ -6418,6 +7045,9 @@ class GenerationBackend:
                 model=model,
                 color_plan=color_plan(process),
                 max_coupling_orders=limits,
+                color_order_masks=color_order_masks,
+                sweep_tables=sweep_tables,
+                closure_splits=closure_splits,
             )
 
         requests: dict[str, ProcessRequest] = {}
@@ -6448,7 +7078,12 @@ class GenerationBackend:
                     )
                 else:
                     raw = _closure_totals_from_color_plan(
-                        process, model=model, color_plan=color_plan(process)
+                        process,
+                        model=model,
+                        color_plan=color_plan(process),
+                        color_order_masks=color_order_masks,
+                        sweep_tables=sweep_tables,
+                        closure_splits=closure_splits,
                     )
                 found = all_totals[id(process)] = (
                     process,
@@ -6892,7 +7527,47 @@ class GenerationBackend:
         process_name = expanded.request.name
         profile_started = time.perf_counter()
         profile: dict[str, float] = {}
-        selector_plan_enabled = self._recurrence_helicity_selector_plan_enabled()
+        # Full-colour union templates get a pattern-resolved companion (opt-in,
+        # implied by selector-only); NLC templates keep the main schedule only.
+        union_companion = (
+            expanded.flavour_union_template
+            and expanded.process_ir.color_accuracy == "full"
+            and expanded.flavour_union_pattern_pairs is not None
+            and (
+                self._generation_config.pattern_resolved_companion
+                or self._generation_config.selector_only_full_colour
+            )
+        )
+        # Crossed contracted-colour members run only on the pattern-resolved companion.
+        companion_crossing = expanded.process_ir.color_accuracy != "lc" and any(
+            member.crossed for member in expanded.group_members
+        )
+        if companion_crossing and not union_companion:
+            raise GenerationError(
+                f"flavour-union template {process_name!r} has crossed "
+                f"{expanded.process_ir.color_accuracy} members but no "
+                "pattern-resolved companion"
+            )
+        selector_plan_enabled = self._recurrence_helicity_selector_plan_enabled() and (
+            not expanded.flavour_union_template or union_companion
+        )
+        # Selector-only full colour: the companion replaces the main schedule.
+        selector_only_requested = (
+            self._generation_config.selector_only_full_colour
+            and selector_plan_enabled
+            and self._nc_expansion is None
+            and str(self._generation_config.relation_discovery.mode) == "off"
+        )
+        if (
+            self._generation_config.selector_only_full_colour
+            and expanded.flavour_union_template
+            and not union_companion
+        ):
+            _LOGGER.info(
+                "selector-only full colour: flavour-union template %s keeps its "
+                "main schedule (no pattern-resolved companion for NLC)",
+                process_name,
+            )
         with phase.child(
             process_name,
             f"{process_name}: compact recurrence construction",
@@ -6985,6 +7660,7 @@ class GenerationBackend:
                     and self._run_config.color.contraction.value
                     in {"auto", "symmetric-group-fft"}
                 ),
+                pattern_resolved=expanded.flavour_union_template,
             )
             if selection.selected_color_sector_ids is not None:
                 selected_public_flow_ids = tuple(
@@ -7007,10 +7683,11 @@ class GenerationBackend:
                     "public_flow_count": len(logical.public_flows),
                 },
             )
-            columnar_started = time.perf_counter()
-            builder_input = build_recurrence_builder_input_v1(logical)
-            profile["columnar-normalization"] = time.perf_counter() - columnar_started
             native_process_id = logical.process_id
+            # More than one physics helicity keeps the single-helicity shortcut out.
+            selector_only = (
+                selector_only_requested and len(_possible_helicities(logical)) > 1
+            )
             runtime_metadata_started = time.perf_counter()
             runtime_metadata = build_recurrence_runtime_metadata(
                 logical,
@@ -7024,383 +7701,324 @@ class GenerationBackend:
                 raise GenerationError(
                     "recurrence generation has no evaluator configuration"
                 )
-            recurrence_evaluator = run.evaluator.recurrence
-            relation_discovery = self._generation_config.relation_discovery
-            relation_discovery_mode = str(relation_discovery.mode)
-            relation_discovery_identity = (
-                None
-                if relation_discovery_mode == "off"
-                else {
-                    "mode": relation_discovery_mode,
-                    "precision_digits": relation_discovery.precision_digits,
-                    "probe_count": relation_discovery.probe_count,
-                    "verification_probe_count": (
-                        relation_discovery.verification_probe_count
-                    ),
-                    "relative_tolerance": (relation_discovery.relative_tolerance),
-                    "absolute_tolerance": (relation_discovery.absolute_tolerance),
-                    "seed": relation_discovery.seed,
-                    "color_accuracy": str(expanded.process_ir.color_accuracy),
-                    "probe_process_id": native_process_id,
-                }
-            )
-            schedule_digest_started = time.perf_counter()
-            (
-                native_schedule_semantic_digest,
-                request_schedule_digest,
-                sharing_domain_digest,
-            ) = _recurrence_schedule_semantic_digests(
-                logical,
-                prepared_kernel_pack_digest=(model_inputs.prepared_kernel_pack_digest),
-                direct_template_catalog_digest=(
-                    model_inputs.direct_template_catalog.catalog_digest
-                ),
-                point_tile_size=recurrence_evaluator.point_tile_size,
-                workspace_mib=recurrence_evaluator.workspace_mib,
-                relation_discovery=relation_discovery_identity,
-            )
-            profile["schedule-normalization-and-digests"] = (
-                time.perf_counter() - schedule_digest_started
-            )
-            task.update(
-                2,
-                message="Rust recurrence builder",
-                details={
-                    "process": process_name,
-                    "step": "Rust recurrence builder",
-                },
-            )
-            native_phase_total = len(logical.external_legs) + 1
-            with task.child(
-                "rust-builder",
-                f"{process_name}: Rust recurrence construction",
-                total=native_phase_total,
-                unit="phases",
-                details={
-                    "process": process_name,
-                    "step": "source construction",
-                },
-            ) as native_task:
-
-                def report_native(details: Mapping[str, object]) -> None:
-                    progress_index = int(
-                        details.get("phase_index", native_task.completed)
-                    )
-                    progress_total = int(details.get("phase_total", native_phase_total))
-                    contribution_count = int(details.get("contribution_count", 0))
-                    display_details = {
-                        "process": process_name,
-                        "step": str(details.get("step", "recurrence construction")),
-                        "stage_total": int(details.get("stage_total", 0)),
-                        "candidate_parent_pair_count": int(
-                            details.get("candidate_parent_pair_count", 0)
-                        ),
-                        "current_count": int(details.get("current_count", 0)),
-                        "contribution_count": contribution_count,
-                        "dynamic_color_state_count": int(
-                            details.get("dynamic_color_state_count", 0)
-                        ),
-                        "color_target_prune_count": int(
-                            details.get("color_target_prune_count", 0)
-                        ),
-                    }
-                    for name in (
-                        "stage_index",
-                        "subset_size",
-                        "candidate_parent_pair_total",
-                    ):
-                        value = details.get(name)
-                        if value is not None:
-                            display_details[name] = int(value)
-                    native_task.update(
-                        progress_index,
-                        total=progress_total,
-                        message=str(details.get("step", "recurrence construction")),
-                        details=display_details,
-                    )
-
-                final_schedule_path = (
-                    temporary_root
-                    / "recurrence-schedules"
-                    / request_schedule_digest
-                    / "recurrence-runtime.pacbin"
+            builder_input: RecurrenceBuilderInputV1 | None = None
+            output: _RustRecurrenceLoweringOutput | None = None
+            schedule_digest: str | None = None
+            native_schedule_semantic_digest: str | None = None
+            process_remap: RecurrenceProcessRemap | None = None
+            if selector_only:
+                profile["main-lowering-skipped"] = 1.0
+            else:
+                columnar_started = time.perf_counter()
+                builder_input = build_recurrence_builder_input_v1(logical)
+                profile["columnar-normalization"] = (
+                    time.perf_counter() - columnar_started
                 )
+                recurrence_evaluator = run.evaluator.recurrence
+                relation_discovery = self._generation_config.relation_discovery
+                relation_discovery_mode = str(relation_discovery.mode)
+                relation_discovery_identity = (
+                    None
+                    if relation_discovery_mode == "off"
+                    else {
+                        "mode": relation_discovery_mode,
+                        "precision_digits": relation_discovery.precision_digits,
+                        "probe_count": relation_discovery.probe_count,
+                        "verification_probe_count": (
+                            relation_discovery.verification_probe_count
+                        ),
+                        "relative_tolerance": (relation_discovery.relative_tolerance),
+                        "absolute_tolerance": (relation_discovery.absolute_tolerance),
+                        "seed": relation_discovery.seed,
+                        "color_accuracy": str(expanded.process_ir.color_accuracy),
+                        "probe_process_id": native_process_id,
+                    }
+                )
+                schedule_digest_started = time.perf_counter()
+                (
+                    native_schedule_semantic_digest,
+                    request_schedule_digest,
+                    sharing_domain_digest,
+                ) = _recurrence_schedule_semantic_digests(
+                    logical,
+                    prepared_kernel_pack_digest=(
+                        model_inputs.prepared_kernel_pack_digest
+                    ),
+                    direct_template_catalog_digest=(
+                        model_inputs.direct_template_catalog.catalog_digest
+                    ),
+                    point_tile_size=recurrence_evaluator.point_tile_size,
+                    workspace_mib=recurrence_evaluator.workspace_mib,
+                    relation_discovery=relation_discovery_identity,
+                )
+                profile["schedule-normalization-and-digests"] = (
+                    time.perf_counter() - schedule_digest_started
+                )
+                task.update(
+                    2,
+                    message="Rust recurrence builder",
+                    details={
+                        "process": process_name,
+                        "step": "Rust recurrence builder",
+                    },
+                )
+                native_phase_total = len(logical.external_legs) + 1
+                with task.child(
+                    "rust-builder",
+                    f"{process_name}: Rust recurrence construction",
+                    total=native_phase_total,
+                    unit="phases",
+                    details={
+                        "process": process_name,
+                        "step": "source construction",
+                    },
+                ) as native_task:
 
-                def lower_schedule() -> _RustRecurrenceLoweringOutput:
-                    def lower_once(
-                        destination: Path,
-                        *,
-                        mode: str,
-                        evidence: bytes | None,
-                        report_progress: bool,
-                        timing_name: str,
-                    ) -> _RustRecurrenceLoweringOutput:
-                        lowering_started = time.perf_counter()
-                        try:
-                            return _lower_selected_recurrence_sectors(
-                                prepared,
-                                selection.selected_color_sector_ids,
-                                lambda: _invoke_rust_recurrence_lowering_v2(
-                                    builder_input,
-                                    model_inputs.template_input,
-                                    model_inputs.direct_template_catalog,
-                                    model_inputs.prepared_kernel_pack_digest,
-                                    native_schedule_semantic_digest,
-                                    destination,
-                                    point_tile_size=(
-                                        recurrence_evaluator.point_tile_size
+                    def report_native(details: Mapping[str, object]) -> None:
+                        progress_index = int(
+                            details.get("phase_index", native_task.completed)
+                        )
+                        progress_total = int(
+                            details.get("phase_total", native_phase_total)
+                        )
+                        contribution_count = int(details.get("contribution_count", 0))
+                        display_details = {
+                            "process": process_name,
+                            "step": str(details.get("step", "recurrence construction")),
+                            "stage_total": int(details.get("stage_total", 0)),
+                            "candidate_parent_pair_count": int(
+                                details.get("candidate_parent_pair_count", 0)
+                            ),
+                            "current_count": int(details.get("current_count", 0)),
+                            "contribution_count": contribution_count,
+                            "dynamic_color_state_count": int(
+                                details.get("dynamic_color_state_count", 0)
+                            ),
+                            "color_target_prune_count": int(
+                                details.get("color_target_prune_count", 0)
+                            ),
+                        }
+                        for name in (
+                            "stage_index",
+                            "subset_size",
+                            "candidate_parent_pair_total",
+                        ):
+                            value = details.get(name)
+                            if value is not None:
+                                display_details[name] = int(value)
+                        native_task.update(
+                            progress_index,
+                            total=progress_total,
+                            message=str(details.get("step", "recurrence construction")),
+                            details=display_details,
+                        )
+
+                    final_schedule_path = (
+                        temporary_root
+                        / "recurrence-schedules"
+                        / request_schedule_digest
+                        / "recurrence-runtime.pacbin"
+                    )
+
+                    def lower_schedule() -> _RustRecurrenceLoweringOutput:
+                        def lower_once(
+                            destination: Path,
+                            *,
+                            mode: str,
+                            evidence: bytes | None,
+                            report_progress: bool,
+                            timing_name: str,
+                        ) -> _RustRecurrenceLoweringOutput:
+                            lowering_started = time.perf_counter()
+                            try:
+                                return _lower_selected_recurrence_sectors(
+                                    prepared,
+                                    selection.selected_color_sector_ids,
+                                    lambda: _invoke_rust_recurrence_lowering_v2(
+                                        builder_input,
+                                        model_inputs.template_input,
+                                        model_inputs.direct_template_catalog,
+                                        model_inputs.prepared_kernel_pack_digest,
+                                        native_schedule_semantic_digest,
+                                        destination,
+                                        point_tile_size=(
+                                            recurrence_evaluator.point_tile_size
+                                        ),
+                                        workspace_mib=(
+                                            recurrence_evaluator.workspace_mib
+                                        ),
+                                        relation_discovery_mode=mode,
+                                        relation_discovery_precision_digits=(
+                                            relation_discovery.precision_digits
+                                        ),
+                                        relation_discovery_probe_count=(
+                                            relation_discovery.probe_count
+                                        ),
+                                        relation_discovery_verification_probe_count=(
+                                            relation_discovery.verification_probe_count
+                                        ),
+                                        relation_discovery_relative_tolerance=(
+                                            relation_discovery.relative_tolerance
+                                        ),
+                                        relation_discovery_absolute_tolerance=(
+                                            relation_discovery.absolute_tolerance
+                                        ),
+                                        relation_discovery_seed=relation_discovery.seed,
+                                        color_accuracy=str(
+                                            expanded.process_ir.color_accuracy
+                                        ),
+                                        relation_discovery_evidence_json=evidence,
+                                        progress_callback=(
+                                            report_native
+                                            if report_progress
+                                            and native_task.sink is not None
+                                            else None
+                                        ),
+                                        direct_template_catalog_json=(
+                                            model_inputs.direct_template_catalog_json
+                                        ),
                                     ),
-                                    workspace_mib=recurrence_evaluator.workspace_mib,
-                                    relation_discovery_mode=mode,
-                                    relation_discovery_precision_digits=(
-                                        relation_discovery.precision_digits
-                                    ),
-                                    relation_discovery_probe_count=(
-                                        relation_discovery.probe_count
-                                    ),
-                                    relation_discovery_verification_probe_count=(
-                                        relation_discovery.verification_probe_count
-                                    ),
-                                    relation_discovery_relative_tolerance=(
-                                        relation_discovery.relative_tolerance
-                                    ),
-                                    relation_discovery_absolute_tolerance=(
-                                        relation_discovery.absolute_tolerance
-                                    ),
-                                    relation_discovery_seed=relation_discovery.seed,
-                                    color_accuracy=str(
-                                        expanded.process_ir.color_accuracy
-                                    ),
-                                    relation_discovery_evidence_json=evidence,
-                                    progress_callback=(
-                                        report_native
-                                        if report_progress
-                                        and native_task.sink is not None
-                                        else None
-                                    ),
-                                    direct_template_catalog_json=(
-                                        model_inputs.direct_template_catalog_json
-                                    ),
+                                )
+                            finally:
+                                profile[timing_name] = (
+                                    time.perf_counter() - lowering_started
+                                )
+
+                        if relation_discovery_mode == "off":
+                            output = lower_once(
+                                final_schedule_path,
+                                mode="off",
+                                evidence=None,
+                                report_progress=True,
+                                timing_name="native-final-generation",
+                            )
+                            lane_report = recurrence_numerical_current_opt_out_report(
+                                _parse_exact_sections(
+                                    output.exact_sections,
+                                    native_process_id,
                                 ),
+                                color_accuracy=str(expanded.process_ir.color_accuracy),
                             )
-                        finally:
-                            profile[timing_name] = (
-                                time.perf_counter() - lowering_started
+                            runtime_inspection, aggregate_report = (
+                                _recurrence_relation_reporting(
+                                    output.inspection_summary,
+                                    mode=relation_discovery_mode,
+                                    lane_report=lane_report,
+                                )
+                            )
+                            return replace(
+                                output,
+                                inspection_summary=runtime_inspection,
+                                generation_profile={
+                                    "schema_version": 1,
+                                    "native_passes": {
+                                        "final": dict(output.generation_profile)
+                                    },
+                                },
+                                numerical_current_reuse_report=aggregate_report,
                             )
 
-                    if relation_discovery_mode == "off":
-                        output = lower_once(
-                            final_schedule_path,
+                        baseline = lower_once(
+                            temporary_root
+                            / ".numerical-current-baseline"
+                            / request_schedule_digest
+                            / "recurrence-runtime.pacbin",
                             mode="off",
                             evidence=None,
                             report_progress=True,
-                            timing_name="native-final-generation",
+                            timing_name="native-baseline-generation",
                         )
-                        lane_report = recurrence_numerical_current_opt_out_report(
-                            _parse_exact_sections(
-                                output.exact_sections,
-                                native_process_id,
-                            ),
-                            color_accuracy=str(expanded.process_ir.color_accuracy),
-                        )
-                        runtime_inspection, aggregate_report = (
-                            _recurrence_relation_reporting(
-                                output.inspection_summary,
-                                mode=relation_discovery_mode,
-                                lane_report=lane_report,
-                            )
-                        )
-                        return replace(
-                            output,
-                            inspection_summary=runtime_inspection,
-                            generation_profile={
-                                "schema_version": 1,
-                                "native_passes": {
-                                    "final": dict(output.generation_profile)
-                                },
-                            },
-                            numerical_current_reuse_report=aggregate_report,
-                        )
-
-                    baseline = lower_once(
-                        temporary_root
-                        / ".numerical-current-baseline"
-                        / request_schedule_digest
-                        / "recurrence-runtime.pacbin",
-                        mode="off",
-                        evidence=None,
-                        report_progress=True,
-                        timing_name="native-baseline-generation",
-                    )
-                    probe_points_started = time.perf_counter()
-                    candidate_points, verification_points = (
-                        build_recurrence_numerical_current_probe_points(
-                            expanded.process_ir,
-                            model,
-                            process_id=native_process_id,
-                            seed=relation_discovery.seed,
-                            candidate_count=relation_discovery.probe_count,
-                            verification_count=(
-                                relation_discovery.verification_probe_count
-                            ),
-                        )
-                    )
-                    profile["numerical-probe-point-preparation"] = (
-                        time.perf_counter() - probe_points_started
-                    )
-                    envelope_fallback: (
-                        RecurrenceNumericalEvidenceEnvelopeExceeded | None
-                    ) = None
-                    warmup = None
-                    try:
-                        with _SYMBOLICA_MATERIALIZATION_LOCK:
-                            baseline_plan_started = time.perf_counter()
-                            baseline_plan = _RecurrenceExactPlan.from_generation(
-                                raw_sections=baseline.exact_sections,
+                        probe_points_started = time.perf_counter()
+                        candidate_points, verification_points = (
+                            build_recurrence_numerical_current_probe_points(
+                                expanded.process_ir,
+                                model,
                                 process_id=native_process_id,
-                                bundle=model_inputs.bundle,
-                                runtime_metadata=runtime_metadata,
-                            )
-                            profile["numerical-baseline-plan-load"] = (
-                                time.perf_counter() - baseline_plan_started
-                            )
-                            warmup_started = time.perf_counter()
-                            warmup = run_recurrence_numerical_current_warmup(
-                                baseline_plan,
-                                candidate_points=candidate_points,
-                                verification_points=verification_points,
-                                mode=cast(
-                                    Literal[
-                                        "diagnostic",
-                                        "certified-reuse",
-                                    ],
-                                    relation_discovery_mode,
-                                ),
-                                color_accuracy=str(expanded.process_ir.color_accuracy),
-                                precision_digits=(relation_discovery.precision_digits),
                                 seed=relation_discovery.seed,
-                                relative_tolerance=(
-                                    relation_discovery.relative_tolerance
-                                ),
-                                absolute_tolerance=(
-                                    relation_discovery.absolute_tolerance
+                                candidate_count=relation_discovery.probe_count,
+                                verification_count=(
+                                    relation_discovery.verification_probe_count
                                 ),
                             )
+                        )
+                        profile["numerical-probe-point-preparation"] = (
+                            time.perf_counter() - probe_points_started
+                        )
+                        envelope_fallback: (
+                            RecurrenceNumericalEvidenceEnvelopeExceeded | None
+                        ) = None
+                        warmup = None
+                        try:
+                            with _SYMBOLICA_MATERIALIZATION_LOCK:
+                                baseline_plan_started = time.perf_counter()
+                                baseline_plan = _RecurrenceExactPlan.from_generation(
+                                    raw_sections=baseline.exact_sections,
+                                    process_id=native_process_id,
+                                    bundle=model_inputs.bundle,
+                                    runtime_metadata=runtime_metadata,
+                                )
+                                profile["numerical-baseline-plan-load"] = (
+                                    time.perf_counter() - baseline_plan_started
+                                )
+                                warmup_started = time.perf_counter()
+                                warmup = run_recurrence_numerical_current_warmup(
+                                    baseline_plan,
+                                    candidate_points=candidate_points,
+                                    verification_points=verification_points,
+                                    mode=cast(
+                                        Literal[
+                                            "diagnostic",
+                                            "certified-reuse",
+                                        ],
+                                        relation_discovery_mode,
+                                    ),
+                                    color_accuracy=str(
+                                        expanded.process_ir.color_accuracy
+                                    ),
+                                    precision_digits=(
+                                        relation_discovery.precision_digits
+                                    ),
+                                    seed=relation_discovery.seed,
+                                    relative_tolerance=(
+                                        relation_discovery.relative_tolerance
+                                    ),
+                                    absolute_tolerance=(
+                                        relation_discovery.absolute_tolerance
+                                    ),
+                                )
+                                profile["numerical-warmup-total"] = (
+                                    time.perf_counter() - warmup_started
+                                )
+                                profile.update(
+                                    {
+                                        f"numerical-{name}": seconds
+                                        for name, seconds in (
+                                            warmup.generation_profile_timings.items()
+                                        )
+                                    }
+                                )
+                        except RecurrenceNumericalEvidenceEnvelopeExceeded as exc:
                             profile["numerical-warmup-total"] = (
                                 time.perf_counter() - warmup_started
                             )
-                            profile.update(
-                                {
-                                    f"numerical-{name}": seconds
-                                    for name, seconds in (
-                                        warmup.generation_profile_timings.items()
-                                    )
-                                }
-                            )
-                    except RecurrenceNumericalEvidenceEnvelopeExceeded as exc:
-                        profile["numerical-warmup-total"] = (
-                            time.perf_counter() - warmup_started
-                        )
-                        if relation_discovery_mode != "certified-reuse":
-                            raise GenerationError(
-                                f"process {process_name!r} recurrence numerical "
-                                "diagnostic evidence exceeds its memory envelope"
-                            ) from exc
-                        envelope_fallback = (
-                            _detached_recurrence_evidence_envelope_outcome(
-                                exc,
-                                source_error=exc,
-                            )
-                        )
-                    except (ArtifactError, ValueError) as exc:
-                        raise GenerationError(
-                            f"process {process_name!r} recurrence numerical "
-                            f"current warm-up failed closed: {exc}"
-                        ) from exc
-                    if envelope_fallback is not None:
-                        fallback_details = envelope_fallback.to_json_dict()
-                        geometry_details = cast(
-                            Mapping[str, object],
-                            fallback_details["geometry"],
-                        )
-                        native_task.update(
-                            native_task.completed,
-                            message=EVIDENCE_ENVELOPE_FALLBACK_WARNING,
-                            details={
-                                "process": process_name,
-                                "step": "numerical-current reuse disabled",
-                                "warning_code": (EVIDENCE_ENVELOPE_FALLBACK_REASON),
-                                "current_count": int(geometry_details["current_count"]),
-                                "component_count": int(
-                                    geometry_details["component_count"]
-                                ),
-                                "scalar_count": int(geometry_details["scalar_count"]),
-                                "row_count": int(geometry_details["row_count"]),
-                            },
-                        )
-                        warmup_owner = None
-                        if warmup is not None:
-                            warmup_owner = [warmup]
-                            warmup = None
-                        return _complete_recurrence_evidence_envelope_fallback(
-                            final_schedule_path=final_schedule_path,
-                            baseline=baseline,
-                            baseline_plan=baseline_plan,
-                            color_accuracy=str(expanded.process_ir.color_accuracy),
-                            outcome=envelope_fallback,
-                            warmup_owner=warmup_owner,
-                        )
-                    if warmup is None:
-                        raise AssertionError(
-                            "recurrence numerical warm-up completed without a result"
-                        )
-                    try:
-                        native_capacity_fallback: (
-                            RecurrenceNumericalEvidenceEnvelopeExceeded | None
-                        ) = None
-                        try:
-                            if not warmup.certificates:
-                                warmup = warmup.without_evidence_transport()
-                            output, application_validation_required = (
-                                _lower_recurrence_after_numerical_warmup(
-                                    lower_once=lower_once,
-                                    final_schedule_path=final_schedule_path,
-                                    baseline=baseline,
-                                    warmup=warmup,
-                                    requested_mode=relation_discovery_mode,
-                                )
-                            )
-                        except (ArtifactError, GenerationError) as exc:
-                            native_capacity_fallback = (
-                                recurrence_numerical_evidence_capacity_outcome(
-                                    baseline_plan.sections,
-                                    candidate_probe_count=len(candidate_points),
-                                    verification_probe_count=len(verification_points),
-                                    runtime_parameter_count=len(
-                                        baseline_plan.runtime_parameter_schema
-                                    ),
-                                    error=exc,
-                                )
-                            )
-                            if (
-                                native_capacity_fallback is None
-                                or relation_discovery_mode != "certified-reuse"
-                            ):
-                                raise
-                            native_capacity_fallback = (
+                            if relation_discovery_mode != "certified-reuse":
+                                raise GenerationError(
+                                    f"process {process_name!r} recurrence numerical "
+                                    "diagnostic evidence exceeds its memory envelope"
+                                ) from exc
+                            envelope_fallback = (
                                 _detached_recurrence_evidence_envelope_outcome(
-                                    native_capacity_fallback,
+                                    exc,
                                     source_error=exc,
                                 )
                             )
-                        if native_capacity_fallback is not None:
-                            # The failed native call can retain its evidence
-                            # argument through exception frames.  The handler
-                            # above detached those frames; close both trusted
-                            # spools and drop the result (including the evidence
-                            # transport) before publishing the already
-                            # validated reuse-off baseline.
-                            fallback_details = native_capacity_fallback.to_json_dict()
+                        except (ArtifactError, ValueError) as exc:
+                            raise GenerationError(
+                                f"process {process_name!r} recurrence numerical "
+                                f"current warm-up failed closed: {exc}"
+                            ) from exc
+                        if envelope_fallback is not None:
+                            fallback_details = envelope_fallback.to_json_dict()
                             geometry_details = cast(
                                 Mapping[str, object],
                                 fallback_details["geometry"],
@@ -7424,42 +8042,137 @@ class GenerationBackend:
                                     "row_count": int(geometry_details["row_count"]),
                                 },
                             )
-                            fallback_color_accuracy = str(
-                                expanded.process_ir.color_accuracy
-                            )
-                            warmup_owner = [warmup]
-                            warmup = None
+                            warmup_owner = None
+                            if warmup is not None:
+                                warmup_owner = [warmup]
+                                warmup = None
                             return _complete_recurrence_evidence_envelope_fallback(
                                 final_schedule_path=final_schedule_path,
                                 baseline=baseline,
                                 baseline_plan=baseline_plan,
-                                color_accuracy=fallback_color_accuracy,
-                                outcome=native_capacity_fallback,
+                                color_accuracy=str(expanded.process_ir.color_accuracy),
+                                outcome=envelope_fallback,
                                 warmup_owner=warmup_owner,
                             )
                         if warmup is None:
                             raise AssertionError(
-                                "recurrence numerical warm-up was released "
-                                "without a fallback"
+                                "recurrence numerical warm-up completed without "
+                                "a result"
                             )
-                        if not application_validation_required:
-                            return output
-                        warmup = warmup.without_evidence_transport()
                         try:
-                            with _SYMBOLICA_MATERIALIZATION_LOCK:
-                                applied_plan_started = time.perf_counter()
-                                applied_plan = _RecurrenceExactPlan.from_generation(
-                                    raw_sections=output.exact_sections,
-                                    process_id=native_process_id,
-                                    bundle=model_inputs.bundle,
-                                    runtime_metadata=runtime_metadata,
+                            native_capacity_fallback: (
+                                RecurrenceNumericalEvidenceEnvelopeExceeded | None
+                            ) = None
+                            try:
+                                if not warmup.certificates:
+                                    warmup = warmup.without_evidence_transport()
+                                output, application_validation_required = (
+                                    _lower_recurrence_after_numerical_warmup(
+                                        lower_once=lower_once,
+                                        final_schedule_path=final_schedule_path,
+                                        baseline=baseline,
+                                        warmup=warmup,
+                                        requested_mode=relation_discovery_mode,
+                                    )
                                 )
-                                profile["numerical-application-plan-load"] = (
-                                    time.perf_counter() - applied_plan_started
+                            except (ArtifactError, GenerationError) as exc:
+                                native_capacity_fallback = (
+                                    recurrence_numerical_evidence_capacity_outcome(
+                                        baseline_plan.sections,
+                                        candidate_probe_count=len(candidate_points),
+                                        verification_probe_count=len(
+                                            verification_points
+                                        ),
+                                        runtime_parameter_count=len(
+                                            baseline_plan.runtime_parameter_schema
+                                        ),
+                                        error=exc,
+                                    )
                                 )
-                                application_validation_started = time.perf_counter()
-                                warmup = (
-                                    validate_recurrence_numerical_current_application(
+                                if (
+                                    native_capacity_fallback is None
+                                    or relation_discovery_mode != "certified-reuse"
+                                ):
+                                    raise
+                                native_capacity_fallback = (
+                                    _detached_recurrence_evidence_envelope_outcome(
+                                        native_capacity_fallback,
+                                        source_error=exc,
+                                    )
+                                )
+                            if native_capacity_fallback is not None:
+                                # The failed native call can retain its evidence
+                                # argument through exception frames.  The handler
+                                # above detached those frames; close both trusted
+                                # spools and drop the result (including the evidence
+                                # transport) before publishing the already
+                                # validated reuse-off baseline.
+                                fallback_details = (
+                                    native_capacity_fallback.to_json_dict()
+                                )
+                                geometry_details = cast(
+                                    Mapping[str, object],
+                                    fallback_details["geometry"],
+                                )
+                                native_task.update(
+                                    native_task.completed,
+                                    message=EVIDENCE_ENVELOPE_FALLBACK_WARNING,
+                                    details={
+                                        "process": process_name,
+                                        "step": "numerical-current reuse disabled",
+                                        "warning_code": (
+                                            EVIDENCE_ENVELOPE_FALLBACK_REASON
+                                        ),
+                                        "current_count": int(
+                                            geometry_details["current_count"]
+                                        ),
+                                        "component_count": int(
+                                            geometry_details["component_count"]
+                                        ),
+                                        "scalar_count": int(
+                                            geometry_details["scalar_count"]
+                                        ),
+                                        "row_count": int(geometry_details["row_count"]),
+                                    },
+                                )
+                                fallback_color_accuracy = str(
+                                    expanded.process_ir.color_accuracy
+                                )
+                                warmup_owner = [warmup]
+                                warmup = None
+                                return _complete_recurrence_evidence_envelope_fallback(
+                                    final_schedule_path=final_schedule_path,
+                                    baseline=baseline,
+                                    baseline_plan=baseline_plan,
+                                    color_accuracy=fallback_color_accuracy,
+                                    outcome=native_capacity_fallback,
+                                    warmup_owner=warmup_owner,
+                                )
+                            if warmup is None:
+                                raise AssertionError(
+                                    "recurrence numerical warm-up was released "
+                                    "without a fallback"
+                                )
+                            if not application_validation_required:
+                                return output
+                            warmup = warmup.without_evidence_transport()
+                            try:
+                                with _SYMBOLICA_MATERIALIZATION_LOCK:
+                                    applied_plan_started = time.perf_counter()
+                                    applied_plan = _RecurrenceExactPlan.from_generation(
+                                        raw_sections=output.exact_sections,
+                                        process_id=native_process_id,
+                                        bundle=model_inputs.bundle,
+                                        runtime_metadata=runtime_metadata,
+                                    )
+                                    profile["numerical-application-plan-load"] = (
+                                        time.perf_counter() - applied_plan_started
+                                    )
+                                    application_validation_started = time.perf_counter()
+                                    validate_application = (
+                                        validate_recurrence_numerical_current_application
+                                    )
+                                    warmup = validate_application(
                                         warmup,
                                         applied_plan,
                                         baseline_plan=baseline_plan,
@@ -7474,57 +8187,61 @@ class GenerationBackend:
                                             relation_discovery.absolute_tolerance
                                         ),
                                     )
+                                    profile["numerical-application-validation"] = (
+                                        time.perf_counter()
+                                        - application_validation_started
+                                    )
+                            except (ArtifactError, ValueError) as exc:
+                                raise GenerationError(
+                                    f"process {process_name!r} optimized recurrence "
+                                    f"current replay failed closed: {exc}"
+                                ) from exc
+                            runtime_inspection, aggregate_report = (
+                                _recurrence_relation_reporting(
+                                    output.inspection_summary,
+                                    mode=relation_discovery_mode,
+                                    lane_report=warmup.to_json_dict(),
                                 )
-                                profile["numerical-application-validation"] = (
-                                    time.perf_counter() - application_validation_started
-                                )
-                        except (ArtifactError, ValueError) as exc:
-                            raise GenerationError(
-                                f"process {process_name!r} optimized recurrence "
-                                f"current replay failed closed: {exc}"
-                            ) from exc
-                        runtime_inspection, aggregate_report = (
-                            _recurrence_relation_reporting(
-                                output.inspection_summary,
-                                mode=relation_discovery_mode,
-                                lane_report=warmup.to_json_dict(),
                             )
-                        )
-                        return replace(
-                            output,
-                            inspection_summary=runtime_inspection,
-                            generation_profile={
-                                "schema_version": 1,
-                                "native_passes": {
-                                    "baseline": dict(baseline.generation_profile),
-                                    "final": dict(output.generation_profile),
+                            return replace(
+                                output,
+                                inspection_summary=runtime_inspection,
+                                generation_profile={
+                                    "schema_version": 1,
+                                    "native_passes": {
+                                        "baseline": dict(baseline.generation_profile),
+                                        "final": dict(output.generation_profile),
+                                    },
                                 },
-                            },
-                            numerical_current_reuse_report=aggregate_report,
-                        )
-                    finally:
-                        if warmup is not None:
-                            warmup.close()
+                                numerical_current_reuse_report=aggregate_report,
+                            )
+                        finally:
+                            if warmup is not None:
+                                warmup.close()
 
-                schedule_lowering_started = time.perf_counter()
-                shared = lowering_cache.lower_process(
-                    logical,
-                    schedule_digest=request_schedule_digest,
-                    sharing_domain_digest=sharing_domain_digest,
-                    native_schedule_semantic_digest=(native_schedule_semantic_digest),
-                    direct_executor_count=len(
-                        model_inputs.direct_template_catalog.templates
-                    ),
-                    parameter_slot_count=len(model_inputs.catalog.parameters),
-                    lower=lower_schedule,
-                )
-                profile["schedule-sharing-and-lowering"] = (
-                    time.perf_counter() - schedule_lowering_started
-                )
-                output = shared.output
-                schedule_digest = shared.schedule_digest
-                native_schedule_semantic_digest = shared.native_schedule_semantic_digest
-                process_remap = shared.remap
+                    schedule_lowering_started = time.perf_counter()
+                    shared = lowering_cache.lower_process(
+                        logical,
+                        schedule_digest=request_schedule_digest,
+                        sharing_domain_digest=sharing_domain_digest,
+                        native_schedule_semantic_digest=(
+                            native_schedule_semantic_digest
+                        ),
+                        direct_executor_count=len(
+                            model_inputs.direct_template_catalog.templates
+                        ),
+                        parameter_slot_count=len(model_inputs.catalog.parameters),
+                        lower=lower_schedule,
+                    )
+                    profile["schedule-sharing-and-lowering"] = (
+                        time.perf_counter() - schedule_lowering_started
+                    )
+                    output = shared.output
+                    schedule_digest = shared.schedule_digest
+                    native_schedule_semantic_digest = (
+                        shared.native_schedule_semantic_digest
+                    )
+                    process_remap = shared.remap
             task.update(
                 3,
                 message="compact recurrence runtime ready",
@@ -7561,10 +8278,13 @@ class GenerationBackend:
                         run.color.contraction.value in {"auto", "symmetric-group-fft"}
                     ),
                     contracted_physical_color_union=True,
+                    pattern_resolved=union_companion,
                 )
                 profile["helicity-selector-physical-projection"] = (
                     time.perf_counter() - companion_projection_started
                 )
+                if selector_only:
+                    _check_selector_owner_order(logical, companion_logical)
                 selector_task.update(
                     1,
                     message="physical-color selector input ready",
@@ -7614,6 +8334,13 @@ class GenerationBackend:
                     progress_callback=(
                         report_selector if selector_task.sink is not None else None
                     ),
+                    keep_lowering_outputs=selector_only,
+                    pattern_pairs=(
+                        expanded.flavour_union_pattern_pairs
+                        if union_companion
+                        else None
+                    ),
+                    selector_only=selector_only,
                 )
                 profile["helicity-selector-physical-lowering"] = (
                     time.perf_counter() - companion_lowering_started
@@ -7646,6 +8373,33 @@ class GenerationBackend:
         process_digest = _recurrence_projection_digest(
             expanded.process_ir.to_json_dict()
         )
+        if selector_only:
+            if companion_artifact is None:
+                raise GenerationError(
+                    f"selector-only process {process_name!r} has no "
+                    "helicity-selector companion"
+                )
+            return self._finish_selector_only_recurrence_artifact(
+                expanded,
+                model,
+                model_inputs,
+                index=index,
+                phase=phase,
+                prepared=prepared,
+                logical=logical,
+                layout=layout,
+                runtime_metadata=runtime_metadata,
+                normalization_payload=normalization_payload,
+                companion_artifact=companion_artifact,
+                points=points,
+                process_digest=process_digest,
+                profile=profile,
+                profile_started=profile_started,
+                process_binding_started=process_binding_started,
+                generation_timings=generation_timings,
+            )
+        assert output is not None and process_remap is not None
+        assert builder_input is not None and schedule_digest is not None
         resolved_helicities = process_remap.remap_resolved_helicities(
             output.resolved_helicities
         )
@@ -7745,11 +8499,17 @@ class GenerationBackend:
             schedule_digest=schedule_digest,
         )
         color_contraction_started = time.perf_counter()
+        # A contracted flavour-union template contracts its pattern sums.
+        color_destinations = (
+            _pattern_group_destinations(amplitude_destinations)
+            if expanded.flavour_union_template
+            else amplitude_destinations
+        )
         color_contraction = build_recurrence_color_contraction(
             logical,
             prepared.complete_color_plan,
             resolved_helicities,
-            amplitude_destinations,
+            color_destinations,
             certified_structural_zero_sector_ids,
             contraction=run.color.contraction.value,
         )
@@ -7772,7 +8532,7 @@ class GenerationBackend:
             contraction_destinations = recurrence_color_contraction_destinations(
                 logical,
                 resolved_helicities,
-                amplitude_destinations,
+                color_destinations,
             )
             destination_count = len(contraction_destinations)
             if destination_count < group_count:
@@ -7785,33 +8545,39 @@ class GenerationBackend:
                     "contracted recurrence exposes a destination without a "
                     "resolved helicity"
                 )
-            destination_by_group = (
-                tuple(range(group_count))
+            from itertools import chain
+
+            import numpy as np
+
+            destination_by_group = np.asarray(
+                range(group_count)
                 if color_contraction.destination_by_group is None
-                else color_contraction.destination_by_group
+                else color_contraction.destination_by_group,
+                dtype=np.int64,
             )
             if (
                 len(destination_by_group) != group_count
-                or len(set(destination_by_group)) != group_count
-                or any(
-                    destination_id < 0 or destination_id >= destination_count
-                    for destination_id in destination_by_group
+                or len(sorted_unique(destination_by_group)) != group_count
+                or (
+                    group_count > 0
+                    and (
+                        destination_by_group.min() < 0
+                        or destination_by_group.max() >= destination_count
+                    )
                 )
             ):
                 raise GenerationError(
                     "contracted recurrence color plan has an invalid destination "
                     "projection"
                 )
-            normalized_destinations = tuple(
-                contraction_destinations[destination_id]
-                for destination_id in destination_by_group
-            )
-            group_sector_ids = tuple(
-                sector_id for sector_id, _ in normalized_destinations
-            )
-            group_component_ids = tuple(
-                cast(int, helicity_id) for _, helicity_id in normalized_destinations
-            )
+            # (sector, helicity) of every group, as arrays for the codec.
+            group_coordinates = np.fromiter(
+                chain.from_iterable(contraction_destinations),
+                np.int64,
+                2 * destination_count,
+            ).reshape(destination_count, 2)[destination_by_group]
+            group_sector_ids = group_coordinates[:, 0]
+            group_component_ids = group_coordinates[:, 1]
             repeated = color_contraction.repeated_block
             symmetric_group = color_contraction.symmetric_group_block
             ordered_group_ids = (
@@ -7832,13 +8598,13 @@ class GenerationBackend:
                 group_component_ids=group_component_ids,
                 sector_owner_ids=recurrence_color_sector_owner_map(
                     logical,
-                    set(group_sector_ids),
+                    set(sorted_unique(group_sector_ids).tolist()),
                     set(certified_structural_zero_sector_ids),
                 ),
                 exact_coefficients=recurrence_exact_color_coefficients(
                     prepared.complete_color_plan,
                     color_contraction,
-                    group_sector_ids,
+                    group_sector_ids.tolist(),
                 ),
             )
             color_digest = recurrence_color_contraction_digest(
@@ -7857,7 +8623,7 @@ class GenerationBackend:
                 "includes_color_factor": color_contraction.includes_color_factor,
                 "group_count": group_count,
                 "sector_count": sector_count,
-                "active_sector_count": len(set(group_sector_ids)),
+                "active_sector_count": len(sorted_unique(group_sector_ids)),
                 "component_count": component_count,
                 "destination_count": destination_count,
                 "materialized_destination_count": schedule_destination_count,
@@ -8026,6 +8792,7 @@ class GenerationBackend:
             recurrence_process_executor_pack=process_executor_pack,
             helicity_selector_companion=companion_artifact,
             process_digest=process_digest,
+            companion_crossing=companion_crossing,
         )
         profile["artifact-record-assembly"] = (
             time.perf_counter() - artifact_record_started
@@ -8048,6 +8815,258 @@ class GenerationBackend:
         # The process counts as done once all its work is (binding and
         # physics metadata included): the count never reaches the total
         # while a process is still being finished.
+        phase.advance(
+            message=process_name,
+            details={"process": process_name, "step": "recurrence runtime ready"},
+        )
+        return _GeneratedRecurrenceProcess(
+            expanded=expanded,
+            artifact=artifact,
+            validation_points=points,
+        )
+
+    def _finish_selector_only_recurrence_artifact(
+        self,
+        expanded: _ExpandedProcess,
+        model: Model,
+        model_inputs: _RecurrenceModelInputs,
+        *,
+        index: int,
+        phase: PhaseHandle,
+        prepared: _PreparedProcessConstruction,
+        logical: RecurrenceBuilderLogicalInputV1,
+        layout: str,
+        runtime_metadata: Mapping[str, object],
+        normalization_payload: Mapping[str, object],
+        companion_artifact: RecurrenceHelicitySelectorPlanArtifact,
+        points: tuple[ValidationPointRecord, ...],
+        process_digest: str,
+        profile: dict[str, float],
+        profile_started: float,
+        process_binding_started: float,
+        generation_timings: dict[str, float] | None,
+    ) -> _GeneratedRecurrenceProcess:
+        """Record a selector-only full-colour process: companion, complete
+        helicity physics and a one-component selector-local contraction."""
+
+        process_name = expanded.request.name
+        color_accuracy = str(expanded.process_ir.color_accuracy)
+        profile["process-binding-and-validation-points"] = (
+            time.perf_counter() - process_binding_started
+        )
+        physics_started = time.perf_counter()
+        physics = build_recurrence_physics(
+            expanded.process_ir,
+            logical,
+            model_inputs.catalog,
+            process_id=process_name,
+            resolved_helicities=(),
+            normalization=normalization_payload,
+            selected_color_sector_ids=None,
+            color_plan=prepared.complete_color_plan,
+            helicity_domain="complete",
+        )
+        physics["extensions"]["s_channel_resonances"] = s_channel_resonances(
+            expanded.process_ir, model, self._coupling_order_limits or None
+        )
+        power = alpha_s_power(
+            expanded.process_ir,
+            model,
+            prepared.complete_color_plan,
+            prepared.coupling_order_limits,
+        )
+        if power is not None:
+            physics["extensions"]["alpha_s_power"] = power
+        profile["physics-metadata"] = time.perf_counter() - physics_started
+        run = self._run_config
+        assert run is not None
+        companion_inspection = companion_artifact.inspection_summary
+        schedule_summary = companion_inspection.get("schedule", {})
+        if not isinstance(schedule_summary, Mapping):
+            raise GenerationError("recurrence companion inspection has no schedule")
+        recurrence_summary = {
+            "lc_flow_layout": layout,
+            "builder_input_abi": RECURRENCE_BUILDER_INPUT_ABI,
+            "template_input_abi": RECURRENCE_TEMPLATE_INPUT_ABI,
+            "current_count": schedule_summary.get("current_count", 0),
+            "contribution_count": schedule_summary.get("contribution_count", 0),
+            "closure_term_count": schedule_summary.get("closure_term_count", 0),
+            "lanes": "helicity-selector-only",
+        }
+
+        color_contraction_started = time.perf_counter()
+        owner_sector_ids = recurrence_selector_owner_sector_ids(logical)
+        # Certified zero colour flows stay selector-local owners (zero amplitude).
+        zero_certificate = companion_inspection.get(
+            "structural_zero_physical_sector_certificate"
+        )
+        zero_flow_count = (
+            int(zero_certificate["certified_structural_zero_sector_count"])
+            if isinstance(zero_certificate, Mapping)
+            else 0
+        )
+        if (
+            len(owner_sector_ids)
+            != companion_artifact.physical_destination_count + zero_flow_count
+        ):
+            raise GenerationError(
+                "selector-local color owners disagree with the companion's "
+                "physical destinations"
+            )
+        color_contraction = build_recurrence_selector_color_contraction(
+            logical,
+            prepared.complete_color_plan,
+            contraction=run.color.contraction.value,
+        )
+        color_contraction_payload, color_contraction_summary = (
+            _encode_selector_local_color_contraction(
+                logical,
+                prepared.complete_color_plan,
+                color_contraction,
+                owner_sector_ids,
+            )
+        )
+        lc_extraction = companion_artifact.lc_extraction
+        lc_kernel_payload = lc_kernel_summary = None
+        if lc_extraction is None and (
+            _companion_lc_extraction_kind(
+                prepared.complete_color_plan,
+                selector_only=True,
+                color_contraction=color_contraction,
+            )
+            == "color-kernel"
+        ):
+            lc_kernel_payload, lc_kernel_summary = _companion_lc_kernel(
+                logical,
+                prepared.complete_color_plan,
+                color_contraction,
+                owner_sector_ids,
+                contraction=run.color.contraction.value,
+            )
+            lc_extraction = {"kind": "color-kernel"}
+        profile["color-contraction"] = time.perf_counter() - color_contraction_started
+
+        artifact_record_started = time.perf_counter()
+        if companion_artifact.exact_sections is None:
+            raise GenerationError("recurrence companion omitted its exact sections")
+        lane_report = recurrence_numerical_current_opt_out_report(
+            _parse_exact_sections(
+                companion_artifact.exact_sections,
+                logical.process_id,
+                pattern_resolved=(
+                    expanded.flavour_union_template
+                    and expanded.flavour_union_pattern_pairs is not None
+                ),
+            ),
+            color_accuracy=color_accuracy,
+        )
+        _runtime_inspection, relation_discovery_payload = (
+            _recurrence_relation_reporting(
+                companion_inspection,
+                mode="off",
+                lane_report=lane_report,
+            )
+        )
+        umami_keys = None
+        umami_physics = None
+        umami_sectors: tuple[Mapping[str, object], ...] = ()
+        if run.generation.emit_api_bundle:
+            umami_sectors = tuple(
+                sector.to_json_dict() for sector in prepared.complete_color_plan.sectors
+            )
+            umami_physics = dict(physics)
+            # Unknown plans give no structural key (no representative sharing).
+            umami_keys = {}
+            replay = (
+                prepared.topology_replay
+                if isinstance(prepared.topology_replay, LCColorTopologyReplayPlan)
+                else build_lc_topology_replay_plan(prepared.complete_color_plan, model)
+            )
+            if replay is not None:
+                umami_physics["extensions"] = {
+                    **cast(Mapping[str, object], physics.get("extensions", {})),
+                    "lc_topology_replay": replay.to_json_dict(),
+                }
+        artifact = RecurrenceProcessArtifact(
+            process_id=process_name,
+            expression=expanded.process_ir.process,
+            color_accuracy=expanded.process_ir.color_accuracy,
+            external_pdgs=(
+                *expanded.process_ir.initial_pdgs,
+                *expanded.process_ir.final_pdgs,
+            ),
+            aliases=expanded.aliases,
+            physics=physics,
+            umami_physics=umami_physics,
+            umami_color_sectors=umami_sectors,
+            umami_structural_keys=umami_keys,
+            recurrence_schedule_path=cast(Path, None),
+            recurrence_schedule_digest=cast(str, None),
+            recurrence_native_schedule_semantic_digest=cast(str, None),
+            recurrence_schedule_size_bytes=cast(int, None),
+            recurrence_schedule_sha256=cast(str, None),
+            recurrence_schedule_member_count=cast(int, None),
+            recurrence_schedule_unpacked_size_bytes=cast(int, None),
+            recurrence_schedule_index_sha256=cast(str, None),
+            builder_input_sha256=companion_artifact.builder_input_sha256,
+            prepared_kernel_pack_digest=model_inputs.prepared_kernel_pack_digest,
+            direct_template_catalog_digest=(
+                model_inputs.direct_template_catalog.catalog_digest
+            ),
+            referenced_kernel_ids=frozenset(
+                kernel.kernel_id for kernel in model_inputs.bundle.kernel_pack.kernels
+            ),
+            inspection_summary=companion_inspection,
+            runtime_metadata=runtime_metadata,
+            color_contraction_payload=color_contraction_payload,
+            color_contraction_summary=color_contraction_summary,
+            point_tile_size=run.evaluator.recurrence.point_tile_size,
+            workspace_mib=run.evaluator.recurrence.workspace_mib,
+            recurrence_summary=recurrence_summary,
+            validation_point=points[0],
+            generation_filters={
+                **self._fft_basis_metadata(prepared.complete_color_plan),
+                "lc_flow_layout": layout,
+                "recurrence": recurrence_summary,
+                "relation_discovery": relation_discovery_payload,
+            },
+            generation_profile=companion_artifact.generation_profile or {},
+            process_support_mask=1 << index,
+            recurrence_process_remap=companion_artifact.recurrence_process_remap,
+            recurrence_process_executor_pack=(
+                companion_artifact.recurrence_process_executor_pack
+            ),
+            # The parsed sections are spent; keep them out of the held artifact.
+            helicity_selector_companion=replace(
+                companion_artifact,
+                exact_sections=None,
+                generation_profile=None,
+                lc_extraction=lc_extraction,
+                lc_kernel_payload=lc_kernel_payload,
+                lc_kernel_summary=lc_kernel_summary,
+            ),
+            process_digest=process_digest,
+            selector_only=True,
+            companion_crossing=any(member.crossed for member in expanded.group_members),
+        )
+        profile["artifact-record-assembly"] = (
+            time.perf_counter() - artifact_record_started
+        )
+        profile["process-total"] = time.perf_counter() - profile_started
+        if generation_timings is not None:
+            timing_prefix = f"recurrence-process-{index}:{process_name}:"
+            with _RECURRENCE_PROFILE_LOCK:
+                generation_timings.update(
+                    {
+                        f"{timing_prefix}{name}": seconds
+                        for name, seconds in profile.items()
+                    }
+                )
+        _LOGGER.debug(
+            "recurrence generation profile for %s: %s",
+            process_name,
+            json.dumps(profile, allow_nan=False, sort_keys=True),
+        )
         phase.advance(
             message=process_name,
             details={"process": process_name, "step": "recurrence runtime ready"},
@@ -9004,11 +10023,24 @@ class GenerationBackend:
                         f"generated recurrence exposes no selectable components "
                         f"for {process_id!r}"
                     )
+                # Selector-only processes have no resolved output: check the
+                # per-point helicity route against the global selector instead.
+                selector_only = RECURRENCE_SELECTOR_ONLY_FC_RUNTIME_CAPABILITY in (
+                    process_record_by_id[process_id].get(
+                        "required_runtime_capabilities", ()
+                    )
+                )
                 for selector_label, selectors in selector_cases:
                     total = runtime.evaluate(samples, **selectors)
-                    resolved_total = runtime.evaluate_resolved(
-                        samples, **selectors
-                    ).total()
+                    if selector_only:
+                        (helicity,) = selectors["helicities"]
+                        resolved_total = runtime.evaluate(
+                            samples, helicity_by_point=(helicity,) * len(samples)
+                        )
+                    else:
+                        resolved_total = runtime.evaluate_resolved(
+                            samples, **selectors
+                        ).total()
                     if len(total) != len(samples) or len(resolved_total) != len(
                         samples
                     ):
@@ -9194,6 +10226,16 @@ class GenerationBackend:
         return run is not None and (
             run.process.flavor_blind or run.process.flavor_blind_strict
         )
+
+    @property
+    def _flavor_unions(self) -> bool:
+        run = self._run_config
+        return run is not None and run.process.flavor_unions
+
+    @property
+    def _flavor_union_crossing(self) -> bool:
+        run = self._run_config
+        return run is not None and run.process.flavor_union_crossing
 
     @property
     def _flavor_blind_strict(self) -> bool:
@@ -10558,6 +11600,34 @@ class GenerationBackend:
         )
 
 
+def _check_selector_owner_order(
+    logical: RecurrenceBuilderLogicalInputV1,
+    companion_logical: RecurrenceBuilderLogicalInputV1,
+) -> None:
+    """Selector-local owners must be the companion's dense destinations, in rank order.
+
+    The loader pairs them by position, so a permutation would contract the wrong
+    amplitudes silently.
+    """
+
+    sectors = {sector.sector_id: sector for sector in logical.physical_sectors}
+    owners = tuple(
+        (sectors[sector_id].public_id, sectors[sector_id].word_source_slots)
+        for sector_id in recurrence_selector_owner_sector_ids(logical)
+    )
+    companion = tuple(
+        (sector.public_id, sector.word_source_slots)
+        for sector in sorted(
+            companion_logical.physical_sectors, key=lambda item: item.sector_id
+        )
+    )
+    if owners != companion:
+        raise GenerationError(
+            "selector-local color owners differ from the companion's physical "
+            f"owner order ({len(owners)} owners, {len(companion)} destinations)"
+        )
+
+
 def _runtime_stage_count(schema: RuntimeExpressionSchema) -> int:
     stages = schema.to_mapping().get("stages")
     if isinstance(stages, str | bytes) or not isinstance(stages, Sequence):
@@ -10811,6 +11881,117 @@ def _collapse_flavor_blind_classes(
         for entry in entries
         if entry.request.name not in grouped
     ]
+
+
+def _pattern_group_destinations(
+    destinations: Sequence[tuple[int, int | None]],
+) -> tuple[tuple[int, int | None], ...]:
+    """The consecutive (sector, helicity) groups of a pattern-resolved schedule."""
+
+    groups: list[tuple[int, int | None]] = []
+    seen: set[tuple[int, int | None]] = set()
+    for destination in destinations:
+        if groups and groups[-1] == destination:
+            continue
+        if destination in seen:
+            raise GenerationError(
+                "pattern-resolved destinations of one sector and helicity are "
+                "not consecutive"
+            )
+        seen.add(destination)
+        groups.append(destination)
+    return tuple(groups)
+
+
+class _CountingRelation:
+    """A union crossing relation that counts the members it refuses."""
+
+    def __init__(self, relation: UnionCrossingRelation) -> None:
+        self._relation = relation
+        self.refused = 0
+
+    def __call__(
+        self,
+        template: GroupingProcess,
+        member: GroupingProcess,
+        permutation: tuple[int, ...],
+    ) -> tuple[tuple[int, ...], tuple[int, ...]] | None:
+        result = self._relation(template, member, permutation)
+        self.refused += result is None
+        return result
+
+
+def _apply_flavour_unions(
+    entries: Sequence[_ExpandedProcess],
+    unions: Sequence[FlavourUnion],
+    template_ir: Callable[[GroupingProcess], CanonicalProcessIR],
+) -> list[_ExpandedProcess]:
+    """Replace the entries a union absorbs by its pattern-resolved template.
+
+    A union is skipped when an entry's own ID and member IDs straddle its
+    boundary or it would absorb an alias-carrying entry.
+    """
+
+    union_of: dict[str, int] = {}
+    for index, union in enumerate(unions):
+        for member in union.group():
+            union_of[member.process_id] = index
+    rejected: set[int] = set()
+    for entry in entries:
+        ids = [entry.request.name, *(m.process_id for m in entry.group_members)]
+        touched = {union_of.get(process_id) for process_id in ids}
+        if len(touched) > 1 or (entry.aliases and touched != {None}):
+            rejected.update(index for index in touched if index is not None)
+    accepted = {
+        index: union for index, union in enumerate(unions) if index not in rejected
+    }
+    by_name = {entry.request.name: entry for entry in entries}
+    result: list[_ExpandedProcess] = []
+    placed: set[int] = set()
+    for entry in entries:
+        index = union_of.get(entry.request.name)
+        if index is None or index not in accepted:
+            result.append(entry)
+            continue
+        if index in placed:
+            continue
+        placed.add(index)
+        union = accepted[index]
+        template = union.template
+        base = by_name.get(template.process_id)
+        if base is not None and tuple(leg.pdg for leg in base.process_ir.legs) != tuple(
+            template.pdgs
+        ):
+            raise GenerationError(
+                f"flavour-union template ID {template.process_id!r} names "
+                "another process"
+            )
+        if base is None:
+            base = replace(
+                entry,
+                request=ProcessRequest.parse(
+                    template.expression, name=template.process_id
+                ),
+                process_ir=template_ir(template),
+                aliases=(),
+            )
+        result.append(
+            replace(
+                base,
+                group_members=tuple(union.group()[1:]),
+                flavour_union_template=True,
+                flavour_union_pattern_pairs=union.pattern_pairs,
+            )
+        )
+    if accepted:
+        _LOGGER.debug(
+            "Flavour unions: %d template%s for %d subprocesses (%d skipped)",
+            len(accepted),
+            "" if len(accepted) == 1 else "s",
+            sum(len(union.group()) for union in accepted.values()),
+            len(rejected),
+        )
+    return result
 
 
 def _permuted_process_identity(

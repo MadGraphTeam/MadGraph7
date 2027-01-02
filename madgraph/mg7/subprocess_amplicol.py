@@ -254,8 +254,8 @@ def lc_flavors(meta: dict, mode: str) -> dict:
 
 
 @lru_cache(maxsize=None)
-def _load_switch(path: str) -> dict:
-    with open(path) as stream:
+def _load_switch(key: tuple) -> dict:
+    with open(key[0]) as stream:
         return json.load(stream)
 
 
@@ -273,12 +273,26 @@ def flavor_switch(meta: dict, process: MadgraphProcess) -> dict | None:
             )
         return None
     # relative to the process directory, as the other paths of the meta
-    switch = _load_switch(os.path.abspath(meta["flavor_switch"]))
+    switch = _load_switch(file_key(os.path.abspath(meta["flavor_switch"])))
     if switch["switch_lines"] != 3:
         raise RuntimeError("the flavour switch of the output does not start at 3 lines")
     if not switch["targets"]:
         return None
     return switch
+
+
+@lru_cache(maxsize=None)
+def _switch_flavors(key: tuple) -> tuple:
+    return tuple(
+        {"index": -1, "options": [pdgs], "weights": [1.0]}
+        for pdgs in _load_switch(key)["targets"]
+    )
+
+
+def switch_flavors(meta: dict) -> tuple:
+    """The targets of the flavour switch of a subprocess as flavours, built once
+    per switch file (333k at 6j) and shared by its subprocesses: read only."""
+    return _switch_flavors(file_key(os.path.abspath(meta["flavor_switch"])))
 
 
 def event_flavors(meta: dict, process: MadgraphProcess) -> list[dict]:
@@ -287,12 +301,9 @@ def event_flavors(meta: dict, process: MadgraphProcess) -> list[dict]:
     if not is_amplicol(meta):
         return meta["flavors"]
     flavors = lc_flavors(meta, lc_flavor_mode(process.run_card))["flavors"]
-    switch = flavor_switch(meta, process)
-    if switch is None:
+    if flavor_switch(meta, process) is None:
         return flavors
-    return flavors + [
-        {"index": -1, "options": [pdgs], "weights": [1.0]} for pdgs in switch["targets"]
-    ]
+    return [*flavors, *switch_flavors(meta)]
 
 
 def switch_diagrams(meta: dict, diagrams: list) -> tuple[list, list[list[int]]]:
@@ -354,9 +365,7 @@ def amplicol_subproc_args(meta: dict, process: MadgraphProcess) -> ms.SubprocArg
             raise RuntimeError("the flavour switch does not match the colour flows")
         color_flows = color_flows + switch["color_flows"]
         colors += list(range(switch["color_flow_offset"], len(color_flows)))
-        flavors = flavors + [
-            {"options": [pdgs], "weights": [1.0]} for pdgs in switch["targets"]
-        ]
+        flavors = [*flavors, *switch_flavors(meta)]
     if diagrams:
         topologies = channel_topologies(meta, process)
         particle_count = len(meta["incoming"]) + len(meta["outgoing"])
@@ -517,8 +526,11 @@ class AmplicolSubprocess(MadgraphSubprocess):
             name = table.particles[pdg][kind]
             return 0.0 if name == "ZERO" else float(get(abs(pdg)))
 
+        # the flavours the events index: the base class builds the scale before
+        # __init__ applies lc_flavors
+        flavors = lc_flavors(self.meta, lc_flavor_mode(self.process.run_card))["flavors"]
         classes, keys, flavor_classes = [], {}, []
-        for flavor in self.meta["flavors"]:
+        for flavor in flavors:
             pdgs = tuple(flavor["options"][0])
             flow = None
             if self.meta["color_flows"]:
