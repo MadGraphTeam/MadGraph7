@@ -48,7 +48,7 @@ def build_integrands(context, tmp_path, channel_flavors):
             4,
             ms.Integrand.matrix_element_inputs,
             ms.Integrand.matrix_element_outputs,
-            1,
+            CHANNEL_COUNT,
             True,
         )
         diff_xs = ms.DifferentialCrossSection(
